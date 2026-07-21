@@ -25,7 +25,7 @@ function Hotkeys.registerAll()
 		globals.stats.jump_in_frames = {}
 		globals.stats.total_pb_attempt_counter = {}
 		globals.stats.successful_pb_counter = {}
-		last_fd = ""
+		globals.ui.last_fd = ""
 	end)
 
 	input.registerhotkey(3, function()
