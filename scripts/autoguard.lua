@@ -66,7 +66,7 @@ local function registerStart()
 	end)
 end
 
-function dummy_guard(cur_keys,player_objects)
+local function dummy_guard(cur_keys,player_objects)
     local block_chance = get_block_chance()
 
     -- Whoever isn't human-controlled is the dummy being attacked
@@ -96,6 +96,7 @@ function dummy_guard(cur_keys,player_objects)
     local close_enough      = math.abs(p1_x_pos - p2_x_pos) < 0x100
     -- local should_block      = false
 
+    local attack_flag, away_btn, proj
     if globals.ui.controlling_p1 then
         attack_flag = globals.state.dummy.p1_attack_flag
         away_btn    = globals.state.dummy.p2_away_btn

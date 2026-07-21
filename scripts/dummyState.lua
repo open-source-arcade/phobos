@@ -18,7 +18,7 @@ local p2_ground_special = false
 
 local function get_gc_button()
 
-    GC_type_config = globals.config.options.gc_button
+    local GC_type_config = globals.config.options.gc_button
     local gc_button_type = 'none'
 
     if GC_type_config == 0x2 then

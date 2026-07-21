@@ -11,7 +11,7 @@
   read_player_vars is now just the input half.
 ]]
 
-function make_input_set(_value)
+local function make_input_set(_value)
     return {
       up = _value,
       down = _value,
@@ -55,7 +55,7 @@ function make_input_set(_value)
       max_meter_count = 0,
     }
   end
-  function reset_player_objects()
+  local function reset_player_objects()
     player_objects = {
       make_player_object(1, 0x02068C6C, "P1"),
       make_player_object(2, 0x02069104, "P2")
@@ -74,8 +74,8 @@ function make_input_set(_value)
   end
   reset_player_objects()
   
-  function update_input(_player_obj)
-    function update_player_input(_input_object, _input_name, _input)
+  local function update_input(_player_obj)
+    local function update_player_input(_input_object, _input_name, _input)
       _input_object.pressed[_input_name] = false
       _input_object.released[_input_name] = false
       if _input_object.down[_input_name] == false and _input then _input_object.pressed[_input_name] = true end

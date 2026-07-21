@@ -11,6 +11,8 @@ exclude_files = {
   "scripts/archive/",         -- archived/dead reference scripts
   "scripts/input-display.lua", -- vendored; shares col/inp/module globals by design
   "scripts/input-modules.lua", -- its dofile-loaded config (same shared-global system)
+  "scripts/macro.lua",         -- vendored MacroLua; global-style API (setloop, macrolua, ...)
+  "scripts/frameskipHandler.lua", -- dead: required nowhere (superseded by frameskip-service)
 }
 
 -- Globals the FBNeo Lua host injects (read-only from our side).
@@ -25,4 +27,8 @@ globals = {
   "globals", "training_settings", "training_settings_file",
   "player_objects", "last_dummy_dict", "P1", "P2",
   "text_default_color", "serialize",
+  -- Legacy cross-file function APIs: defined in one file, called bare in
+  -- others. Real smell (TODO: convert to module methods), declared here so
+  -- luacheck stays actionable rather than fixed by breaking their callers.
+  "make_player_object", "read_player_vars", "setloop", "tablelength",
 }

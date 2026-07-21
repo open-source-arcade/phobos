@@ -2,9 +2,10 @@ local MemoryMap = require './scripts/memory-map'
 
 local function get_dummy_neutral()
 
-	dummy_neutral_config = globals.config.options.dummy_neutral
-	p2_towards           = globals.state.dummy.p2_toward_btn
-	p2_away              = globals.state.dummy.p2_away_btn
+	local dummy_neutral_config = globals.config.options.dummy_neutral
+	local p2_towards           = globals.state.dummy.p2_toward_btn
+	local p2_away              = globals.state.dummy.p2_away_btn
+	local state
 
 	if dummy_neutral_config == 1  then
 		state = {name = "stand", input = {} }
@@ -31,8 +32,8 @@ end
 
 
 local function set_dummy_action(keys)
-	dummy_state = get_dummy_neutral()
-	inputs = dummy_state['input']
+	local dummy_state = get_dummy_neutral()
+	local inputs = dummy_state['input']
 
 	for _, input in pairs(inputs) do
 		keys[input] = true
@@ -42,18 +43,18 @@ end
 
 local jump_started_on_frame = nil
 local function is_jumping()
-	p2_jump_addr   = MemoryMap.addr(2, MemoryMap.Player.ACTION_SUB_STATE)
-	p2_landed_addr = MemoryMap.addr(2, MemoryMap.Player.LANDED_STATE)
-	p2_hurt_addr   = MemoryMap.addr(2, MemoryMap.Player.BLOCKING_OR_HIT_FLAG)
-	p2_hurt_value  = memory.readbyte(p2_hurt_addr) == 0x02
+	local p2_jump_addr   = MemoryMap.addr(2, MemoryMap.Player.ACTION_SUB_STATE)
+	local p2_landed_addr = MemoryMap.addr(2, MemoryMap.Player.LANDED_STATE)
+	local p2_hurt_addr   = MemoryMap.addr(2, MemoryMap.Player.BLOCKING_OR_HIT_FLAG)
+	local p2_hurt_value  = memory.readbyte(p2_hurt_addr) == 0x02
 
 	if p2_hurt_value == true then
 		jump_started_on_frame = nil
 		return
 	end
 
-	p2_jump_value = memory.readbyte(p2_jump_addr) == 0x06
-	p2_landed_value = memory.readbyte(p2_landed_addr) == 0x04
+	local p2_jump_value = memory.readbyte(p2_jump_addr) == 0x06
+	local p2_landed_value = memory.readbyte(p2_landed_addr) == 0x04
 
 	if p2_landed_value == true then
 		jump_started_on_frame = nil
@@ -71,8 +72,8 @@ end
 local dummyNeutralModule = {
 	["registerBefore"] = function(cur_keys)
 		if globals.ui.controlling_p1 == true then
-			attacking =  memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.IS_ATTACKING)) == 0x01
-			keys = set_dummy_action(cur_keys)
+			local attacking =  memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.IS_ATTACKING)) == 0x01
+			local keys = set_dummy_action(cur_keys)
 			return keys
 		else
 			return {}
