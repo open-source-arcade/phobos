@@ -2,6 +2,7 @@
 -- vsav_training_master_script.lua verbatim.
 
 local MemoryMap = require './scripts/memory-map'
+local stateCapture = require './scripts/state-capture'
 
 local Hotkeys = {}
 
@@ -33,6 +34,10 @@ function Hotkeys.registerAll()
 
 	input.registerhotkey(1, function()
 		globals.modules.menuModule.togglemenu()
+	end)
+
+	input.registerhotkey(2, function()
+		stateCapture.toggle() -- record globals.state.dummy to a test fixture
 	end)
 end
 

@@ -38,6 +38,7 @@ local specs = {
   "reactive_spec",
   "hotkey_events_spec",
   "state_events_spec",
+  "replay_fixture_spec",
 }
 
 for _, s in ipairs(specs) do

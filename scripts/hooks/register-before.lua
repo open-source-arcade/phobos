@@ -26,6 +26,7 @@ local guardCancelModule  = require './scripts/guardCancel'
 local throwTechModule    = require './scripts/throwTech'
 local inpHistoryModule   = require './scripts/inputHistory'
 local stateEvents        = require './scripts/state-events'
+local stateCaptureModule = require './scripts/state-capture'
 
 return function()
 	gameStateModule.registerBefore()
@@ -68,6 +69,7 @@ return function()
 			last_dummy_dict[globals.state.current_frame - globals.stats.dummy_snapshot_history_max] = nil
 		end
 		stateEvents.push(globals.state.dummy)
+		stateCaptureModule.record(globals.state.dummy)
 	end
 
 	playerObject.read_player_vars(player_objects[1], player_objects[2])
