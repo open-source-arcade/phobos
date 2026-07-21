@@ -20,9 +20,9 @@
   the dict.
 ]]
 
-local RxDelta = require './scripts/rx-delta'
+local Reactive = require './scripts/reactive'
 
-local frame_producer = Rx.ReplaySubject.create(100)
+local frame_producer = Reactive.Stream.new(100)
 local latest_snapshot = nil
 
 -- The dummy-state fields read_player_vars used to hand-diff, plus later
@@ -71,7 +71,7 @@ end
 -- rawStateService.lua's own exposed_deltas registration already uses).
 function StateEvents.registerStart()
 	for _, key in ipairs(TRACKED_FIELDS) do
-		StateEvents.deltas[key] = RxDelta.pluckDeltaSubject(frame_producer, key)
+		StateEvents.deltas[key] = Reactive.delta(frame_producer, key)
 	end
 end
 

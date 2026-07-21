@@ -38,6 +38,7 @@ local specs = {
   "rx_delta_spec",
   "reactive_spec",
   "hotkey_events_spec",
+  "state_events_spec",
 }
 
 for _, s in ipairs(specs) do
