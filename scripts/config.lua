@@ -1,0 +1,173 @@
+-- Grouped by category for readability only -- keys, defaults, and the
+-- persisted training_settings.json shape are unchanged. Table-literal key
+-- order has no effect on the resulting Lua table, so this reorder is
+-- behavior-neutral.
+local default_training_settings = {
+	----------------------------------------------------------------
+	-- Guard cancel / guard behavior
+	----------------------------------------------------------------
+	gc_button = 1,
+	gc_freq = 1,
+	gc_delay = 1,
+	guard_action = 1,
+	guard = 1,
+	true_reversal = false,
+	p1_reversal_list = 1,
+	p1_reversal_strength = 1,
+	p2_reversal_list = 1,
+	p2_reversal_strength = 1,
+
+	----------------------------------------------------------------
+	-- Pushblock
+	----------------------------------------------------------------
+	pb_type = 1,
+	push_block_type = 1,
+	pb_type_rec = 0,
+	min_pb_inputs = 1,
+
+	----------------------------------------------------------------
+	-- Counter attack
+	----------------------------------------------------------------
+	counter_attack = 1,
+	counter_attack_random_upback = 1,
+	counter_attack_button = 1,
+	counter_attack_stick = 1,
+
+	----------------------------------------------------------------
+	-- Dummy behavior / character-specific setups
+	----------------------------------------------------------------
+	dummy_neutral = 1,
+	roll_direction = 1,
+	p2_throw_tech = true,
+	p2_block_chance = 1,
+	anak_projectile = 1,
+	lei_lei_stun_item = 0,
+	lilith_gps = 0,
+
+	----------------------------------------------------------------
+	-- Recording / macro playback / slots
+	----------------------------------------------------------------
+	recording_slot = 4,
+	random_playback = false,
+	enable_slot_1 = false,
+	enable_slot_2 = true,
+	enable_slot_3 = false,
+	enable_slot_4 = false,
+	enable_slot_5 = false,
+	use_character_specific_slots = true,
+	looped_playback = true,
+	display_recording_gui = false,
+	use_recording_savestate = false,
+	delay_after = false,
+	-- Migrated from macro-options.lua (the standalone MacroLua library's
+	-- config file) -- these four are read once at script-load time, before
+	-- training_settings.json is merged in, so a training_settings.json
+	-- override won't take effect until the next full script reload, same
+	-- as when they lived in macro-options.lua. See macro.lua.
+	path = ".\\macro\\",
+	playkey = "semicolon",
+	recordkey = "numpad/",
+	togglepausekey = "quote",
+	toggleloopkey = "numpad+",
+	longwait = 4,
+	longpress = 10,
+	longline = 60,
+	framemame = true,
+
+	----------------------------------------------------------------
+	-- Health / timers / match setup
+	----------------------------------------------------------------
+	infinite_time = true,
+	p1_refill_timer = 1,
+	p2_refill_timer = 1,
+	p1_max_life = 288,
+	p2_max_life = 288,
+	p1_infinite_df = true,
+	p2_infinite_df = true,
+	game_speed = 3,
+	bgm_on = true,
+	-- i18n: 1-based index into strings.lua's LANGUAGES list (1 = English,
+	-- 2 = Japanese, 3 = Spanish). Read by scripts/strings.lua to pick the
+	-- locale. Changing it in the menu applies live (see strings.refresh).
+	language = 1,
+	-- Set true once the user has chosen a language (via the first-run
+	-- picker or the menu). While false, scripts/language-picker.lua shows
+	-- the one-time in-game language prompt at startup.
+	language_selected = false,
+
+	----------------------------------------------------------------
+	-- Character palette
+	----------------------------------------------------------------
+	enable_custom_palette = true,
+	p1_char_palette = 0,
+	p2_char_palette = 0,
+
+	----------------------------------------------------------------
+	-- HUD / display toggles / trainer overlays
+	----------------------------------------------------------------
+	-- Restored (2026-07-20): vsavscriptv2.lua's hud() still gates its
+	-- life/meter/position readout on these, unconditionally reading them
+	-- as globals.show_life/show_meter/show_position (that file is legacy,
+	-- untouched by this refactor otherwise). They were dropped as dead
+	-- during the globals.config namespacing pass -- that check was
+	-- correctly scoped to exclude vsavscriptv2.lua, but that also meant
+	-- these three genuinely-live reads were missed. Defaults match what
+	-- macro-options.lua used to ship before it was folded into this file.
+	show_life = true,
+	show_meter = true,
+	show_position = false,
+	display_pushbox_axis = false,
+	display_movelist = false,
+	show_hitboxes = false,
+	mo_enable_frame_data = true,
+	display_hitbox_default = true,
+	display_hud = true,
+	input_event_type = 0,
+	inp_history_scroll = 0,
+	show_move_strength = 0,
+	show_pb_pushback_timer = 0,
+	show_pb_timer = 0,
+	show_throw_invuln_timer = 0,
+	show_mash_timer = 0,
+	show_pursuit_indicator = false,
+	show_invuln_timer = 0,
+	display_airdash_trainer = 0,
+	show_x_distance = 1,
+	display_dash_interval_trainer = false,
+	display_dash_length_trainer = false,
+	display_short_hop_counter = false,
+	display_dash_attack_cancel_trainer = false,
+	display_attack_dash_gap_trainer = false,
+	display_frame_trap_trainer = false,
+	show_projectile_count_limiter = 0,
+	display_bishamon_ubk_trainer = false,
+	display_pb_stats = false,
+	display_jump_in_trainer = false,
+	skip_nedge_displays = false,
+	-- Migrated from macro-options.lua. use_hb_config/hb_config_* are read
+	-- once in cps2-hitboxes.lua's registerStart, not per-frame, so a
+	-- training_settings.json edit needs a script reload (registerStart
+	-- re-runs on ROM (re)start) to take effect, same as before.
+	quiet_framedata = false,
+	use_hb_config = true,
+	hb_config_blank_screen = false,
+	-- KNOWN ISSUE: hb_config_draw_axis is read but never actually
+	-- consulted -- cps2-hitboxes.lua unconditionally forces draw_axis to
+	-- true whenever use_hb_config is on. Preserved as-is (not fixed here);
+	-- carried forward from macro-options.lua where the same dead read
+	-- existed.
+	hb_config_draw_axis = false,
+	hb_config_draw_pushboxes = false,
+	hb_config_draw_throwable_boxes = true,
+	hb_config_no_alpha = true,
+}
+
+local configModule = {
+  ["default_training_settings"] = default_training_settings,
+  ["registerBefore"] = function()
+    local config_matrix = training_settings
+    return config_matrix
+  end
+}
+
+return configModule

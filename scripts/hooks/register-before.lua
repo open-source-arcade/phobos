@@ -1,0 +1,100 @@
+--[[
+  emu.registerbefore body, moved out of vsav_training_master_script.lua
+  verbatim. This is the per-frame pipeline: controller input, dummy-neutral
+  output, and several globals.* fields flow from one step into the next in
+  a specific order, so -- like register-start.lua -- it stays one function
+  rather than a generic registry.
+]]
+
+local gameStateModule    = require './scripts/gameState'
+local soundModule        = require './scripts/sound'
+local charMovesModule    = require './scripts/charMoves'
+local configModule       = require './scripts/config'
+local cps2HitboxModule   = require './scripts/cps2-hitboxes'
+local dummyStateModule   = require './scripts/dummyState'
+local timersModule       = require './scripts/timers'
+local util               = require './scripts/utilities'
+local healthAndMeter     = require './scripts/healthAndMeter'
+local vsavTestMenuModule = require './scripts/vsav-test-menu'
+local rollingModule      = require './scripts/rolling'
+local controllerModule   = require './scripts/controller'
+local macroLuaModule     = require './scripts/macro'
+local playerObject       = require './scripts/playerObject'
+local neutralModule      = require './scripts/dummyNeutral'
+local autoguardModule    = require './scripts/autoguard'
+local guardCancelModule  = require './scripts/guardCancel'
+local throwTechModule    = require './scripts/throwTech'
+local inpHistoryModule   = require './scripts/inputHistory'
+local stateEvents        = require './scripts/state-events'
+
+return function()
+	gameStateModule.registerBefore()
+	if globals.state.game_state.match_begun == false then
+		return
+	end
+	soundModule.registerBefore()
+	charMovesModule.registerBefore()
+
+	globals.config.options 		 = configModule.registerBefore()
+	globals.state.pushboxes     = cps2HitboxModule.getPushboxes()
+	globals.state.char_moves    = charMovesModule.registerBefore()
+	globals.state.dummy   		 = dummyStateModule.registerBefore().get_dummy_state()
+	globals.state.timers 		 = timersModule.registerBefore()
+	globals.state.current_frame = emu.framecount()
+
+	globals.modules.util.disable_taunts()
+	healthAndMeter.registerBefore()
+	cps2HitboxModule.registerBefore()
+	vsavTestMenuModule.registerBefore(globals.config.options.game_speed)
+	rollingModule.roll()
+
+	globals.state._input = controllerModule.registerBefore()
+
+	globals.ui.macroLua  = macroLuaModule.registerBefore()
+	globals.ui.macroLua.setloop()
+
+	if globals.config.options.display_pb_stats == false then
+		globals.stats.total_pb_attempt_counter = {}
+		globals.stats.successful_pb_counter = {}
+	end
+
+	if
+		globals and
+		globals.state.current_frame and
+		last_dummy_dict
+	then
+		last_dummy_dict[globals.state.current_frame] = globals.state.dummy
+		if util.tablelength(last_dummy_dict) > globals.stats.dummy_snapshot_history_max then
+			last_dummy_dict[globals.state.current_frame - globals.stats.dummy_snapshot_history_max] = nil
+		end
+		stateEvents.push(globals.state.dummy)
+	end
+
+	playerObject.read_player_vars(player_objects[1], player_objects[2])
+
+	if globals.ui.macroLua.playing == true then
+		local macroLua_keys = globals.ui.macroLua.get_keytable()
+		for k,v in pairs(macroLua_keys) do globals.state._input[k] = v end
+	else
+		local dummy_neutral_keys = neutralModule.registerBefore(globals.state._input)
+		autoguardModule.registerBefore(dummy_neutral_keys, player_objects)
+		local gc_keys = guardCancelModule.registerBefore()
+		throwTechModule.registerBefore(globals.state._input)
+	end
+
+	globals.modules.controllerModule.process_pending_input_sequence(player_objects[1], globals.state._input)
+	globals.modules.controllerModule.process_pending_input_sequence(player_objects[2], globals.state._input)
+
+	joypad.set(globals.state._input)
+
+	inpHistoryModule.registerBefore(globals.state._input)
+
+	-- Charge-move detection research notes (unused today, kept for reference):
+	-- VerticalCharge value lives at PL1/PL2 + 0x33E & 0x34E. A successful
+	-- charge is a WORD >= 0x3C; there's also a word at +0x33C/+0x34C that
+	-- starts at 0x3C and counts down to 0x00 as a second charge-progress
+	-- check.
+	-- Horizontal Charge State Address = 0xFF8740, where 0x02 = charging and
+	-- 0x04 = charge complete. Vertical Charge State Address =
+	-- 0xFF8738 & 0xFF8748, same 0x02/0x04 meaning.
+end

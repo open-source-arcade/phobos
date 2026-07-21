@@ -1,0 +1,47 @@
+--[[
+  savestate.registersave / savestate.registerload bodies, moved out of
+  vsav_training_master_script.lua verbatim. The master script still owns
+  the `if savestate.registersave and savestate.registerload then ... end`
+  guard (registersave/registerload are unavailable in some emus) -- that's
+  entry-level wiring, not hook logic, so it stays there.
+]]
+
+local macroLuaModule    = require './scripts/macro'
+local configModule      = require './scripts/config'
+local gameStateModule   = require './scripts/gameState'
+local dummyStateModule  = require './scripts/dummyState'
+local frameDataModule   = require './scripts/framedata'
+local vsavScriptModule  = require './scripts/vsavscriptv2'
+local cps2HitboxModule  = require './scripts/cps2-hitboxes'
+
+local SavestateHooks = {}
+
+function SavestateHooks.registerSave(slot)
+	macroLuaModule.registerSave(slot)
+end
+
+function SavestateHooks.registerLoad(slot)
+	globals.ui.show_menu = false
+	globals.modules.controllerModule.enable_both_players()
+	globals.config.options = configModule.registerBefore()
+	gameStateModule.registerBefore()
+	globals.state.dummy   = dummyStateModule.registerBefore().get_dummy_state()
+
+	configModule.registerBefore()
+	frameDataModule.registerLoad()
+	vsavScriptModule.registerLoad(slot)
+	cps2HitboxModule.registerLoad()
+	macroLuaModule.registerLoad(slot)
+	globals.state.dmg_calc.red_life = 0
+	globals.state.dmg_calc.white_life = 0
+	globals.ui.input_history[1] = {}
+	globals.ui.input_history[2] = {}
+	globals.stats.last_dash_ended = nil
+	globals.stats.last_dash_started = nil
+	globals.stats.last_attack_started = nil
+	globals.stats.last_attack_ended = nil
+	globals.stats.p2_hit_or_block_begin = nil
+	globals.stats.p2_hit_or_block_end = nil
+end
+
+return SavestateHooks
