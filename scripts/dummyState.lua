@@ -1,5 +1,6 @@
 -- remember 100 most recent states
-local dummy_state_producer = Rx.ReplaySubject.create(100)
+local Reactive = require './scripts/reactive'
+local dummy_state_producer = Reactive.Stream.new(100)
 
 local MemoryMap = require './scripts/memory-map'
 

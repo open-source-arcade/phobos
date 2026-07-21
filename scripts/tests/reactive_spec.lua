@@ -69,3 +69,20 @@ H.test("reactive: combineLatest recomputes when either input changes", function(
   b:set(5)
   eq(c:get(), 15)
 end)
+
+H.test("reactive: combineLatest models playerStateService's dash-attack combiner", function()
+  -- Mirrors the migrated site: fire true only when dash is current and
+  -- attack JUST started (current true, previous false).
+  local dash = Reactive.Signal.new({ current = false })
+  local attack = Reactive.Signal.new({ current = false, previous = false })
+  local combiner = function(d, a)
+    return d.current == true and a.current == true and a.previous == false
+  end
+  local out = Reactive.combineLatest(dash, attack, combiner)
+  eq(out:get(), false) -- safe seed on empty-ish deltas
+  dash:set({ current = true })
+  attack:set({ current = true, previous = false }) -- dash-attack start
+  eq(out:get(), true)
+  attack:set({ current = true, previous = true }) -- still attacking, not a start
+  eq(out:get(), false)
+end)

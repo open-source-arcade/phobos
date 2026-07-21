@@ -7,23 +7,23 @@
 --       * returned object has keys "current", "previous",
 --         "cycle", "frame", "tick"
 --     * this can be refactored but it works
-local RxDelta = require './scripts/rx-delta'
+local Reactive = require './scripts/reactive'
 local S = require './scripts/strings'
 
 local exposed_deltas = {}
 local exposed_deltas_p2 = {}
 
 -- ticker:getValue() is like emu.framecount() for logical frames (ticks)
-local ticker = Rx.BehaviorSubject.create(0)
+local ticker = Reactive.Signal.new(0)
 -- framer updates at same time as ticker
 -- but on skipped ticks, framer will send a duplicate frame value
 -- ex: 1,2,3,3,4 ...
-local framer = Rx.BehaviorSubject.create(0)
+local framer = Reactive.Signal.new(0)
 -- cycler updates at the same time as ticker
 -- it gives turbo cycle: 0,1,2 are drawn ticks, 3 is skipped tick
-local cycler = Rx.BehaviorSubject.create(nil)
+local cycler = Reactive.Signal.new(nil)
 
-local pluckDeltaSubject = RxDelta.pluckDeltaSubject
+local pluckDeltaSubject = Reactive.delta
 
 
 -- given a tick, what frame did it occur on?

@@ -3,6 +3,7 @@
 -- populate tables, do processing, whatever
 -- prepare stuff for gui components
 local RingBuffer = require './scripts/ringbuffer'
+local Reactive = require './scripts/reactive'
 local BUFFER_LEN = 5
 
 -- Reactive flags, kept current by subscribing directly to
@@ -97,7 +98,8 @@ local playerStateServiceModule = {
             dash_started_now = delta.current == true and delta.previous == false
         end)
 
-        globals.modules.truth.p1_state.dash:combineLatest(
+        Reactive.combineLatest(
+            globals.modules.truth.p1_state.dash,
             globals.modules.truth.p1_state.attack,
             function(dash_delta, attack_delta)
                 return dash_delta.current == true and attack_delta.current == true and attack_delta.previous == false
