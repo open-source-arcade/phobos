@@ -17,9 +17,9 @@
   build. See macro.lua's history for what was removed.)
 ]]
 
-local RxDelta = require './scripts/rx-delta'
+local Reactive = require './scripts/reactive'
 
-local joypad_producer = Rx.ReplaySubject.create(100)
+local joypad_producer = Reactive.Stream.new(100)
 local joypad_deltas = {}
 
 local HotkeyEvents = {}
@@ -33,7 +33,7 @@ end
 -- Subscriber should check delta.current == nil and delta.previous == false.
 function HotkeyEvents.watchJoypadKey(key_name)
 	if not joypad_deltas[key_name] then
-		joypad_deltas[key_name] = RxDelta.pluckDeltaSubject(joypad_producer, key_name)
+		joypad_deltas[key_name] = Reactive.delta(joypad_producer, key_name)
 	end
 	return joypad_deltas[key_name]
 end
