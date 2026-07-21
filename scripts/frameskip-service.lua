@@ -1,4 +1,5 @@
 local MemoryMap = require './scripts/memory-map'
+local Reactive = require './scripts/reactive'
 
 local global_settings_register_a5    = "m68000.a5"
 local register_d1                    = "m68000.d1"
@@ -60,37 +61,30 @@ local function is_nth_bit_set(value, n)
   return bits[n + 1] == 1
 end
 
-local frameskip_pattern_observable
-local current_frame_frameskip_data_observable
+-- Master-clock stream: the exec hook pushes one frameskip-data table per
+-- logical-frame read. Hot (hook registered in registerStart, not on
+-- subscribe) -- the exec only fires during gameplay, after every
+-- registerStart has run, so no push is missed. The old
+-- get_frameskip_pattern observable was dead code (only the removed example
+-- referenced it) and is gone.
+local current_frame_stream = Reactive.Stream.new(100)
 local frameskipServiceModule = {
   ["registerStart"] = function()
-    frameskip_pattern_observable = Rx.Observable.create(function(observer)
-      memory.registerexec(frameskip_pattern_read_addr, function()
-        observer:onNext(table.concat(int_to_bits(memory.getregister("m68000.d0"))))
-      end)
+    memory.registerexec(frameskip_next_frame_read_addr, function()
+      local frameskip_index = memory.getregister(register_d1)
+      local global_settings_addr = memory.getregister(global_settings_register_a5)
+      local calculated_frameskip_index = bitwise_and(memory.readbyte(global_settings_base_addr + logical_frame_counter_offset), mod_32_bitmask)
+      local frameskip_value = memory.readbyte(global_settings_addr + frameskip_flag_offset)
+      local last_frame_skipped_value = memory.readbyte(global_settings_addr + last_frame_skipped_offset)
+      local animation_frame_counter = memory.readbyte(global_settings_base_addr + animation_frame_counter_offset)
+      current_frame_stream({
+        frameskip_index = frameskip_index, -- seemingly 0 on skipped frames...
+        calculated_frameskip_index = calculated_frameskip_index, -- ...so we calculate it too
+        next_frame_will_be_skipped = frameskip_value == 0xFF,
+        last_frame_was_skipped = last_frame_skipped_value == 0xFF,
+        animation_frame_counter = animation_frame_counter
+      })
     end)
-    current_frame_frameskip_data_observable = Rx.Observable.create(function(observer)
-      memory.registerexec(frameskip_next_frame_read_addr, function()
-        local frameskip_index = memory.getregister(register_d1)
-        local global_settings_addr = memory.getregister(global_settings_register_a5)
-        local calculated_frameskip_index = bitwise_and(memory.readbyte(global_settings_base_addr + logical_frame_counter_offset), mod_32_bitmask)
-        local frameskip_value = memory.readbyte(global_settings_addr + frameskip_flag_offset)
-        local last_frame_skipped_value = memory.readbyte(global_settings_addr + last_frame_skipped_offset)
-        local animation_frame_counter = memory.readbyte(global_settings_base_addr + animation_frame_counter_offset)
-        observer:onNext({
-          frameskip_index = frameskip_index, -- seemingly 0 on skipped frames...
-          calculated_frameskip_index = calculated_frameskip_index, -- ...so we calculate it too
-          next_frame_will_be_skipped = frameskip_value == 0xFF,
-          last_frame_was_skipped = last_frame_skipped_value == 0xFF,
-          animation_frame_counter = animation_frame_counter
-        })
-      end)
-    end)
-  end,
-  -- Emits the frameskip pattern whenever it is accessed in the game code
-  -- @returns {Observable}
-  ["get_frameskip_pattern"] = function()
-    return frameskip_pattern_observable
   end,
   -- Emits an object containing data about the current logical frame
   -- 
@@ -108,7 +102,7 @@ local frameskipServiceModule = {
   -- `animation_frame_counter` the animation frame counter at `0xFF80B4`
   -- @returns {Observable}
   ["get_current_frame_frameskip_data"] = function()
-    return current_frame_frameskip_data_observable
+    return current_frame_stream
   end
 }
 return frameskipServiceModule
