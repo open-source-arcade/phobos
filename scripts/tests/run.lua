@@ -36,6 +36,7 @@ local H = require("harness")
 local specs = {
   "ringbuffer_spec",
   "rx_delta_spec",
+  "reactive_spec",
 }
 
 for _, s in ipairs(specs) do
