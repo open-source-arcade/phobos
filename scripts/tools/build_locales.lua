@@ -17,7 +17,7 @@
   back deep-equal to the merged table before it is considered good.
 ]]
 
-local LANGS = { "ja", "es" } -- languages to generate (besides hand-authored en)
+local LANGS = { "ja", "es", "pt" } -- languages to generate (besides hand-authored en)
 
 local HEADER = [[
 -- GENERATED FILE -- do not edit by hand.

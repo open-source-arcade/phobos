@@ -30,7 +30,7 @@
   per-frame reads (menu, HUD) switch live.
 ]]
 
-local LANGUAGES = { "en", "ja", "es" } -- index -> strings_<code>.lua
+local LANGUAGES = { "en", "ja", "es", "pt" } -- index -> strings_<code>.lua
 
 local function idx_from_file()
 	local ok, content = pcall(function()

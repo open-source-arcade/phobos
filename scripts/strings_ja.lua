@@ -266,7 +266,8 @@ Luaホットキー4でいつでもCSSに戻る",
 			LANGUAGE = {
 				"English",
 				"Japanese",
-				"Spanish"
+				"Spanish",
+				"Portuguese"
 			},
 			MIN_PB_INPUTS = {
 				"ノーマル",

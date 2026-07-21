@@ -267,7 +267,8 @@ Dash",
 			LANGUAGE = {
 				"English",
 				"Japanese",
-				"Spanish"
+				"Spanish",
+				"Portuguese"
 			},
 			MIN_PB_INPUTS = {
 				"Normal",

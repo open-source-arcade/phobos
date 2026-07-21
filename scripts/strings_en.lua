@@ -60,7 +60,7 @@ return {
 			-- Interface-language selector options (index matches
 			-- strings.lua's LANGUAGES list). Displayed as language names,
 			-- not translated per-locale.
-			LANGUAGE = { "English", "Japanese", "Spanish" },
+			LANGUAGE = { "English", "Japanese", "Spanish", "Portuguese" },
 		},
 
 		-- Menu-tab/section names (get_menu()'s top-level `name` fields).
