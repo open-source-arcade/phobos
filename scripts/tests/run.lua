@@ -35,6 +35,7 @@ local H = require("harness")
 -- Register new spec files here as they're added.
 local specs = {
   "ringbuffer_spec",
+  "rx_delta_spec",
 }
 
 for _, s in ipairs(specs) do
