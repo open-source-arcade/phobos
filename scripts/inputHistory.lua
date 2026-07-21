@@ -1,6 +1,7 @@
 local MemoryMap = require './scripts/memory-map'
 local util = require './scripts/utilities'
 local S = require './scripts/strings'
+local Reactive = require './scripts/reactive'
 
 local p1_inp_disp_x = 125
 local p1_inp_disp_y = 28
@@ -45,8 +46,8 @@ local input_history_size_max = 80
 -- these producers send human input on each frame where the input changed
 -- they remember the 100 most recent messages
 -- TODO interleave them with skipped frames to create a true input history
-local p1_input_history_producer = Rx.ReplaySubject.create(100)
-local p2_input_history_producer = Rx.ReplaySubject.create(100)
+local p1_input_history_producer = Reactive.Stream.new(100)
+local p2_input_history_producer = Reactive.Stream.new(100)
 
 
 -- HISTORY
