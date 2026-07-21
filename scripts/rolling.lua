@@ -21,7 +21,7 @@ local function getDirection()
     local direction = globals.config.options.roll_direction
     -- Handle random rolls
     if direction == roll_random_option then
-        flag = getRandomIntBetween(0,2)
+        local flag = getRandomIntBetween(0,2)
         if flag == 1 then
             return roll_toward_value
         elseif flag == 2 then
@@ -31,7 +31,7 @@ local function getDirection()
         end
     end
     if direction == roll_random_toward_or_away then
-        flag = getRandomIntBetween(1,2)
+        local flag = getRandomIntBetween(1,2)
         if flag == 1 then
             return roll_toward_value
         else

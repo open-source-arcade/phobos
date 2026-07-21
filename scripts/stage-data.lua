@@ -1,8 +1,8 @@
 local MemoryMap = require './scripts/memory-map'
 
-CURRENT_STAGE_ADDR = MemoryMap.SYSTEM_BASE + MemoryMap.Match.CURRENT_STAGE
+local CURRENT_STAGE_ADDR = MemoryMap.SYSTEM_BASE + MemoryMap.Match.CURRENT_STAGE
 
-STAGE_VALUES = {
+local STAGE_VALUES = {
 	FeastOfTheDamned    = 0x00,
 	ConcreteCave        = 0x02,
 	TowerOfArrogance    = 0x04,

@@ -9,6 +9,8 @@ exclude_files = {
   "scripts/tests/",           -- test scaffolding intentionally stubs globals
   "scripts/examples/",        -- standalone demos
   "scripts/archive/",         -- archived/dead reference scripts
+  "scripts/input-display.lua", -- vendored; shares col/inp/module globals by design
+  "scripts/input-modules.lua", -- its dofile-loaded config (same shared-global system)
 }
 
 -- Globals the FBNeo Lua host injects (read-only from our side).

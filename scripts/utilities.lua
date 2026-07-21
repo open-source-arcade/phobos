@@ -143,7 +143,7 @@ local function printRamAddresses(start_addr, end_addr)
 	for i = start_addr, end_addr, 1 do
 		current_frame_data[to_hex(i)] = memory.readbyte(i)
 	end
-	diffs = {}
+	local diffs = {}
 	if last_frame_data ~= nil then
 		for k,v in pairs(current_frame_data) do
 			if last_frame_data[k] ~= current_frame_data[k] then
@@ -215,7 +215,7 @@ end
 
 local function lookForValue(start_addr, end_addr, player)
 	for i = start_addr, end_addr, 1 do
-		val = memory.readbyte(i)
+		local val = memory.readbyte(i)
 		if val == 11 then print(player.."==== found 11", to_hex(i), val) end
 	end
 end

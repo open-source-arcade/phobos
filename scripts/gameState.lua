@@ -8,8 +8,8 @@ local p2_charselect_timer_adr = MemoryMap.CharSelect.P2_TIMER
 
 local function match_begun()
 
-    p1_char_active = memory.readbyte(p1_char_active_addr)
-    p2_char_active = memory.readbyte(p2_char_active_addr)
+    local p1_char_active = memory.readbyte(p1_char_active_addr)
+    local p2_char_active = memory.readbyte(p2_char_active_addr)
 
     return p1_char_active == 1 and p2_char_active == 1 
 

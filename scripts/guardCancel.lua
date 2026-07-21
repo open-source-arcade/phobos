@@ -134,7 +134,7 @@ local function guardCancelCheck(run_dummy_input, macroLua_funcs)
 	-- so switching control actually retargets this whole function.
 	local defender_num = globals.ui.controlling_p1 and 2 or 1
 	local defender_prefix = "p"..defender_num
-	_defender = player_objects[defender_num]
+	local _defender = player_objects[defender_num]
 
 	local current = last_dummy_dict[globals.state.current_frame]
 	local prev    = last_dummy_dict[globals.state.current_frame - 1]

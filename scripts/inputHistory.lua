@@ -310,7 +310,7 @@ local function observable_input_update(_history, _prefix, _entry)
 end
 
 local function update_input_history(_history, _prefix, _input, isEvent, event)
-  local entry
+  local _entry
 
   if isEvent then
      _entry = make_event_history_entry(event)
@@ -638,7 +638,7 @@ local inpHistoryModule = {
 		local input_underlay_y = emu.screenheight() - 21
 		gui.box(input_underlay_x, input_underlay_y, emu.screenwidth(), input_underlay_y + 25 ,"#00000099", "#00000055")
 
-	history_draw_candidate = globals.ui.input_history[1]
+	local history_draw_candidate = globals.ui.input_history[1]
 	if globals.config.options.skip_nedge_displays then
 		history_draw_candidate = remove_nedge_events(globals.ui.input_history[1])
 	end

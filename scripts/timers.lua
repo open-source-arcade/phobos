@@ -64,6 +64,7 @@ local function getHeadBoxTopXY(adr)
     local p1y = 244 - rw(MemoryMap.addr(1, MemoryMap.Player.Y_POS)) + camy
 
  
+    local pflip
     if rb(adr + 0x0B) == 0 then
         pflip = 1
         else
@@ -225,7 +226,8 @@ local function draw_push_block_push_back_timer(player_adr, coords)
 end
 
 local function get_move_strength(move_strength)
-    if move_strength == 0 then 
+    local move_strength_display
+    if move_strength == 0 then
         move_strength_display = S.timers.MOVE_STRENGTH_NONE_LIGHT
     elseif move_strength == 1 then 
         move_strength_display = S.timers.MOVE_STRENGTH_MEDIUM

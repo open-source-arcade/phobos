@@ -8,8 +8,8 @@ local util = require './scripts/utilities'
 local S = require './scripts/strings'
 
 local function draw_fd()
-	mid_width = 23
-	mid_height = 47
+	local mid_width = 23
+	local mid_height = 47
 	if globals.ui.last_fd ~= "" and globals.ui.last_fd ~= nil then
 		gui.text( mid_width, mid_height, globals.ui.last_fd)
 	end
@@ -26,8 +26,8 @@ local function draw_rec()
 	local playing = globals.ui.macroLua.playing
 	local slot = globals.config.options.recording_slot - 1
 
-	mid_width =  23
-	mid_height = 38
+	local mid_width =  23
+	local mid_height = 38
 	if recording and playing then
 		gui.rect(mid_width - 2, mid_height - 1, mid_width + 125, mid_height + 7, "#ff0000")
 		gui.text( mid_width, mid_height, S.hud.SLOT_PREFIX..slot..S.hud.RECORDING_WHILE_PLAYING)
@@ -427,8 +427,8 @@ local function draw_bishamon_ubk_trainer()
 		end
 
 
-		midpt_x = pushes.p2.left + ((pushes.p2.right - pushes.p2.left) / 2) - 18
-		midpt_y = pushes.p2.top + ((pushes.p2.bottom - pushes.p2.top) / 2) - 10
+		local midpt_x = pushes.p2.left + ((pushes.p2.right - pushes.p2.left) / 2) - 18
+		local midpt_y = pushes.p2.top + ((pushes.p2.bottom - pushes.p2.top) / 2) - 10
 
 		if
 			bish_ubk_distance_object.overlapRange and

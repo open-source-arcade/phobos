@@ -407,7 +407,7 @@ local controllerModule = {
     }
   end,
   ["registerBefore"] = function()
-    _input = joypad.get()
+    local _input = joypad.get()
     if globals.ui.controlling_p1 == true then
       return _input
     end

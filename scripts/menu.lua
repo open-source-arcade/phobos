@@ -6,6 +6,7 @@
 text_default_color = 0xF7FFF7FF
 local text_default_border_color = 0x101008FF
 local text_selected_color = 0xFF0000FF
+local menu -- the built menu tree; assigned in guiRegister, read by the drawers
 local text_disabled_color = 0x999999FF
 local charMovesModule   = require "./scripts/charMoves"
 local MemoryMap   = require "./scripts/memory-map"
