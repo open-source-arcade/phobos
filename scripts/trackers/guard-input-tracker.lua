@@ -4,8 +4,8 @@
   controller.lua reads flip_input every frame, guardCancel.lua reads
   started_guarding/guard_ended off whichever player is currently the
   defender (globals.ui.controlling_p1-aware, fixed alongside this).
-  Rx.lua subject calls fire subscriber callbacks synchronously, and
-  state-events.lua is pushed from the same point in
+  reactive.lua Signal/Stream calls fire subscriber callbacks
+  synchronously, and state-events.lua is pushed from the same point in
   hooks/register-before.lua's pipeline last_dummy_dict used to be
   populated at, so these still land on player_objects[N] before
   guardCancel.lua/autoguard.lua/controller.lua run later in the same

@@ -35,7 +35,6 @@ local H = require("harness")
 -- Register new spec files here as they're added.
 local specs = {
   "ringbuffer_spec",
-  "rx_delta_spec",
   "reactive_spec",
   "hotkey_events_spec",
   "state_events_spec",

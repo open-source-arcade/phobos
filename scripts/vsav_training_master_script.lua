@@ -24,7 +24,6 @@ serialize                = require './scripts/ser'
 local configModule       = require './scripts/config'
 training_settings_file   = "training_settings.json"
 training_settings        = configModule.default_training_settings
-Rx                       = require "./scripts/rx-lua/rx"
 -- Hooks: each emu/savestate/gui lifecycle callback's body lives in its
 -- own file under scripts/hooks/ -- this script just requires them and
 -- wires them up. See scripts/hooks/register-before.lua and
