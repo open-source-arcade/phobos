@@ -1,0 +1,292 @@
+-- The menu data tree: category/entry structure built fresh from
+-- training_settings each frame, plus localize() which rebuilds every
+-- catalog-derived choice list/item on a language switch.
+
+local charMovesModule = require './scripts/state/charMoves'
+local MemoryMap = require './scripts/state/memory-map'
+local util = require './scripts/utilities'
+local S = require './scripts/i18n/strings'
+local Widgets = require './scripts/ui/menu/widgets'
+
+local Tree = {}
+
+-- These option lists and pre-built menu items pull their text from the
+-- string catalog S, so they must be REBUILT when the language changes at
+-- runtime -- otherwise they stay frozen in the load-time language while
+-- the rest of the menu (built fresh in get_menu each frame) switches,
+-- producing a mixed-language menu. Forward-declared here so localize()
+-- and Tree.build() share the same upvalues; localize() (below) fills them
+-- in and is re-run on a live language switch.
+local dummy_neutral, gc_button, roll_direction, guard_action_type
+local _push_block_type, counter_attack_button, counter_attack_stick
+local counter_attack_random_upback, gc_freq, p2_block_chance, guard
+local input_event_type, recording_slot, anak_projectile
+local pb_button_menu_item, pb_rev_button_menu_item, gc_button_menu_item
+local counter_attack_stick_menu_item, counter_attack_button_menu_item
+local guard_action_delay_menu_item, guard_action_frequency_menu_item
+local p1_reversal_names, p1_reversal_list_menu_item, p1_reversal_strength_menu_item
+local p2_reversal_names, p2_reversal_list_menu_item, p2_reversal_strength_menu_item
+local p2_block_chance_menu_item, reversal_calculation_menu_item
+local anak_menu_item, lei_lei_stun_menu_item, lilith_gps_menu_item
+local enable_slot_1_menu_item, enable_slot_2_menu_item, enable_slot_3_menu_item
+local enable_slot_4_menu_item, enable_slot_5_menu_item
+
+-- Helpers below have no string-catalog dependency; some are referenced by
+-- Tree.build(), so they stay module-level (outside localize).
+local function check_for_counter_attack_disabled()
+  return training_settings.guard_action ~= 6 and
+          training_settings.guard_action ~= 8
+end
+local function check_for_gc_disabled()
+  return training_settings.guard_action ~= 2 -- GC
+end
+local function check_for_pb_disabled_rev()
+  return training_settings.guard_action ~= 0xA -- PB
+end
+local function check_for_pb_disabled()
+  return training_settings.guard_action ~= 0x3 -- PB
+end
+local function set_p1_reversal_names()
+  return charMovesModule.get_player_movelists().P1.reversal_names
+end
+local function set_p2_reversal_names()
+  return charMovesModule.get_player_movelists().P2.reversal_names
+end
+local function char_specific_reversal_is_disabled()
+  return  training_settings.guard_action ~= 4 and
+          training_settings.guard_action ~= 7
+end
+local is_random_playback_on = function() return training_settings.random_playback == false end
+
+-- (Re)build every catalog-derived choice list and menu item. Called once
+-- at load and again on a live language change (from Tree.refresh_language).
+local function localize()
+  dummy_neutral = S.menu.choices.DUMMY_NEUTRAL
+  gc_button = S.menu.choices.GC_BUTTON
+  roll_direction = S.menu.choices.ROLL_DIRECTION
+  guard_action_type = S.menu.choices.GUARD_ACTION_TYPE
+  _push_block_type = S.menu.choices.PUSH_BLOCK_TYPE
+  counter_attack_button = S.menu.choices.COUNTER_ATTACK_BUTTON
+  counter_attack_stick = S.menu.choices.COUNTER_ATTACK_STICK
+  counter_attack_random_upback = S.menu.choices.PERCENT_5
+  gc_freq = S.menu.choices.PERCENT_5
+  p2_block_chance = S.menu.choices.PERCENT_5
+  guard = S.menu.choices.GUARD
+  input_event_type = S.menu.choices.INPUT_EVENT_TYPE
+  recording_slot = S.menu.choices.RECORDING_SLOT
+  anak_projectile = S.menu.choices.ANAK_PROJECTILE
+
+  pb_button_menu_item = Widgets.list_menu_item(S.menu.labels.PB_TYPE, training_settings, "pb_type", _push_block_type, 1, S.menu.descriptions.PB_TYPE_DESC_LIST)
+  pb_button_menu_item.is_disabled = check_for_pb_disabled
+
+  pb_rev_button_menu_item = Widgets.list_menu_item(S.menu.labels.PB_TYPE, training_settings, "pb_type_rec", _push_block_type, 1, S.menu.descriptions.PB_TYPE_DESC_LIST)
+  pb_rev_button_menu_item.is_disabled = check_for_pb_disabled_rev
+
+  gc_button_menu_item = Widgets.list_menu_item(S.menu.labels.GC_BUTTON, training_settings, "gc_button", gc_button,1, S.menu.descriptions.GC_BUTTON_DESC_LIST)
+  gc_button_menu_item.is_disabled = check_for_gc_disabled
+
+  counter_attack_stick_menu_item = Widgets.list_menu_item(S.menu.labels.COUNTER_ATTACK_STICK, training_settings, "counter_attack_stick", counter_attack_stick, 1, S.menu.descriptions.COUNTER_ATTACK_STICK_DESC)
+  counter_attack_stick_menu_item.is_disabled = check_for_counter_attack_disabled
+
+  counter_attack_button_menu_item = Widgets.list_menu_item(S.menu.labels.COUNTER_ATTACK_BUTTON, training_settings, "counter_attack_button", counter_attack_button, 1, S.menu.descriptions.COUNTER_ATTACK_BUTTON_DESC)
+  counter_attack_button_menu_item.is_disabled = check_for_counter_attack_disabled
+
+  guard_action_delay_menu_item = Widgets.integer_menu_item(
+        S.menu.labels.GC_DELAY, training_settings, "gc_delay", 0, 50, false, 0, 0,
+        S.menu.descriptions.GC_DELAY_DESC
+      )
+  guard_action_delay_menu_item.is_disabled = function()
+    return  training_settings.guard_action == 1 or -- None
+            training_settings.guard_action == 9 or -- CA Record
+            training_settings.guard_action == 5 or -- REV record
+            training_settings.guard_action == 7 or -- CA char Specific
+            training_settings.guard_action == 4    -- REV char Specific
+  end
+
+  guard_action_frequency_menu_item = Widgets.list_menu_item(S.menu.labels.GC_FREQ, training_settings, "gc_freq", gc_freq,5, S.menu.descriptions.GC_FREQ_DESC)
+  guard_action_frequency_menu_item.is_disabled = function() return training_settings.guard_action == 1 end
+
+  p1_reversal_names = set_p1_reversal_names()
+  p1_reversal_list_menu_item = Widgets.list_menu_item(S.menu.labels.P1_REVERSAL_LIST, training_settings, "p1_reversal_list", p1_reversal_names, 1)
+  p1_reversal_strength_menu_item = Widgets.list_menu_item(S.menu.labels.REVERSAL_STRENGTH, training_settings, "p1_reversal_strength", S.menu.choices.REVERSAL_STRENGTH, 1)
+
+  p2_reversal_names = set_p2_reversal_names()
+  p2_reversal_list_menu_item = Widgets.list_menu_item(S.menu.labels.P2_REVERSAL_LIST_INITIAL, training_settings, "p2_reversal_list", p2_reversal_names, 1,  S.menu.descriptions.P2_REVERSAL_LIST_INITIAL_DESC_LIST)
+  p2_reversal_list_menu_item.is_disabled = char_specific_reversal_is_disabled
+  p2_reversal_strength_menu_item = Widgets.list_menu_item(S.menu.labels.P2_REVERSAL_STRENGTH, training_settings, "p2_reversal_strength", S.menu.choices.REVERSAL_STRENGTH, 1, nil, S.menu.descriptions.P2_REVERSAL_STRENGTH_DESC)
+  p2_reversal_strength_menu_item.is_disabled = char_specific_reversal_is_disabled
+  p2_block_chance_menu_item = Widgets.list_menu_item(S.menu.labels.P2_BLOCK_CHANCE, training_settings, "p2_block_chance", p2_block_chance, 5, nil, S.menu.descriptions.P2_BLOCK_CHANCE_DESC)
+  p2_block_chance_menu_item.is_disabled = function() return training_settings.guard ~= 2 and training_settings.guard ~= 4 end
+
+  reversal_calculation_menu_item = Widgets.checkbox_menu_item(S.menu.labels.TRUE_REVERSAL, training_settings, "true_reversal", false, S.menu.descriptions.TRUE_REVERSAL_DESC)
+  reversal_calculation_menu_item.is_disabled = function()
+    return  training_settings.guard_action == 1 or -- None
+            training_settings.guard_action == 2 or -- PB
+            training_settings.guard_action == 3  -- GC
+  end
+
+  anak_menu_item = Widgets.list_menu_item(S.menu.labels.ANAK_PROJECTILE, training_settings, "anak_projectile", anak_projectile ,1, S.menu.descriptions.ANAK_PROJECTILE_DESC)
+  anak_menu_item.is_disabled = function()
+    return globals and globals.modules.getCharacter(MemoryMap.P1_BASE) ~= "Anakaris"
+  end
+  lei_lei_stun_menu_item = Widgets.checkbox_menu_item(S.menu.labels.LEI_LEI_STUN_ITEM, training_settings, "lei_lei_stun_item", false, S.menu.descriptions.LEI_LEI_STUN_ITEM_DESC)
+  lei_lei_stun_menu_item.is_disabled = function()
+    return globals and globals.modules.getCharacter(MemoryMap.P1_BASE) ~= "Lei-Lei"
+  end
+  lilith_gps_menu_item = Widgets.integer_menu_item(S.menu.labels.LILITH_GPS, training_settings, "lilith_gps", 0, 6, false, 0, nil, S.menu.descriptions.LILITH_GPS_DESC)
+  lilith_gps_menu_item.is_disabled = function()
+    return globals and globals.modules.getCharacter(MemoryMap.P1_BASE) ~= "Lilith"
+  end
+
+  enable_slot_1_menu_item = Widgets.checkbox_menu_item(S.menu.labels.ENABLE_SLOT_1, training_settings, "enable_slot_1", 0, S.menu.descriptions.ENABLE_SLOT_DESC)
+  enable_slot_1_menu_item.is_disabled = is_random_playback_on
+  enable_slot_2_menu_item = Widgets.checkbox_menu_item(S.menu.labels.ENABLE_SLOT_2, training_settings, "enable_slot_2", 0, S.menu.descriptions.ENABLE_SLOT_DESC)
+  enable_slot_2_menu_item.is_disabled = is_random_playback_on
+  enable_slot_3_menu_item = Widgets.checkbox_menu_item(S.menu.labels.ENABLE_SLOT_3, training_settings, "enable_slot_3", 0, S.menu.descriptions.ENABLE_SLOT_DESC)
+  enable_slot_3_menu_item.is_disabled = is_random_playback_on
+  enable_slot_4_menu_item = Widgets.checkbox_menu_item(S.menu.labels.ENABLE_SLOT_4, training_settings, "enable_slot_4", 0, S.menu.descriptions.ENABLE_SLOT_DESC)
+  enable_slot_4_menu_item.is_disabled = is_random_playback_on
+  enable_slot_5_menu_item = Widgets.checkbox_menu_item(S.menu.labels.ENABLE_SLOT_5, training_settings, "enable_slot_5", 0, S.menu.descriptions.ENABLE_SLOT_DESC)
+  enable_slot_5_menu_item.is_disabled = is_random_playback_on
+end
+
+localize()
+
+local function get_menu()
+return {
+    {
+        name = S.menu.categories.RECORDING,
+        entries = {
+          Widgets.checkbox_menu_item(S.menu.labels.USE_CHARACTER_SPECIFIC_SLOTS, training_settings, 1, "use_character_specific_slots", S.menu.descriptions.USE_CHARACTER_SPECIFIC_SLOTS_DESC),
+          Widgets.list_menu_item(S.menu.labels.RECORDING_SLOT, training_settings, "recording_slot", recording_slot,1,S.menu.descriptions.RECORDING_SLOT_DESC),
+          Widgets.checkbox_menu_item(S.menu.labels.LOOPED_PLAYBACK, training_settings, "looped_playback", 0, S.menu.descriptions.LOOPED_PLAYBACK_DESC),
+          Widgets.checkbox_menu_item(S.menu.labels.USE_RECORDING_SAVESTATE, training_settings, "use_recording_savestate", 0, S.menu.descriptions.USE_RECORDING_SAVESTATE_DESC),
+          Widgets.checkbox_menu_item(S.menu.labels.RANDOM_PLAYBACK, training_settings, "random_playback", 0, S.menu.descriptions.RANDOM_PLAYBACK_DESC),
+          enable_slot_1_menu_item,
+          enable_slot_2_menu_item,
+          enable_slot_3_menu_item,
+          enable_slot_4_menu_item,
+          enable_slot_5_menu_item,
+        }
+      },
+      {
+        name = S.menu.categories.GAUGE,
+        entries = {
+          Widgets.integer_menu_item(S.menu.labels.P1_MAX_LIFE, training_settings, "p1_max_life", 0, 288, false, 288, nil, S.menu.descriptions.MAX_LIFE_DESC),
+          Widgets.integer_menu_item(S.menu.labels.P1_REFILL_TIMER, training_settings, "p1_refill_timer", 0, 20, false, 0, nil,S.menu.descriptions.REFILL_TIMER_DESC),
+          Widgets.checkbox_menu_item(S.menu.labels.P1_INFINITE_DF, training_settings, "p1_infinite_df", 0, S.menu.descriptions.INFINITE_DF_DESC),
+          Widgets.integer_menu_item(S.menu.labels.P2_MAX_LIFE, training_settings, "p2_max_life", 0, 288, false, 288, nil, S.menu.descriptions.MAX_LIFE_DESC),
+          Widgets.integer_menu_item(S.menu.labels.P2_REFILL_TIMER, training_settings, "p2_refill_timer", 0, 20, false, 0, nil, S.menu.descriptions.REFILL_TIMER_DESC),
+          Widgets.checkbox_menu_item(S.menu.labels.P2_INFINITE_DF, training_settings, "p2_infinite_df", 0, S.menu.descriptions.INFINITE_DF_DESC),
+        }
+      },
+    {
+        name = S.menu.categories.PLAYER,
+        entries = {
+            Widgets.list_menu_item(S.menu.labels.DUMMY_NEUTRAL, training_settings, "dummy_neutral", dummy_neutral,1,S.menu.descriptions.DUMMY_NEUTRAL_DESC),
+            Widgets.list_menu_item(S.menu.labels.ROLL_DIRECTION, training_settings, "roll_direction", roll_direction,1, S.menu.descriptions.ROLL_DIRECTION_DESC),
+            anak_menu_item,
+            lilith_gps_menu_item,
+            lei_lei_stun_menu_item,
+            Widgets.checkbox_menu_item(S.menu.labels.TECH_THROWS, training_settings, "p2_throw_tech",0,S.menu.descriptions.TECH_THROWS_DESC),
+            Widgets.list_menu_item(S.menu.labels.MIN_PB_INPUTS, training_settings, "min_pb_inputs", S.menu.choices.MIN_PB_INPUTS, 1, S.menu.descriptions.MIN_PB_INPUTS_DESC);
+            Widgets.list_menu_item(S.menu.labels.GUARD, training_settings, "guard", guard,1, S.menu.descriptions.GUARD_DESC),
+
+            p2_block_chance_menu_item,
+            Widgets.list_menu_item(S.menu.labels.GUARD_ACTION_TYPE, training_settings, "guard_action", guard_action_type, 1, S.menu.descriptions.GUARD_ACTION_TYPE_DESC_LIST, S.menu.descriptions.GUARD_ACTION_TYPE_DEFAULT_DESC),
+            guard_action_frequency_menu_item,
+            reversal_calculation_menu_item,
+            counter_attack_stick_menu_item,
+            counter_attack_button_menu_item,
+            gc_button_menu_item,
+            pb_button_menu_item,
+            pb_rev_button_menu_item,
+            guard_action_delay_menu_item,
+            p2_reversal_list_menu_item,
+            p2_reversal_strength_menu_item,
+        }
+    },
+    {
+      name = S.menu.categories.DISPLAY,
+      entries = {
+
+        Widgets.integer_menu_item(S.menu.labels.SCROLL_INPUT_VIEWER, training_settings, "inp_history_scroll", 0, 80, false, 0,0,S.menu.descriptions.SCROLL_INPUT_VIEWER_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.HUD, training_settings, "display_hud", S.menu.descriptions.HUD_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.MOVELIST, training_settings, "display_movelist", 1,S.menu.descriptions.MOVELIST_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.FRAME_DATA, training_settings, "mo_enable_frame_data",0, S.menu.descriptions.FRAME_DATA_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.RECORDING_GUI, training_settings, "display_recording_gui",1, S.menu.descriptions.RECORDING_GUI_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.DISPLAY_HITBOXES, training_settings, "display_hitbox_default",1, S.menu.descriptions.DISPLAY_HITBOXES_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.PB_COUNTER, training_settings, "display_pb_counter",1, S.menu.descriptions.PB_COUNTER_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.DAMAGE_CALC, training_settings, "show_damage_calc",1, S.menu.descriptions.DAMAGE_CALC_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.SCROLLING_INPUT, training_settings, "show_scrolling_input",1, S.menu.descriptions.SCROLLING_INPUT_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.GC_TRAINER, training_settings, "show_gc_trainer", 1,S.menu.descriptions.GC_TRAINER_DESC),
+        Widgets.list_menu_item(S.menu.labels.PUSHBOX_DISTANCE, training_settings, "show_x_distance", S.menu.choices.SHOW_PUSHBOX_DISTANCE,1,S.menu.descriptions.PUSHBOX_DISTANCE_DESC),
+
+        Widgets.checkbox_menu_item(S.menu.labels.IAD_TRAINER, training_settings, "display_airdash_trainer", 0,S.menu.descriptions.IAD_TRAINER_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.DASH_INTERVAL_TRAINER, training_settings, "display_dash_interval_trainer", 0,S.menu.descriptions.DASH_INTERVAL_TRAINER_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.DASH_TIME_TRAINER, training_settings, "display_dash_length_trainer", 0,S.menu.descriptions.DASH_TIME_TRAINER_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.SHORT_HOP_COUNTER, training_settings, "display_short_hop_counter", false,S.menu.descriptions.SHORT_HOP_COUNTER_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.DASH_ATTACK_CANCEL_TRAINER, training_settings, "display_dash_attack_cancel_trainer", false,S.menu.descriptions.DASH_ATTACK_CANCEL_TRAINER_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.ATTACK_DASH_GAP_TRAINER, training_settings, "display_attack_dash_gap_trainer", false,S.menu.descriptions.ATTACK_DASH_GAP_TRAINER_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.FRAME_TRAP_TRAINER, training_settings, "display_frame_trap_trainer", false,S.menu.descriptions.FRAME_TRAP_TRAINER_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.BISHAMON_UBK_TRAINER, training_settings, "display_bishamon_ubk_trainer", false,S.menu.descriptions.BISHAMON_UBK_TRAINER_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.PB_STATS, training_settings, "display_pb_stats", false,S.menu.descriptions.PB_STATS_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.JUMP_IN_TRAINER, training_settings, "display_jump_in_trainer", false,S.menu.descriptions.JUMP_IN_TRAINER_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.SKIP_NEDGE_DISPLAYS, training_settings, "skip_nedge_displays", false, S.menu.descriptions.SKIP_NEDGE_DISPLAYS_DESC)
+      }
+    },
+    {
+      name = S.menu.categories.ETC,
+      entries = {
+        Widgets.list_menu_item(S.menu.labels.LANGUAGE, training_settings, "language", S.menu.choices.LANGUAGE, 1, S.menu.descriptions.LANGUAGE_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.BGM_ON, training_settings, "bgm_on", true,S.menu.descriptions.BGM_ON_DESC),
+        Widgets.integer_menu_item(S.menu.labels.GAME_SPEED, training_settings, "game_speed", 0, 3, false, 3, 0, S.menu.descriptions.GAME_SPEED_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.PUSHBOX_AXIS, training_settings, "display_pushbox_axis",1, S.menu.descriptions.PUSHBOX_AXIS_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.INVULN_TIMER, training_settings, "show_invuln_timer", false,""),
+        Widgets.checkbox_menu_item(S.menu.labels.MASH_TIMER, training_settings, "show_mash_timer", false,""),
+        Widgets.checkbox_menu_item(S.menu.labels.THROW_INVULN_TIMER, training_settings, "show_throw_invuln_timer", false,""),
+        Widgets.checkbox_menu_item(S.menu.labels.CURSE_TIMER, training_settings, "show_curse_timer", false,""),
+        Widgets.checkbox_menu_item(S.menu.labels.PB_TIMER, training_settings, "show_pb_timer", false,""),
+        Widgets.checkbox_menu_item(S.menu.labels.PB_PUSHBACK_TIMER, training_settings, "show_pb_pushback_timer", false,""),
+        Widgets.checkbox_menu_item(S.menu.labels.PURSUIT_INDICATOR, training_settings, "show_pursuit_indicator", false, ""),
+        Widgets.checkbox_menu_item(S.menu.labels.MOVE_STRENGTH_TESTING, training_settings, "show_move_strength", false,""),
+        Widgets.checkbox_menu_item(S.menu.labels.PROJECTILE_COUNT_LIMITER_TESTING, training_settings, "show_projectile_count_limiter", false,""),
+      }
+    }
+}
+end
+
+-- Applies a language change made in the Language menu item live, so the
+-- menu (and HUD) re-render in the new language this frame instead of
+-- waiting for a script reload. Cheap when unchanged. A change here also
+-- counts as an explicit language choice, so the first-run picker won't
+-- prompt afterward.
+function Tree.refresh_language()
+  if S.refresh() then
+    training_settings.language_selected = true
+    util.save_training_data()
+    localize()
+  end
+end
+
+-- Rebuilds the reversal-list items every frame (not just on language
+-- switch) since they depend on the current character, then returns the
+-- fresh category/entry tree.
+function Tree.build()
+  p1_reversal_names = set_p1_reversal_names()
+  p2_reversal_names = set_p2_reversal_names()
+  p1_reversal_list_menu_item = Widgets.list_menu_item(S.menu.labels.P1_REVERSAL_LIST, training_settings, "p1_reversal_list", p1_reversal_names, 1, nil, S.menu.descriptions.P2_REVERSAL_LIST_DESC )
+  p2_reversal_list_menu_item = Widgets.list_menu_item(S.menu.labels.P2_REVERSAL_LIST, training_settings, "p2_reversal_list", p2_reversal_names, 1, nil, S.menu.descriptions.P2_REVERSAL_LIST_DESC)
+  p2_reversal_list_menu_item.is_disabled = char_specific_reversal_is_disabled
+
+  p2_reversal_strength_menu_item = Widgets.list_menu_item(S.menu.labels.P2_REVERSAL_STRENGTH, training_settings, "p2_reversal_strength", S.menu.choices.REVERSAL_STRENGTH, 1, nil, S.menu.descriptions.P2_REVERSAL_STRENGTH_DESC)
+  p2_reversal_strength_menu_item.is_disabled = char_specific_reversal_is_disabled
+
+  return get_menu()
+end
+
+function Tree.current_move_lists()
+  return p1_reversal_names, p2_reversal_names
+end
+
+return Tree
