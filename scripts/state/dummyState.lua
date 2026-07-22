@@ -344,77 +344,44 @@ local function set_lei_lei_stun_item()
     end
 end
 
+-- current -> {trigger_flag (nil if none), data1, data2, data3}. Names match
+-- S.menu.choices.ANAK_PROJECTILE 1:1 (index 1 = "None", handled separately
+-- below since it's a disable-and-return, not a data-triple write).
+local ANAK_PROJECTILE_MOVES = {
+  [2]  = {0x06, 0x0000, 0xFF0A, 0x6000}, -- "Bulleta St.Hk"
+  [3]  = {nil,  0x0200, 0xFF0A, 0x6000}, -- "Bulleta Missile"
+  [4]  = {nil,  0x0401, 0xFF0A, 0x6000}, -- "Demitri Chaos Flare"
+  [5]  = {nil,  0x0B05, 0xFF0A, 0x0000}, -- "Morrigan Soul Fist"
+  [6]  = {0x06, 0x0C05, 0xFF0A, 0x0000}, -- "Morrigan Air Soul Fist"
+  [7]  = {0x06, 0x1206, 0xFF0A, 0x4000}, -- "Anakaris Curse"
+  [8]  = {0x06, 0x1E09, 0xFF0A, 0x6000}, -- "Aulbath Sonic Wave"
+  [9]  = {0x06, 0x2D0D, 0xFF0A, 0x0000}, -- "Lei-Lei Anki Oh"
+  [10] = {0x06, 0x330E, 0xFF0A, 0x0000}, -- "Lillith Soul Flash"
+  [11] = {0x06, 0x380F, 0xFF0A, 0x4000}, -- "Jedah Dio Sega"
+}
+
+local function apply_anak_projectile_move(trigger_flag, data1, data2, data3)
+  if trigger_flag then
+    memory.writebyte(MemoryMap.Unconfirmed.PROJECTILE_TRIGGER_FLAG, trigger_flag)
+  end
+  memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_1), data1)
+  memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_2), data2)
+  memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_3), data3)
+end
+
 local function get_anak_projectile()
     local current = globals.config.options.anak_projectile
-    if globals and globals.modules.getCharacter(MemoryMap.P1_BASE) ~= "Anakaris" then 
+    if globals and globals.modules.getCharacter(MemoryMap.P1_BASE) ~= "Anakaris" then
         memory.writedword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_1), 0xFFFFFFFF0000)
         return
     end
     if current == 1 then
         memory.writedword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_1), 0xFFFFFFFF0000)
         return
-    elseif current == 2 then
-        -- "Bulleta St.Hk"
-        memory.writebyte(MemoryMap.Unconfirmed.PROJECTILE_TRIGGER_FLAG, 0x06)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_1), 0x0000)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_2), 0xFF0A)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_3), 0x6000)
-    elseif current == 3 then
-        -- "Bulleta Missile"
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_1), 0x0200)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_2), 0xFF0A)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_3), 0x6000)
-    elseif current == 4 then
-        -- "Demitri Chaos Flare"
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_1), 0x0401)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_2), 0xFF0A)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_3), 0x6000)
-    elseif current == 5 then
-        -- "Morrigan Soul Fist"
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_1), 0x0B05)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_2), 0xFF0A)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_3), 0x0000)
-
-    elseif current == 6 then
-        -- "Morrigan Air Soul Fist"
-        memory.writebyte(MemoryMap.Unconfirmed.PROJECTILE_TRIGGER_FLAG, 0x06)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_1), 0x0C05)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_2), 0xFF0A)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_3), 0x0000)
-    elseif current == 7 then
-        -- "Anakaris Curse"
-        memory.writebyte(MemoryMap.Unconfirmed.PROJECTILE_TRIGGER_FLAG, 0x06)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_1), 0x1206)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_2), 0xFF0A)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_3), 0x4000)
-
-    elseif current == 8 then
-        -- "Aulbath Sonic Wave",
-        memory.writebyte(MemoryMap.Unconfirmed.PROJECTILE_TRIGGER_FLAG, 0x06)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_1), 0x1E09)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_2), 0xFF0A)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_3), 0x6000)
-
-    elseif current == 9 then
-        -- "Lei-Lei Anki Oh"
-        memory.writebyte(MemoryMap.Unconfirmed.PROJECTILE_TRIGGER_FLAG, 0x06)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_1), 0x2D0D)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_2), 0xFF0A)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_3), 0x0000)
-
-    elseif current == 10 then
-        -- "Lillith Soul Flash"
-        memory.writebyte(MemoryMap.Unconfirmed.PROJECTILE_TRIGGER_FLAG, 0x06)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_1), 0x330E)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_2), 0xFF0A)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_3), 0x0000)
-
-    elseif current == 11 then
-        -- "Jedah Dio Sega"
-        memory.writebyte(MemoryMap.Unconfirmed.PROJECTILE_TRIGGER_FLAG, 0x06)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_1), 0x380F)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_2), 0xFF0A)
-        memory.writeword(MemoryMap.addr(1, MemoryMap.Player.INJECTED_MOVE_DATA_3), 0x4000)
+    end
+    local move = ANAK_PROJECTILE_MOVES[current]
+    if move then
+        apply_anak_projectile_move(move[1], move[2], move[3], move[4])
     end
 end
 
