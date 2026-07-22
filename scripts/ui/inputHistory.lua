@@ -1,4 +1,3 @@
-local MemoryMap = require './scripts/state/memory-map'
 local S = require './scripts/i18n/strings'
 local Reactive = require './scripts/core/reactive'
 
@@ -297,29 +296,15 @@ end
 local function reset_inp_history_scroll()
     globals.config.options.inp_history_scroll = 0
 end
--- p1_gc_timer decrements once per internal engine tick, not once per
--- displayed frame -- under VSAV's own frameskip (game_speed > 0, see
--- push_input_entry's comment above) it can drop by 2 between reads, so a
+-- globals.ui.gc_event's state machine now lives in
+-- scripts/trackers/gc-event-tracker.lua (reacts to state-events.lua's
+-- p1_block_stun_timer delta instead of polling memory.readbyte directly
+-- here) -- p1_gc_timer decrements once per internal engine tick, not once
+-- per displayed frame, so under VSAV's own frameskip (game_speed > 0, see
+-- push_input_entry's comment above) it can drop by 2 between reads and a
 -- "timer hits exactly 0" transition can be observed a frame late. Not
 -- fixable here (no hook below once-per-displayed-frame granularity);
 -- tracked as a native-hook TODO in fbneo's docs/windowing-gui-layers-notes.md.
-local function handle_gc_event()
-    local p1_gc_timer = memory.readbyte(MemoryMap.PlayerAbsolute.P1_BLOCK_STUN_TIMER)
-
-    if p1_gc_timer == 0 and globals.ui.gc_event == "p1_gc_in_progress" then
-      globals.ui.gc_event = "p1_gc_ended"
-    elseif globals.ui.gc_event == "p1_gc_none" and p1_gc_timer > 0 then
-      globals.ui.gc_event = "p1_gc_begin"
-    elseif p1_gc_timer > 0 then
-        globals.ui.gc_event = "p1_gc_in_progress"
-    elseif globals.ui.gc_event == "p1_gc_ended" then
-      globals.ui.gc_event = "p1_gc_none"
-    else
-        return false
-    end
-    return true
-
-end
 
 local inpHistoryModule = {
     ["registerStart"] = function()
@@ -330,7 +315,6 @@ local inpHistoryModule = {
     end,
     ["registerBefore"] = function(_input)
         frame_number = emu.framecount()
-        handle_gc_event()
 
         if globals.ui.show_menu ~= true then
             push_input_entry(globals.ui.input_history[1], "P1", p1_input_history_producer, _input)

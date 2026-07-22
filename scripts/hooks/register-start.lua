@@ -16,6 +16,7 @@ local pursuitTracker         = require './scripts/trackers/pursuit-tracker'
 local pushblockTracker       = require './scripts/trackers/pushblock-tracker'
 local attackTimingTracker    = require './scripts/trackers/attack-timing-tracker'
 local guardInputTracker      = require './scripts/trackers/guard-input-tracker'
+local gcEventTracker         = require './scripts/trackers/gc-event-tracker'
 local autoguardModule        = require './scripts/trainers/autoguard'
 local guardCancelModule      = require './scripts/trainers/guardCancel'
 local util                   = require './scripts/utilities'
@@ -44,6 +45,7 @@ return function()
 	pushblockTracker.registerStart()
 	attackTimingTracker.registerStart()
 	guardInputTracker.registerStart()
+	gcEventTracker.registerStart()
 	autoguardModule.registerStart()
 	guardCancelModule.registerStart()
 
