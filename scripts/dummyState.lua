@@ -16,22 +16,14 @@ local p2_can_pursuit = false
 local p1_ground_special = false
 local p2_ground_special = false
 
+local GC_BUTTON_TYPES = {
+    [0x2] = "LP",
+    [0x3] = "LK",
+    [0x4] = "MP+HP",
+    [0x5] = "MK+HK",
+}
 local function get_gc_button()
-
-    local GC_type_config = globals.config.options.gc_button
-    local gc_button_type = 'none'
-
-    if GC_type_config == 0x2 then
-        gc_button_type = 'LP'
-	elseif GC_type_config == 0x3 then
-		gc_button_type = 'LK'
-	elseif GC_type_config == 0x4 then
-		gc_button_type = 'MP+HP'
-	elseif GC_type_config == 0x5 then
-        gc_button_type = 'MK+HK'
-	end
-
-	return gc_button_type
+    return GC_BUTTON_TYPES[globals.config.options.gc_button] or "none"
 end
 
 local function get_p2_facing()
@@ -110,235 +102,163 @@ local function setShouldRoll()
     end
 end
 
+local GUARD_ACTION_NAMES = {
+    [0x1] = "none",
+    [0x2] = "gc",
+    [0x3] = "pb",
+    [0x4] = "Character Specific Reversal",
+    [0x5] = "recording on reversal",
+    [0x6] = "reversal",
+    [0x7] = "Character Specific Counter",
+    [0x8] = "counter",
+    [0x9] = "recording on counter",
+    [0xA] = "recording on pushblock",
+}
 local function get_guard_action()
-    if globals.config.options.guard_action == 0x2 then
-        return 'gc'
-    elseif globals.config.options.guard_action == 0x3 then
-        return 'pb'
-    elseif globals.config.options.guard_action == 0x4 then
-        return 'Character Specific Reversal'
-    elseif globals.config.options.guard_action == 0x5 then
-        return 'recording on reversal'
-    elseif globals.config.options.guard_action == 0x6 then
-        return 'reversal'
-    elseif globals.config.options.guard_action == 0x7 then
-        return 'Character Specific Counter'
-    elseif globals.config.options.guard_action == 0x8 then
-        return 'counter'
-    elseif globals.config.options.guard_action == 0x9 then
-        return 'recording on counter'
-    elseif globals.config.options.guard_action == 0xA then
-        return 'recording on pushblock'
-    elseif globals.config.options.guard_action == 0x1 then
-        return 'none'
-    end
+    return GUARD_ACTION_NAMES[globals.config.options.guard_action]
 end
 
+local PB_TYPE_NAMES = {
+    [0x1] = "none",
+    [0x2] = "light",
+    [0x3] = "medium",
+    [0x4] = "heavy",
+    [0x5] = "ascending",
+    [0x6] = "descending",
+    [0x7] = "random",
+}
 local function get_pb_type()
-    local pb_type = globals.config.options.pb_type
-    local parsed = 'none'
-    if pb_type == 0x1 then
-        parsed = 'none'
-    elseif pb_type == 0x2 then
-        parsed = 'light'
-    elseif pb_type == 0x3 then
-        parsed = 'medium'
-    elseif pb_type == 0x4 then
-        parsed = 'heavy'
-    elseif pb_type == 0x5 then
-        parsed = 'ascending'
-    elseif pb_type == 0x6 then
-        parsed = 'descending'
-    elseif pb_type == 0x7 then
-        parsed = 'random'
-    end
-
-    return parsed
+    return PB_TYPE_NAMES[globals.config.options.pb_type] or "none"
 end
 
 local function get_pb_type_rec()
-    local pb_type = globals.config.options.pb_type_rec
-    local parsed = 'none'
-    if pb_type == 0x1 then
-        parsed = 'none'
-    elseif pb_type == 0x2 then
-        parsed = 'light'
-    elseif pb_type == 0x3 then
-        parsed = 'medium'
-    elseif pb_type == 0x4 then
-        parsed = 'heavy'
-    elseif pb_type == 0x5 then
-        parsed = 'ascending'
-    elseif pb_type == 0x6 then
-        parsed = 'descending'
-    elseif pb_type == 0x7 then
-        parsed = 'random'
-    end
-
-    return parsed
+    return PB_TYPE_NAMES[globals.config.options.pb_type_rec] or "none"
 end
 
+local COUNTER_ATTACK_BUTTON_NAMES = {
+    [0x1] = "none",
+    [0x2] = "LP",
+    [0x3] = "LK",
+    [0x4] = "MP",
+    [0x5] = "MK",
+    [0x6] = "HP",
+    [0x7] = "HK",
+    [0x8] = "MP+HP",
+    [0x9] = "MK+HK",
+    [0xA] = "LP+LK",
+    [0xB] = "MP+MK",
+    [0xC] = "MP+MK",
+}
 local function get_counter_attack_button()
-    local counter_attack_button = globals.config.options.counter_attack_button
-    local parsed = 'none'
-    if counter_attack_button == 0x1 then
-        parsed = "none"
-    elseif counter_attack_button == 0x2 then
-        parsed = 'LP'
-    elseif counter_attack_button == 0x3 then
-        parsed = 'LK'
-    elseif counter_attack_button == 0x4 then
-        parsed = "MP"
-    elseif counter_attack_button == 0x5 then
-        parsed = 'MK'
-    elseif counter_attack_button == 0x6 then
-        parsed = 'HP'
-    elseif counter_attack_button == 0x7 then
-        parsed = 'HK'
-    elseif counter_attack_button == 0x8 then
-        parsed = 'MP+HP'
-    elseif counter_attack_button == 0x9 then
-        parsed = 'MK+HK'
-    elseif counter_attack_button == 0xA then
-        parsed = 'LP+LK'
-    elseif counter_attack_button == 0xB then
-        parsed = 'MP+MK'
-    elseif counter_attack_button == 0xC then
-        parsed = 'MP+MK'
-    end
-
-    return parsed
+    return COUNTER_ATTACK_BUTTON_NAMES[globals.config.options.counter_attack_button] or "none"
 end
 
+local COUNTER_ATTACK_STICK_NAMES = {
+    [0x1] = "none",
+    [0x2] = "up",
+    [0x3] = "up-back",
+    [0x4] = "down-back",
+    [0x5] = "up-forward",
+    [0x6] = "down-forward",
+    [0x7] = "QCF",
+    [0x8] = "QCB",
+    [0x9] = "HCF",
+    [0xA] = "HCB",
+    [0xB] = "DPF",
+    [0xC] = "DPB",
+    [0xD] = "360",
+    [0xE] = "720",
+    [0xF] = "back dash",
+    [0x10] = "back dash cancel",
+    [0x11] = "forward dash",
+    [0x12] = "forward dash cancel",
+}
 local function get_counter_attack_stick()
-    local counter_attack_button = globals.config.options.counter_attack_stick
-    local parsed = 'none'
-    if counter_attack_button == 0x1 then
-        parsed = "none"
-    elseif counter_attack_button == 0x2 then
-        parsed = 'up'
-    elseif counter_attack_button == 0x3 then
-        parsed = 'up-back'
-    elseif counter_attack_button == 0x4 then
-        parsed = "down-back"
-    elseif counter_attack_button == 0x5 then
-        parsed = 'up-forward'
-    elseif counter_attack_button == 0x6 then
-        parsed = 'down-forward'
-    elseif counter_attack_button == 0x7 then
-        parsed = 'QCF'
-    elseif counter_attack_button == 0x8 then
-        parsed = 'QCB'
-    elseif counter_attack_button == 0x9 then
-        parsed = 'HCF'
-    elseif counter_attack_button == 0xA then
-        parsed = 'HCB'
-    elseif counter_attack_button == 0xB then
-        parsed = 'DPF'
-    elseif counter_attack_button == 0xC then
-        parsed = 'DPB'
-    elseif counter_attack_button == 0xD then
-        parsed = '360'
-    elseif counter_attack_button == 0xE then
-        parsed = '720'
-    elseif counter_attack_button == 0xF then
-        parsed = 'back dash'
-    elseif counter_attack_button == 0x10 then
-        parsed = 'back dash cancel'
-    elseif counter_attack_button == 0x11 then
-        parsed = 'forward dash'
-    elseif counter_attack_button == 0x12 then
-        parsed = 'forward dash cancel'
-    end
-
-    return parsed
+    return COUNTER_ATTACK_STICK_NAMES[globals.config.options.counter_attack_stick] or "none"
 end
 
+local RECORDING_SLOT_NAMES = {
+    [0x1] = "last_recording.mis",
+    [0x2] = "slot_1.mis",
+    [0x3] = "slot_2.mis",
+    [0x4] = "slot_3.mis",
+    [0x5] = "slot_4.mis",
+    [0x6] = "slot_5.mis",
+}
 local function get_recording_slot()
-    local pb_type = globals.config.options.recording_slot
-    local slot = 'none'
-    if pb_type == 0x1 then
-        slot = 'last_recording.mis'
-    elseif pb_type == 0x2 then
-        slot = 'slot_1.mis'
-    elseif pb_type == 0x3 then
-        slot = 'slot_2.mis'
-    elseif pb_type == 0x4 then
-        slot = 'slot_3.mis'
-    elseif pb_type == 0x5 then
-        slot = 'slot_4.mis'
-    elseif pb_type == 0x6 then
-        slot = 'slot_5.mis'
-    end
-
-    return slot
+    return RECORDING_SLOT_NAMES[globals.config.options.recording_slot] or "none"
 end
 
 local p1_base_addr = MemoryMap.P1_BASE
 local p2_base_addr = MemoryMap.P2_BASE
 
+local STATUS_1_NAMES = {
+    [0x00] = "Normal",
+    [0x02] = "Hurt or Block",
+    [0x04] = "Throw",
+    [0x06] = "Be Thrown",
+    [0x08] = "Win Pose",
+    [0x0A] = "Time Up Lose",
+    [0x0C] = "Trigger Opponent Win-pose",
+    [0x0E] = "Intro",
+    [0x10] = "Cursed",
+    [0x12] = "Time Up Win",
+}
 local function parse_status_1(base_addr)
-    local status = memory.readbyte(base_addr + MemoryMap.Player.BLOCKING_OR_HIT_FLAG)
-    if     status == 0x00  then return "Normal"
-    elseif status == 0x02  then return 	"Hurt or Block"
-    elseif status == 0x04  then return	"Throw"
-    elseif status == 0x06  then return	"Be Thrown"
-    elseif status == 0x08  then return	"Win Pose"
-    elseif status == 0x0A  then return	"Time Up Lose"
-    elseif status == 0x0C  then return	"Trigger Opponent Win-pose"
-    elseif status == 0x0E  then return	"Intro"
-    elseif status == 0x10  then return	"Cursed"
-    elseif status == 0x12  then return	"Time Up Win" 
-    end
+    return STATUS_1_NAMES[memory.readbyte(base_addr + MemoryMap.Player.BLOCKING_OR_HIT_FLAG)]
 end
 
+local STATUS_2_NAMES = {
+    [0x00] = "Normal",
+    [0x02] = "Stand/Crouch Transition",
+    [0x04] = "Walk",
+    [0x06] = "Jump",
+    [0x08] = "Intro Animation",
+    [0x0A] = "Ground Normal Attack",
+    [0x0C] = "Proximity Block",
+    [0x0E] = "Special Attack",
+    [0x10] = "ES Attack",
+    [0x12] = "EX Attack",
+    [0x14] = "Dashing",
+    [0x16] = "DarkForce Activate",
+    [0x18] = "Dark Force w/ Flight Activate",
+    [0x1A] = "Dark Force Deactivate",
+    [0x1C] = "Dark Force w/ Sting Ray",
+    [0x1E] = "Vic Dark Force Grab - Whiff",
+    [0x20] = "Vic Dark Force Grab - Animation 1",
+    [0x22] = "Vic Dark Force Grab - Animation 2",
+    [0x24] = "Vic Dark Force Grab - Animation 3",
+    [0x26] = "Vic Dark Force Grab - Animation 4",
+    [0x28] = "Grapple Mash Startup - No Throw-Tech",
+    [0x2A] = "Grapple Mash",
+    [0x2C] = "Grapple Mash Recovery",
+}
 local function parse_status_2(base_addr)
-    local status = memory.readbyte(base_addr + MemoryMap.Player.ACTION_SUB_STATE)
-    if     status  == 0x00 then return "Normal"
-    elseif status  == 0x02 then return "Stand/Crouch Transition"
-    elseif status  == 0x04 then return "Walk"
-    elseif status  == 0x06 then return "Jump"
-    elseif status  == 0x08 then return "Intro Animation"
-    elseif status  == 0x0A then return "Ground Normal Attack"
-    elseif status  == 0x0C then return "Proximity Block"
-    elseif status  == 0x0E then return "Special Attack"
-    elseif status  == 0x10 then return "ES Attack"
-    elseif status  == 0x12 then return "EX Attack"
-    elseif status  == 0x14 then return "Dashing"
-    elseif status  == 0x16 then return "DarkForce Activate"
-    elseif status  == 0x18 then return "Dark Force w/ Flight Activate"
-    elseif status  == 0x1A then return "Dark Force Deactivate"
-    elseif status  == 0x1C then return "Dark Force w/ Sting Ray"
-    elseif status  == 0x1E then return "Vic Dark Force Grab - Whiff"
-    elseif status  == 0x20 then return "Vic Dark Force Grab - Animation 1"
-    elseif status  == 0x22 then return "Vic Dark Force Grab - Animation 2"
-    elseif status  == 0x24 then return "Vic Dark Force Grab - Animation 3"
-    elseif status  == 0x26 then return "Vic Dark Force Grab - Animation 4"
-    elseif status  == 0x28 then return "Grapple Mash Startup - No Throw-Tech"
-    elseif status  == 0x2A then return "Grapple Mash"
-    elseif status  == 0x2C then return "Grapple Mash Recovery" end 
+    return STATUS_2_NAMES[memory.readbyte(base_addr + MemoryMap.Player.ACTION_SUB_STATE)]
 end
 
+local CHARACTER_NAMES = {
+    [0x00] = "Bulleta",
+    [0x01] = "Demitri",
+    [0x02] = "Gallon",
+    [0x03] = "Victor",
+    [0x04] = "Zabel",
+    [0x05] = "Morrigan",
+    [0x06] = "Anakaris",
+    [0x07] = "Felicia",
+    [0x08] = "Bishamon",
+    [0x09] = "Aulbath",
+    [0x0A] = "Sasquatch",
+    [0x0B] = "Random Select",
+    [0x0C] = "Q-Bee",
+    [0x0D] = "Lei-Lei",
+    [0x0E] = "Lilith",
+    [0x0F] = "Jedah",
+    [0x12] = "Dark Gallon",
+    [0x18] = "Oboro",
+}
 local function get_character(base_addr)
-    local char_id = memory.readbyte(base_addr + MemoryMap.Player.CHAR_ID)
-    if     char_id == 0x00  then return "Bulleta"
-    elseif char_id == 0x01 	then return "Demitri"
-    elseif char_id == 0x02 	then return "Gallon"
-    elseif char_id == 0x03 	then return "Victor"
-    elseif char_id == 0x04 	then return "Zabel"
-    elseif char_id == 0x05 	then return "Morrigan"
-    elseif char_id == 0x06 	then return "Anakaris"
-    elseif char_id == 0x07 	then return "Felicia"
-    elseif char_id == 0x08 	then return "Bishamon"
-    elseif char_id == 0x09 	then return "Aulbath"
-    elseif char_id == 0x0A 	then return "Sasquatch"
-    elseif char_id == 0x0B 	then return "Random Select"
-    elseif char_id == 0x0C 	then return "Q-Bee"
-    elseif char_id == 0x0D 	then return "Lei-Lei"
-    elseif char_id == 0x0E 	then return "Lilith"
-    elseif char_id == 0x0F 	then return "Jedah"
-    elseif char_id == 0x12 	then return "Dark Gallon"
-    elseif char_id == 0x18 	then return "Oboro" end
+    return CHARACTER_NAMES[memory.readbyte(base_addr + MemoryMap.Player.CHAR_ID)]
 end
 
 local function get_pursuit_ok(player)
@@ -387,30 +307,18 @@ local function get_p2_char_specific_reversal()
     end
 end
 
+local REVERSAL_STRENGTH_VALUES = {
+    [1] = 0x00,
+    [2] = 0x02,
+    [3] = 0x04,
+    [4] = 0x06,
+}
 local function get_p1_reversal_strength()
-    local current = globals.config.options.p1_reversal_strength
-    if current == 1 then
-        return 0x00
-    elseif current == 2 then
-        return 0x02
-    elseif current == 3 then
-        return 0x04
-    elseif current == 4 then
-        return 0x06
-    end
+    return REVERSAL_STRENGTH_VALUES[globals.config.options.p1_reversal_strength]
 end
 
 local function get_p2_reversal_strength()
-    local current = globals.config.options.p2_reversal_strength
-    if current == 1 then
-        return 0x00
-    elseif current == 2 then
-        return 0x02
-    elseif current == 3 then
-        return 0x04
-    elseif current == 4 then
-        return 0x06
-    end
+    return REVERSAL_STRENGTH_VALUES[globals.config.options.p2_reversal_strength]
 end
 
 local function set_min_pb_inputs()
@@ -510,15 +418,16 @@ local function get_anak_projectile()
     end
 end
 
+local PUPPET_SHOW_VALUES = {
+	[1] = 0x00,
+	[2] = 0x0A,
+	[3] = 0x13,
+	[4] = 0x1D,
+	[5] = 0x1E,
+	[6] = 0x1F,
+}
 local function resolve_puppet_show_from_config(config_value)
-	if     config_value == 1 then return 0x00
-	elseif config_value == 2 then return 0x0A
-	elseif config_value == 3 then return 0x13
-	elseif config_value == 4 then return 0x1D
-	elseif config_value == 5 then return 0x1E
-	elseif config_value == 6 then return 0x1F
-	else                          return 0x00
-	end
+	return PUPPET_SHOW_VALUES[config_value] or 0x00
 end
 
 local function set_lilith_gloomy_puppet_show()
