@@ -1,5 +1,6 @@
 local MemoryMap = require './scripts/state/memory-map'
 local S = require './scripts/i18n/strings'
+local PlayerRoles = require './scripts/state/player-roles'
 
 local print_header = function()
 	print(S.framedata.HEADER)
@@ -62,10 +63,19 @@ local function update_frame_data()
 		game.no_frameskip() --disable frameskip
 	end
 
+	-- player[1] is the attacker/player, player[2] is the defender/dummy,
+	-- throughout this whole function -- resolved dynamically via
+	-- PlayerRoles instead of always reading physical P1/P2 (game.address
+	-- was {P1_BASE, P2_BASE} unconditionally), so frame-data tracking
+	-- follows whichever player is currently attacking/being trained on.
+	-- Identical to game.address in the default case (player_objects[1]
+	-- .base == MemoryMap.P1_BASE, confirmed via register-start.lua).
+	local addresses = {PlayerRoles.player().base, PlayerRoles.dummy().base}
+
 	local player = {{}, {}}
 	for p = 1, 2 do --get the current status of the players from RAM
-		local addr = game.address[p]
-		local opp_addr = (p == 1 and game.address[2]) or game.address[1]
+		local addr = addresses[p]
+		local opp_addr = (p == 1 and addresses[2]) or addresses[1]
 		player[p].attacking   = get_attack_state[super_mode](addr)
 		player[p].hurt        = game.hurt(addr)
 		player[p].thrown      = game.thrown(addr)
