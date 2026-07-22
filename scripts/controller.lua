@@ -162,6 +162,20 @@ local function queue_input_sequence(_player_obj, _sequence)
 end
 
 
+-- "forward"/"back" resolve to left/right depending on flip_input (mirrored
+-- when the player's controlling the other side); everything else is a
+-- fixed input-name suffix. An unrecognized token yields no suffix at all
+-- (matching the original: _input_name stays as just "<prefix> ").
+local DIRECTION_SUFFIXES = {
+  forward = { [true] = "Right", [false] = "Left" },
+  back    = { [true] = "Left", [false] = "Right" },
+}
+local BUTTON_SUFFIXES = {
+  up = "Up", down = "Down",
+  LP = "Weak Punch", MP = "Medium Punch", HP = "Strong Punch",
+  LK = "Weak Kick", MK = "Medium Kick", HK = "Strong Kick",
+}
+
 -- Two-button combo -> its constituent buttons, inserted in this order.
 -- Any _button not listed here (a plain single button, or "none" which is
 -- handled separately as a no-op) falls back to inserting _button itself.
@@ -296,28 +310,15 @@ local function process_pending_input_sequence(_player_obj, _input, delay)
   local _s = ""
   local _current_frame_input = _player_obj.pending_input_sequence.sequence[_player_obj.pending_input_sequence.current_frame]
   for i = 1, #_current_frame_input do
-    local _input_name = _player_obj.prefix.." "
-    if _current_frame_input[i] == "forward" then
-      if _player_obj.flip_input then _input_name = _input_name.."Right" else _input_name = _input_name.."Left" end
-    elseif _current_frame_input[i] == "back" then
-      if _player_obj.flip_input then _input_name = _input_name.."Left" else _input_name = _input_name.."Right" end
-    elseif _current_frame_input[i] == "up" then
-      _input_name = _input_name.."Up"
-    elseif _current_frame_input[i] == "down" then
-      _input_name = _input_name.."Down"
-    elseif _current_frame_input[i] == "LP" then
-      _input_name = _input_name.."Weak Punch"
-    elseif _current_frame_input[i] == "MP" then
-      _input_name = _input_name.."Medium Punch"
-    elseif _current_frame_input[i] == "HP" then
-      _input_name = _input_name.."Strong Punch"
-    elseif _current_frame_input[i] == "LK" then
-      _input_name = _input_name.."Weak Kick"
-    elseif _current_frame_input[i] == "MK" then
-      _input_name = _input_name.."Medium Kick"
-    elseif _current_frame_input[i] == "HK" then
-      _input_name = _input_name.."Strong Kick"
+    local _token = _current_frame_input[i]
+    local _suffix
+    local _flip_dir = DIRECTION_SUFFIXES[_token]
+    if _flip_dir then
+      _suffix = _flip_dir[_player_obj.flip_input]
+    else
+      _suffix = BUTTON_SUFFIXES[_token]
     end
+    local _input_name = _player_obj.prefix.." "..(_suffix or "")
     _input[_input_name] = true
     _s = _s.._input_name
   end
