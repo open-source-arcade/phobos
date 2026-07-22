@@ -102,8 +102,6 @@ local function guardCancelCheck(run_dummy_input, macroLua_funcs)
 	local state_minus_2  = last_dummy_dict[globals.state.current_frame - 2]
 	local delay = globals.config.options.gc_delay
 	local delay_type = "delay_before"
-	local _stick
-	local _button
 	-- wasJustGuarding's rising-edge/latch logic moved to registerStart's
 	-- reactive subscriptions above (KNOWN_ISSUES #2 resolved: the
 	-- stride-based address is confirmed correct, tracked via
@@ -133,107 +131,128 @@ local function guardCancelCheck(run_dummy_input, macroLua_funcs)
 
 	if globals.state.dummy.guard_action == 'none' then
 		return {}
-	elseif 	globals.config.options.gc_freq == 0 then
+	end
+	if globals.config.options.gc_freq == 0 then
 		emu.message(S.guard_cancel.NO_FREQUENCY_SET)
 		return {}
-	elseif globals.state.dummy.guard_action == 'gc' then
-		if _defender.started_guarding then 
-			_defender.counter.attack_frame = globals.state.current_frame
-			_stick = "DPF"
-			_button = globals.state.dummy.gc_button
-			_defender.counter.sequence = globals.modules.controllerModule.make_input_sequence(_stick, _button, delay_type, delay)
-		else
-			_defender.counter.sequence = nil
-		end
+	end
 
-	elseif globals.state.dummy.guard_action == 'pb' then
-		if _defender.started_guarding then 
-			_defender.counter.attack_frame = globals.state.current_frame
-			_stick = "PB-"..globals.state.dummy.pb_type
-			_button = ""
-			_defender.counter.sequence = globals.modules.controllerModule.make_input_sequence(_stick, _button, delay_type, delay)
-		else
-			_defender.counter.sequence = nil
-		end
-	elseif globals.state.dummy.guard_action ==  'recording on pushblock' then
-		if _defender.started_guarding then 
-			_defender.counter.attack_frame = globals.state.current_frame
-			_stick = "PB-"..globals.state.dummy.pb_type_rec
-			_button = ""
-			_defender.counter.sequence = globals.modules.controllerModule.make_input_sequence(_stick, _button, delay_type, delay)
-		else
-			_defender.counter.sequence = nil
-		end
-		if should_reversal then 
-			if not globals.ui.macroLua.playing then  
-				globals.ui.macroLua.playcontrol()
+	-- Each handler is a closure over this call's _defender/defender_num/
+	-- defender_prefix/delay/delay_type/should_reversal/should_counter, so
+	-- it reads exactly what the equivalent elseif branch used to. Kept
+	-- as closures (not a module-level table) rather than threading all
+	-- of that through a context object -- lowest-risk shape for a
+	-- fragile, recently-bug-fixed file.
+	local GUARD_ACTION_HANDLERS = {
+		["gc"] = function()
+			if _defender.started_guarding then
+				_defender.counter.attack_frame = globals.state.current_frame
+				local _stick = "DPF"
+				local _button = globals.state.dummy.gc_button
+				_defender.counter.sequence = globals.modules.controllerModule.make_input_sequence(_stick, _button, delay_type, delay)
+			else
+				_defender.counter.sequence = nil
 			end
-		else
-			-- _defender.counter.sequence = nil
-			-- _defender.pending_input_sequence = nil
-		end
-
-	elseif globals.state.dummy.guard_action == 'counter' then
-		if should_counter then
-			_defender.counter.attack_frame = frameEndedGuarding
-			_stick = globals.state.dummy.counter_attack_stick
-			_button = globals.state.dummy.counter_attack_button
-			_defender.counter.sequence = globals.modules.controllerModule.make_input_sequence(_stick, _button, delay_type, delay)
-			wasJustGuarding = false
-		else
-			_defender.counter.sequence = nil
-		end
-	elseif globals.state.dummy.guard_action == "recording on counter" then
-		-- Used to have its own second copy of the wasJustGuarding
-		-- latch-check here (with a bug: it referenced an undeclared
-		-- block_stun_timer global, always nil, decoupling it from real
-		-- block-stun state). Redundant now regardless of that bug --
-		-- registerStart's subscriptions run this same check every frame,
-		-- for every guard_action mode, not just this one.
-		if should_counter then
-			if not globals.ui.macroLua.playing then  
-				globals.ui.macroLua.playcontrol()
+		end,
+		["pb"] = function()
+			if _defender.started_guarding then
+				_defender.counter.attack_frame = globals.state.current_frame
+				local _stick = "PB-"..globals.state.dummy.pb_type
+				local _button = ""
+				_defender.counter.sequence = globals.modules.controllerModule.make_input_sequence(_stick, _button, delay_type, delay)
+			else
+				_defender.counter.sequence = nil
 			end
-			wasJustGuarding = false
-		else
-			_defender.counter.sequence = nil
-			_defender.pending_input_sequence = nil
-		end
-
-	elseif globals.state.dummy.guard_action == 'reversal' then
-		if should_reversal then
-			_defender.counter.attack_frame = globals.state.current_frame
-			_stick = globals.state.dummy.counter_attack_stick
-			_button = globals.state.dummy.counter_attack_button
-			_defender.counter.sequence = globals.modules.controllerModule.make_input_sequence(_stick, _button, delay_type, delay)
-		else
-			_defender.counter.sequence = nil
-		end
-
-	elseif globals.state.dummy.guard_action == 'recording on reversal' then
-		if should_reversal then 
-			if not globals.ui.macroLua.playing then  
-				globals.ui.macroLua.playcontrol()
+		end,
+		["recording on pushblock"] = function()
+			if _defender.started_guarding then
+				_defender.counter.attack_frame = globals.state.current_frame
+				local _stick = "PB-"..globals.state.dummy.pb_type_rec
+				local _button = ""
+				_defender.counter.sequence = globals.modules.controllerModule.make_input_sequence(_stick, _button, delay_type, delay)
+			else
+				_defender.counter.sequence = nil
 			end
-		else
-			_defender.counter.sequence = nil
-			_defender.pending_input_sequence = nil
-		end
-	elseif globals.state.dummy.guard_action == 'Character Specific Reversal' then
-		if should_reversal then 
-			print(S.guard_cancel.DEBUG_ONE_FRAME_SPECIAL_REV)
-			run_one_frame_special(defender_num, defender_prefix)
-		else
-			_defender.counter.sequence = nil
-		end
-	elseif globals.state.dummy.guard_action == 'Character Specific Counter' then
-		if should_counter then 
-			print(S.guard_cancel.DEBUG_ONE_FRAME_SPECIAL_COUNTER)
-			run_one_frame_special(defender_num, defender_prefix)
-		else
-			_defender.counter.sequence = nil
-		end
-	else 
+			-- else-branch here was already a no-op in the original (both
+			-- lines commented out) -- preserved as-is, not this pass's
+			-- job to decide whether it should clear the sequence like
+			-- 'recording on reversal'/'recording on counter' do.
+			if should_reversal then
+				if not globals.ui.macroLua.playing then
+					globals.ui.macroLua.playcontrol()
+				end
+			end
+		end,
+		["counter"] = function()
+			if should_counter then
+				_defender.counter.attack_frame = frameEndedGuarding
+				local _stick = globals.state.dummy.counter_attack_stick
+				local _button = globals.state.dummy.counter_attack_button
+				_defender.counter.sequence = globals.modules.controllerModule.make_input_sequence(_stick, _button, delay_type, delay)
+				wasJustGuarding = false
+			else
+				_defender.counter.sequence = nil
+			end
+		end,
+		["recording on counter"] = function()
+			-- Used to have its own second copy of the wasJustGuarding
+			-- latch-check here (with a bug: it referenced an undeclared
+			-- block_stun_timer global, always nil, decoupling it from
+			-- real block-stun state). Redundant now regardless of that
+			-- bug -- registerStart's subscriptions run this same check
+			-- every frame, for every guard_action mode, not just this one.
+			if should_counter then
+				if not globals.ui.macroLua.playing then
+					globals.ui.macroLua.playcontrol()
+				end
+				wasJustGuarding = false
+			else
+				_defender.counter.sequence = nil
+				_defender.pending_input_sequence = nil
+			end
+		end,
+		["reversal"] = function()
+			if should_reversal then
+				_defender.counter.attack_frame = globals.state.current_frame
+				local _stick = globals.state.dummy.counter_attack_stick
+				local _button = globals.state.dummy.counter_attack_button
+				_defender.counter.sequence = globals.modules.controllerModule.make_input_sequence(_stick, _button, delay_type, delay)
+			else
+				_defender.counter.sequence = nil
+			end
+		end,
+		["recording on reversal"] = function()
+			if should_reversal then
+				if not globals.ui.macroLua.playing then
+					globals.ui.macroLua.playcontrol()
+				end
+			else
+				_defender.counter.sequence = nil
+				_defender.pending_input_sequence = nil
+			end
+		end,
+		["Character Specific Reversal"] = function()
+			if should_reversal then
+				print(S.guard_cancel.DEBUG_ONE_FRAME_SPECIAL_REV)
+				run_one_frame_special(defender_num, defender_prefix)
+			else
+				_defender.counter.sequence = nil
+			end
+		end,
+		["Character Specific Counter"] = function()
+			if should_counter then
+				print(S.guard_cancel.DEBUG_ONE_FRAME_SPECIAL_COUNTER)
+				run_one_frame_special(defender_num, defender_prefix)
+			else
+				_defender.counter.sequence = nil
+			end
+		end,
+	}
+
+	local handler = GUARD_ACTION_HANDLERS[globals.state.dummy.guard_action]
+	if handler then
+		handler()
+	else
 		return {}
 	end
 
