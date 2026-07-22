@@ -1,4 +1,4 @@
-local tech_hit_inputs = require './tech-hit-inputs'
+local tech_hit_inputs = require './scripts/trainers/tech-hit-inputs'
 local MemoryMap = require './scripts/state/memory-map'
 -- Previously relied on the bare global `util` that guardCancel.lua used
 -- to set (require order made it work by accident); now self-contained.
