@@ -122,12 +122,12 @@ local function draw_input_history_entry(_entry, _x, _y, color, step)
 						_entry.buttons[6] == false 
 
 	if globals.config.options.show_gc_trainer == true then 
-		if _entry.gc_event == "p1_gc_begin" then
+		if _entry.gc_event == "gc_begin" then
 			gui.text(_x + 1 , _y - 9, S.input_history.GC, "#00FF00")
 			gui.box(_x + 10, _y - 9, _x + step - 1, _y - 4, "#99EE9977", "#99EE9977")
-		elseif _entry.gc_event == "p1_gc_in_progress" then
+		elseif _entry.gc_event == "gc_in_progress" then
 			gui.box(_x , _y - 9, _x + step - 2, _y - 4, "#99EE9977","#99EE9977")
-		elseif _entry.gc_event == "p1_gc_ended" then
+		elseif _entry.gc_event == "gc_ended" then
 			gui.text(_x + 1 , _y - 9, S.input_history.GC, "#FF0000")
     end
   end
@@ -171,7 +171,7 @@ local function remove_nedge_events(_history)
 	local last_buttons = {nil, nil, nil, nil, nil, nil}
 	for _i = 1, #_history, 1 do
 		local current_entry = _history[_i]
-		if (current_entry.gc_event ~= "p1_gc_none") then
+		if (current_entry.gc_event ~= "gc_none") then
 			table.insert(cleaned_history, current_entry)
 			-- if gc/pb occurs, display even if no new button presses
 			last_direction = current_entry.direction
@@ -297,10 +297,11 @@ local function reset_inp_history_scroll()
     globals.config.options.inp_history_scroll = 0
 end
 -- globals.ui.gc_event's state machine now lives in
--- scripts/trackers/gc-event-tracker.lua (reacts to state-events.lua's
--- p1_block_stun_timer delta instead of polling memory.readbyte directly
--- here) -- p1_gc_timer decrements once per internal engine tick, not once
--- per displayed frame, so under VSAV's own frameskip (game_speed > 0, see
+-- scripts/trackers/gc-event-tracker.lua (reacts to whichever player is
+-- currently the dummy's block_stun_timer delta instead of polling
+-- memory.readbyte directly here) -- the timer decrements once per
+-- internal engine tick, not once per displayed frame, so under VSAV's
+-- own frameskip (game_speed > 0, see
 -- push_input_entry's comment above) it can drop by 2 between reads and a
 -- "timer hits exactly 0" transition can be observed a frame late. Not
 -- fixable here (no hook below once-per-displayed-frame granularity);

@@ -97,7 +97,7 @@ globals = {
 		save_state = nil,
 		macroLua = nil,
 		last_fd = "",
-		gc_event = "p1_gc_none",
+		gc_event = "gc_none",
 		-- Live per-player input log (numeric [1]/[2], not P1/P2 keys),
 		-- read/written every frame by inputHistory.lua and reset by
 		-- hooks/savestate.lua on load. Used to hold a second, dead
