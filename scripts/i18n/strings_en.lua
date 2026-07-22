@@ -46,7 +46,7 @@ return {
 			PUSH_BLOCK_TYPE = { "None", "All Light (6 frames)", "All Medium (6 frames)", "All Heavy (6 frames)", "Ascending (LP,LK,MP,MK,HP,HK)", "Descending (HP,HK,MP,MK,LP,LK)" },
 			COUNTER_ATTACK_BUTTON = { "None", "LP", "LK", "MP", "MK", "HP", "HK", "MP+HP", "MK+HK", "LP+LK", "MP+MK", "HP+HK" },
 			COUNTER_ATTACK_STICK = { "none", "up", "up-back", "down-back", "up-forward", "down-forward", "QCF", "QCB", "HCF", "HCB", "DPF", "DPB", "360", "720", "back dash", "back dash cancel", "forward dash", "forward dash cancel", "Character Specific" },
-			-- Shared verbatim by counter_attack_random_upback/gc_freq/p2_block_chance
+			-- Shared verbatim by counter_attack_random_upback/gc_freq/block_chance
 			-- in the original source (three separately-declared but byte-identical lists).
 			PERCENT_5 = { "None", "25%", "50%", "75%", "100%" },
 			GUARD = { "None", "Stand Block", "autoguard", "All Guard" },

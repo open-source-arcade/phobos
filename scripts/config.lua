@@ -38,8 +38,8 @@ local default_training_settings = {
 	----------------------------------------------------------------
 	dummy_neutral = 1,
 	roll_direction = 1,
-	p2_throw_tech = true,
-	p2_block_chance = 1,
+	throw_tech = true,
+	block_chance = 1,
 	anak_projectile = 1,
 	lei_lei_stun_item = 0,
 	lilith_gps = 0,

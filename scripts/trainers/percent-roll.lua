@@ -1,6 +1,6 @@
 -- Shared frequency roll for the "PERCENT_5" setting shape
 -- (S.menu.choices.PERCENT_5: "None"/"25%"/"50%"/"75%"/"100%") -- gc_freq
--- (guardCancel.lua's shouldGC) and p2_block_chance (autoguard.lua's
+-- (guardCancel.lua's shouldGC) and block_chance (autoguard.lua's
 -- get_block_chance) were near-verbatim duplicates of this exact roll
 -- before this refactor.
 --

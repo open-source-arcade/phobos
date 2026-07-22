@@ -19,14 +19,14 @@ local Tree = {}
 -- in and is re-run on a live language switch.
 local dummy_neutral, gc_button, roll_direction, guard_action_type
 local _push_block_type, counter_attack_button, counter_attack_stick
-local counter_attack_random_upback, gc_freq, p2_block_chance, guard
+local counter_attack_random_upback, gc_freq, block_chance, guard
 local input_event_type, recording_slot, anak_projectile
 local pb_button_menu_item, pb_rev_button_menu_item, gc_button_menu_item
 local counter_attack_stick_menu_item, counter_attack_button_menu_item
 local guard_action_delay_menu_item, guard_action_frequency_menu_item
 local p1_reversal_names, p1_reversal_list_menu_item, p1_reversal_strength_menu_item
 local p2_reversal_names, p2_reversal_list_menu_item, p2_reversal_strength_menu_item
-local p2_block_chance_menu_item, reversal_calculation_menu_item
+local block_chance_menu_item, reversal_calculation_menu_item
 local anak_menu_item, lei_lei_stun_menu_item, lilith_gps_menu_item
 local enable_slot_1_menu_item, enable_slot_2_menu_item, enable_slot_3_menu_item
 local enable_slot_4_menu_item, enable_slot_5_menu_item
@@ -70,7 +70,7 @@ local function localize()
   counter_attack_stick = S.menu.choices.COUNTER_ATTACK_STICK
   counter_attack_random_upback = S.menu.choices.PERCENT_5
   gc_freq = S.menu.choices.PERCENT_5
-  p2_block_chance = S.menu.choices.PERCENT_5
+  block_chance = S.menu.choices.PERCENT_5
   guard = S.menu.choices.GUARD
   input_event_type = S.menu.choices.INPUT_EVENT_TYPE
   recording_slot = S.menu.choices.RECORDING_SLOT
@@ -115,8 +115,8 @@ local function localize()
   p2_reversal_list_menu_item.is_disabled = char_specific_reversal_is_disabled
   p2_reversal_strength_menu_item = Widgets.list_menu_item(S.menu.labels.P2_REVERSAL_STRENGTH, training_settings, "p2_reversal_strength", S.menu.choices.REVERSAL_STRENGTH, 1, nil, S.menu.descriptions.P2_REVERSAL_STRENGTH_DESC)
   p2_reversal_strength_menu_item.is_disabled = char_specific_reversal_is_disabled
-  p2_block_chance_menu_item = Widgets.list_menu_item(S.menu.labels.P2_BLOCK_CHANCE, training_settings, "p2_block_chance", p2_block_chance, 5, nil, S.menu.descriptions.P2_BLOCK_CHANCE_DESC)
-  p2_block_chance_menu_item.is_disabled = function() return training_settings.guard ~= 2 and training_settings.guard ~= 4 end
+  block_chance_menu_item = Widgets.list_menu_item(S.menu.labels.P2_BLOCK_CHANCE, training_settings, "block_chance", block_chance, 5, nil, S.menu.descriptions.P2_BLOCK_CHANCE_DESC)
+  block_chance_menu_item.is_disabled = function() return training_settings.guard ~= 2 and training_settings.guard ~= 4 end
 
   reversal_calculation_menu_item = Widgets.checkbox_menu_item(S.menu.labels.TRUE_REVERSAL, training_settings, "true_reversal", false, S.menu.descriptions.TRUE_REVERSAL_DESC)
   reversal_calculation_menu_item.is_disabled = function()
@@ -188,11 +188,11 @@ return {
             anak_menu_item,
             lilith_gps_menu_item,
             lei_lei_stun_menu_item,
-            Widgets.checkbox_menu_item(S.menu.labels.TECH_THROWS, training_settings, "p2_throw_tech",0,S.menu.descriptions.TECH_THROWS_DESC),
+            Widgets.checkbox_menu_item(S.menu.labels.TECH_THROWS, training_settings, "throw_tech",0,S.menu.descriptions.TECH_THROWS_DESC),
             Widgets.list_menu_item(S.menu.labels.MIN_PB_INPUTS, training_settings, "min_pb_inputs", S.menu.choices.MIN_PB_INPUTS, 1, S.menu.descriptions.MIN_PB_INPUTS_DESC);
             Widgets.list_menu_item(S.menu.labels.GUARD, training_settings, "guard", guard,1, S.menu.descriptions.GUARD_DESC),
 
-            p2_block_chance_menu_item,
+            block_chance_menu_item,
             Widgets.list_menu_item(S.menu.labels.GUARD_ACTION_TYPE, training_settings, "guard_action", guard_action_type, 1, S.menu.descriptions.GUARD_ACTION_TYPE_DESC_LIST, S.menu.descriptions.GUARD_ACTION_TYPE_DEFAULT_DESC),
             guard_action_frequency_menu_item,
             reversal_calculation_menu_item,

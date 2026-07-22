@@ -8,7 +8,7 @@ local auto_guard_addr_1 = MemoryMap.System.AUTOGUARD_TOGGLE_1
 local auto_guard_addr_2 = MemoryMap.System.AUTOGUARD_TOGGLE_2
 
 local function get_block_chance()
-    return PercentRoll.roll(globals.config.options.p2_block_chance)
+    return PercentRoll.roll(globals.config.options.block_chance)
 end
 
 local block_started_frame = nil
