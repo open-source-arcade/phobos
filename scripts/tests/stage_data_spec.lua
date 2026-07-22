@@ -6,7 +6,7 @@
 local H = require("harness")
 local eq = H.assert.eq
 
-local sd = require("./scripts/stage-data")
+local sd = require("./scripts/ui/stage-data")
 
 H.test("stage-data: every known stage byte maps to its name", function()
   local cases = {
@@ -31,7 +31,7 @@ end)
 -- table at load time by referencing stageData.STAGE_VALUES.* directly --
 -- this proves those field names actually resolve (a typo would silently
 -- yield nil, not a load error) by cross-checking against get_stage_name.
-local ss = require("./scripts/stage-select")
+local ss = require("./scripts/ui/stage-select")
 
 H.test("stage-select: every char maps to a real, correctly-named stage", function()
   local CHAR_IDS = {

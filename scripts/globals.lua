@@ -29,10 +29,10 @@
   other training setting, not a globals.config field of its own.)
 ]]
 
-local inpHistoryModule         = require './scripts/inputHistory'
-local dummyStateModule         = require './scripts/dummyState'
-local rawStateServiceModule    = require './scripts/rawStateService'
-local playerStateServiceModule = require './scripts/playerStateService'
+local inpHistoryModule         = require './scripts/ui/inputHistory'
+local dummyStateModule         = require './scripts/state/dummyState'
+local rawStateServiceModule    = require './scripts/state/rawStateService'
+local playerStateServiceModule = require './scripts/state/playerStateService'
 
 local globals
 
@@ -50,7 +50,7 @@ globals = {
 		set_last_data = function (fd)
 			globals.ui.last_fd = fd
 		end,
-		frameskipService = require "./scripts/frameskip-service",
+		frameskipService = require "./scripts/core/frameskip-service",
 		history_service_p1 = inpHistoryModule.get_history_p1(),
 		history_service_p2 = inpHistoryModule.get_history_p2(),
 		-- dummy_state_service can be read/subbed by anyone

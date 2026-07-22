@@ -7,17 +7,16 @@ std = "luajit"
 -- correctness (undefined/unused globals, shadowing, dead code).
 max_line_length = false
 
+-- Folder-level excludes only -- the reorg grouped every one of the old
+-- individual-file excludes (dkjson/macro/input-display/input-modules into
+-- vendor/, vsavscriptv2 into legacy/, framecount/frameskipHandler into
+-- archive/) inside one of these, so the old per-file entries are gone.
 exclude_files = {
-  "scripts/vendor/",          -- vendored third-party libs
-  "scripts/vsavscriptv2.lua", -- frozen legacy; do not lint/edit
-  "scripts/dkjson.lua",       -- vendored JSON
-  "scripts/tests/",           -- test scaffolding intentionally stubs globals
-  "scripts/examples/",        -- standalone demos
-  "scripts/archive/",         -- archived/dead reference scripts
-  "scripts/input-display.lua", -- vendored; shares col/inp/module globals by design
-  "scripts/input-modules.lua", -- its dofile-loaded config (same shared-global system)
-  "scripts/macro.lua",         -- vendored MacroLua; global-style API (setloop, macrolua, ...)
-  "scripts/frameskipHandler.lua", -- dead: required nowhere (superseded by frameskip-service)
+  "scripts/vendor/",   -- vendored third-party libs (incl. macro/input-display/dkjson/ser)
+  "scripts/legacy/",   -- frozen legacy (vsavscriptv2.lua); do not lint/edit
+  "scripts/tests/",    -- test scaffolding intentionally stubs globals
+  "scripts/examples/", -- standalone demos
+  "scripts/archive/",  -- archived/dead reference scripts
 }
 
 -- Globals the FBNeo Lua host injects (read-only from our side).

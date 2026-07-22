@@ -15,7 +15,7 @@
 local H = require("harness")
 local eq = H.assert.eq
 
-local SE = require("./scripts/state-events")
+local SE = require("./scripts/core/state-events")
 local frames = require("fixtures.dash_sequence")
 
 H.test("replay: captured dash sequence drives the state-events delta bus", function()

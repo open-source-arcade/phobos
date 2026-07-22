@@ -2,8 +2,8 @@
 -- vsav_training_master_script.lua (since extended with the state-capture
 -- toggle on hotkey 2).
 
-local MemoryMap = require './scripts/memory-map'
-local stateCapture = require './scripts/state-capture'
+local MemoryMap = require './scripts/state/memory-map'
+local stateCapture = require './scripts/core/state-capture'
 
 local Hotkeys = {}
 

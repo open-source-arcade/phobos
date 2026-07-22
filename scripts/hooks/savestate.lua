@@ -6,13 +6,13 @@
   entry-level wiring, not hook logic, so it stays there.
 ]]
 
-local macroLuaModule    = require './scripts/macro'
+local macroLuaModule    = require './scripts/vendor/macro'
 local configModule      = require './scripts/config'
-local gameStateModule   = require './scripts/gameState'
-local dummyStateModule  = require './scripts/dummyState'
-local frameDataModule   = require './scripts/framedata'
-local vsavScriptModule  = require './scripts/vsavscriptv2'
-local cps2HitboxModule  = require './scripts/cps2-hitboxes'
+local gameStateModule   = require './scripts/state/gameState'
+local dummyStateModule  = require './scripts/state/dummyState'
+local frameDataModule   = require './scripts/trainers/framedata'
+local vsavScriptModule  = require './scripts/legacy/vsavscriptv2'
+local cps2HitboxModule  = require './scripts/state/cps2-hitboxes'
 
 local SavestateHooks = {}
 

@@ -1,6 +1,6 @@
-local json              = require './scripts/dkjson'
-local MemoryMap          = require './scripts/memory-map'
-local S = require './scripts/strings'
+local json              = require './scripts/vendor/dkjson'
+local MemoryMap          = require './scripts/state/memory-map'
+local S = require './scripts/i18n/strings'
 
 -- Migrated from vsav_training_master_script.lua -- these belong to
 -- "shared low-level utilities," not the entrypoint. script_path() has no

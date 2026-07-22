@@ -4,12 +4,12 @@
 -- in the master script -- that's the program's main loop, not a single
 -- hook.
 
-local stageDataModule = require './scripts/stage-data'
-local S = require './scripts/strings'
-local systemsModule    = require './scripts/systems'
-local vsavScriptModule = require './scripts/vsavscriptv2'
-local languagePicker   = require './scripts/language-picker'
-local Safe             = require './scripts/safe'
+local stageDataModule = require './scripts/ui/stage-data'
+local S = require './scripts/i18n/strings'
+local systemsModule    = require './scripts/core/systems'
+local vsavScriptModule = require './scripts/legacy/vsavscriptv2'
+local languagePicker   = require './scripts/ui/language-picker'
+local Safe             = require './scripts/core/safe'
 
 local function frame()
 	if globals == nil or globals.config.options == nil then

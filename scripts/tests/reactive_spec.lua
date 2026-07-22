@@ -9,7 +9,7 @@ local H = require("harness")
 local contract = require("delta_contract")
 local eq, ok = H.assert.eq, H.assert.ok
 
-local Reactive = require("./scripts/reactive")
+local Reactive = require("./scripts/core/reactive")
 
 -- Same contract, lean adapter.
 contract.run(H, "reactive", {

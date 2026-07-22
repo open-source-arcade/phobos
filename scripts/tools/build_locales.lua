@@ -5,9 +5,9 @@
 
       lua tools/build_locales.lua
 
-  For each language in LANGS, deep-merges scripts/locales/<code>.lua
+  For each language in LANGS, deep-merges scripts/i18n/locales/<code>.lua
   (translation overrides, partial) over strings_en.lua (canonical
-  English) and writes the complete, standalone scripts/strings_<code>.lua
+  English) and writes the complete, standalone scripts/i18n/strings_<code>.lua
   that the runtime loader (strings.lua) requires. English (strings_en.lua)
   is authored by hand and is not generated.
 
@@ -90,11 +90,11 @@ local function serialize(v, indent)
 	error("cannot serialize type " .. t)
 end
 
-local en = dofile("strings_en.lua")
+local en = dofile("i18n/strings_en.lua")
 
 for _, code in ipairs(LANGS) do
 	local merged = deepcopy(en)
-	local ok, over = pcall(dofile, "locales/" .. code .. ".lua")
+	local ok, over = pcall(dofile, "i18n/locales/" .. code .. ".lua")
 	if ok and type(over) == "table" then
 		merge(merged, over)
 	else
@@ -102,7 +102,7 @@ for _, code in ipairs(LANGS) do
 	end
 
 	local body = HEADER .. "\nreturn " .. serialize(merged, "") .. "\n"
-	local path = "strings_" .. code .. ".lua"
+	local path = "i18n/strings_" .. code .. ".lua"
 	local f = assert(io.open(path, "w"))
 	f:write(body)
 	f:close()

@@ -1,0 +1,332 @@
+local MemoryMap = require './scripts/state/memory-map'
+local util = require './scripts/utilities'
+local HotkeyEvents = require './scripts/core/hotkey-events'
+
+-- The 10 directional/button input keys every player has -- shared by
+-- swap_inputs (P1<->P2 swap) and process_pending_input_sequence's
+-- cancel-all-input reset, which previously hardcoded this same list twice.
+local INPUT_KEYS = {
+  "Up", "Down", "Left", "Right",
+  "Weak Punch", "Medium Punch", "Strong Punch",
+  "Weak Kick", "Medium Kick", "Strong Kick",
+}
+
+local function swap_inputs(_out_input_table)
+  for _, key in ipairs(INPUT_KEYS) do
+    local carry = _out_input_table["P1 "..key]
+    _out_input_table["P1 "..key] = _out_input_table["P2 "..key]
+    _out_input_table["P2 "..key] = carry
+  end
+end
+local function togglecontrolling()
+	globals.ui.controlling_p1 = not globals.ui.controlling_p1
+end
+local function set_player_input_lock(player_num, locked)
+	local player_addr = MemoryMap.addr(player_num, 0)
+	local value = locked and 0x01 or 0x00
+
+	memory.writebyte(player_addr + MemoryMap.Player.INPUT_LOCK_1, value)
+	memory.writebyte(player_addr + MemoryMap.Player.INPUT_LOCK_2, value)
+end
+local function disable_both_players()
+	set_player_input_lock(1, true)
+	set_player_input_lock(2, true)
+end
+local function enable_both_players( )
+	set_player_input_lock(1, false)
+	set_player_input_lock(2, false)
+end
+
+-- A hotkey delta is a fresh press mid-match: joypad.getup()'s edge (key
+-- absent this frame, present last frame) via hotkey-events.lua, gated on
+-- a match actually being underway.
+local function is_fresh_press(delta)
+	return globals.state.game_state and globals.state.game_state.match_begun and
+		delta.current == nil and
+		delta.previous == false
+end
+
+-- Was a per-frame-called handle_hotkeys() hand-diffing joypad.getup()
+-- against its own last_inputs local -- same edge-detection shape
+-- stage-select.lua independently reimplemented for the same "P1 Coin"
+-- key. Both now subscribe to hotkey-events.lua's shared delta subject
+-- instead. Setup lives in registerStart() below (once, not per frame);
+-- each callback re-checks match_begun since that's exactly what gated
+-- the original per-frame call site (register-before.lua only called
+-- handle_hotkeys() after its own match_begun check passed).
+local function registerHotkeySubscriptions()
+	HotkeyEvents.watchJoypadKey("P1 Coin"):subscribe(function(delta)
+		if is_fresh_press(delta) then
+			togglecontrolling()
+		end
+	end)
+
+	HotkeyEvents.watchJoypadKey("Volume Down"):subscribe(function(delta)
+		if is_fresh_press(delta) then
+			if globals.ui.macroLua.playing then
+				globals.ui.macroLua.playcontrol()
+			else
+				if globals.config.options.use_recording_savestate == true then
+					savestate.load("current_recording")
+				end
+				globals.ui.macroLua.playcontrol()
+			end
+		end
+	end)
+
+	HotkeyEvents.watchJoypadKey("Volume Up"):subscribe(function(delta)
+		if is_fresh_press(delta) then
+			if globals.ui.macroLua.recording then
+				globals.ui.macroLua.reccontrol()
+			else
+				if globals.config.options.use_recording_savestate == true then
+					globals.ui.save_state = savestate.create("current_recording")
+					savestate.save(globals.ui.save_state)
+					globals.ui.show_menu = false
+				end
+				globals.ui.macroLua.reccontrol()
+			end
+		end
+	end)
+end
+
+local stick_gesture = {
+  "none",
+  "forward",
+  "back",
+  "down",
+  "up",
+  "QCF",
+  "QCB",
+  "HCF",
+  "HCB",
+  "DPF",
+  "DPB",
+  "HCharge",
+  "VCharge",
+  "360",
+  "DQCF",
+  "720",
+  "back dash",
+  "forward dash",
+  "Shun Goku Ratsu", -- Gouki hidden SA1
+  "Kongou Kokuretsu Zan", -- Gouki hidden SA2
+}
+
+local button_gesture =
+{
+  "none",
+  "recording",
+  "LP",
+  "MP",
+  "HP",
+  "EXP",
+  "LK",
+  "MK",
+  "HK",
+  "EXK",
+  "LP+LK",
+  "MP+MK",
+  "HP+HK",
+}
+local function queue_input_sequence(_player_obj, _sequence)
+  if _sequence == nil or #_sequence == 0 then
+    return
+  end
+
+  if _player_obj.pending_input_sequence ~= nil then
+    return
+  end
+
+  local _seq = {}
+  _seq.sequence = util.copytable(_sequence)
+  _seq.current_frame = 1
+
+  _player_obj.pending_input_sequence = _seq
+end
+
+
+-- "forward"/"back" resolve to left/right depending on flip_input (mirrored
+-- when the player's controlling the other side); everything else is a
+-- fixed input-name suffix. An unrecognized token yields no suffix at all
+-- (matching the original: _input_name stays as just "<prefix> ").
+local DIRECTION_SUFFIXES = {
+  forward = { [true] = "Right", [false] = "Left" },
+  back    = { [true] = "Left", [false] = "Right" },
+}
+local BUTTON_SUFFIXES = {
+  up = "Up", down = "Down",
+  LP = "Weak Punch", MP = "Medium Punch", HP = "Strong Punch",
+  LK = "Weak Kick", MK = "Medium Kick", HK = "Strong Kick",
+}
+
+-- Two-button combo -> its constituent buttons, inserted in this order.
+-- Any _button not listed here (a plain single button, or "none" which is
+-- handled separately as a no-op) falls back to inserting _button itself.
+local BUTTON_COMBOS = {
+  ["MP+HP"] = {"MP", "HP"},
+  ["MK+HK"] = {"MK", "HK"},
+  ["LP+LK"] = {"LP", "LK"},
+  ["MP+MK"] = {"MP", "MK"},
+  ["HP+HK"] = {"HP", "HK"},
+}
+
+-- Move-sequence template per stick input. Read-only: make_input_sequence
+-- deep-copies before returning, since callers (and this function's own
+-- delay/dash-cancel post-processing below) mutate the sequence in place --
+-- returning a shared reference here would corrupt the template across calls.
+local MOVE_SEQUENCES = {
+  ["none"] = { { } },
+  ["forward"] = { { "forward" } },
+  ["back"] = { { "back" } },
+  ["down"] = { { "down" } },
+  ["up"] = { { "up" } },
+  ["up-forward"] = { {"up", "forward" } },
+  ["up-back"] = { {"up","back" } },
+  ["down-forward"] = {{"down", "forward" } },
+  ["down-back"] = { {"down", "back" } },
+  ["QCF"] = { { "down" }, {"down", "forward"}, {"forward"} },
+  ["QCB"] = { { "down" }, {"down", "back"}, {"back"} },
+  ["HCF"] = { { "back" }, {"down", "back"}, {"down"}, {"down", "forward"}, {"forward"} },
+  ["HCB"] = { { "forward" }, {"down", "forward"}, {"down"}, {"down", "back"}, {"back"} },
+  ["DPF"] = { { "forward" }, {"down"}, {"down", "forward"} },
+  ["DPB"] = { { "back" }, {"down"}, {"down", "back"} },
+  ["HCharge"] = { { "back", "h_charge" }, {"forward"} },
+  ["VCharge"] = { { "down", "v_charge" }, {"up"} },
+  ["360"] = { { "forward" }, { "forward", "down" }, {"down"}, { "back", "down" }, { "back" }, { "up" } },
+  ["DQCF"] = { { "down" }, {"down", "forward"}, {"forward"}, { "down" }, {"down", "forward"}, {"forward"} },
+  ["720"] = { { "forward" }, { "forward", "down" }, {"down"}, { "back", "down" }, { "back" }, { "up" }, { "forward" }, { "forward", "down" }, {"down"}, { "back", "down" }, { "back" } },
+  -- full moves special cases
+  ["back dash"] = { { "back" }, {}, { "back" } },
+  ["forward dash"] = { { "forward" }, {}, { "forward" } },
+  ["back dash cancel"] = { { "back" }, {}, { "back" } },
+  ["forward dash cancel"] = { { "forward" }, {}, { "forward" } },
+  ["Shun Goku Ratsu"] = { { "LP" }, {}, {}, { "LP" }, { "forward" }, {"LK"}, {}, { "HP" } },
+  ["Kongou Kokuretsu Zan"] = { { "down" }, {}, { "down" }, {}, { "down", "LP", "MP", "HP" } },
+  ["PB-light"] = { {"LP"}, {}, {"LP"}, {}, {"LP"}, {}, {"LP"}, {}, {"LP"},{},{"LP"} },
+  ["PB-medium"] = { {"MP"}, {}, {"MP"}, {}, {"MP"}, {}, {"MP"}, {}, {"MP"},{},{"MP"} },
+  ["PB-heavy"] = { {"HP"}, {}, {"HP"}, {}, {"HP"}, {}, {"HP"}, {}, {"HP"}, {} ,{"HP"} },
+  ["PB-ascending"] = { {"LP"}, {"LK"}, {"MP"}, {"MK"}, {"HP"},{"HK"} },
+  ["PB-descending"] = { {"HP"}, {"HP"},{"MP"},{"MK"}, {"LP"},{"LK"} },
+}
+
+local function make_input_sequence(_stick, _button, _delay_type, _delay_num)
+
+  if _button == "recording" then
+    return nil
+  end
+
+  local _sequence = util.copytable(MOVE_SEQUENCES[_stick] or {})
+
+  if _delay_type == "delay_before" then
+    for i=0, _delay_num do
+      table.insert(_sequence,1, {})
+    end
+  end
+
+  if 
+    _stick == "forward dash cancel" or  
+    _stick == "back dash cancel" or
+    _stick == "up-forward" or
+    _stick == "up-back"
+  then
+    for i=0, _delay_num do
+      table.insert(_sequence, {})
+    end
+  end
+
+  if _stick == "forward dash cancel" then 
+    table.insert(_sequence, { "back" } ) 
+    table.insert(_sequence, {} ) 
+
+  end
+  if _stick == "back dash cancel" then 
+    table.insert(_sequence, { "forward" })
+    table.insert(_sequence, {})
+  
+  end
+
+  if _button ~= "none" then
+    local combo = BUTTON_COMBOS[_button]
+    if combo then
+      table.insert(_sequence[#_sequence], combo[1])
+      table.insert(_sequence[#_sequence], combo[2])
+    else
+      table.insert(_sequence[#_sequence], _button)
+    end
+  end
+
+  return _sequence
+end
+local function process_pending_input_sequence(_player_obj, _input, delay)
+  if _player_obj.pending_input_sequence == nil then
+    return
+  end
+
+
+
+  -- Cancel all input
+  for _, key in ipairs(INPUT_KEYS) do
+    _input[_player_obj.prefix.." "..key] = false
+  end
+
+  -- Charge moves memory locations
+  -- P1
+  -- 0x020259D8 H/Urien V/Oro V/Chun H/Q V/Remy
+  -- 0x020259F4 (+1C) V/Urien H/Q H/Remy
+  -- 0x02025A10 (+38) H/Oro H/Remy
+  -- 0x02025A2C (+54) V/Urien V/Alex
+  -- 0x02025A48 (+70) H/Alex
+
+  -- P2
+  -- 0x02025FF8
+  -- 0x02026014
+  -- 0x02026030
+  -- 0x0202604C
+  -- 0x02026068
+  local _s = ""
+  local _current_frame_input = _player_obj.pending_input_sequence.sequence[_player_obj.pending_input_sequence.current_frame]
+  for i = 1, #_current_frame_input do
+    local _token = _current_frame_input[i]
+    local _suffix
+    local _flip_dir = DIRECTION_SUFFIXES[_token]
+    if _flip_dir then
+      _suffix = _flip_dir[_player_obj.flip_input]
+    else
+      _suffix = BUTTON_SUFFIXES[_token]
+    end
+    local _input_name = _player_obj.prefix.." "..(_suffix or "")
+    _input[_input_name] = true
+    _s = _s.._input_name
+  end
+
+  _player_obj.pending_input_sequence.current_frame = _player_obj.pending_input_sequence.current_frame + 1
+  if _player_obj.pending_input_sequence.current_frame > #_player_obj.pending_input_sequence.sequence then
+    _player_obj.pending_input_sequence = nil
+  end
+end
+local controllerModule = {
+  ["registerStart"] = function()
+    enable_both_players()
+    registerHotkeySubscriptions()
+    return {
+      togglecontrolling = togglecontrolling,
+      disable_both_players = disable_both_players,
+      enable_both_players = enable_both_players,
+      stick_gesture = stick_gesture,
+      button_gesture = button_gesture,
+      make_input_sequence = make_input_sequence,
+      process_pending_input_sequence = process_pending_input_sequence,
+      queue_input_sequence = queue_input_sequence,
+    }
+  end,
+  ["registerBefore"] = function()
+    local _input = joypad.get()
+    if globals.ui.controlling_p1 == true then
+      return _input
+    end
+    swap_inputs(_input)
+    return _input
+end
+}
+return controllerModule

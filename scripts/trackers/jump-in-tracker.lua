@@ -3,8 +3,8 @@
   read_player_vars.
 ]]
 
-local RingBuffer = require './scripts/ringbuffer'
-local StateEvents = require './scripts/state-events'
+local RingBuffer = require './scripts/core/ringbuffer'
+local StateEvents = require './scripts/core/state-events'
 
 local JumpInTracker = {}
 

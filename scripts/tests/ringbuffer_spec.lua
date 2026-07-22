@@ -3,7 +3,7 @@
 
 local H = require("harness")
 local eq, same = H.assert.eq, H.assert.same
-local RingBuffer = require("ringbuffer")
+local RingBuffer = require("./scripts/core/ringbuffer")
 
 H.test("push appends while below capacity", function()
   local b = {}
