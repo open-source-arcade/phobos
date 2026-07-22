@@ -1,12 +1,14 @@
-local MemoryMap = require './scripts/state/memory-map'
 local util = require './scripts/utilities'
 local S = require './scripts/i18n/strings'
+local PlayerRoles = require './scripts/state/player-roles'
 
 local function draw_airdash_trainer()
 	if globals.config.options.display_airdash_trainer == true then
-		local p1_char = util.get_character(MemoryMap.P1_BASE)
+		-- airdash_heights tracks the PLAYER's own airdashes, so this gates
+		-- on whoever's currently playing, not the dummy.
+		local player_char = util.get_character(PlayerRoles.player().base)
 
-		if p1_char ~= "Q-Bee" and p1_char ~= "Zabel" and p1_char ~= "Lei-Lei" and p1_char ~= "Jedah" then
+		if player_char ~= "Q-Bee" and player_char ~= "Zabel" and player_char ~= "Lei-Lei" and player_char ~= "Jedah" then
 			return
 		end
 

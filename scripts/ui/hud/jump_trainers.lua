@@ -1,6 +1,6 @@
-local MemoryMap = require './scripts/state/memory-map'
 local util = require './scripts/utilities'
 local S = require './scripts/i18n/strings'
+local PlayerRoles = require './scripts/state/player-roles'
 
 local function draw_jump_in_trainer()
 	if globals.config.options.display_jump_in_trainer == true then
@@ -21,9 +21,11 @@ end
 -- this function creates a counter that tracks how many short hops you can successfully do in a row
 local function draw_short_hop_counter()
 	if globals.config.options.display_short_hop_counter == true then
-		local p1_char = util.get_character(MemoryMap.P1_BASE)
+		-- short_hop_counter tracks the PLAYER's own short hops, so this
+		-- gates on whoever's currently playing, not the dummy.
+		local player_char = util.get_character(PlayerRoles.player().base)
 
-		if  p1_char ~= "Sasquatch"
+		if  player_char ~= "Sasquatch"
 		then
 			return
 		end

@@ -1,13 +1,17 @@
-local MemoryMap = require './scripts/state/memory-map'
 local S = require './scripts/i18n/strings'
+local PlayerRoles = require './scripts/state/player-roles'
 
 local function draw_bishamon_ubk_trainer()
-	local p1_char = globals.modules.getCharacter(MemoryMap.P1_BASE)
-	if globals.config.options.display_bishamon_ubk_trainer == true and p1_char == "Bishamon" then
+	-- player_char: is the PLAYER playing Bishamon (who wants UBK setup
+	-- help)? dummy_pushbox: the OPPONENT's pushbox, whoever that is --
+	-- genuinely two different roles in the same feature.
+	local player_char = globals.modules.getCharacter(PlayerRoles.player().base)
+	if globals.config.options.display_bishamon_ubk_trainer == true and player_char == "Bishamon" then
 
-		local bish_ubk_distance_object = globals.modules.get_bishamon_ubk_ranges_by_char(MemoryMap.P2_BASE)
+		local bish_ubk_distance_object = globals.modules.get_bishamon_ubk_ranges_by_char(PlayerRoles.dummy().base)
 		local distance = globals.state.dummy.distance_between_players
 		local pushes = globals.state.pushboxes
+		local dummy_pushbox = pushes["p"..PlayerRoles.dummy_num()]
 		if not bish_ubk_distance_object or not distance then
 			return
 		end
@@ -16,8 +20,8 @@ local function draw_bishamon_ubk_trainer()
 		end
 
 
-		local midpt_x = pushes.p2.left + ((pushes.p2.right - pushes.p2.left) / 2) - 18
-		local midpt_y = pushes.p2.top + ((pushes.p2.bottom - pushes.p2.top) / 2) - 10
+		local midpt_x = dummy_pushbox.left + ((dummy_pushbox.right - dummy_pushbox.left) / 2) - 18
+		local midpt_y = dummy_pushbox.top + ((dummy_pushbox.bottom - dummy_pushbox.top) / 2) - 10
 
 		if
 			bish_ubk_distance_object.overlapRange and
