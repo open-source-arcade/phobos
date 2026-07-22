@@ -17,21 +17,23 @@ local STAGE_VALUES = {
 	FetusOfGod          = 0x16
 }
 
+local STAGE_NAMES = {
+	[STAGE_VALUES.FeastOfTheDamned]    = "Feast of the Damned",
+	[STAGE_VALUES.ConcreteCave]        = "Concrete Cave",
+	[STAGE_VALUES.TowerOfArrogance]    = "Tower of Arrogance",
+	[STAGE_VALUES.RedThirst]           = "Red Thirst",
+	[STAGE_VALUES.DesertedChateau]     = "Deserted Chateau",
+	[STAGE_VALUES.Abaraya]             = "Abaraya",
+	[STAGE_VALUES.VanityParadise]      = "Vanity Paradise",
+	[STAGE_VALUES.WarAgony]            = "War Agony",
+	[STAGE_VALUES.ForeverTorment]      = "Forever Torment",
+	[STAGE_VALUES.GreenScream]         = "Green Scream",
+	[STAGE_VALUES.IronHorseIronTerror] = "Iron Horse Iron Terror",
+	[STAGE_VALUES.FetusOfGod]          = "Fetus of God",
+}
+
 local function get_stage_name(stage_value)
-	if     stage_value == STAGE_VALUES["FeastOfTheDamned"]    then return "Feast of the Damned"
-	elseif stage_value == STAGE_VALUES["ConcreteCave"]        then return "Concrete Cave"
-	elseif stage_value == STAGE_VALUES["TowerOfArrogance"]    then return "Tower of Arrogance"
-	elseif stage_value == STAGE_VALUES["RedThirst"]           then return "Red Thirst"
-	elseif stage_value == STAGE_VALUES["DesertedChateau"]     then return "Deserted Chateau"
-	elseif stage_value == STAGE_VALUES["Abaraya"]             then return "Abaraya"
-	elseif stage_value == STAGE_VALUES["VanityParadise"]      then return "Vanity Paradise"
-	elseif stage_value == STAGE_VALUES["WarAgony"]            then return "War Agony"
-	elseif stage_value == STAGE_VALUES["ForeverTorment"]      then return "Forever Torment"
-	elseif stage_value == STAGE_VALUES["GreenScream"]         then return "Green Scream"
-	elseif stage_value == STAGE_VALUES["IronHorseIronTerror"] then return "Iron Horse Iron Terror"
-	elseif stage_value == STAGE_VALUES["FetusOfGod"]          then return "Fetus of God"
-	else                                                           return "Feast of the Damned"
-	end
+	return STAGE_NAMES[stage_value] or "Feast of the Damned"
 end
 
 local function get_current_stage()
