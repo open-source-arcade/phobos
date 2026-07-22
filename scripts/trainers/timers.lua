@@ -6,7 +6,7 @@ local PlayerRoles = require './scripts/state/player-roles'
 local rb, rw, rws, rd = memory.readbyte, memory.readword, memory.readwordsigned, memory.readdword
 
 local timers = {
-    p1_pushblock_counter = 0
+    pushblock_counter = 0
 }
 
 --Collision Box function
@@ -268,14 +268,18 @@ local timerModule = {
     end
   end,
   ["registerBefore"] = function()
-    local p1_pushblock_counter = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.PUSHBLOCK_COUNTER))
-    local p1_tech_hit_timer = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.TECH_HIT_TIMER))
-    if p1_tech_hit_timer > 0 then
+    -- Pushblock's own streak counter is a dummy-role stat (see
+    -- pushblock-tracker.lua) -- reads whichever physical player is
+    -- currently the dummy, not hardcoded to P1.
+    local dummy_num = PlayerRoles.dummy_num()
+    local dummy_pushblock_counter = memory.readbyte(MemoryMap.addr(dummy_num, MemoryMap.Player.PUSHBLOCK_COUNTER))
+    local dummy_tech_hit_timer = memory.readbyte(MemoryMap.addr(dummy_num, MemoryMap.Player.TECH_HIT_TIMER))
+    if dummy_tech_hit_timer > 0 then
         record_tech_hit_results = true
-        timers.p1_pushblock_counter = p1_pushblock_counter
-    elseif p1_tech_hit_timer == 0 and record_tech_hit_results == true then
+        timers.pushblock_counter = dummy_pushblock_counter
+    elseif dummy_tech_hit_timer == 0 and record_tech_hit_results == true then
         record_tech_hit_results = false
-        timers.p1_pushblock_counter = p1_pushblock_counter
+        timers.pushblock_counter = dummy_pushblock_counter
     end
     return timers
   end

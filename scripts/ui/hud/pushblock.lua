@@ -6,18 +6,18 @@ local function draw_pb_counter()
 	if globals.config.options.display_pb_counter == true then
 		if globals == nil then return;	end
 		local color = "#0000ff"
-		if globals.state.timers.p1_pushblock_counter == 0 then
+		if globals.state.timers.pushblock_counter == 0 then
 			color = "#FF0000"
 		end
 
 		local x = 21
 		local y = 27
 		gui.rect(x, y, x+50, y+8, color)
-		if globals and globals.state.timers and globals.state.timers.p1_pushblock_counter then
-			gui.text( x + 2, y + 1, S.hud.PB_COUNT_PREFIX..globals.state.timers.p1_pushblock_counter)
+		if globals and globals.state.timers and globals.state.timers.pushblock_counter then
+			gui.text( x + 2, y + 1, S.hud.PB_COUNT_PREFIX..globals.state.timers.pushblock_counter)
 		end
 	else
-		globals.state.timers.p1_pushblock_counter = 0
+		globals.state.timers.pushblock_counter = 0
 	end
 end
 

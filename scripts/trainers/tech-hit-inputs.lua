@@ -2,10 +2,17 @@
 
 require 'gd'
 local S = require './scripts/i18n/strings'
+local MemoryMap = require './scripts/state/memory-map'
+local PlayerRoles = require './scripts/state/player-roles'
 
 -- consts
-local P1_INPUT_ADDR = 0xff8522
-local P1_TECH_HIT_INPUT_COUNT_ADDR = 0xff8570
+-- INPUT_SNAPSHOT_OFFSET (0x122) has no existing named MemoryMap.Player
+-- constant; TECH_HIT_INPUT_COUNT_ADDR's offset (0x170) is the same field
+-- as MemoryMap.Player.PUSHBLOCK_COUNTER, confirmed by the math
+-- (0xff8570 - MemoryMap.P1_BASE == 0x170) -- reused instead of
+-- re-hardcoding. Both were hardcoded to P1 absolutes; this is a dummy-role
+-- feature (see pushblock-tracker.lua), so both now resolve dynamically.
+local INPUT_SNAPSHOT_OFFSET = 0x122
 local TECH_HIT_SUCCESS_CHECK_ADDR = 0x2762a
 local ICON_FILE = 'scrolling-input/capcom-8.png'
 local BLANK_PNG_BYTES = {
@@ -65,7 +72,7 @@ local parse_input = function(raw_input)
 end
 
 local get_count = function()
-  return memory.readbyte(P1_TECH_HIT_INPUT_COUNT_ADDR)
+  return memory.readbyte(MemoryMap.addr(PlayerRoles.dummy_num(), MemoryMap.Player.PUSHBLOCK_COUNTER))
 end
 
 local update_tech_hit_input_history = function(did_tech_hit)
@@ -76,7 +83,7 @@ local update_tech_hit_input_history = function(did_tech_hit)
   if last_num_inputs ~= current_num_inputs then
     last_num_inputs = current_num_inputs
     local history_entry =
-          {current_num_inputs, parse_input(memory.readbyte(P1_INPUT_ADDR))}
+          {current_num_inputs, parse_input(memory.readbyte(MemoryMap.addr(PlayerRoles.dummy_num(), INPUT_SNAPSHOT_OFFSET)))}
     if did_tech_hit == true then
       history_entry[3] = 'TECH HIT'
     end

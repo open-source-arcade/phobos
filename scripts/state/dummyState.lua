@@ -529,7 +529,14 @@ local function get_dummy_state()
         p1_is_blocking_or_hit = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.BLOCKING_OR_HIT_FLAG)) == 2,
         p1_pushback_timer     = memory.readword(MemoryMap.addr(1, MemoryMap.Player.PUSHBACK_TIMER)),
         p1_is_crouching       = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.IS_CROUCHING)) ~= 0,
+        -- "tech_hit" is VSAV's pushblock mechanic (a defensive maneuver in
+        -- response to being hit/blocking, same category as GC), not throw
+        -- teching -- p1_tech_hit's "did P1 successfully pushblock" is
+        -- detected via the OTHER player's pushback timer reacting (the
+        -- attacker gets shoved back), so p2_tech_hit mirrors that with the
+        -- addresses swapped.
         p1_tech_hit           = memory.readword(MemoryMap.addr(2, MemoryMap.Player.PUSH_BLOCK_PUSHBACK_TIMER)) ~= 0,
+        p2_tech_hit           = memory.readword(MemoryMap.addr(1, MemoryMap.Player.PUSH_BLOCK_PUSHBACK_TIMER)) ~= 0,
         p1_can_pursuit        = p1_can_pursuit,
         p1_pursuit_ok         = get_pursuit_ok(1),
 
