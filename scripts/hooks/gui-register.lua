@@ -9,8 +9,9 @@ local S = require './scripts/strings'
 local systemsModule    = require './scripts/systems'
 local vsavScriptModule = require './scripts/vsavscriptv2'
 local languagePicker   = require './scripts/language-picker'
+local Safe             = require './scripts/safe'
 
-return function()
+local function frame()
 	if globals == nil or globals.config.options == nil then
 		gui.clearuncommitted()
 		return
@@ -36,4 +37,8 @@ return function()
 	vsavScriptModule.runCheats()
 	systemsModule.guiRegisterAfterCheats()
 	-- dummyStateModule.guiRegister() -- debug
+end
+
+return function()
+	Safe.call("gui-register", frame)
 end

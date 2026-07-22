@@ -27,8 +27,14 @@ local throwTechModule    = require './scripts/throwTech'
 local inpHistoryModule   = require './scripts/inputHistory'
 local stateEvents        = require './scripts/state-events'
 local stateCaptureModule = require './scripts/state-capture'
+local Safe               = require './scripts/safe'
 
-return function()
+-- The per-frame pipeline. Threads globals.state._input/dummy/macroLua etc.
+-- between steps, so it can't be granularly isolated (a failed step's nil
+-- output would cascade) -- instead the whole thing runs under Safe.call
+-- (see the return below): a throw is caught + logged once and the frame is
+-- skipped, but the script survives instead of the hook dying.
+local function frame()
 	gameStateModule.registerBefore()
 	if globals.state.game_state.match_begun == false then
 		return
@@ -80,7 +86,7 @@ return function()
 	else
 		local dummy_neutral_keys = neutralModule.registerBefore(globals.state._input)
 		autoguardModule.registerBefore(dummy_neutral_keys, player_objects)
-		local gc_keys = guardCancelModule.registerBefore()
+		guardCancelModule.registerBefore()
 		throwTechModule.registerBefore(globals.state._input)
 	end
 
@@ -99,4 +105,8 @@ return function()
 	-- Horizontal Charge State Address = 0xFF8740, where 0x02 = charging and
 	-- 0x04 = charge complete. Vertical Charge State Address =
 	-- 0xFF8738 & 0xFF8748, same 0x02/0x04 meaning.
+end
+
+return function()
+	Safe.call("register-before", frame)
 end

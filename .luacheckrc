@@ -2,6 +2,11 @@
 -- Run: luacheck scripts
 std = "luajit"
 
+-- This codebase uses long lines by convention (memory maps, HUD layout,
+-- i18n strings); the length check just adds noise. Keep luacheck focused on
+-- correctness (undefined/unused globals, shadowing, dead code).
+max_line_length = false
+
 exclude_files = {
   "scripts/vendor/",          -- vendored third-party libs
   "scripts/vsavscriptv2.lua", -- frozen legacy; do not lint/edit

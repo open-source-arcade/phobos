@@ -36,6 +36,7 @@ local H = require("harness")
 local specs = {
   "ringbuffer_spec",
   "reactive_spec",
+  "safe_spec",
   "hotkey_events_spec",
   "state_events_spec",
   "replay_fixture_spec",

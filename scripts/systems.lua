@@ -23,6 +23,7 @@
 
 local Systems = {}
 
+local Safe               = require "./scripts/safe"
 local vsavScriptModule   = require "./scripts/vsavscriptv2"
 local cps2HitboxModule   = require "./scripts/cps2-hitboxes"
 local frameDataModule    = require "./scripts/framedata"
@@ -34,10 +35,10 @@ local inpHistoryModule   = require "./scripts/inputHistory"
 
 -- Order matches the original hand-written call order exactly.
 local registerAfterSystems = {
-  { module = vsavScriptModule },
-  { module = cps2HitboxModule },
-  { module = frameDataModule, args = function() return globals.config.options.mo_enable_frame_data end },
-  { module = macroLuaModule },
+  { name = "vsavscript:after", module = vsavScriptModule },
+  { name = "cps2-hitbox:after", module = cps2HitboxModule },
+  { name = "framedata:after", module = frameDataModule, args = function() return globals.config.options.mo_enable_frame_data end },
+  { name = "macro:after", module = macroLuaModule },
 }
 
 -- vsavScriptModule.runCheats() used to sit between the cps2Hitbox and
@@ -46,26 +47,28 @@ local registerAfterSystems = {
 -- two here and vsav_training_master_script.lua calls runCheats() between
 -- them, preserving the exact original order.
 local guiRegisterSystemsBeforeCheats = {
-  { module = hudModule },
-  { module = vsavScriptModule, args = function() return display_hud, display_movelist end },
-  { module = cps2HitboxModule, args = function() return globals.config.options.display_hitbox_default end },
+  { name = "hud:gui", module = hudModule },
+  { name = "vsavscript:gui", module = vsavScriptModule, args = function() return display_hud, display_movelist end },
+  { name = "cps2-hitbox:gui", module = cps2HitboxModule, args = function() return globals.config.options.display_hitbox_default end },
 }
 
 local guiRegisterSystemsAfterCheats = {
-  { module = timersModule },
-  { module = menuModule },
-  { module = inpHistoryModule, args = function() return globals.state._input end,
+  { name = "timers:gui", module = timersModule },
+  { name = "menu:gui", module = menuModule },
+  { name = "inputHistory:gui", module = inpHistoryModule, args = function() return globals.state._input end,
     when = function() return globals.config.options.show_scrolling_input == true end },
 }
 
+-- Each system is dispatched under Safe.call: an error in one system is
+-- isolated (logged once) instead of aborting the rest of the frame's draws.
 local function run(systems, hook_name)
   for _, system in ipairs(systems) do
     local fn = system.module[hook_name]
     if fn and (not system.when or system.when()) then
       if system.args then
-        fn(system.args())
+        Safe.call(system.name, fn, system.args())
       else
-        fn()
+        Safe.call(system.name, fn)
       end
     end
   end

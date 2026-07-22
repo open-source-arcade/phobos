@@ -4,8 +4,9 @@
 
 local systemsModule = require './scripts/systems'
 local hotkeyEvents   = require './scripts/hotkey-events'
+local Safe           = require './scripts/safe'
 
-return function()
+local function frame()
 	-- Pushed here, not from hooks/register-before.lua, deliberately:
 	-- register-before.lua's own body returns early before a match
 	-- begins, but stage-select.lua's Coin-watch (subscribed via
@@ -22,4 +23,8 @@ return function()
 	end
 
 	systemsModule.registerAfter()
+end
+
+return function()
+	Safe.call("register-after", frame)
 end
