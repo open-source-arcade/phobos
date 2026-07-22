@@ -899,7 +899,7 @@ local menuModule = {
             end
           end
       
-          function _sub_menu_down()
+          local function _sub_menu_down()
             sub_menu_selected_index = sub_menu_selected_index + 1
             _current_entry = menu[main_menu_selected_index].entries[sub_menu_selected_index]
             if sub_menu_selected_index > #menu[main_menu_selected_index].entries then
@@ -909,7 +909,7 @@ local menuModule = {
             end
           end
       
-          function _sub_menu_up()
+          local function _sub_menu_up()
             sub_menu_selected_index = sub_menu_selected_index - 1
             _current_entry = menu[main_menu_selected_index].entries[sub_menu_selected_index]
             if sub_menu_selected_index == 0 then
