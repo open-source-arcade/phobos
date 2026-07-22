@@ -28,7 +28,7 @@ local function make_input_set(_value)
     }
   end
 
-  function make_player_object(_id, _base, _prefix)
+  local function make_player_object(_id, _base, _prefix)
     return {
       id = _id,
       base = _base,
@@ -105,7 +105,7 @@ local function make_input_set(_value)
     update_player_input(_player_obj.input, "HK", _local_input[_player_obj.prefix.." Strong Kick"])
   end
 
-  function read_player_vars(_player1_obj, _player2_obj)
+  local function read_player_vars(_player1_obj, _player2_obj)
     update_input(_player1_obj)
     update_input(_player2_obj)
   end

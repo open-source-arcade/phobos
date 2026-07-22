@@ -27,8 +27,4 @@ globals = {
   "globals", "training_settings", "training_settings_file",
   "player_objects", "last_dummy_dict", "P1", "P2",
   "text_default_color", "serialize",
-  -- Legacy cross-file function APIs: defined in one file, called bare in
-  -- others. Real smell (TODO: convert to module methods), declared here so
-  -- luacheck stays actionable rather than fixed by breaking their callers.
-  "make_player_object", "read_player_vars", "setloop", "tablelength",
 }

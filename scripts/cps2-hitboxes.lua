@@ -586,11 +586,6 @@ local _p2_attacking = false
 local function do_tables_match( a, b )
     return table.concat(a) == table.concat(b)
 end
-local function tablelength(T)
-	local count = 0
-	for _ in pairs(T) do count = count + 1 end
-	return count
-end
 local function find_closest_hurtbox( hurtboxes, hitboxes )
 	if next(hitboxes) == nil then return 0 end
 	if next(hurtboxes) == nil then return 0 end
