@@ -2,13 +2,6 @@ local MemoryMap = require './scripts/memory-map'
 local S = require './scripts/strings'
 local StateEvents = require './scripts/state-events'
 
-local function maybe(x)
-	if 100 * math.random() < x then
-		return true
-	else
-		return false
-	end
-end
 local function shouldGC()
 	local GC_freq_value = globals.config.options.gc_freq
     local function maybe(x) 
@@ -53,7 +46,6 @@ local function run_one_frame_special(defender_num, defender_prefix)
 	memory.writeword(MemoryMap.addr(defender_num, MemoryMap.Player.ACTION_SUB_STATE), 0x0E00)
 	memory.writebyte(MemoryMap.Unconfirmed.GUARD_CANCEL_MYSTERY_FLAG, 0x0C)
 end
-local util = require "./scripts/utilities"
 local frameStartedGuarding = 0
 local frameEndedGuarding = 0
 local wasJustGuarding = false
@@ -130,7 +122,6 @@ local function guardCancelCheck(run_dummy_input, macroLua_funcs)
 	local current = last_dummy_dict[globals.state.current_frame]
 	local prev    = last_dummy_dict[globals.state.current_frame - 1]
 	local state_minus_2  = last_dummy_dict[globals.state.current_frame - 2]
-	local state_minus_3  = last_dummy_dict[globals.state.current_frame - 3]
 	local delay = globals.config.options.gc_delay
 	local delay_type = "delay_before"
 	local _stick

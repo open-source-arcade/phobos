@@ -7,7 +7,6 @@ local p1_last_hurt = false
 local p2_last_hurt = false
 local last_red = 0
 local last_white = 0
-local last_meter = 0
 local healthAndMeter = {
     ["registerBefore"] = function()
         -- Meter
@@ -21,16 +20,12 @@ local healthAndMeter = {
         local p2_max_life = globals.config.options.p2_max_life
         local p2_is_hurt = globals.state.dummy.p2_is_blocking_or_hit
         local p1_is_hurt = globals.state.dummy.p1_is_blocking_or_hit
-        local meter = memory.readword(MemoryMap.addr(2, MemoryMap.Player.METER))
 
         local p1_refill_timer = globals.config.options.p1_refill_timer
         local p2_refill_timer = globals.config.options.p2_refill_timer
 
         local p1_seconds_before_refill = 60 * p1_refill_timer
         local p2_seconds_before_refill = 60 * p2_refill_timer
-
-        local p1_red_health = memory.readword(MemoryMap.addr(1, MemoryMap.Player.RED_LIFE))
-        local p1_white_health = memory.readword(MemoryMap.addr(1, MemoryMap.Player.WHITE_LIFE))
 
         local p2_red_health = memory.readword(MemoryMap.addr(2, MemoryMap.Player.RED_LIFE))
         local p2_white_health = memory.readword(MemoryMap.addr(2, MemoryMap.Player.WHITE_LIFE))

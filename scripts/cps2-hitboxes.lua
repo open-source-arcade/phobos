@@ -32,7 +32,7 @@ local util = require './scripts/utilities'
 local S = require './scripts/strings'
 
 local rb, rbs, rw, rws, rd = memory.readbyte, memory.readbytesigned, memory.readword, memory.readwordsigned, memory.readdword
-local any_true, get_thrower, insert_throw, signed_register, define_box, get_x, get_y
+local any_true, get_thrower, insert_throw, define_box, get_x, get_y
 local game, frame_buffer, throw_buffer
 
 local profile = {
@@ -215,17 +215,6 @@ insert_throw = function(box)
 		return
 	end
 	table.insert(throw_buffer[obj.base], game.process_throw(obj, box))
-end
-
-
-signed_register = function(register, bytes)
-	print(memory.getregister)
-	local bits = bit.lshift(4, bytes or 2)
-	local val = bit.band(memory.getregister("m68000." .. register), bit.lshift(1, bits) - 1)
-	if bit.arshift(val, bits-1) > 0 then
-		val = val - bit.lshift(1, bits)
-	end
-	return val
 end
 
 
@@ -577,46 +566,10 @@ end
 
 local _p2_attacking = false 
 
-local function do_tables_match( a, b )
-    return table.concat(a) == table.concat(b)
-end
-local function find_closest_hurtbox( hurtboxes, hitboxes )
-	if next(hitboxes) == nil then return 0 end
-	if next(hurtboxes) == nil then return 0 end
-	local p1_facing = config_globals.state.dummy.p1_facing
-	local cur_distance = 9999999
-	local closest_hurtbox = nil
-	print(S.cps2_hitboxes.DEBUG_GOT_BOXES)
-	print(serialize(hitboxes))
-	for k,hitbox in pairs(hitboxes) do 
-		print(S.cps2_hitboxes.DEBUG_HITBOX_RIGHT, hitbox.right)
-		local closest_hurtbox = nil
-		for k,hurtbox in pairs(hurtboxes) do
-			if hurtbox.player == 2 then
-				print(S.cps2_hitboxes.DEBUG_P2_HURTBOX)
-				print(S.cps2_hitboxes.DEBUG_HURTBOX_LEFT, hurtbox.left)
-				if hurtbox.left < cur_distance then
-					cur_distance =  hurtbox.left  - hitbox.right 
-					closest_hurtbox = hurtbox
-				end
-			end
-		end
-		if closest_hurtbox then
-			gui.line(hitbox.right, (hitbox.top + ((hitbox.bottom - hitbox.top) / 2)), closest_hurtbox.left, (closest_hurtbox.top + ((closest_hurtbox.bottom - closest_hurtbox.top) / 2)), "red")
-			gui.text(hitbox.right + 20, (hitbox.top + ((hitbox.bottom - hitbox.top) / 2)) - 10, S.cps2_hitboxes.DISTANCE_PREFIX..(cur_distance))
-		end
-	end
-
-end
-local function draw_hurtbox_dist(hurtboxes, hitboxes)
-	find_closest_hurtbox(hurtboxes, hitboxes)
-end
 local render_hitboxes = function()
 	local pushes = {}
 	local hitboxes = {}
 	local hurtboxes = {}
-	local num_hurtboxes = {}
-	local num_hitboxes = 0
 
 	local f = frame_buffer[1]
 	if not f.match_active then

@@ -7,7 +7,6 @@ local S = require './scripts/strings'
 local P1_INPUT_ADDR = 0xff8522
 local P1_TECH_HIT_INPUT_COUNT_ADDR = 0xff8570
 local TECH_HIT_SUCCESS_CHECK_ADDR = 0x2762a
-local INPUT_REPRESENTATIONS = { 'LP', 'MP', 'HP', '', 'LK', 'MK', 'HK' }
 local ICON_FILE = 'scrolling-input/capcom-8.png'
 local BLANK_PNG_BYTES = {
   '0x89', '0x50', '0x4E', '0x47', '0x0D', '0x0A', '0x1A', '0x0A', '0x00',

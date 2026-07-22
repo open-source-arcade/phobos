@@ -8,7 +8,6 @@ local logical_frame_counter_offset   = 0x81
 local animation_frame_counter_offset = 0xB4
 local frameskip_flag_offset          = 0x118
 local last_frame_skipped_offset      = 0x134
-local frameskip_pattern_read_addr    = 0x8E5A
 local frameskip_next_frame_read_addr = 0x8E6A
 local mod_32_bitmask                 = 0x1F
 
@@ -46,19 +45,6 @@ local function bitwise_and(int_a, int_b)
     table.insert(anded_bits, result)
   end
   return tonumber(table.concat(anded_bits), 2)
-end
-
-local function left_shift(int, num_shifts)
-  local int_bits = int_to_bits(int)
-  for i = 1, num_shifts do
-    table.insert(int_bits, #int_bits, table.remove(int_bits, 1))
-  end
-  return tonumber(table.concat(int_bits), 2)
-end
-
-local function is_nth_bit_set(value, n)
-  local bits = int_to_bits(value)
-  return bits[n + 1] == 1
 end
 
 -- Master-clock stream: the exec hook pushes one frameskip-data table per

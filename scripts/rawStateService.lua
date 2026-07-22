@@ -98,7 +98,7 @@ end
 local rawStateServiceModule = {
   ["registerStart"] = function()
 	  -- log inputs to console
-    local p1_input_history_subscription = globals.modules.history_service_p1:subscribe(function(input_data)
+    globals.modules.history_service_p1:subscribe(function(input_data)
 	local cycle, frame, tick = cycler:getValue(), framer:getValue(), ticker:getValue()
 	local dir = input_data.direction
 	local btns = format_btns(input_data.buttons)

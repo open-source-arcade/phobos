@@ -211,12 +211,6 @@ local function disable_taunts()
 		memory.writebyte(MemoryMap.addr(2, MemoryMap.Player.TAUNTS_REMAINING), 0)
 end
 
-local function lookForValue(start_addr, end_addr, player)
-	for i = start_addr, end_addr, 1 do
-		local val = memory.readbyte(i)
-		if val == 11 then print(player.."==== found 11", to_hex(i), val) end
-	end
-end
 local function tablelength(T)
 	local count = 0
 	for _ in pairs(T) do count = count + 1 end

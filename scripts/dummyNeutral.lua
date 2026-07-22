@@ -1,5 +1,3 @@
-local MemoryMap = require './scripts/memory-map'
-
 local function get_dummy_neutral()
 
 	local dummy_neutral_config = globals.config.options.dummy_neutral
@@ -41,38 +39,9 @@ local function set_dummy_action(keys)
 	return keys
 end
 
-local jump_started_on_frame = nil
-local function is_jumping()
-	local p2_jump_addr   = MemoryMap.addr(2, MemoryMap.Player.ACTION_SUB_STATE)
-	local p2_landed_addr = MemoryMap.addr(2, MemoryMap.Player.LANDED_STATE)
-	local p2_hurt_addr   = MemoryMap.addr(2, MemoryMap.Player.BLOCKING_OR_HIT_FLAG)
-	local p2_hurt_value  = memory.readbyte(p2_hurt_addr) == 0x02
-
-	if p2_hurt_value == true then
-		jump_started_on_frame = nil
-		return
-	end
-
-	local p2_jump_value = memory.readbyte(p2_jump_addr) == 0x06
-	local p2_landed_value = memory.readbyte(p2_landed_addr) == 0x04
-
-	if p2_landed_value == true then
-		jump_started_on_frame = nil
-	end
-
-	if p2_jump_value == true then
-		if jump_started_on_frame == nil then
-			jump_started_on_frame = emu.framecount()
-		end
-	end 
-
-	return p2_jump_value	
-end
-
 local dummyNeutralModule = {
 	["registerBefore"] = function(cur_keys)
 		if globals.ui.controlling_p1 == true then
-			local attacking =  memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.IS_ATTACKING)) == 0x01
 			local keys = set_dummy_action(cur_keys)
 			return keys
 		else

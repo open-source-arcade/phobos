@@ -43,8 +43,6 @@ local function draw_rec()
 	end 
 end
 
-local last_tech_success = false
-
 local function draw_pb_counter()
 	if globals.config.options.display_pb_counter == true then
 		if globals == nil then return;	end
@@ -121,8 +119,6 @@ end
 -- This function tells you how many frames between each hop, with fewer frames between hops being more optimal
 local function draw_dash_trainer()
 	if globals.config.options.display_dash_interval_trainer == true then
-		local p1_char = util.get_character(MemoryMap.P1_BASE)
-
 		local copy_of_table = util.copytable(globals.stats.time_between_dashes)
 		table.sort(copy_of_table, function (left, right) return left < right end)
 
@@ -287,8 +283,6 @@ end
 -- This function tracks the gap between attack ending and dash starting
 local function draw_dash_link_trainer()
 	if globals.config.options.display_attack_dash_gap_trainer == true then
-		local p1_char = util.get_character(MemoryMap.P1_BASE)
-
 		local copy_of_table = util.copytable(globals.stats.time_between_attack_end_dash_start)
 		table.sort(copy_of_table, function (left, right) return left < right end)
 
@@ -313,7 +307,6 @@ local function frame_trap_trainer()
 		local copy_of_table = util.copytable(globals.stats.frames_between_attacks)
 		table.sort(copy_of_table, function (left, right) return left < right end)
 
-		local average = 0
 		local x_location = memory.readdword(MemoryMap.addr(1, MemoryMap.Player.X_POS))
 
 		if x_location < screen_midpoint then

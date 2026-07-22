@@ -3,10 +3,6 @@ local util = require './scripts/utilities'
 local S = require './scripts/strings'
 local Reactive = require './scripts/reactive'
 
-local p1_inp_disp_x = 125
-local p1_inp_disp_y = 28
-local p2_inp_disp_x = 225
-local p2_inp_disp_y = 28
 require "gd"
 local img_1_dir = gd.createFromPng("images/1_dir.png"):gdStr()
 local img_2_dir = gd.createFromPng("images/2_dir.png"):gdStr()
@@ -52,10 +48,7 @@ local history_sections = {
 local history_categories = {}
 local history_recording_on = false
 local history_category_count = 0
-local current_entry = 1
 local history_size_max = 100
-local history_line_count_max = 25
-local history_line_offset = 0
 local frame_number = 0
 -- History (get_text_width/string_hash/string_to_color moved to utilities.lua --
 -- this file used to carry byte-identical duplicates of all three; use
@@ -106,7 +99,6 @@ local function history_add_entry(_section_name, _category_name, _event_name)
 end
 
 local history_filtered = {}
-local history_start_locked = false
 local function history_update()
   history_filtered = {}
   if not history_enabled then return end
@@ -124,60 +116,6 @@ local function history_update()
     if #_filtered_frame.events > 0 then
       table.insert(history_filtered, _filtered_frame)
     end
-  end
-end
-local function history_draw()
-  local _history = history_filtered
-  if #_history == 0 then return end
-
-  local _line_background = { 0x333333CC, 0x555555CC }
-  local _separator_color = 0xAAAAAAFF
-  local _width = emu.screenwidth() - 10
-  local _height = emu.screenheight() - 10
-  local _x_start = 5
-  local _y_start = 5
-
-  local _line_height = 8
-  local _current_line = 0
-  local _columns_start = { 0, 20, 200 }
-  local _box_size = 6
-  local _box_margin = 2
-  gui.box(_x_start, _y_start , _x_start + _width, _y_start, 0x00000000, _separator_color)
-  local _last_displayed_frame = 0
-  for _i = 0, history_line_count_max do
-    local _frame_index = #_history - (_i + history_line_offset)
-    if _frame_index < 1 then
-      break
-    end
-    local _frame = _history[_frame_index]
-	local _events = {{}, {}, {}}
-
-	for _j, _event in ipairs(_frame.events) do
-	  if history_categories_shown[_event.category] then
-        table.insert(_events[history_sections[_event.section]], _event)
-      end
-    end
-
-    local _y = _y_start + _current_line * _line_height
-    gui.box(_x_start, _y, _x_start + _width, _y + _line_height, _line_background[(_i % 2) + 1], 0x00000000)
-    for _section_i = 1, 3 do
-      local _box_x = _x_start + _columns_start[_section_i]
-      local _box_y = _y + 1
-      for _j, _event in ipairs(_events[_section_i]) do
-        gui.box(_box_x, _box_y, _box_x + _box_size, _box_y + _box_size, _event.color, 0x00000000)
-        gui.box(_box_x + 1, _box_y + 1, _box_x + _box_size - 1, _box_y + _box_size - 1, 0x00000000, 0x00000022)
-        gui.text(_box_x + _box_size + _box_margin, _box_y, _event.name, text_default_color, 0x00000000)
-        _box_x = _box_x + _box_size + _box_margin + util.get_text_width(_event.name) + _box_margin
-      end
-    end
-
-    if _frame_index > 1 then
-      local _frame_diff = _frame.frame - _history[_frame_index - 1].frame
-      gui.text(_x_start + 2, _y + 1, string.format("%d", _frame_diff), text_default_color, 0x00000000)
-    end
-    gui.box(_x_start, _y + _line_height, _x_start + _width, _y + _line_height, 0x00000000, _separator_color)
-    _current_line = _current_line + 1
-    _last_displayed_frame = _frame_index
   end
 end
 
@@ -230,15 +168,6 @@ local function is_input_history_entry_equal(_a, _b)
     if (_a.gc_event ~= _b.gc_event) then return false end
   end
   return true
-end
-local function is_event_history_entry_equal(_a, _b)
-    if globals.config.options and globals.config.options.show_gc_trainer == true then
-        if (_a.gc_event ~= _b.gc_event) then
-            print(S.input_history.DEBUG_EQUAL_GC)
-            return false
-         end
-      end
-    return true
 end
 local function make_event_history_entry(event)
     return {
@@ -399,8 +328,6 @@ local function remove_nedge_events(_history)
 end
 
 local function draw_input_history(_history, _x, _y, _is_left)
-  local _step_y = 18
-
   local _step_x_idle = 22
   local _step_x_both = 38
   local _step_x_dirs_only = 18
@@ -456,8 +383,7 @@ local function draw_input_history(_history, _x, _y, _is_left)
 	end
 
 
-	local _current_y = _y + _j * _step_y
-	local _current_x = 
+	local _current_x =
 		_x 
 		- (num_both  * _step_x_both) 
 		- (num_idle * _step_x_idle)
@@ -535,13 +461,6 @@ local function handle_gc_event()
 
 end
 
-local function handle_idle_event( was_gc_event, was_pb_event,_was_hit_spark_event)
-    if history and not history[#history] then
-        history_add_entry("P1", "idle", "Begin")
-        history_add_entry("P2", "idle", "Begin")
-        
-    end
-end
 local inpHistoryModule = {
     ["registerStart"] = function()
         return {
@@ -551,7 +470,7 @@ local inpHistoryModule = {
     end,
     ["registerBefore"] = function(_input)
         frame_number = emu.framecount()
-        local was_gc_event = handle_gc_event()
+        handle_gc_event()
 
         if globals.ui.show_menu ~= true then
             update_input_history(globals.ui.input_history[1], "P1", _input, true, {})

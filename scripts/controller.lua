@@ -161,33 +161,6 @@ local function queue_input_sequence(_player_obj, _sequence)
   _player_obj.pending_input_sequence = _seq
 end
 
-local function stick_input_to_sequence_input(_player_obj, _input)
-  if _input == "Up" then return "up" end
-  if _input == "Down" then return "down" end
-  if _input == "Weak Punch" then return "LP" end
-  if _input == "Medium Punch" then return "MP" end
-  if _input == "Strong Punch" then return "HP" end
-  if _input == "Weak Kick" then return "LK" end
-  if _input == "Medium Kick" then return "MK" end
-  if _input == "Strong Kick" then return "HK" end
-
-  if _input == "Left" then
-    if _player_obj.flip_input then
-      return "back"
-    else
-      return "forward"
-    end
-  end
-
-  if _input == "Right" then
-    if _player_obj.flip_input then
-      return "forward"
-    else
-      return "back"
-    end
-  end
-  return ""
-end
 
 local function make_input_sequence(_stick, _button, _delay_type, _delay_num)
 
@@ -313,14 +286,6 @@ local function process_pending_input_sequence(_player_obj, _input, delay)
   -- 0x02026030
   -- 0x0202604C
   -- 0x02026068
-  local _gauges_base = 0
-  if _player_obj.id == 1 then
-    _gauges_base = 0x020259D8
-  elseif _player_obj.id == 2 then
-    _gauges_base = 0x02025FF8
-  end
-  local _gauges_offsets = { 0x0, 0x1C, 0x38, 0x54, 0x70 }
-
   local _s = ""
   local _current_frame_input = _player_obj.pending_input_sequence.sequence[_player_obj.pending_input_sequence.current_frame]
   for i = 1, #_current_frame_input do

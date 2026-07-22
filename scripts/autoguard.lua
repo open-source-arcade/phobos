@@ -4,7 +4,6 @@ local StateEvents = require './scripts/state-events'
 -- Values to write into memory
 local auto_guard_addr_1 = MemoryMap.System.AUTOGUARD_TOGGLE_1
 local auto_guard_addr_2 = MemoryMap.System.AUTOGUARD_TOGGLE_2
-local first_frame = nil
 
 local function get_block_chance()
     local block_freq_value = globals.config.options.p2_block_chance
@@ -67,8 +66,6 @@ local function registerStart()
 end
 
 local function dummy_guard(cur_keys,player_objects)
-    local block_chance = get_block_chance()
-
     -- Whoever isn't human-controlled is the dummy being attacked
     -- (defender); the human is the attacker. Toggled at runtime via
     -- globals.ui.controlling_p1 -- same convention guardCancel.lua uses.

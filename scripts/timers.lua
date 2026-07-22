@@ -2,22 +2,11 @@ local MemoryMap = require './scripts/memory-map'
 local util = require './scripts/utilities'
 local S = require './scripts/strings'
 
-local rb, rbs, rw, rws, rd, rds = memory.readbyte, memory.readbytesigned, memory.readword, memory.readwordsigned, memory.readdword, memory.readdwordsigned
-local wb, ww, wd = memory.writebyte, memory.writeword, memory.writedword
+local rb, rw, rws, rd = memory.readbyte, memory.readword, memory.readwordsigned, memory.readdword
 
 local timers = {
     p1_pushblock_counter = 0
 }
-
-local function hex(val)
-    val = string.format("%X",val)
-    return val
-end
-
-local function drawaxis(x,y,axis)
-    gui.line(x+axis,y,x-axis,y,'yellow')
-    gui.line(x,y-axis,x,y+axis,'red')
-end
 
 --Collision Box function
 local function collisionbox(adr,playerx,playery,color,flip)
@@ -53,15 +42,7 @@ local function getHeadBoxTopXY(adr)
     local py = 244 - rw(adr + MemoryMap.Player.Y_POS) + camy
     local anipnt = rd(adr + 0x1C)
     local boxset = rd(adr + 0x64) + rb(anipnt + 0x09)*4
-    local special = rd((rb(adr + MemoryMap.Player.CHAR_ID)*4 + 0xbd57a))
-    local charid = rb(adr + MemoryMap.Player.CHAR_ID)
-    local p2x = rw(MemoryMap.addr(2, MemoryMap.Player.X_POS)) - camx
-    local p2y = 244 - rw(MemoryMap.addr(2, MemoryMap.Player.Y_POS)) + camy
 
-    local p1x = rw(MemoryMap.addr(1, MemoryMap.Player.X_POS)) - camx
-    local p1y = 244 - rw(MemoryMap.addr(1, MemoryMap.Player.Y_POS)) + camy
-
- 
     local pflip
     if rb(adr + 0x0B) == 0 then
         pflip = 1

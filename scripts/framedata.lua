@@ -29,9 +29,8 @@ end
 
 --------------------------------------------------------------------------------
 
-local game, player_old, count, register_count, last_frame, dummy_recovered
+local game, player_old, count, register_count, last_frame
 local super_mode = false
-local dummy_cooldown = 10
 
 
 local function initialize_count()
@@ -42,10 +41,6 @@ local function initialize()
 	player_old = {{}, {}}
 	register_count, last_frame = 0, 0
 	initialize_count()
-end
-
-local function no_op()
-	return true
 end
 
 local get_attack_state = {
