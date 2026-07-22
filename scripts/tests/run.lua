@@ -41,6 +41,7 @@ local specs = {
   "state_events_spec",
   "replay_fixture_spec",
   "stage_data_spec",
+  "utilities_spec",
 }
 
 for _, s in ipairs(specs) do

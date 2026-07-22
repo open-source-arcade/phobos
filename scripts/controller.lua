@@ -162,46 +162,52 @@ local function queue_input_sequence(_player_obj, _sequence)
 end
 
 
+-- Move-sequence template per stick input. Read-only: make_input_sequence
+-- deep-copies before returning, since callers (and this function's own
+-- delay/dash-cancel post-processing below) mutate the sequence in place --
+-- returning a shared reference here would corrupt the template across calls.
+local MOVE_SEQUENCES = {
+  ["none"] = { { } },
+  ["forward"] = { { "forward" } },
+  ["back"] = { { "back" } },
+  ["down"] = { { "down" } },
+  ["up"] = { { "up" } },
+  ["up-forward"] = { {"up", "forward" } },
+  ["up-back"] = { {"up","back" } },
+  ["down-forward"] = {{"down", "forward" } },
+  ["down-back"] = { {"down", "back" } },
+  ["QCF"] = { { "down" }, {"down", "forward"}, {"forward"} },
+  ["QCB"] = { { "down" }, {"down", "back"}, {"back"} },
+  ["HCF"] = { { "back" }, {"down", "back"}, {"down"}, {"down", "forward"}, {"forward"} },
+  ["HCB"] = { { "forward" }, {"down", "forward"}, {"down"}, {"down", "back"}, {"back"} },
+  ["DPF"] = { { "forward" }, {"down"}, {"down", "forward"} },
+  ["DPB"] = { { "back" }, {"down"}, {"down", "back"} },
+  ["HCharge"] = { { "back", "h_charge" }, {"forward"} },
+  ["VCharge"] = { { "down", "v_charge" }, {"up"} },
+  ["360"] = { { "forward" }, { "forward", "down" }, {"down"}, { "back", "down" }, { "back" }, { "up" } },
+  ["DQCF"] = { { "down" }, {"down", "forward"}, {"forward"}, { "down" }, {"down", "forward"}, {"forward"} },
+  ["720"] = { { "forward" }, { "forward", "down" }, {"down"}, { "back", "down" }, { "back" }, { "up" }, { "forward" }, { "forward", "down" }, {"down"}, { "back", "down" }, { "back" } },
+  -- full moves special cases
+  ["back dash"] = { { "back" }, {}, { "back" } },
+  ["forward dash"] = { { "forward" }, {}, { "forward" } },
+  ["back dash cancel"] = { { "back" }, {}, { "back" } },
+  ["forward dash cancel"] = { { "forward" }, {}, { "forward" } },
+  ["Shun Goku Ratsu"] = { { "LP" }, {}, {}, { "LP" }, { "forward" }, {"LK"}, {}, { "HP" } },
+  ["Kongou Kokuretsu Zan"] = { { "down" }, {}, { "down" }, {}, { "down", "LP", "MP", "HP" } },
+  ["PB-light"] = { {"LP"}, {}, {"LP"}, {}, {"LP"}, {}, {"LP"}, {}, {"LP"},{},{"LP"} },
+  ["PB-medium"] = { {"MP"}, {}, {"MP"}, {}, {"MP"}, {}, {"MP"}, {}, {"MP"},{},{"MP"} },
+  ["PB-heavy"] = { {"HP"}, {}, {"HP"}, {}, {"HP"}, {}, {"HP"}, {}, {"HP"}, {} ,{"HP"} },
+  ["PB-ascending"] = { {"LP"}, {"LK"}, {"MP"}, {"MK"}, {"HP"},{"HK"} },
+  ["PB-descending"] = { {"HP"}, {"HP"},{"MP"},{"MK"}, {"LP"},{"LK"} },
+}
+
 local function make_input_sequence(_stick, _button, _delay_type, _delay_num)
 
   if _button == "recording" then
     return nil
   end
 
-  local _sequence = {}
-  if      _stick == "none"    then _sequence = { { } }
-  elseif  _stick == "forward" then _sequence = { { "forward" } }
-  elseif  _stick == "back"    then _sequence = { { "back" } }
-  elseif  _stick == "down"    then _sequence = { { "down" } }
-  elseif  _stick == "up"      then _sequence = { { "up" } }
-  elseif  _stick == "up-forward"    then _sequence = { {"up", "forward" } }
-  elseif  _stick == "up-back"       then _sequence = { {"up","back" } }
-  elseif  _stick == "down-forward"  then _sequence = {{"down", "forward" } }
-  elseif  _stick == "down-back"     then _sequence = { {"down", "back" } }
-  elseif  _stick == "QCF"     then _sequence = { { "down" }, {"down", "forward"}, {"forward"} }
-  elseif  _stick == "QCB"     then _sequence = { { "down" }, {"down", "back"}, {"back"} }
-  elseif  _stick == "HCF"     then _sequence = { { "back" }, {"down", "back"}, {"down"}, {"down", "forward"}, {"forward"} }
-  elseif  _stick == "HCB"     then _sequence = { { "forward" }, {"down", "forward"}, {"down"}, {"down", "back"}, {"back"} }
-  elseif  _stick == "DPF"     then _sequence = { { "forward" }, {"down"}, {"down", "forward"} }
-  elseif  _stick == "DPB"     then _sequence = { { "back" }, {"down"}, {"down", "back"} }
-  elseif  _stick == "HCharge" then _sequence = { { "back", "h_charge" }, {"forward"} }
-  elseif  _stick == "VCharge" then _sequence = { { "down", "v_charge" }, {"up"} }
-  elseif  _stick == "360"     then _sequence = { { "forward" }, { "forward", "down" }, {"down"}, { "back", "down" }, { "back" }, { "up" } }
-  elseif  _stick == "DQCF"    then _sequence = { { "down" }, {"down", "forward"}, {"forward"}, { "down" }, {"down", "forward"}, {"forward"} }
-  elseif  _stick == "720"     then _sequence = { { "forward" }, { "forward", "down" }, {"down"}, { "back", "down" }, { "back" }, { "up" }, { "forward" }, { "forward", "down" }, {"down"}, { "back", "down" }, { "back" } }
-  -- full moves special cases
-  elseif  _stick == "back dash" then _sequence = { { "back" }, {}, { "back" } }
-  elseif  _stick == "forward dash" then _sequence = { { "forward" }, {}, { "forward" } }
-  elseif  _stick == "back dash cancel" then _sequence = { { "back" }, {}, { "back" } }
-  elseif  _stick == "forward dash cancel" then _sequence = { { "forward" }, {}, { "forward" } }
-  elseif  _stick == "Shun Goku Ratsu" then _sequence = { { "LP" }, {}, {}, { "LP" }, { "forward" }, {"LK"}, {}, { "HP" } }
-  elseif  _stick == "Kongou Kokuretsu Zan" then _sequence = { { "down" }, {}, { "down" }, {}, { "down", "LP", "MP", "HP" } }
-  elseif _stick == "PB-light" then _sequence = { {"LP"}, {}, {"LP"}, {}, {"LP"}, {}, {"LP"}, {}, {"LP"},{},{"LP"} } 
-  elseif _stick == "PB-medium" then  _sequence = { {"MP"}, {}, {"MP"}, {}, {"MP"}, {}, {"MP"}, {}, {"MP"},{},{"MP"} }
-  elseif _stick == "PB-heavy" then  _sequence = { {"HP"}, {}, {"HP"}, {}, {"HP"}, {}, {"HP"}, {}, {"HP"}, {} ,{"HP"} }
-  elseif _stick == "PB-ascending" then _sequence = { {"LP"}, {"LK"}, {"MP"}, {"MK"}, {"HP"},{"HK"} }
-  elseif _stick == "PB-descending" then _sequence = { {"HP"}, {"HP"},{"MP"},{"MK"}, {"LP"},{"LK"} }
-  end
+  local _sequence = util.copytable(MOVE_SEQUENCES[_stick] or {})
 
   if _delay_type == "delay_before" then
     for i=0, _delay_num do
