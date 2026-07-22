@@ -2,52 +2,48 @@ local MemoryMap = require './scripts/memory-map'
 local util = require './scripts/utilities'
 local HotkeyEvents = require './scripts/hotkey-events'
 
-local function swap_inputs(_out_input_table)
-  local function swap(_input)
-    local carry = _out_input_table["P1 ".._input]
-    _out_input_table["P1 ".._input] = _out_input_table["P2 ".._input]
-    _out_input_table["P2 ".._input] = carry
-  end
+-- The 10 directional/button input keys every player has -- shared by
+-- swap_inputs (P1<->P2 swap) and process_pending_input_sequence's
+-- cancel-all-input reset, which previously hardcoded this same list twice.
+local INPUT_KEYS = {
+  "Up", "Down", "Left", "Right",
+  "Weak Punch", "Medium Punch", "Strong Punch",
+  "Weak Kick", "Medium Kick", "Strong Kick",
+}
 
-  swap("Up")
-  swap("Down")
-  swap("Left")
-  swap("Right")
-  swap("Weak Punch")
-  swap("Medium Punch")
-  swap("Strong Punch")
-  swap("Weak Kick")
-  swap("Medium Kick")
-  swap("Strong Kick")
+local function swap_inputs(_out_input_table)
+  for _, key in ipairs(INPUT_KEYS) do
+    local carry = _out_input_table["P1 "..key]
+    _out_input_table["P1 "..key] = _out_input_table["P2 "..key]
+    _out_input_table["P2 "..key] = carry
+  end
 end
 local function togglecontrolling()
-
 	globals.ui.controlling_p1 = not globals.ui.controlling_p1
-
-	local controlling = "P1"
-
-	if globals.ui.controlling_p1 ~= true then controlling = "P2" end
-
 end
-local function disable_player( player_num )
+local function set_player_input_lock(player_num, locked)
 	local player_addr = MemoryMap.addr(player_num, 0)
+	local value = locked and 0x01 or 0x00
 
-	memory.writebyte(player_addr + MemoryMap.Player.INPUT_LOCK_1, 0x01)
-	memory.writebyte(player_addr + MemoryMap.Player.INPUT_LOCK_2, 0x01)
-end
-local function enable_player( player_num )
-	local player_addr = MemoryMap.addr(player_num, 0)
-
-	memory.writebyte(player_addr + MemoryMap.Player.INPUT_LOCK_1, 0x00)
-	memory.writebyte(player_addr + MemoryMap.Player.INPUT_LOCK_2, 0x00)
+	memory.writebyte(player_addr + MemoryMap.Player.INPUT_LOCK_1, value)
+	memory.writebyte(player_addr + MemoryMap.Player.INPUT_LOCK_2, value)
 end
 local function disable_both_players()
-	disable_player(1)
-	disable_player(2)
+	set_player_input_lock(1, true)
+	set_player_input_lock(2, true)
 end
 local function enable_both_players( )
-	enable_player(1)
-	enable_player(2)
+	set_player_input_lock(1, false)
+	set_player_input_lock(2, false)
+end
+
+-- A hotkey delta is a fresh press mid-match: joypad.getup()'s edge (key
+-- absent this frame, present last frame) via hotkey-events.lua, gated on
+-- a match actually being underway.
+local function is_fresh_press(delta)
+	return globals.state.game_state and globals.state.game_state.match_begun and
+		delta.current == nil and
+		delta.previous == false
 end
 
 -- Was a per-frame-called handle_hotkeys() hand-diffing joypad.getup()
@@ -60,21 +56,13 @@ end
 -- handle_hotkeys() after its own match_begun check passed).
 local function registerHotkeySubscriptions()
 	HotkeyEvents.watchJoypadKey("P1 Coin"):subscribe(function(delta)
-		if
-			globals.state.game_state and globals.state.game_state.match_begun and
-			delta.current == nil and
-			delta.previous == false
-		then
+		if is_fresh_press(delta) then
 			togglecontrolling()
 		end
 	end)
 
 	HotkeyEvents.watchJoypadKey("Volume Down"):subscribe(function(delta)
-		if
-			globals.state.game_state and globals.state.game_state.match_begun and
-			delta.current == nil and
-			delta.previous == false
-		then
+		if is_fresh_press(delta) then
 			if globals.ui.macroLua.playing then
 				globals.ui.macroLua.playcontrol()
 			else
@@ -87,11 +75,7 @@ local function registerHotkeySubscriptions()
 	end)
 
 	HotkeyEvents.watchJoypadKey("Volume Up"):subscribe(function(delta)
-		if
-			globals.state.game_state and globals.state.game_state.match_begun and
-			delta.current == nil and
-			delta.previous == false
-		then
+		if is_fresh_press(delta) then
 			if globals.ui.macroLua.recording then
 				globals.ui.macroLua.reccontrol()
 			else
@@ -282,16 +266,9 @@ local function process_pending_input_sequence(_player_obj, _input, delay)
 
 
   -- Cancel all input
-  _input[_player_obj.prefix.." Up"] = false
-  _input[_player_obj.prefix.." Down"] = false
-  _input[_player_obj.prefix.." Left"] = false
-  _input[_player_obj.prefix.." Right"] = false
-  _input[_player_obj.prefix.." Weak Punch"] = false
-  _input[_player_obj.prefix.." Medium Punch"] = false
-  _input[_player_obj.prefix.." Strong Punch"] = false
-  _input[_player_obj.prefix.." Weak Kick"] = false
-  _input[_player_obj.prefix.." Medium Kick"] = false
-  _input[_player_obj.prefix.." Strong Kick"] = false
+  for _, key in ipairs(INPUT_KEYS) do
+    _input[_player_obj.prefix.." "..key] = false
+  end
 
   -- Charge moves memory locations
   -- P1

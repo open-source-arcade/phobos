@@ -66,8 +66,8 @@ MemoryMap.Player = {
   CHAR_SEL_CURSOR        = 0x003, -- byte, character-select cursor position (stage-select.lua, P1 only observed)
 
   -- Written together (both 0x01 to disable, both 0x00 to re-enable) by
-  -- controller.lua's disable_player()/enable_player() -- locks a player
-  -- out of giving input.
+  -- controller.lua's set_player_input_lock() -- locks a player out of
+  -- giving input.
   INPUT_LOCK_1           = 0x200,
   INPUT_LOCK_2           = 0x3B4,
 
