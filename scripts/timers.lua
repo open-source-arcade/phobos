@@ -188,18 +188,17 @@ local function draw_push_block_push_back_timer(player_adr, coords)
 end
 
 local function get_move_strength(move_strength)
-    local move_strength_display
-    if move_strength == 0 then
-        move_strength_display = S.timers.MOVE_STRENGTH_NONE_LIGHT
-    elseif move_strength == 1 then 
-        move_strength_display = S.timers.MOVE_STRENGTH_MEDIUM
-    elseif move_strength == 2 then 
-        move_strength_display = S.timers.MOVE_STRENGTH_HEAVY
-    elseif move_strength == 3 then 
-        move_strength_display = S.timers.MOVE_STRENGTH_ES
-    else
-        move_strength_display = ""
-    end
+    -- Built fresh per call, NOT hoisted to module scope: S.timers.* are
+    -- live i18n strings that change on a language switch (S.refresh()),
+    -- and a module-level table would freeze them to the load-time
+    -- language -- the same bug class menu.lua's localize() fix addressed.
+    local MOVE_STRENGTH_DISPLAY = {
+        [0] = S.timers.MOVE_STRENGTH_NONE_LIGHT,
+        [1] = S.timers.MOVE_STRENGTH_MEDIUM,
+        [2] = S.timers.MOVE_STRENGTH_HEAVY,
+        [3] = S.timers.MOVE_STRENGTH_ES,
+    }
+    local move_strength_display = MOVE_STRENGTH_DISPLAY[move_strength] or ""
     return move_strength.." ( "..move_strength_display.." )"
 end
 
