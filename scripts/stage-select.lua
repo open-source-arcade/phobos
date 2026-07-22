@@ -26,24 +26,26 @@ local CHAR_IDS = {
 	Jedah     = 0x0F
 }
 
+local CHAR_ID_TO_STAGE = {
+	[CHAR_IDS.Bulleta]   = stageData.STAGE_VALUES.WarAgony,
+	[CHAR_IDS.Demitri]   = stageData.STAGE_VALUES.FeastOfTheDamned,
+	[CHAR_IDS.Gallon]    = stageData.STAGE_VALUES.ConcreteCave,
+	[CHAR_IDS.Victor]    = stageData.STAGE_VALUES.ForeverTorment,
+	[CHAR_IDS.Zabel]     = stageData.STAGE_VALUES.IronHorseIronTerror,
+	[CHAR_IDS.Morrigan]  = stageData.STAGE_VALUES.DesertedChateau,
+	[CHAR_IDS.Anakaris]  = stageData.STAGE_VALUES.RedThirst,
+	[CHAR_IDS.Felicia]   = stageData.STAGE_VALUES.TowerOfArrogance,
+	[CHAR_IDS.Bishamon]  = stageData.STAGE_VALUES.Abaraya,
+	[CHAR_IDS.Aulbath]   = stageData.STAGE_VALUES.GreenScream,
+	[CHAR_IDS.Sasquatch] = stageData.STAGE_VALUES.ForeverTorment,
+	[CHAR_IDS.QBee]      = stageData.STAGE_VALUES.VanityParadise,
+	[CHAR_IDS.LeiLei]    = stageData.STAGE_VALUES.VanityParadise,
+	[CHAR_IDS.Lilith]    = stageData.STAGE_VALUES.DesertedChateau,
+	[CHAR_IDS.Jedah]     = stageData.STAGE_VALUES.FetusOfGod,
+}
+
 local function resolve_char_id_to_stage_value(char_id)
-	if     char_id == CHAR_IDS["Bulleta"]   then return stageData["STAGE_VALUES"].WarAgony
-	elseif char_id == CHAR_IDS["Demitri"]   then return stageData["STAGE_VALUES"].FeastOfTheDamned
-	elseif char_id == CHAR_IDS["Gallon"]    then return stageData["STAGE_VALUES"].ConcreteCave
-	elseif char_id == CHAR_IDS["Victor"]    then return stageData["STAGE_VALUES"].ForeverTorment
-	elseif char_id == CHAR_IDS["Zabel"]     then return stageData["STAGE_VALUES"].IronHorseIronTerror
-	elseif char_id == CHAR_IDS["Morrigan"] 	then return stageData["STAGE_VALUES"].DesertedChateau
-	elseif char_id == CHAR_IDS["Anakaris"] 	then return stageData["STAGE_VALUES"].RedThirst
-	elseif char_id == CHAR_IDS["Felicia"]   then return stageData["STAGE_VALUES"].TowerOfArrogance
-	elseif char_id == CHAR_IDS["Bishamon"]  then return stageData["STAGE_VALUES"].Abaraya
-	elseif char_id == CHAR_IDS["Aulbath"]   then return stageData["STAGE_VALUES"].GreenScream
-	elseif char_id == CHAR_IDS["Sasquatch"]	then return stageData["STAGE_VALUES"].ForeverTorment
-	elseif char_id == CHAR_IDS["QBee"]      then return stageData["STAGE_VALUES"].VanityParadise
-	elseif char_id == CHAR_IDS["LeiLei"]    then return stageData["STAGE_VALUES"].VanityParadise
-	elseif char_id == CHAR_IDS["Lilith"]    then return stageData["STAGE_VALUES"].DesertedChateau
-	elseif char_id == CHAR_IDS["Jedah"]     then return stageData["STAGE_VALUES"].FetusOfGod
-	else                                         return nil
-	end
+	return CHAR_ID_TO_STAGE[char_id]
 end
 
 local function registerStart()
@@ -69,5 +71,6 @@ end
 
 local stageSelectModule = {
 	["registerStart"] = registerStart,
+	["resolve_char_id_to_stage_value"] = resolve_char_id_to_stage_value,
 }
 return stageSelectModule
