@@ -1,35 +1,13 @@
 local MemoryMap = require './scripts/state/memory-map'
 local StateEvents = require './scripts/core/state-events'
+local PercentRoll = require './scripts/trainers/percent-roll'
 
 -- Values to write into memory
 local auto_guard_addr_1 = MemoryMap.System.AUTOGUARD_TOGGLE_1
 local auto_guard_addr_2 = MemoryMap.System.AUTOGUARD_TOGGLE_2
 
 local function get_block_chance()
-    local block_freq_value = globals.config.options.p2_block_chance
-    local function maybe(x) 
-        if 100 * math.random() < x then 
-            return true
-        else 
-            return false
-        end  
-    end    
-
-    local should_block = false
-
-    if block_freq_value == 0x2 then
-        should_block = maybe(35)
-    elseif block_freq_value == 0x3 then
-        should_block = maybe(50)
-    elseif block_freq_value == 0x4 then
-        should_block = maybe(65)
-    elseif block_freq_value == 0x5 then
-        should_block = true
-    elseif block_freq_value == 0x1 then
-        should_block = false
-    end
-
-    return should_block    
+    return PercentRoll.roll(globals.config.options.p2_block_chance)
 end
 
 local block_started_frame = nil

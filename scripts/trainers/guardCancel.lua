@@ -1,32 +1,10 @@
 local MemoryMap = require './scripts/state/memory-map'
 local S = require './scripts/i18n/strings'
 local StateEvents = require './scripts/core/state-events'
+local PercentRoll = require './scripts/trainers/percent-roll'
 
 local function shouldGC()
-	local GC_freq_value = globals.config.options.gc_freq
-    local function maybe(x) 
-        if 100 * math.random() < x then 
-            return true
-        else 
-            return false
-        end  
-    end    
-
-	local should_GC = false
-
-	if GC_freq_value == 0x2 then
-        should_GC = maybe(35)
-    elseif GC_freq_value == 0x3 then
-        should_GC = maybe(50)
-	elseif GC_freq_value == 0x4 then
-		should_GC = maybe(65)
-	elseif GC_freq_value == 0x5 then
-        should_GC = true
-    elseif GC_freq_value == 0x1 then
-		should_GC = false
-    end
-
-    return should_GC
+	return PercentRoll.roll(globals.config.options.gc_freq)
 end
 local function run_one_frame_special(defender_num, defender_prefix)
 	-- 1f specials/supers
