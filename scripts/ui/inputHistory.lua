@@ -1,5 +1,4 @@
 local MemoryMap = require './scripts/state/memory-map'
-local util = require './scripts/utilities'
 local S = require './scripts/i18n/strings'
 local Reactive = require './scripts/core/reactive'
 
@@ -30,94 +29,21 @@ img_9_dir
 }
 local input_history_size_max = 80
 
--- create as a Stream so we can push values directly
--- these producers send human input on each frame where the input changed
--- they remember the 100 most recent messages
--- TODO interleave them with skipped frames to create a true input history
+-- Pushed once per recorded (deduped) P1/P2 input change -- rawStateService.lua
+-- subscribes to the P1 stream for its console input log. Frameskip doesn't
+-- lose precision here: VSAV's own frameskip (training_settings.game_speed,
+-- see scripts/trainers/vsav-test-menu.lua) runs the game's logic twice per
+-- displayed frame but freezes controller input across the skipped tick, so
+-- a once-per-displayed-frame read (this file's cadence) already sees the
+-- true value. See project memory / fbneo docs/windowing-gui-layers-notes.md
+-- for the one place this genuinely does cost precision: game-internal
+-- timers (e.g. the GC timer below), which decrement once per internal tick
+-- and so can jump by 2 between reads during a skip cycle -- not fixable
+-- Lua-side, tracked there as a native-hook TODO instead.
 local p1_input_history_producer = Reactive.Stream.new(100)
 local p2_input_history_producer = Reactive.Stream.new(100)
 
-
--- HISTORY
-local history = {}
-local history_sections = {
-    global = 1,
-    P1 = 2,
-    P2 = 3,
-}
-local history_categories = {}
-local history_recording_on = false
-local history_category_count = 0
-local history_size_max = 100
 local frame_number = 0
--- History (get_text_width/string_hash/string_to_color moved to utilities.lua --
--- this file used to carry byte-identical duplicates of all three; use
--- util.* below instead)
-
-  local history_enabled = false
-  history_recording_on = false
-  local history_categories_shown =
-{
-}
-local function history_add_entry(_section_name, _category_name, _event_name)
-  if not history_enabled then return end
-  if not history_recording_on then return end
-
-  _event_name = _event_name or ""
-  _category_name = _category_name or ""
-  _section_name = _section_name or "global"
-  if history_sections[_section_name] == nil then _section_name = "global" end
-
-  if not history_categories_shown[_category_name] then return end
-
-  -- Add category if it does not exists
-  if history_categories[_category_name] == nil then
-    history_categories[_category_name] = history_category_count
-    history_category_count = history_category_count + 1
-  end
-
-  -- Insert frame if it does not exists
-  if #history == 0 or history[#history].frame ~= frame_number then
-    table.insert(history, {
-      frame = frame_number,
-      events = {}
-    })
-  end
-
-  -- Remove overflowing history frame
-  while #history > history_size_max do
-    table.remove(history, 1)
-  end
-
-  local _current_frame = history[#history]
-  table.insert(_current_frame.events, {
-    name = _event_name,
-    section = _section_name,
-    category = _category_name,
-    color = util.string_to_color(_event_name)
-  })
-end
-
-local history_filtered = {}
-local function history_update()
-  history_filtered = {}
-  if not history_enabled then return end
-
-  -- compute filtered history
-  for _i = 1, #history do
-    local _frame = history[_i]
-    local _filtered_frame = { frame = _frame.frame, events = {}}
-    for _j, _event in ipairs(_frame.events) do
-      if history_categories_shown[_event.category] then
-        table.insert(_filtered_frame.events, _event)
-      end
-    end
-
-    if #_filtered_frame.events > 0 then
-      table.insert(history_filtered, _filtered_frame)
-    end
-  end
-end
 
 local function make_input_history_entry(_prefix, _input)
   local _up = _input[_prefix.." Up"]
@@ -169,79 +95,26 @@ local function is_input_history_entry_equal(_a, _b)
   end
   return true
 end
-local function make_event_history_entry(event)
-    return {
-        type = "event",
-        frame = frame_number,
-        gc_event = globals.ui.gc_event,
-    }
-end
+-- Builds this frame's entry, and if it genuinely differs from the last
+-- recorded one (or the history is empty), records it: appends to _history
+-- (the on-screen scrolling buffer) and pushes it onto _producer (the
+-- cross-module Reactive.Stream, e.g. rawStateService.lua's console log).
+local function push_input_entry(_history, _prefix, _producer, _input)
+  local _entry = make_input_history_entry(_prefix, _input)
 
--- wrapper for _history table updates
--- does the table update + sends input on producer
-local function observable_input_update(_history, _prefix, _entry)
-	if _prefix == "P1" then
-	  p1_input_history_producer(_entry)
-	elseif _prefix == "P2" then
-	  p2_input_history_producer(_entry)
-	else
-		print(S.input_history.DEBUG_UNKNOWN_EDGE_CASE,
-		_entry, _prefix)
-	end
-        table.insert(_history, _entry)
-end
-
-local function update_input_history(_history, _prefix, _input, isEvent, event)
-  local _entry
-
-  if isEvent then
-     _entry = make_event_history_entry(event)
-  else
-      _entry = make_input_history_entry(_prefix, _input)
-  end
-  if #_history == 0 then
-    if _entry.type then -- don't broadcast events on input chan
-      table.insert(_history, _entry)
-    else
-      observable_input_update(_history, _prefix, _entry)
-    end
-  else
-    local _last_entry = _history[#_history]
-    local _last_event_entry = nil
-    for i = #_history, 1, -1 do
-        if _last_event_entry == nil and _history[i].type == "event" then 
-            _last_event_entry = _history[i]
-        end
-    end
-    if isEvent then
-    else
-        if _last_entry.frame ~= frame_number and not is_input_history_entry_equal(_entry, _last_entry) then
-          observable_input_update(_history, _prefix, _entry)
-        end
-    end
+  if #_history == 0 or
+      (_history[#_history].frame ~= frame_number and
+       not is_input_history_entry_equal(_entry, _history[#_history])) then
+    _producer(_entry)
+    table.insert(_history, _entry)
   end
 
   while #_history > input_history_size_max do
     table.remove(_history, 1)
   end
-  
-  while #globals.ui.input_history > input_history_size_max do
-    table.remove(globals.ui.input_history, 1)
-  end
 end
 
 local function draw_input_history_entry(_entry, _x, _y, color, step)
-  if _entry and _entry.type then
-    if _entry.gc_event == "p1_gc_begin" then
-      gui.text(_x + 1 , _y - 9, S.input_history.GC, "#00FF00")
-      gui.box(_x + 10, _y - 9, _x + step - 1, _y - 4, "#99EE9977", "#99EE9977")
-    elseif _entry.gc_event == "p1_gc_in_progress" then
-      gui.box(_x , _y - 9, _x + step - 2, _y - 4, "#99EE9977","#99EE9977")
-    elseif _entry.gc_event == "p1_gc_ended" then
-      gui.text(_x + 1 , _y - 9, S.input_history.GC, "#FF0000")
-    end
-    return
-  end
 	local no_buttons =  _entry.buttons[1] == false and
 						_entry.buttons[2] == false and
 						_entry.buttons[3] == false and
@@ -298,13 +171,8 @@ local function remove_nedge_events(_history)
 	local last_direction = nil
 	local last_buttons = {nil, nil, nil, nil, nil, nil}
 	for _i = 1, #_history, 1 do
-		-- check if history entry is an input event or game state evnt
-		-- -- for game state event, just append, do not change
 		local current_entry = _history[_i]
-		if current_entry.type then
-			-- game state event, append and ignore
-			table.insert(cleaned_history, current_entry)
-		elseif (current_entry.gc_event ~= "p1_gc_none") then
+		if (current_entry.gc_event ~= "p1_gc_none") then
 			table.insert(cleaned_history, current_entry)
 			-- if gc/pb occurs, display even if no new button presses
 			last_direction = current_entry.direction
@@ -332,16 +200,14 @@ local function draw_input_history(_history, _x, _y, _is_left)
   local _step_x_both = 38
   local _step_x_dirs_only = 18
   local _step_x_buttons_only = 38
-  local _step_x_event = 38
 
-  local num_idle = 0 
+  local num_idle = 0
   local num_buttons_only = 0
   local num_dirs_only = 0
   local num_both = 0
-  local num_event = 0
 
   local _j = 0
-  
+
   local color = "black"
   local scroll_offset = 0
   if globals.config.options.inp_history_scroll > #_history then
@@ -352,17 +218,12 @@ local function draw_input_history(_history, _x, _y, _is_left)
   for _i = #_history - scroll_offset, 1, -1 do
     local _entry = _history[_i]
     local state = nil
-    local no_buttons
-    if _entry and _entry.type then
-        no_buttons = true
-    else
-        no_buttons = _entry.buttons[1] == false and
+    local no_buttons = _entry.buttons[1] == false and
 		_entry.buttons[2] == false and
 		_entry.buttons[3] == false and
 		_entry.buttons[4] == false and
 		_entry.buttons[5] == false and
-		_entry.buttons[6] == false  
-    end
+		_entry.buttons[6] == false
 	local step = 0
 	if no_buttons == false and _entry.direction ~= 5 then
 		state = "both"
@@ -384,14 +245,13 @@ local function draw_input_history(_history, _x, _y, _is_left)
 
 
 	local _current_x =
-		_x 
-		- (num_both  * _step_x_both) 
+		_x
+		- (num_both  * _step_x_both)
 		- (num_idle * _step_x_idle)
 		- (num_dirs_only * _step_x_dirs_only)
 		- (num_buttons_only * _step_x_buttons_only)
-		- (num_event * _step_x_event)
 
-	
+
     local _entry_offset = 0
     if _is_left then _entry_offset = 13 end
     draw_input_history_entry(_entry, _current_x + _entry_offset, _y, color, step)
@@ -420,8 +280,6 @@ local function draw_input_history(_history, _x, _y, _is_left)
 	local held_length_x = 18
 	if state == "idle" then
 		held_length_x = 16
-	elseif state == "event" then 
-		held_length_x = 18
 	elseif state == "directions_only" then
 		held_length_x = 14
 	elseif state == "buttons_only" then
@@ -439,17 +297,19 @@ end
 local function reset_inp_history_scroll()
     globals.config.options.inp_history_scroll = 0
 end
+-- p1_gc_timer decrements once per internal engine tick, not once per
+-- displayed frame -- under VSAV's own frameskip (game_speed > 0, see
+-- push_input_entry's comment above) it can drop by 2 between reads, so a
+-- "timer hits exactly 0" transition can be observed a frame late. Not
+-- fixable here (no hook below once-per-displayed-frame granularity);
+-- tracked as a native-hook TODO in fbneo's docs/windowing-gui-layers-notes.md.
 local function handle_gc_event()
     local p1_gc_timer = memory.readbyte(MemoryMap.PlayerAbsolute.P1_BLOCK_STUN_TIMER)
 
-    -- todo: GC event history should be moved to a tick-based queue
-    -- (ie accommodate frameskip for more granular event data)
     if p1_gc_timer == 0 and globals.ui.gc_event == "p1_gc_in_progress" then
       globals.ui.gc_event = "p1_gc_ended"
-      history_add_entry("P1", "GC", globals.ui.gc_event)
     elseif globals.ui.gc_event == "p1_gc_none" and p1_gc_timer > 0 then
       globals.ui.gc_event = "p1_gc_begin"
-      history_add_entry("P1", "GC", globals.ui.gc_event)
     elseif p1_gc_timer > 0 then
         globals.ui.gc_event = "p1_gc_in_progress"
     elseif globals.ui.gc_event == "p1_gc_ended" then
@@ -473,10 +333,8 @@ local inpHistoryModule = {
         handle_gc_event()
 
         if globals.ui.show_menu ~= true then
-            update_input_history(globals.ui.input_history[1], "P1", _input, true, {})
-            update_input_history(globals.ui.input_history[1], "P1", _input)
-            update_input_history(globals.ui.input_history[2], "P2", _input)
-            history_update()				
+            push_input_entry(globals.ui.input_history[1], "P1", p1_input_history_producer, _input)
+            push_input_entry(globals.ui.input_history[2], "P2", p2_input_history_producer, _input)
             return
         end
     end,
