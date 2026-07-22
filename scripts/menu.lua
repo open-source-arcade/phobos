@@ -766,7 +766,6 @@ return {
             checkbox_menu_item(S.menu.labels.TECH_THROWS, training_settings, "p2_throw_tech",0,S.menu.descriptions.TECH_THROWS_DESC),
             list_menu_item(S.menu.labels.MIN_PB_INPUTS, training_settings, "min_pb_inputs", S.menu.choices.MIN_PB_INPUTS, 1, S.menu.descriptions.MIN_PB_INPUTS_DESC);
             list_menu_item(S.menu.labels.GUARD, training_settings, "guard", guard,1, S.menu.descriptions.GUARD_DESC),
-            -- integer_menu_item("# Guard Frames", training_settings, "p2_refill_timer", 0, 20, false, 0, nil, S.menu.descriptions.REFILL_TIMER_DESC),
 
             p2_block_chance_menu_item,
             list_menu_item(S.menu.labels.GUARD_ACTION_TYPE, training_settings, "guard_action", guard_action_type, 1, S.menu.descriptions.GUARD_ACTION_TYPE_DESC_LIST, S.menu.descriptions.GUARD_ACTION_TYPE_DEFAULT_DESC),
@@ -785,9 +784,6 @@ return {
     {
       name = S.menu.categories.DISPLAY,
       entries = {
-        -- checkbox_menu_item("Use Custom Palettes *at your own risk*", training_settings, "enable_custom_palette", S.menu.descriptions.HUD_DESC),
-        -- integer_menu_item("P1 Char Palette", training_settings, "p1_char_palette", 0, 255, false, 0,0,"Scroll through these on char select to see if you like one\nMany do not look good"),
-        -- integer_menu_item("P2 Char Palette", training_settings, "p2_char_palette", 0, 255, false, 0,0,"Scroll through these on char select to see if you like one\nMany do not look good"),
 
         integer_menu_item(S.menu.labels.SCROLL_INPUT_VIEWER, training_settings, "inp_history_scroll", 0, 80, false, 0,0,S.menu.descriptions.SCROLL_INPUT_VIEWER_DESC),
         checkbox_menu_item(S.menu.labels.HUD, training_settings, "display_hud", S.menu.descriptions.HUD_DESC),
@@ -799,7 +795,6 @@ return {
         checkbox_menu_item(S.menu.labels.DAMAGE_CALC, training_settings, "show_damage_calc",1, S.menu.descriptions.DAMAGE_CALC_DESC),
         checkbox_menu_item(S.menu.labels.SCROLLING_INPUT, training_settings, "show_scrolling_input",1, S.menu.descriptions.SCROLLING_INPUT_DESC),
         checkbox_menu_item(S.menu.labels.GC_TRAINER, training_settings, "show_gc_trainer", 1,S.menu.descriptions.GC_TRAINER_DESC),
-        -- checkbox_menu_item(S.menu.labels.PUSHBOX_DISTANCE, training_settings, "show_x_distance", 1,S.menu.descriptions.PUSHBOX_DISTANCE_DESC),
         list_menu_item(S.menu.labels.PUSHBOX_DISTANCE, training_settings, "show_x_distance", S.menu.choices.SHOW_PUSHBOX_DISTANCE,1,S.menu.descriptions.PUSHBOX_DISTANCE_DESC),
 
         checkbox_menu_item(S.menu.labels.IAD_TRAINER, training_settings, "display_airdash_trainer", 0,S.menu.descriptions.IAD_TRAINER_DESC),
@@ -884,7 +879,6 @@ local menuModule = {
         globals.stats.p2_current_move_list = p2_reversal_names
       end
 
-        -- globals.ui.show_menu = true
         if globals.ui.show_menu then
           local _current_entry = menu[main_menu_selected_index].entries[sub_menu_selected_index]
       
@@ -1050,11 +1044,6 @@ local menuModule = {
             end
           end
       
-          -- recording slots special display
-          -- if main_menu_selected_index == 3 then
-          --   local _t = string.format("%d frames", #recording_slots[training_settings.current_recording_slot].inputs)
-          --   gui.text(_menu_box_left + 83, _menu_y + 2 * _menu_y_interval, _t, text_disabled_color, text_default_border_color)
-          -- end
       
           if not is_main_menu_selected then
             if menu[main_menu_selected_index].entries[sub_menu_selected_index].legend then

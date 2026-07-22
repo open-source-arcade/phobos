@@ -1,6 +1,6 @@
 --[[
-  emu.registerbefore body, moved out of vsav_training_master_script.lua
-  verbatim. This is the per-frame pipeline: controller input, dummy-neutral
+  emu.registerbefore body, moved out of vsav_training_master_script.lua.
+  This is the per-frame pipeline: controller input, dummy-neutral
   output, and several globals.* fields flow from one step into the next in
   a specific order, so -- like register-start.lua -- it stays one function
   rather than a generic registry.

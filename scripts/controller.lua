@@ -286,12 +286,6 @@ local function process_pending_input_sequence(_player_obj, _input, delay)
   end
 
 
-  -- if is_menu_open then
-  --   return
-  -- end
-  -- if not is_in_match then
-  --   return
-  -- end
 
   -- Cancel all input
   _input[_player_obj.prefix.." Up"] = false
@@ -351,41 +345,11 @@ local function process_pending_input_sequence(_player_obj, _input, delay)
       _input_name = _input_name.."Medium Kick"
     elseif _current_frame_input[i] == "HK" then
       _input_name = _input_name.."Strong Kick"
-    -- elseif _current_frame_input[i] == "h_charge" then
-    --   if _player_obj.char_str == "urien" then
-    --     memory.writeword(_gauges_base + _gauges_offsets[1], 0xFFFF)
-    --   elseif _player_obj.char_str == "oro" then
-    --     memory.writeword(_gauges_base + _gauges_offsets[3], 0xFFFF)
-    --   elseif _player_obj.char_str == "chunli" then
-    --   elseif _player_obj.char_str == "q" then
-    --     memory.writeword(_gauges_base + _gauges_offsets[1], 0xFFFF)
-    --     memory.writeword(_gauges_base + _gauges_offsets[2], 0xFFFF)
-    --   elseif _player_obj.char_str == "remy" then
-    --     memory.writeword(_gauges_base + _gauges_offsets[2], 0xFFFF)
-    --     memory.writeword(_gauges_base + _gauges_offsets[3], 0xFFFF)
-    --   elseif _player_obj.char_str == "alex" then
-    --     memory.writeword(_gauges_base + _gauges_offsets[5], 0xFFFF)
-    --   end
-    -- elseif _current_frame_input[i] == "v_charge" then
-    --   if _player_obj.char_str == "urien" then
-    --     memory.writeword(_gauges_base + _gauges_offsets[2], 0xFFFF)
-    --     memory.writeword(_gauges_base + _gauges_offsets[4], 0xFFFF)
-    --   elseif _player_obj.char_str == "oro" then
-    --     memory.writeword(_gauges_base + _gauges_offsets[1], 0xFFFF)
-    --   elseif _player_obj.char_str == "chunli" then
-    --     memory.writeword(_gauges_base + _gauges_offsets[1], 0xFFFF)
-    --   elseif _player_obj.char_str == "q" then
-    --   elseif _player_obj.char_str == "remy" then
-    --     memory.writeword(_gauges_base + _gauges_offsets[1], 0xFFFF)
-    --   elseif _player_obj.char_str == "alex" then
-    --     memory.writeword(_gauges_base + _gauges_offsets[4], 0xFFFF)
-    --   end
     end
     _input[_input_name] = true
     _s = _s.._input_name
   end
 
-  --print(_s)
   _player_obj.pending_input_sequence.current_frame = _player_obj.pending_input_sequence.current_frame + 1
   if _player_obj.pending_input_sequence.current_frame > #_player_obj.pending_input_sequence.sequence then
     _player_obj.pending_input_sequence = nil
@@ -412,7 +376,6 @@ local controllerModule = {
       return _input
     end
     swap_inputs(_input)
-    -- joypad.set(_input)
     return _input
 end
 }

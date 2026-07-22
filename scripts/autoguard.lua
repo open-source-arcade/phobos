@@ -86,7 +86,6 @@ local function dummy_guard(cur_keys,player_objects)
     if globals.state.dummy[attacker_prefix.."_status_2"] == "Jump" then
         attacker_is_crouch_attack = false
     end
-    -- print("is crouch?", attacker_is_crouch_attack)
     local p1_x_pos = memory.readword(MemoryMap.addr(1, MemoryMap.Player.X_POS))
 	local p2_x_pos = memory.readword(MemoryMap.addr(2, MemoryMap.Player.X_POS))
     local p1_proj  = memory.readword(MemoryMap.addr(1, MemoryMap.Player.PROJECTILE_ACTIVE))

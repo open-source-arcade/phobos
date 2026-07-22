@@ -50,15 +50,6 @@ local function run_one_frame_special(defender_num, defender_prefix)
 	-- 0x14E 	Palette Effects & Curse , ES/EX, etc
 	-- ES Value is 1E
 	-- EX Value is 1C
-	-- if move_strength == 0x06 then
-	-- 	memory.writebyte(0xFF8800 + 0x14E , 0x1E)
-	-- end
-	-- if isEX then
-	-- 	memory.writebyte(0xFF8800 + 0x14E , 0x1C)
-	-- elseif move_strength == 0x06 then
-	-- 	memory.writebyte(0xFF8800 + 0x14E , 0x1E)
-	-- end
-	-- -- Write WORD at FF8406 to value 0x0E00
 	memory.writeword(MemoryMap.addr(defender_num, MemoryMap.Player.ACTION_SUB_STATE), 0x0E00)
 	memory.writebyte(MemoryMap.Unconfirmed.GUARD_CANCEL_MYSTERY_FLAG, 0x0C)
 end

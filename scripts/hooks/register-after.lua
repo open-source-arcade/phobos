@@ -1,6 +1,6 @@
--- emu.registerafter body, moved out of vsav_training_master_script.lua
--- verbatim. --recording is done after the frame, not before, to catch
--- input from playing macros.
+-- emu.registerafter body, moved out of vsav_training_master_script.lua.
+-- recording is done after the frame, not before, to catch input from
+-- playing macros.
 
 local systemsModule = require './scripts/systems'
 local hotkeyEvents   = require './scripts/hotkey-events'

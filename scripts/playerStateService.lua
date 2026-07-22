@@ -24,8 +24,6 @@ local dash_attack_started_now = false
 local p1_events = {
     dash = {},
     dash_attack = {},
---    jump = {},
---    jump_attack = {},
 }
 
 -- state checking functions associated to keys of p1_events
@@ -62,8 +60,6 @@ local function write_dash_attack_length()
         record["frame_diff"] = atk_input_frame - dash_input_frame
         record["tick_diff"] = atk_input_tick - dash_input_tick
         RingBuffer.push(derived_events.dash_attack_lengths, BUFFER_LEN, record)
-        --print("DA DEBUG:", record, atk_input_frame, dash_input_frame,
-        --    atk_input_tick, dash_input_tick)
     end
 end
 table.insert(p1_event_postprocessors, write_dash_attack_length)

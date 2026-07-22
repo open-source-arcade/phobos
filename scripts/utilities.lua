@@ -132,7 +132,6 @@ local function string_to_color(_str)
 	local _G = _RGBValues[_RGBSwizzle[_SwizzleIndex][2]]
 	local _B = _RGBValues[_RGBSwizzle[_SwizzleIndex][3]]
 
-	--print(string.format("H:%.1f, S:%.1f, L:%.1f | R:%.1f, G:%.1f, B:%.1f", _H, _S, _L, _R, _G, _B))
 
 	local _color = bit.lshift(math.floor(_R * 255), 24) + bit.lshift(math.floor(_G * 255), 16) + bit.lshift(math.floor(_B * 255), 8) + 0xFF
 	return _color
@@ -191,7 +190,6 @@ local function read_object_from_json_file(_file_path)
 	return true
 end
 local function save_training_data()
-	-- backup_recordings()
 	if not write_object_to_json_file(training_settings, training_settings_file) then
 		print(string.format(S.utilities.DEBUG_SAVE_FAILED, training_settings_file))
 	end

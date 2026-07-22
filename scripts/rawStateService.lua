@@ -106,8 +106,6 @@ local rawStateServiceModule = {
 		cycle, frame, tick, dir, btns))
       end)
 
---    local history_sub_p2 = globals.modules.history_service_p2:subscribe(print)
-
     exposed_deltas["dash"] = pluckDeltaSubject(
     	globals.modules.dummy_state_service, 'p1_is_dashing')
     exposed_deltas["attack"] = pluckDeltaSubject(
@@ -118,9 +116,9 @@ local rawStateServiceModule = {
     	globals.modules.dummy_state_service, 'p1_in_air')
 
     -- p2 mirrors p1 above -- same tick-precise delta tracking, just not
-    -- consumed by anything yet. Kept separate from playerObject.lua's own
-    -- frame-based dash/jump-in/pursuit/pushblock diffing (which powers
-    -- different, currently-working trainers) rather than migrating that
+    -- consumed by anything yet. Kept separate from the frame-cadence diffing
+    -- in state-events.lua / scripts/trackers/* (which powers the
+    -- dash/jump-in/pursuit/pushblock trainers) rather than migrating that
     -- onto this system, since the two have different precision guarantees
     -- and unifying them wasn't asked for.
     exposed_deltas_p2["dash"] = pluckDeltaSubject(
@@ -146,9 +144,7 @@ local rawStateServiceModule = {
                 frame = frame+1
             end
             -- ^ The cycle numbers correspond to the frameskip flags
-            --   exposed by the frameskip service in the following way.
-            -- print(cycle, foo.next_frame_will_be_skipped,
-            --       foo.last_frame_was_skipped)
+            --   exposed by the frameskip service in the following way:
             -- 0 false false
             -- 1 true false
             -- 2 false true

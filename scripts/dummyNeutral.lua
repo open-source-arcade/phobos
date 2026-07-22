@@ -78,14 +78,6 @@ local dummyNeutralModule = {
 		else
 			return {}
 		end
-		-- jumping_state = is_jumping()
-
-		-- if jumping_state == true and jump_started_on_frame ~= nil and curFrameCount - jump_started_on_frame > 0 then
-		--     keys = joypad.get()
-		--     away = globals.state.dummy.away_btn
-		--     keys[away] = true
-		--     joypad.set(keys)
-		-- end
     end
 }
 

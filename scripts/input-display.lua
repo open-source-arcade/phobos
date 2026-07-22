@@ -126,9 +126,6 @@ end
 
 -- showinput = true
 
--- gui.register(function()
--- 	displayfunc(showinput)
--- end)
 
 local inputDisplayModule = {
 	["guiRegister"] = function(showinput)

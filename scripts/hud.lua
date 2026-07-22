@@ -415,13 +415,6 @@ local function draw_bishamon_ubk_trainer()
 		if not bish_ubk_distance_object or not distance then
 			return
 		end
-		-- {
-		--     charName = "AU",
-		--     standingDist  = { startDist = 74, endDist = 88 },
-		--     crouchingDist = { startDist = 74, enddist = 90 },
-		--     overlapRange  = { startDist = 74, endDist = 88 }, 
-		--     length = 14
-		-- },
 		if bish_ubk_distance_object.notes then
 			gui.text(50,50, bish_ubk_distance_object.notes, "#FFC0CB")
 		end

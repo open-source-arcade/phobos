@@ -23,7 +23,6 @@ local BLANK_PNG_BYTES = {
   '0x49', '0x45', '0x4E', '0x44', '0xAE', '0x42', '0x60', '0x82'
 }
 
--- local state
 local last_num_inputs = 0
 local tech_hit_input_history = {}
 local icons = {}

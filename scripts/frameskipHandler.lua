@@ -2,9 +2,6 @@
 --https://dammit.typepad.com/blog/2010/03/turbo-speed-frameskip.html
 -- https://dammit.typepad.com/blog/2011/05/turbo-speed-frameskip-revisited.html
 
--- use it as such
--- predictFrameIsSkipped(emu.framecount())
-
 local addr={count=0xFF8109,frame=0xFF810A,}
 local full=109 --set timer speed to slow
 local old,new={},{}
@@ -54,7 +51,6 @@ local frameskipHandlerModule = {
         }
     end,
     ["registerBefore"] = function()
-        -- print(emu.framecount())
         local isSkipFrame = false
 
         new.count=memory.readbyte(addr.count)
@@ -75,11 +71,8 @@ local frameskipHandlerModule = {
             new.skip=new.frame
             isSkipFrame = true
             globals.skip_frame = true
-            --subtract 1 because of the lost frame
-            -- print(old.skip-new.skip-1)
             old.skip=new.skip
         elseif diff<0 then
-            -- print("error: diff =",diff)
         end
 
         old.count=new.count

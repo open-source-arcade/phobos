@@ -1,5 +1,6 @@
 -- input.registerhotkey registrations, moved out of
--- vsav_training_master_script.lua verbatim.
+-- vsav_training_master_script.lua (since extended with the state-capture
+-- toggle on hotkey 2).
 
 local MemoryMap = require './scripts/memory-map'
 local stateCapture = require './scripts/state-capture'

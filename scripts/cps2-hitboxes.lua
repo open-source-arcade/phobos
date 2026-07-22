@@ -85,7 +85,6 @@ local profile = {
 			local stack = {rd(memory.getregister("m68000.a7")), rd(memory.getregister("m68000.a7") + 4)}
 			local target = {["vsav"] = 0x029472, ["vsav2"] = 0x02876C, ["vhunt2"] = 0x02879A, ["vhunt2r1"] = 0x0286E8}
 			target = target[emu.romname()] or target[emu.parentname()]
-			-- print("RD", rd(memory.getregister("m68000.a7")))
 			if any_true({
 				stack[1] ~= target, --must be a command throw setup
 				stack[2] == target + 0x0E, --don't interfere with actual throw attempts
@@ -98,7 +97,6 @@ local profile = {
 		end},
 		{["vsav"] = 0x029638, ["vsav2"] = 0x02893E, ["vhunt2"] = 0x02896C, 
 		func = function() --ranged throws
-			-- print("RD", rd(memory.getregister("m68000.a7")))
 
 			local base = memory.getregister("m68000.a4")
 			insert_throw({
@@ -552,9 +550,6 @@ local update_hitboxes = function()
 end
 
 
--- emu.registerafter( function()
--- 	update_hitboxes()
--- end)
 
 
 --------------------------------------------------------------------------------
@@ -578,7 +573,6 @@ end
 local draw_axis = function(obj)
 	gui.drawline(obj.pos_x, obj.pos_y-hitboxConfig.axis_size, obj.pos_x, obj.pos_y+hitboxConfig.axis_size, hitboxConfig.axis_color)
 	gui.drawline(obj.pos_x-hitboxConfig.axis_size, obj.pos_y, obj.pos_x+hitboxConfig.axis_size, obj.pos_y, hitboxConfig.axis_color)
-	--gui.text(obj.pos_x, obj.pos_y, string.format("%06X", obj.base)) --debug
 end
 
 local _p2_attacking = false 
@@ -598,10 +592,8 @@ local function find_closest_hurtbox( hurtboxes, hitboxes )
 		print(S.cps2_hitboxes.DEBUG_HITBOX_RIGHT, hitbox.right)
 		local closest_hurtbox = nil
 		for k,hurtbox in pairs(hurtboxes) do
-			-- print("Iterating", v)
 			if hurtbox.player == 2 then
 				print(S.cps2_hitboxes.DEBUG_P2_HURTBOX)
-				-- print(serialize(hurtbox))
 				print(S.cps2_hitboxes.DEBUG_HURTBOX_LEFT, hurtbox.left)
 				if hurtbox.left < cur_distance then
 					cur_distance =  hurtbox.left  - hitbox.right 
@@ -617,8 +609,6 @@ local function find_closest_hurtbox( hurtboxes, hitboxes )
 
 end
 local function draw_hurtbox_dist(hurtboxes, hitboxes)
-	-- print("hurtboxes", serialize(hurtboxes))
-	-- print("hitboxes", serialize(hitboxes))
 	find_closest_hurtbox(hurtboxes, hitboxes)
 end
 local render_hitboxes = function()
@@ -641,7 +631,6 @@ local render_hitboxes = function()
 		for _, obj in ipairs(f) do
 			if obj[entry] then
 				if obj[entry] ~= nil and obj[entry] then
-					-- print("Entry", obj[entry])
 				end
 				if obj[entry]['type'] == "push" then
 					local cur_pushes = obj[entry]
@@ -650,26 +639,18 @@ local render_hitboxes = function()
 						pushes.p1 = cur_pushes
 					end
 					if pushes.p1 then
-						-- print("Testinb Match", serialize(cur_pushes), serialize(pushes.p1))
 						if cur_pushes.right ~= pushes.p1.right then
-							-- print("NO MATCH Pushing p2...")
 							pushes.p2 = cur_pushes	
 						end
 					end
-					-- print("pushes result")
-					-- print(serialize(pushes))
-					-- gui.box(int x1, int y1, int x2, int y2 [, type fillcolor [, outlinecolor]])
-					-- gui.box(left, top, right, bottom, "grey", "black")
 				end
 				if obj[entry]['type'] == "vulnerability" then
 					local cur_hurtbox = obj[entry]
 					table.insert(hurtboxes, cur_hurtbox)
 				end
 				if obj[entry]['type'] == "attack" then
-					-- _p2_attacking = true
 					local cur_hitbox = obj[entry]
 					table.insert(hitboxes, cur_hitbox)
-					-- print("heres the table:", hitboxes)
 				else
 					_p2_attacking = false
 	
@@ -680,7 +661,6 @@ local render_hitboxes = function()
 			end
 		end
 	end
-	-- draw_hurtbox_dist(hurtboxes,hitboxes)
 	hitboxConfig.pushboxes = pushes
 	if config_globals.config.options.display_hitbox_default == true then
 		if config_globals.config.options.display_pushbox_axis then
@@ -692,46 +672,9 @@ local render_hitboxes = function()
 end
 
 
--- gui.register(function()
--- 	render_hitboxes()
--- end)
 
 
 --------------------------------------------------------------------------------
--- hotkey functions
-
--- input.registerhotkey(1, function()
--- 	hitboxConfig.blank_screen = not hitboxConfig.blank_screen
--- 	render_hitboxes()
--- 	emu.message((hitboxConfig.blank_screen and "activated" or "deactivated") .. " blank screen mode")
--- end)
-
-
--- input.registerhotkey(2, function()
--- 	hitboxConfig.draw_axis = not hitboxConfig.draw_axis
--- 	render_hitboxes()
--- 	emu.message((hitboxConfig.draw_axis and "showing" or "hiding") .. " object axis")
--- end)
-
-
--- input.registerhotkey(3, function()
--- 	hitboxConfig.draw_mini_axis = not hitboxConfig.draw_mini_axis
--- 	render_hitboxes()
--- 	emu.message((hitboxConfig.draw_mini_axis and "showing" or "hiding") .. " hitbox axis")
--- end)
-
-
--- input.registerhotkey(4, function()
--- 	hitboxConfig.draw_pushboxes = not hitboxConfig.draw_pushboxes
--- 	render_hitboxes()
--- 	emu.message((hitboxConfig.draw_pushboxes and "showing" or "hiding") .. " pushboxes")
--- end)
-
-
--- input.registerhotkey(5, function()
--- 	hitboxConfig.draw_throwable_boxes = not hitboxConfig.draw_throwable_boxes
--- 	render_hitboxes()
--- 	emu.message((hitboxConfig.draw_throwable_boxes and "showing" or "hiding") .. " throwable boxes")
 -- end)
 
 
@@ -772,24 +715,20 @@ local whatgame = function()
 	for _, module in ipairs(profile) do
 		for _, shortname in ipairs(module.games) do
 			if emu.romname() == shortname or emu.parentname() == shortname then
-				-- print("drawing hitboxes for " .. emu.gamename())
 				game = module
 				initialize_throw_buffer()
 				if not emu.registerfuncs then
 					if game.breakpoints then
-						-- print("(FBA-rr 0.0.7+ can show throwboxes for this game.)")
 					end
 					return
 				end
 				for _, bp in ipairs(game.breakpoints or {}) do
 					local pc = bp[emu.romname()] or bp[shortname] + game.clones[emu.romname()]
-					-- memory.registerexec(pc, bp.func)
 					table.insert(hitboxConfig.breakpoints, pc)
 				end
 				for _, wp in ipairs(game.watchpoints or {}) do
 					for p = 1, game.number.players do
 						local addr = game.address.player + (p-1) * game.offset.player_space + wp.offset
-						-- memory.registerwrite(addr, wp.size, wp.func)
 						table.insert(hitboxConfig.watchpoints, addr)
 					end
 				end

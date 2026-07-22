@@ -1,5 +1,5 @@
--- gui.register callback body, moved out of vsav_training_master_script.lua
--- verbatim. The enclosing `while true do ... end` main loop (this
+-- gui.register callback body, moved out of vsav_training_master_script.lua.
+-- The enclosing `while true do ... end` main loop (this
 -- callback + macroLuaModule.gameLoop() + the garbage-collect check) stays
 -- in the master script -- that's the program's main loop, not a single
 -- hook.
@@ -36,7 +36,6 @@ local function frame()
 	systemsModule.guiRegisterBeforeCheats()
 	vsavScriptModule.runCheats()
 	systemsModule.guiRegisterAfterCheats()
-	-- dummyStateModule.guiRegister() -- debug
 end
 
 return function()

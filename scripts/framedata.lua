@@ -1,11 +1,6 @@
 local MemoryMap = require './scripts/memory-map'
 local S = require './scripts/strings'
 
--- print("WARNING! Set game to 'NORMAL' speed or you will get back incorrect frame data!")
--- print("This is due to inherent frameskip")
--- print("> 'startup' is the period before the 1st active frame")
--- print("> hitfreeze '*' means the attacker did not get frozen")
-
 local print_header = function()
 	print(S.framedata.HEADER)
 end
@@ -37,18 +32,6 @@ end
 local game, player_old, count, register_count, last_frame, dummy_recovered
 local super_mode = false
 local dummy_cooldown = 10
--- input.registerhotkey(1, function()
--- 	print()
--- end)
-
--- input.registerhotkey(2, function()
--- 	if not game.supering then
--- 		return
--- 	end
--- 	super_mode = not super_mode
--- 	print() print("now tracking: " .. (super_mode and "super moves only" or "all moves"))
--- 	print_header()
--- end)
 
 
 local function initialize_count()
@@ -96,11 +79,7 @@ local function update_frame_data()
 	end
 
 	if not count.active and player[1].attacking and not player_old[1].attacking then --check for start of the attack
-		-- print("Started up")
 		initialize_count()
-	end
-	if count.active then
-		-- print("dimitri gettin in dat")
 	end
 	if count.active and not count.startup then --check for hit
 		if player[1].superfreeze and not player_old[1].superfreeze and not count.prefreeze then --superfreeze just started
@@ -178,7 +157,6 @@ local frameDataModule = {
 	end,
 	["registerAfter"] = function(mo_enable_frame_data, command_func)
 		gc_command = command_func
-		-- print("world",gc_command)
 		if globals.config.options.mo_enable_frame_data == true then
 			register_count = register_count + 1
 			if register_count == game.update.cycle then
@@ -201,13 +179,6 @@ local frameDataModule = {
 			for m, shortname in ipairs(module.games) do
 				if emu.romname() == shortname or emu.parentname() == shortname then
 					game = module
-					-- print("tracking " .. shortname .. " frame data")
-					if fba and (emu.sourcename() == "CPS1" or emu.sourcename() == "CPS2") then
-						-- print("Warning: FBA gives inaccurate results for CPS1/CPS2.")
-					end
-					if game.supering then
-						-- print("Lua hotkey 2: toggle normal/super-only mode")
-					end
 					if game.no_frameskip then
 						print(S.framedata.DEBUG_DISABLING_FRAMESKIP)
 					end

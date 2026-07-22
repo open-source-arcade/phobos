@@ -34,15 +34,7 @@ img_9_dir
 }
 local input_history_size_max = 80
 
--- create as a subject so we can push values directly
--- https://github.com/bjornbytes/RxLua/tree/master/doc#subject
--- both P1 and P2 producers send events of the form:
--- {direction=5,
--- 	buttons={false, false, false, false, false, false},
--- 	frame=87100,
--- 	pb_event='p1_pb_none',
--- 	gc_event='p1_gc_none'}
-
+-- create as a Stream so we can push values directly
 -- these producers send human input on each frame where the input changed
 -- they remember the 100 most recent messages
 -- TODO interleave them with skipped frames to create a true input history
@@ -73,14 +65,6 @@ local frame_number = 0
   history_recording_on = false
   local history_categories_shown =
 {
---   input = false,
---   fight = true,
---   parry_training_FORWARD = false,
-  -- PB = true,
-  -- GC = true,
-  -- hit_spark = true,
-  -- hit_spark = true,
-  -- idle = true
 }
 local function history_add_entry(_section_name, _category_name, _event_name)
   if not history_enabled then return end
@@ -141,37 +125,6 @@ local function history_update()
       table.insert(history_filtered, _filtered_frame)
     end
   end
-
---   -- process input
---   if player.input.down.start then
---     if player.input.pressed.HP then
---       history_start_locked = true
---       history_recording_on = not history_recording_on
---       if history_recording_on then
---         history_line_offset = 0
---       end
---     end
---     if player.input.pressed.HK then
---       history_start_locked = true
---       history_line_offset = 0
---       history = {}
---     end
-
---     if check_input_down_autofire(player, "up", 4) then
---       history_start_locked = true
---       history_line_offset = history_line_offset - 1
---       history_line_offset = math.max(history_line_offset, 0)
---     end
---     if check_input_down_autofire(player, "down", 4) then
---       history_start_locked = true
---       history_line_offset = history_line_offset + 1
---       history_line_offset = math.min(history_line_offset, math.max(#history_filtered - history_line_count_max - 1, 0))
---     end
---   end
-
---   if not player.input.down.start and not player.input.released.start then
---     history_start_locked = false
---   end
 end
 local function history_draw()
   local _history = history_filtered
@@ -332,9 +285,6 @@ local function update_input_history(_history, _prefix, _input, isEvent, event)
         end
     end
     if isEvent then
-        -- if _last_entry.frame ~= frame_number and _last_event_entry ~= nil and not is_event_history_entry_equal(_entry, _last_event_entry) then
-        --     table.insert(_history, _entry)
-        -- end
     else
         if _last_entry.frame ~= frame_number and not is_input_history_entry_equal(_entry, _last_entry) then
           observable_input_update(_history, _prefix, _entry)
@@ -381,7 +331,6 @@ local function draw_input_history_entry(_entry, _x, _y, color, step)
     end
   end
 	if no_buttons and _entry.direction == 5 then
-		-- gui.box(_x -1 , _y - 1, _x + 30, _y + 20, color)
 		gui.text(_x + 1 , _y + 2, S.input_history.IDLE, "#99EE99")
 		return;
 	elseif no_buttons and _entry.direction ~= 5 then
@@ -554,7 +503,6 @@ local function draw_input_history(_history, _x, _y, _is_left)
 	elseif state == "both" then
 		held_length_x = 18
 	end
-	-- gui.text(_x + _offset, _current_y + 2, _text, 0xd6e3efff, 0x101000ff)
 	gui.text(_current_x + held_length_x + _offset, _y + 11, _text, "#62b8d5", 0x101000ff)
   end
 end
@@ -566,8 +514,6 @@ local function reset_inp_history_scroll()
     globals.config.options.inp_history_scroll = 0
 end
 local function handle_gc_event()
-    local hit_spark_timer_addr = MemoryMap.PlayerAbsolute.P1_BLOCK_STUN_TIMER
-    -- local hit_spark_timer = memory.readbyte(hit_spark_timer_addr)
     local p1_gc_timer = memory.readbyte(MemoryMap.PlayerAbsolute.P1_BLOCK_STUN_TIMER)
 
     -- todo: GC event history should be moved to a tick-based queue
@@ -580,11 +526,9 @@ local function handle_gc_event()
       history_add_entry("P1", "GC", globals.ui.gc_event)
     elseif p1_gc_timer > 0 then
         globals.ui.gc_event = "p1_gc_in_progress"
-        -- history_add_entry("P1", "GC", globals.ui.gc_event)
-    elseif globals.ui.gc_event == "p1_gc_ended" then 
+    elseif globals.ui.gc_event == "p1_gc_ended" then
       globals.ui.gc_event = "p1_gc_none"
-    --   history_add_entry("P1", "GC", globals.ui.gc_event)
-    else 
+    else
         return false
     end
     return true
@@ -597,21 +541,6 @@ local function handle_idle_event( was_gc_event, was_pb_event,_was_hit_spark_even
         history_add_entry("P2", "idle", "Begin")
         
     end
-    -- local last_event_was_idle = nil
-    -- if history and history[#history] then
-    --     last_event_was_idle = history[#history].events[1].category == "idle" and history[#history].events[2].category == "idle"
-    -- end
-
-    -- if not was_gc_event and 
-    --     not was_pb_event and 
-    --     not was_hit_spark_event and 
-    --     not last_event_was_idle
-    -- then
-    --     -- last_event_was_idle = true
-    --     history_add_entry("P1", "idle", "No Event")
-    --     history_add_entry("P2", "idle", "No Event")
-    -- end
-
 end
 local inpHistoryModule = {
     ["registerStart"] = function()
@@ -622,7 +551,6 @@ local inpHistoryModule = {
     end,
     ["registerBefore"] = function(_input)
         frame_number = emu.framecount()
-        -- local _input = joypad.get()
         local was_gc_event = handle_gc_event()
 
         if globals.ui.show_menu ~= true then

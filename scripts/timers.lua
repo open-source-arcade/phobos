@@ -34,8 +34,6 @@ local function collisionbox(adr,playerx,playery,color,flip)
     local top	 = vval - vrad
     local bottom = vval + vrad
     
-    --gui.line(playerx,playery,left,bottom) To help ID where the box is if your maths is wrong
-    -- gui.box(left,top,right,bottom,color)
     return {
         left = left,
         top = top,
@@ -75,16 +73,7 @@ local function getHeadBoxTopXY(adr)
     ------------------------
     local headpnt = rd(adr + 0x80)
     local head = headpnt + (rb(boxset + 0x00) * 0x08)
-    -- gui.box(224,34,383,54,{0x00,0xFF,0xFF,0x40})
-
-    -- gui.text(228,36,"Head Pointer: " .. hex(head))
-    -- gui.text(228,44,"XP: " .. hex(rw(head + 0x00)))
-    -- gui.text(268,44,"YP: " .. hex(rw(head + 0x02)))
-    -- gui.text(308,44,"XR: " .. hex(rw(head + 0x04)))
-    -- gui.text(348,44,"YR: " .. hex(rw(head + 0x06)))
     local head_box_coords = collisionbox(head,px,py,{0x00,0xFF,0xFF,0x00},pflip) 
-    -- drawaxis(px,py,8)
-    -- gui.box()
     return {
         head = head_box_coords,
         base = { x = px, y = py }
@@ -179,14 +168,6 @@ local function draw_pursuit_OK()
   then
     gui.text(72,27, globals.stats.p2_last_pursuit_length..S.timers.FRAMES_SUFFIX, "green")
   end
-  -- print("last 1", globals.stats.p2_last_pursuit_length)
-  -- if
-  --   globals.ui.controlling_p1 ~= true and 
-  --   globals.stats.p2_last_pursuit_length and
-  --   globals.stats.p2_last_pursuit_length > 0 
-  -- then
-  --   gui.text(72,27, globals.stats.p2_last_pursuit_length..S.timers.FRAMES_SUFFIX, "green")
-  -- end  
 end
 
 local function draw_curse_timer(player_adr, coords)
@@ -303,7 +284,6 @@ local timerModule = {
     end
     if globals.config.options.show_ground_special and globals.config.options.show_pursuit_indicator then
       draw_pursuit_OK(1)
-      -- draw_pursuit_OK(2)
     end
   end,
   ["registerBefore"] = function()

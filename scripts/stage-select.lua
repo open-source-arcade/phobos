@@ -5,7 +5,6 @@ local HotkeyEvents = require './scripts/hotkey-events'
 -- might be appropriate to move functionality related to char select to a
 -- dedicated char select module someday
 
--- local STAGE_WRITE_FUNC_ADDR        = 0xAEFA
 local STAGE_WRITE_FUNC_MEMCPY_ADDR = 0xAEC4
 local P1_CHAR_SEL_CURS_ADDR        = MemoryMap.addr(1, MemoryMap.Player.CHAR_SEL_CURSOR)
 

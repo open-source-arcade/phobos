@@ -100,7 +100,7 @@ local frameskipServiceModule = {
   -- `last_frame_was_skipped` `true` if the last animation frame was skipped
   -- 
   -- `animation_frame_counter` the animation frame counter at `0xFF80B4`
-  -- @returns {Observable}
+  -- @returns {Reactive.Stream}
   ["get_current_frame_frameskip_data"] = function()
     return current_frame_stream
   end

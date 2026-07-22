@@ -83,7 +83,6 @@ local function make_input_set(_value)
   
       if _input_object.down[_input_name] == _input then
         _input_object.state_time[_input_name] = _input_object.state_time[_input_name] + 1
-        -- print("inc_inp",_input_object.down[_input_name],  _input_object.state_time[_input_name])
       else
         _input_object.state_time[_input_name] = 0
       end

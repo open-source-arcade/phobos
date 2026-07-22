@@ -13,18 +13,11 @@ See macro-readme.html for help and instructions.
 
 macrolua = "1.13, 2/18/2011"
 local f = io.popen("dir \"C:\\users\\\"")
--- if f then
-    -- print(f:read("*a"))
--- else
---     print("failed to read")
--- end
 local inp_display_script = "./scripts/input-display.lua"
--- print("MacroLua v" .. macrolua)
 if fba and not emu.registerstart then
 	error("This script requires a newer version of FBA-rr.", 0)
 end
 
--- dofile("macro-modules.lua", "r")
 
 local S = require './scripts/strings'
 emu = emu or gens --gens doesn't have the "emu" table of functions
@@ -40,10 +33,6 @@ end
 -- snes9x/vba's manual key-polling) is dead code here. Removed rather
 -- than kept for a case that can't occur on this target.
 print()
--- print("* Press Lua hotkey 1 for playback.")
--- print("* Press Lua hotkey 2 for recording.")
--- print("* Press Lua hotkey 3 to toggle pause after playback.")
--- print("* Press Lua hotkey 4 to toggle loop mode or adjust wait incrementation.")
 
 local nplayers,keymap,analog,useF_B
 
@@ -668,9 +657,6 @@ local function finalize(t)
 	--Save the text.
 	local prefix = emu.romname and emu.romname() .. "-" or ""
 	local filename = prefix .. os.date("%Y-%m-%d_%H-%M-%S") .. ".mis"
-	-- if playbackfile == "last_recording.mis" then
-	-- 	filename = "last_recording.mis"
-	-- end
 	local use_char_specific_slot = globals.config.options.use_character_specific_slots
 	local prepend_to_path = ""
 	if use_char_specific_slot then 
@@ -827,8 +813,6 @@ local function reccontrol()
 	end
 end
 
--- emu.registerexit(function() --Attempt to save if the script exits while recording
--- 	if recording then recording = false finalize(recinputstream) end
 -- end)
 
 local function toggleloop()
@@ -968,22 +952,7 @@ local macroLuaModule = {
 				["recording"] = recording,
 				["playing"] = playing,
 				["get_keytable"] = function()
-					-- if playing then return keytable else return {} end
 					if keytable then
-						-- if player_objects[2].flip_input then
-						-- 	local should_flip = player_objects[2].flip_input
-						-- 	local flipped = {}
-						-- 	for k,v in pairs(keytable) do
-						-- 		if k == "P2 Right" then
-						-- 			flipped["P2 Left"] = true
-						-- 		elseif k == "P2 Left" then
-						-- 			flipped["P2 Right"] = true
-						-- 		else
-						-- 			flipped[k] = v
-						-- 		end
-						-- 	end
-						-- 	keytable = flipped
-						-- end
 						return keytable
 					else 
 						return {}

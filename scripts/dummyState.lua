@@ -552,8 +552,6 @@ local function set_pursuit_hooks()
     else
       p2_can_pursuit = true
     end
-    -- globals.p1_can_pursuit = p1_can_pursuit
-    -- globals.p2_can_pursuit = p2_can_pursuit
   end)
 end
 
@@ -603,8 +601,6 @@ local function set_ground_special()
     then p2_ground_special = false
     else p2_ground_special = true
     end
-    -- globals.p1_ground_special = p1_ground_special
-    -- globals.p2_ground_special = p2_ground_special
 end
 
 local function get_distance_between_players()
@@ -622,8 +618,7 @@ local function get_distance_between_players()
     end
 
     if on_left == 'p1' then
-        -- gui.line(int x1, int y1, int x2, int y2 [, type color [, skipfirst]])
-        distance = pushes.p2.left - pushes.p1.right        
+        distance = pushes.p2.left - pushes.p1.right
     else
         distance = pushes.p1.left - pushes.p2.right
     end
