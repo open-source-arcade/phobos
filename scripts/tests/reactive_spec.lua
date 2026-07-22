@@ -86,3 +86,31 @@ H.test("reactive: combineLatest models playerStateService's dash-attack combiner
   attack:set({ current = true, previous = true }) -- still attacking, not a start
   eq(out:get(), false)
 end)
+
+H.test("reactive: Stream:at reads the last N values in order", function()
+  local s = Reactive.Stream.new(3)
+  s({ n = 1 }); s({ n = 2 }); s({ n = 3 })
+  eq(s:at(0).n, 3)
+  eq(s:at(1).n, 2)
+  eq(s:at(2).n, 1)
+  eq(s:at(3), nil) -- past what's stored
+end)
+
+H.test("reactive: ring wraps without losing current/previous", function()
+  local s = Reactive.Stream.new(3) -- tiny cap forces wraparound
+  local d = Reactive.delta(s, "n")
+  for i = 1, 10 do s({ n = i }) end -- 10 pushes into a 3-slot ring
+  local v = d:getValue()
+  eq(v.current, 10)
+  eq(v.previous, 9)
+end)
+
+H.test("reactive: delta preserves a `false` previous (no and/or collapse)", function()
+  local s = Reactive.Stream.new(4)
+  local d = Reactive.delta(s, "flag")
+  s({ flag = false })
+  s({ flag = true })
+  local v = d:getValue()
+  eq(v.current, true)
+  eq(v.previous, false) -- must be false, NOT nil
+end)

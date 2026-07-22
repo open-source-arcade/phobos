@@ -16,10 +16,10 @@
   Observer order matches RxLua's Subject (last-subscribed fires first): both
   iterate high->low, which also makes self-unsubscribe during emit safe.
 
-  Stream's bounded history reuses scripts/ringbuffer.lua.
+  Stream is a fixed-size O(1) ring (wrapping head index -- no per-push
+  table.remove shift or unbounded growth). delta() reuses one output table
+  per key, so there's no per-frame allocation in the hot path.
 ]]
-
-local RingBuffer = require './scripts/ringbuffer'
 
 local Reactive = {}
 
@@ -69,7 +69,10 @@ function Signal:get() return self._value end
 Signal.getValue = Signal.get -- RxLua-compatible alias
 Signal.__call = function(self, value) self:set(value) end -- callable == onNext
 
--- ── Stream ── ring-buffered pushable channel (ReplaySubject) ────────────
+-- ── Stream ── fixed-size O(1) ring channel (ReplaySubject) ──────────────
+-- Up to _cap most-recent values with a wrapping head index, so push is O(1)
+-- (no table.remove(,1) shift). Only the last two entries are ever read (by
+-- delta), via :at(back): back=0 latest, 1 previous, ...
 local Stream = {}
 Stream.__index = Stream
 Reactive.Stream = Stream
@@ -77,20 +80,30 @@ Reactive.Stream = Stream
 function Stream.new(capacity)
   return setmetatable({
     _cap = capacity or 100,
-    buffer = {}, -- plain array, RingBuffer-managed; public for delta()
+    _buf = {}, -- ring storage (1.._cap)
+    _head = 0, -- index of the most-recent value; wraps
+    _count = 0, -- entries stored so far (<= _cap)
     _subs = {},
   }, Stream)
 end
 
 function Stream:push(value)
-  RingBuffer.push(self.buffer, self._cap, value)
+  self._head = (self._head % self._cap) + 1
+  self._buf[self._head] = value
+  if self._count < self._cap then self._count = self._count + 1 end
   emit(self._subs, value)
 end
 Stream.__call = function(self, value) self:push(value) end
 
--- Note: unlike RxLua's ReplaySubject, subscribe() does NOT replay the
--- buffer -- delta() seeds from the buffer at creation and recomputes on
--- each push, which is all any consumer relied on.
+-- back=0 -> most recent, 1 -> previous, ...; nil once past what's stored.
+function Stream:at(back)
+  if back >= self._count then return nil end
+  return self._buf[(self._head - 1 - back) % self._cap + 1]
+end
+
+-- Note: unlike RxLua's ReplaySubject, subscribe() does NOT replay history --
+-- delta() seeds from :at() at creation and recomputes on each push, which is
+-- all any consumer relied on.
 function Stream:subscribe(fn)
   self._subs[#self._subs + 1] = fn
   local subs = self._subs
@@ -102,29 +115,35 @@ local function is_stream(x)
   return type(x) == "table" and getmetatable(x) == Stream
 end
 
-local function compute_delta(stream, key)
-  local buf = stream.buffer
-  local n = #buf
-  local out = {}
-  if n < 1 then return out end
-  local current = buf[n]
-  out.cycle = current.cycle
-  out.frame = current.frame
-  out.tick = current.tick
-  out.current = current[key]
-  if n >= 2 then out.previous = buf[n - 1][key] end
-  return out
-end
-
 -- Returns a Signal carrying {current, previous, cycle, frame, tick} for
 -- `key`, plus an unsubscribe function. Mirrors pluckDeltaSubject.
+--
+-- The output table is REUSED across pushes (mutated in place) -- no per-frame
+-- allocation. Safe because every consumer reads the delta synchronously in
+-- its own subscribe callback and never stashes it across frames. (Note the
+-- explicit if/else for previous: values are often `false`, so `a and b or c`
+-- would wrongly collapse a real `false` to nil.)
 function Reactive.delta(stream, key)
   if not is_stream(stream) then error("Reactive.delta: expected a Stream") end
   if type(key) ~= "string" then error("Reactive.delta: expected string key") end
-  local sig = Signal.new(compute_delta(stream, key))
-  local unsub = stream:subscribe(function()
-    sig:set(compute_delta(stream, key))
-  end)
+
+  local out = {}
+  local function recompute()
+    local current = stream:at(0)
+    if current == nil then
+      out.current, out.previous = nil, nil
+      out.cycle, out.frame, out.tick = nil, nil, nil
+      return out
+    end
+    out.cycle, out.frame, out.tick = current.cycle, current.frame, current.tick
+    out.current = current[key]
+    local previous = stream:at(1)
+    if previous ~= nil then out.previous = previous[key] else out.previous = nil end
+    return out
+  end
+
+  local sig = Signal.new(recompute())
+  local unsub = stream:subscribe(function() sig:set(recompute()) end)
   return sig, unsub
 end
 
