@@ -1,4 +1,10 @@
 -- menu
+-- luacheck: ignore gauge_menu_item textfield_menu_item map_menu_item button_menu_item make_popup
+-- The 5 names above are unused menu-widget constructors -- fully working,
+-- same shape as list_menu_item/integer_menu_item/checkbox_menu_item (which
+-- ARE used below), just not yet wired into any current menu item. Kept
+-- intentionally for whenever a feature needs a gauge/textfield/map/
+-- validate-button/popup widget.
 -- text_default_color stays an intentional bare global (like training_settings
 -- / globals elsewhere in this codebase) -- inputHistory.lua reads it
 -- directly for its own history-log rendering. The other three colors below

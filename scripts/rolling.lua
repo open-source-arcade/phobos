@@ -5,6 +5,7 @@ local roll_address       = MemoryMap.addr(2, MemoryMap.Player.ROLL_DIRECTION)
 local roll_toward_value  = 0x01
 local roll_away_value    = 0xFF
 
+-- luacheck: ignore roll_none
 -- These are the values for the roll options in the cheat
 local roll_toward_option         = 0x2
 local roll_away_option           = 0x3

@@ -1,7 +1,12 @@
 local MemoryMap = require './scripts/memory-map'
 
+-- luacheck: ignore Y_FLIP_OFFSET COIN_MODE_OFFSET ENABLE_CONTINUES_OFFSET ENABLE_DEMO_SOUND_OFFSET SOUND_STEREO_MONO_OFFSET DIFFICULTY_OFFSET DAMAGE_LEVEL_OFFSET TIMER_SPEED_OFFSET BATS_PER_GAME_OFFSET EVENT_MODE_OFFSET AUTO_GUARD_SELECT_OFFSET
 -- this module contains and exposes functionality that is in the test menu
 -- to the in-game training mode menu
+--
+-- Only GAME_SPEED_MENU_OFFSET/FRAMESKIP_OFFSET are wired up so far (the one
+-- shipped feature, game speed); the other offsets below are the rest of the
+-- reverse-engineered test-menu memory map, kept for the TODO below.
 local TEST_MENU_BASE_ADDR      = MemoryMap.SYSTEM_BASE
 local Y_FLIP_OFFSET            = 0x96
 local COIN_MODE_OFFSET         = 0x97
