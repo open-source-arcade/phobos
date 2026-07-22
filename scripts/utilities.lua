@@ -220,26 +220,28 @@ local function round(num, numDecimalPlaces)
 	local mult = 10^(numDecimalPlaces or 0)
 	return math.floor(num * mult + 0.5) / mult
   end
+local CHARACTER_NAMES = {
+    [0x00] = "Bulleta",
+    [0x01] = "Demitri",
+    [0x02] = "Gallon",
+    [0x03] = "Victor",
+    [0x04] = "Zabel",
+    [0x05] = "Morrigan",
+    [0x06] = "Anakaris",
+    [0x07] = "Felicia",
+    [0x08] = "Bishamon",
+    [0x09] = "Aulbath",
+    [0x0A] = "Sasquatch",
+    [0x0B] = "Random Select",
+    [0x0C] = "Q-Bee",
+    [0x0D] = "Lei-Lei",
+    [0x0E] = "Lilith",
+    [0x0F] = "Jedah",
+    [0x12] = "Dark Gallon",
+    [0x18] = "Oboro",
+}
 local function get_character(base_addr)
-    local char_id = memory.readbyte(base_addr + MemoryMap.Player.CHAR_ID)
-    if     char_id == 0x00  then return "Bulleta"
-    elseif char_id == 0x01 	then return "Demitri"
-    elseif char_id == 0x02 	then return "Gallon"
-    elseif char_id == 0x03 	then return "Victor"
-    elseif char_id == 0x04 	then return "Zabel"
-    elseif char_id == 0x05 	then return "Morrigan"
-    elseif char_id == 0x06 	then return "Anakaris"
-    elseif char_id == 0x07 	then return "Felicia"
-    elseif char_id == 0x08 	then return "Bishamon"
-    elseif char_id == 0x09 	then return "Aulbath"
-    elseif char_id == 0x0A 	then return "Sasquatch"
-    elseif char_id == 0x0B 	then return "Random Select"
-    elseif char_id == 0x0C 	then return "Q-Bee"
-    elseif char_id == 0x0D 	then return "Lei-Lei"
-    elseif char_id == 0x0E 	then return "Lilith"
-    elseif char_id == 0x0F 	then return "Jedah"
-    elseif char_id == 0x12 	then return "Dark Gallon"
-    elseif char_id == 0x18 	then return "Oboro" end
+    return CHARACTER_NAMES[memory.readbyte(base_addr + MemoryMap.Player.CHAR_ID)]
 end
 local utilitiesModule = {
     ["script_path"]                = script_path,

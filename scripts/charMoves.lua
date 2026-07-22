@@ -1,10 +1,10 @@
 local MemoryMap = require './scripts/memory-map'
 
--- NOTE: char_id 0x0B here returns "Zabel", but dummyState.lua's own
--- get_character maps 0x0B to "Random Select" -- a pre-existing
--- discrepancy between these two duplicated functions, preserved exactly
--- as each file already behaved (not something this table-lookup
--- refactor should silently "fix").
+-- NOTE: char_id 0x0B here returns "Zabel", while dummyState.lua's/
+-- utilities.lua's own get_character map 0x0B to "Random Select" -- per
+-- the user, this is a genuine VSAV coding quirk (Zabel occupies two
+-- char_id slots), not a bug. Each duplicated function's existing mapping
+-- is preserved exactly as-is regardless.
 local CHARACTER_NAMES = {
     [0x00] = "Bulleta",
     [0x01] = "Demitri",
