@@ -162,6 +162,17 @@ local function queue_input_sequence(_player_obj, _sequence)
 end
 
 
+-- Two-button combo -> its constituent buttons, inserted in this order.
+-- Any _button not listed here (a plain single button, or "none" which is
+-- handled separately as a no-op) falls back to inserting _button itself.
+local BUTTON_COMBOS = {
+  ["MP+HP"] = {"MP", "HP"},
+  ["MK+HK"] = {"MK", "HK"},
+  ["LP+LK"] = {"LP", "LK"},
+  ["MP+MK"] = {"MP", "MK"},
+  ["HP+HK"] = {"HP", "HK"},
+}
+
 -- Move-sequence template per stick input. Read-only: make_input_sequence
 -- deep-copies before returning, since callers (and this function's own
 -- delay/dash-cancel post-processing below) mutate the sequence in place --
@@ -237,24 +248,14 @@ local function make_input_sequence(_stick, _button, _delay_type, _delay_num)
   
   end
 
-  if     _button == "none" then
-  elseif _button == "MP+HP"  then
-    table.insert(_sequence[#_sequence], "MP")
-    table.insert(_sequence[#_sequence], "HP")
-  elseif _button == "MK+HK"  then
-    table.insert(_sequence[#_sequence], "MK")
-    table.insert(_sequence[#_sequence], "HK")
-  elseif _button == "LP+LK" then
-    table.insert(_sequence[#_sequence], "LP")
-    table.insert(_sequence[#_sequence], "LK")
-  elseif _button == "MP+MK" then
-    table.insert(_sequence[#_sequence], "MP")
-    table.insert(_sequence[#_sequence], "MK")
-  elseif _button == "HP+HK" then
-    table.insert(_sequence[#_sequence], "HP")
-    table.insert(_sequence[#_sequence], "HK")
-  else
-    table.insert(_sequence[#_sequence], _button)
+  if _button ~= "none" then
+    local combo = BUTTON_COMBOS[_button]
+    if combo then
+      table.insert(_sequence[#_sequence], combo[1])
+      table.insert(_sequence[#_sequence], combo[2])
+    else
+      table.insert(_sequence[#_sequence], _button)
+    end
   end
 
   return _sequence
