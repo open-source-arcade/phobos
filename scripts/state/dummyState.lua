@@ -560,8 +560,13 @@ local function get_dummy_state()
         p2_facing             = get_p2_facing(),
         p2_away_btn           = get_p2_away(),
         p2_toward_btn         = get_p2_towards(),
-        p2_is_dashing         = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.IS_DASHING)),
-        p2_in_air             = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.AIR_STATE)),
+        -- ~= 0 added to match p1_is_dashing/p1_in_air's boolean coercion --
+        -- these returned the raw byte before, which would have silently
+        -- broken `delta.current == true`-style checks (1 ~= true in Lua)
+        -- once trackers started subscribing to these for PlayerRoles
+        -- bidirectionality.
+        p2_is_dashing         = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.IS_DASHING)) ~= 0,
+        p2_in_air             = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.AIR_STATE)) ~= 0,
         p2_guarding           = memory.readbyte(MemoryMap.PlayerAbsolute.P2_GUARDING) ~= 0,
         p2_is_blocking_or_hit = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.BLOCKING_OR_HIT_FLAG)) == 2,
         p2_is_attacking       = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.IS_ATTACKING)) ~= 0,

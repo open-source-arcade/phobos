@@ -33,14 +33,17 @@ local latest_snapshot = nil
 -- attacker-side reset detection. p1_block_stun_timer/p2_block_stun_timer
 -- added later for guardCancel.lua's wasJustGuarding, once
 -- dummyState.lua's p2 copy was corrected to the confirmed-right
--- stride-based address -- see memory-map.lua KNOWN_ISSUES #2.)
+-- stride-based address -- see memory-map.lua KNOWN_ISSUES #2. p2_is_dashing/
+-- p2_in_air added for dash-tracker.lua/attack-timing-tracker.lua/
+-- jump-in-tracker.lua's PlayerRoles bidirectionality -- both fields already
+-- existed in dummyState.lua's snapshot, just weren't tracked here yet.)
 local TRACKED_FIELDS = {
 	"p1_facing", "p2_facing",
 	"p1_pursuit_ok", "p2_pursuit_ok",
 	"p1_guarding", "p2_guarding",
 	"p1_pushback_timer", "p2_pushback_timer",
-	"p1_is_dashing",
-	"p2_is_blocking_or_hit", "p1_in_air",
+	"p1_is_dashing", "p2_is_dashing",
+	"p2_is_blocking_or_hit", "p1_in_air", "p2_in_air",
 	"p1_is_blocking_or_hit", "p1_tech_hit",
 	"p1_is_attacking", "p2_is_attacking",
 	"p1_block_stun_timer", "p2_block_stun_timer",
