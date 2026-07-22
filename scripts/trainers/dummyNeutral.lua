@@ -1,6 +1,14 @@
+local PlayerRoles = require './scripts/state/player-roles'
+
 -- Each state's `input` depends on the dummy's CURRENT facing (towards/away
 -- are runtime values, not literals), so this is a dispatch table of small
 -- factory functions rather than a plain value table.
+--
+-- Hardcoded to "P2 is the dummy" throughout (key names, p2_toward_btn/
+-- p2_away_btn reads below) -- only the top-level controlling_p1 check
+-- routes through PlayerRoles for now; making this apply when P1 is the
+-- dummy is a separate, larger follow-up (needs a mirrored P1 branch, not
+-- just flipping this condition -- see the P1/P2 role-simplification plan).
 local DUMMY_NEUTRAL_STATES = {
 	[1] = function(towards, away) return {name = "stand", input = {} } end,
 	[2] = function(towards, away) return {name = "down-back", input = {"P2 Down", away} } end,
@@ -35,7 +43,7 @@ end
 
 local dummyNeutralModule = {
 	["registerBefore"] = function(cur_keys)
-		if globals.ui.controlling_p1 == true then
+		if PlayerRoles.player_num() == 1 then
 			local keys = set_dummy_action(cur_keys)
 			return keys
 		else

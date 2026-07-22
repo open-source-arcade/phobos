@@ -2,6 +2,7 @@ local MemoryMap = require './scripts/state/memory-map'
 local S = require './scripts/i18n/strings'
 local StateEvents = require './scripts/core/state-events'
 local PercentRoll = require './scripts/trainers/percent-roll'
+local PlayerRoles = require './scripts/state/player-roles'
 
 local function shouldGC()
 	return PercentRoll.roll(globals.config.options.gc_freq)
@@ -50,7 +51,7 @@ local function registerStart()
 	-- both. Same class of bug as rx checkpoint 1's fix.
 	StateEvents.deltas["p1_block_stun_timer"]:subscribe(function(delta)
 		if
-			not globals.ui.controlling_p1 and
+			PlayerRoles.dummy_num() == 1 and
 			wasJustGuarding == false and
 			delta.current ~= nil and
 			delta.current ~= 0 and
@@ -63,7 +64,7 @@ local function registerStart()
 
 	StateEvents.deltas["p2_block_stun_timer"]:subscribe(function(delta)
 		if
-			globals.ui.controlling_p1 and
+			PlayerRoles.dummy_num() == 2 and
 			wasJustGuarding == false and
 			delta.current ~= nil and
 			delta.current ~= 0 and
@@ -93,7 +94,7 @@ local function guardCancelCheck(run_dummy_input, macroLua_funcs)
 	-- globals.ui.controlling_p1 (same convention autoguard.lua/
 	-- dummyNeutral.lua use). Previously hardcoded to P2 always; fixed
 	-- so switching control actually retargets this whole function.
-	local defender_num = globals.ui.controlling_p1 and 2 or 1
+	local defender_num = PlayerRoles.dummy_num()
 	local defender_prefix = "p"..defender_num
 	local _defender = player_objects[defender_num]
 

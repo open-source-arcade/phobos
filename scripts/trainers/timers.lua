@@ -1,6 +1,7 @@
 local MemoryMap = require './scripts/state/memory-map'
 local util = require './scripts/utilities'
 local S = require './scripts/i18n/strings'
+local PlayerRoles = require './scripts/state/player-roles'
 
 local rb, rw, rws, rd = memory.readbyte, memory.readword, memory.readwordsigned, memory.readdword
 
@@ -119,7 +120,7 @@ local function draw_pursuit_OK()
   local player_ground_special = false
   local player_can_pursuit = false
 
-  if globals.ui.controlling_p1 == true then
+  if PlayerRoles.player_num() == 1 then
     player_ground_special = globals.state.dummy.p1_ground_special
     player_can_pursuit = globals.state.dummy.p1_can_pursuit
   else
@@ -135,9 +136,9 @@ local function draw_pursuit_OK()
     globals.state.dummy.player_pursuit_ok = false
     gui.text(23, 127, S.timers.PURSUIT_OK, "grey")
   end
-  if 
-    globals.ui.controlling_p1 == true and 
-    globals.stats.p1_last_pursuit_length and 
+  if
+    PlayerRoles.player_num() == 1 and
+    globals.stats.p1_last_pursuit_length and
     globals.stats.p1_last_pursuit_length > 0 and
     globals.config.options.show_pursuit_indicator == true
   then

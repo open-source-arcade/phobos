@@ -1,6 +1,7 @@
 local MemoryMap = require './scripts/state/memory-map'
 local StateEvents = require './scripts/core/state-events'
 local PercentRoll = require './scripts/trainers/percent-roll'
+local PlayerRoles = require './scripts/state/player-roles'
 
 -- Values to write into memory
 local auto_guard_addr_1 = MemoryMap.System.AUTOGUARD_TOGGLE_1
@@ -31,13 +32,13 @@ end
 
 local function registerStart()
 	StateEvents.deltas["p1_is_attacking"]:subscribe(function(delta)
-		if globals.ui.controlling_p1 and delta.previous == true and delta.current == false then
+		if PlayerRoles.player_num() == 1 and delta.previous == true and delta.current == false then
 			resetBlockingState()
 		end
 	end)
 
 	StateEvents.deltas["p2_is_attacking"]:subscribe(function(delta)
-		if not globals.ui.controlling_p1 and delta.previous == true and delta.current == false then
+		if PlayerRoles.player_num() == 2 and delta.previous == true and delta.current == false then
 			resetBlockingState()
 		end
 	end)
@@ -50,8 +51,8 @@ local function dummy_guard(cur_keys,player_objects)
     -- Previously this whole function assumed P1 was always the attacker
     -- and P2 always the dummy; fixed so switching control actually
     -- retargets it.
-    local defender_num = globals.ui.controlling_p1 and 2 or 1
-    local attacker_num = globals.ui.controlling_p1 and 1 or 2
+    local defender_num = PlayerRoles.dummy_num()
+    local attacker_num = PlayerRoles.player_num()
     local defender_prefix = "p"..defender_num
     local attacker_prefix = "p"..attacker_num
     local defender_key_prefix = "P"..defender_num
@@ -71,7 +72,7 @@ local function dummy_guard(cur_keys,player_objects)
     -- local should_block      = false
 
     local attack_flag, away_btn, proj
-    if globals.ui.controlling_p1 then
+    if PlayerRoles.player_num() == 1 then
         attack_flag = globals.state.dummy.p1_attack_flag
         away_btn    = globals.state.dummy.p2_away_btn
         proj        = p1_proj
