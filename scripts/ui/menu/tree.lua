@@ -108,7 +108,9 @@ local function localize()
 
   p1_reversal_names = set_p1_reversal_names()
   p1_reversal_list_menu_item = Widgets.list_menu_item(S.menu.labels.P1_REVERSAL_LIST, training_settings, "p1_reversal_list", p1_reversal_names, 1)
+  p1_reversal_list_menu_item.is_disabled = char_specific_reversal_is_disabled
   p1_reversal_strength_menu_item = Widgets.list_menu_item(S.menu.labels.REVERSAL_STRENGTH, training_settings, "p1_reversal_strength", S.menu.choices.REVERSAL_STRENGTH, 1)
+  p1_reversal_strength_menu_item.is_disabled = char_specific_reversal_is_disabled
 
   p2_reversal_names = set_p2_reversal_names()
   p2_reversal_list_menu_item = Widgets.list_menu_item(S.menu.labels.P2_REVERSAL_LIST_INITIAL, training_settings, "p2_reversal_list", p2_reversal_names, 1,  S.menu.descriptions.P2_REVERSAL_LIST_INITIAL_DESC_LIST)
@@ -202,6 +204,8 @@ return {
             pb_button_menu_item,
             pb_rev_button_menu_item,
             guard_action_delay_menu_item,
+            p1_reversal_list_menu_item,
+            p1_reversal_strength_menu_item,
             p2_reversal_list_menu_item,
             p2_reversal_strength_menu_item,
         }
@@ -276,9 +280,12 @@ function Tree.build()
   p1_reversal_names = set_p1_reversal_names()
   p2_reversal_names = set_p2_reversal_names()
   p1_reversal_list_menu_item = Widgets.list_menu_item(S.menu.labels.P1_REVERSAL_LIST, training_settings, "p1_reversal_list", p1_reversal_names, 1, nil, S.menu.descriptions.P2_REVERSAL_LIST_DESC )
+  p1_reversal_list_menu_item.is_disabled = char_specific_reversal_is_disabled
   p2_reversal_list_menu_item = Widgets.list_menu_item(S.menu.labels.P2_REVERSAL_LIST, training_settings, "p2_reversal_list", p2_reversal_names, 1, nil, S.menu.descriptions.P2_REVERSAL_LIST_DESC)
   p2_reversal_list_menu_item.is_disabled = char_specific_reversal_is_disabled
 
+  p1_reversal_strength_menu_item = Widgets.list_menu_item(S.menu.labels.REVERSAL_STRENGTH, training_settings, "p1_reversal_strength", S.menu.choices.REVERSAL_STRENGTH, 1)
+  p1_reversal_strength_menu_item.is_disabled = char_specific_reversal_is_disabled
   p2_reversal_strength_menu_item = Widgets.list_menu_item(S.menu.labels.P2_REVERSAL_STRENGTH, training_settings, "p2_reversal_strength", S.menu.choices.REVERSAL_STRENGTH, 1, nil, S.menu.descriptions.P2_REVERSAL_STRENGTH_DESC)
   p2_reversal_strength_menu_item.is_disabled = char_specific_reversal_is_disabled
 
