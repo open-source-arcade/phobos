@@ -20,6 +20,7 @@ end
 
 
 local S = require './scripts/i18n/strings'
+local MacroModules = require './scripts/vendor/macro-modules'
 emu = emu or gens --gens doesn't have the "emu" table of functions
 
 if not savestate.registersave or not savestate.registerload then --registersave/registerload are unavailable in some emus
@@ -136,7 +137,7 @@ end
 
 local function findarcademodule()
 	keymap,analog = {},{}
-	for _,set in ipairs(arcade) do
+	for _,set in ipairs(MacroModules.arcade) do
 		for _,romname in ipairs(type(set.games) == "table" and set.games or {set.games}) do
 			if emu.romname() == romname or emu.parentname() == romname or emu.sourcename() == romname then
 				nplayers = set.players or 0
@@ -172,7 +173,7 @@ end
 
 local function findmodule()
 	keymap,analog = {},{}
-	for _,set in ipairs(single) do
+	for _,set in ipairs(MacroModules.single) do
 		for _,emuname in pairs(set.emulator or {}) do
 			if emuname then
 				nplayers = set.players or 0
@@ -759,12 +760,12 @@ local function dumpinputstream()
 	print(S.macro.CONVERTED_PREFIX .. globals.state.dummy.recording_slot .. S.macro.TO_MID .. filename .. S.macro.OPEN_PAREN .. macrosize .. S.macro.FRAMES_PAREN_SUFFIX) print()
 	return true
 end
-function stop_macro_playback()
+local function stop_macro_playback()
 	if playing then 
 		playing = false
 	end
 end
-function start_macro_playback()
+local function start_macro_playback()
 		playing = true
 end
 
@@ -827,7 +828,7 @@ local function toggleloop()
 		print(S.macro.LOOP_MODE_PREFIX .. (loopmode and S.macro.ON or S.macro.OFF))
 	end
 end
-function setloop()
+local function setloop()
 	loopmode = globals.config.options.looped_playback
 end
 
