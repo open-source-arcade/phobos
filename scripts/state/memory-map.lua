@@ -120,7 +120,7 @@ MemoryMap.Player = {
   TAUNTS_REMAINING       = 0x179, -- byte, zeroed on match start for start-button behavior
   OTG_RESTRICTION        = 0x18A, -- byte ~= 0
   DARK_FORCE_ON_CRAB     = 0x190, -- byte ~= 0. "on the crab" = Aulbath dark-force mount, name kept from source
-  GROUND_SPECIAL_FLAG    = 0x19D, -- write-only, dummyState.lua writes 0x08 here
+  GROUND_SPECIAL_FLAG    = 0x19D, -- write-only, vsav-character-quirks.lua writes 0x08 here
   TECH_HIT_TIMER         = 0x1AB, -- byte
   PUSH_BLOCK_PUSHBACK_TIMER = 0x1B0, -- word
 
@@ -191,7 +191,7 @@ MemoryMap.Unconfirmed = {
   -- field. Purpose not re-derived here to avoid guessing.
   GUARD_CANCEL_MYSTERY_FLAG = 0xFF87B5,
 
-  -- dummyState.lua's get_anak_projectile() writes 0x06 here (writebyte)
+  -- vsav-character-quirks.lua's get_anak_projectile() writes 0x06 here (writebyte)
   -- right before writing INJECTED_MOVE_DATA_1/2/3 for several
   -- character-specific projectile setups. Numerically this equals
   -- P1_BASE + Player.CHAR_ID (0x382), but writing a character-select value
