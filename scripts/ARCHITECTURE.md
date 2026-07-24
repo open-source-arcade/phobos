@@ -165,6 +165,135 @@ rewrite. Target shape, for whenever that pass happens:
   splitting the whole file at once — matches this project's established
   small-verified-commit discipline.
 
+### Full inventory (as of the 662-line file, read in full for this spec)
+
+**A. Module-scope cached state** (`dummy_knocked_down_addr`, `p2_facing_addr`,
+`p1_facing_addr`, `p1_base_addr`, `p2_base_addr`, `p1_can_pursuit`/
+`p2_can_pursuit`/`p1_ground_special`/`p2_ground_special`): the four address
+locals are correctly cached at load time (unlike the `rolling.lua` bug fixed
+above) — this file always operates on *both physical sides* every frame, so
+there's no dummy/player role-resolution to go stale. The four booleans are
+genuine cross-function mutable state (written by `set_pursuit_hooks()`/
+`set_ground_special()`, read by `get_pursuit_ok()`/`get_dummy_state()`) —
+whatever module ends up owning ground-special/pursuit detection needs to own
+this state too, it can't be split across files without becoming a shared
+mutable (worse).
+
+**B. Pure per-game data + lookup functions** — real driver-data candidates,
+clean to relocate as-is:
+- `STATUS_1_NAMES`/`parse_status_1`, `STATUS_2_NAMES`/`parse_status_2` — the
+  core VSAV animation-state vocabulary (`"Hurt or Block"`, `"Be Thrown"`,
+  `"Proximity Block"`, ...). Consumed by string literal in exactly three
+  other files: `scripts/trainers/autoguard.lua:89` (`"Hurt or Block"`),
+  `scripts/trainers/throwTech.lua:11` (`"Be Thrown"`),
+  `scripts/trainers/guardCancel.lua:113` (`"Hurt or Block"`, twice, via
+  frame-lookback). **Internal inconsistency worth fixing in the same pass**:
+  `get_dummy_state()` doesn't consistently use these tables for its own
+  derived booleans — e.g. `p1_proxy_block = ... == 0x0C` re-derives what
+  `STATUS_2_NAMES[0x0C] = "Proximity Block"` already names, instead of
+  comparing `parse_status_2(...) == "Proximity Block"`. Worth reconciling
+  when this table moves, not just relocating it as-is.
+- `CHARACTER_NAMES`/`get_character` — the **second of three** independently-
+  duplicated character-ID tables (see the `get_character` section below).
+  Must be relocated verbatim, preserving its exact values (including its
+  `0x0B = "Random Select"` entry) — do not reconcile with the other two
+  copies.
+- `GC_BUTTON_TYPES`, `GUARD_ACTION_NAMES`, `PB_TYPE_NAMES`,
+  `COUNTER_ATTACK_BUTTON_NAMES`, `COUNTER_ATTACK_STICK_NAMES`,
+  `RECORDING_SLOT_NAMES`, `REVERSAL_STRENGTH_VALUES` — config-option-code to
+  display-name/value lookup tables. Simple data, but note `GUARD_ACTION_NAMES`
+  encodes VSAV's specific defensive-options taxonomy (gc/pb/reversal/counter)
+  as a *shape*, not just values — a different game's defense system wouldn't
+  reuse this table's keys meaningfully, only its lookup-table *pattern*.
+
+**C. Character-specific "extension" functions** — the clearest match for
+peon2-style per-driver extension registration (self-contained, each already
+early-returns if the active character doesn't match, called unconditionally
+every frame from `registerBefore()`, no dependency on this file's own
+`get_character`/`CHARACTER_NAMES` — they call `globals.modules.getCharacter`
+instead, the same character resolver `scripts/ui/menu/tree.lua`'s
+character-gated menu entries already use):
+- `set_lei_lei_stun_item()` — Lei-Lei only.
+- `get_anak_projectile()` + `apply_anak_projectile_move()` +
+  `ANAK_PROJECTILE_MOVES` — Anakaris only (his "steal another character's
+  projectile" mechanic).
+- `set_lilith_gloomy_puppet_show()` + `PUPPET_SHOW_VALUES` +
+  `resolve_puppet_show_from_config()` — Lilith only.
+
+**D. VSAV-mechanic logic with no data-table abstraction** — the genuinely
+hard-to-generalize remainder:
+- `set_ground_special()` — ~45 duplicated (P1/P2) lines of boolean-OR'd
+  `ACTION_SUB_STATE`/`ACTION_STATE` magic-number comparisons, the least
+  portable logic in the file. Determines `p1_ground_special`/
+  `p2_ground_special` (consumed by `scripts/trainers/timers.lua`'s pursuit/
+  ground-special HUD indicators and `get_pursuit_ok()`).
+- `set_min_pb_inputs()` — installs a `memory.registerexec` hook that reads/
+  writes CPU register `d0` directly; a genuine 68k-machine-code-level patch
+  (pushblock input-count gating), about as VSAV/CPS2-specific as this
+  codebase gets.
+- `set_pursuit_hooks()`/`a6_contains_p1()` — two more unconditional
+  `registerexec` hooks (register `a6`/`d1`), toggling the pursuit booleans.
+  Re-registers the same hooks every single frame (called from
+  `registerBefore()`, not `registerStart()`) — an existing-behavior detail
+  worth understanding before touching, not necessarily a bug to fix in the
+  same pass.
+- `setShouldRoll()` — a VSAV-quirky reuse: "knocked down" is not a distinct
+  flag, it re-reads `BLOCKING_OR_HIT_FLAG` under a different name/meaning
+  (`== 2`) than `p1_is_blocking_or_hit`'s own read of the same field.
+- **The exec-hook install/remove pattern itself** (conditionally register or
+  clear a `memory.registerexec` callback based on character/config) appears
+  three times (`set_min_pb_inputs`, `set_lilith_gloomy_puppet_show`,
+  `set_pursuit_hooks`) with near-identical shape — a candidate for a tiny
+  shared helper *independent* of the driver-split question, similar in
+  spirit to (but smaller than) the profile-selection duplication noted above
+  for `cps2-hitboxes.lua`/`framedata.lua`.
+
+**E. `get_p1_facing()`/`get_p2_facing()`/`get_p1_towards()`/`get_p1_away()`/
+`get_p2_towards()`/`get_p2_away()`** — facing detection (generic shape: read
+a byte, map 0/1 to left/right) fused with VSAV's input-button-naming
+convention (`"P1 Right"`/`"P1 Left"` are literal joypad-key names consumed by
+the macro/input system elsewhere). A driver interface would need these as two
+separable pieces: "read facing" (data-driven) and "map facing to move-toward/
+-away input names" (needs to match whatever the active input system's
+key-naming convention is).
+
+**F. `get_dummy_state()` itself** — the aggregator, ~70 fields. Its *shape*
+("flat table of booleans/values describing current dummy state, rebuilt
+every frame") is genuinely generic; nearly every individual field's
+*derivation* is an inline VSAV magic-number comparison. This is the
+highest-value, highest-risk target — every consumer (`healthAndMeter.lua`,
+`guardCancel.lua`, `autoguard.lua`, `throwTech.lua`, `timers.lua`,
+`bishamon_ubk_trainer.lua`, `push_distance.lua`, `state-capture.lua`,
+`training_data.lua`, `rolling.lua` — 9+ files, confirmed via grep) depends on
+its exact field names, so splitting this specifically must preserve the
+output schema byte-for-byte even as the *derivation* logic moves to a driver
+layer underneath it — a schema-compatibility constraint, not just a code
+move. `training_data.lua:11`'s `globals.state.dummy.refresh_dummy()` also
+depends on the returned table carrying its own re-invocation function
+(`refresh_dummy = get_dummy_state` at the bottom of the table) — easy to
+lose by accident if this table's construction is refactored carelessly.
+
+### Recommended extraction order (small, independently-testable steps)
+
+1. **Character extensions (C above)** → new `scripts/state/vsav-character-quirks.lua`.
+   Zero behavior change, zero schema impact (these functions don't feed
+   `get_dummy_state()`'s output at all, they're direct memory pokes) — the
+   safest possible first step.
+2. **Status/character vocabulary (the `STATUS_1_NAMES`/`STATUS_2_NAMES`/
+   `CHARACTER_NAMES` triple in B)** → new `scripts/state/vsav-status-vocab.lua`.
+   Also reconcile `get_dummy_state()`'s redundant inline magic-number
+   booleans (`p1_proxy_block` etc.) to go through `parse_status_2()` instead,
+   once it's relocated — a real behavior-preserving cleanup, not just a move.
+3. **The remaining option-code lookup tables (rest of B)** → could stay in
+   dummyState.lua indefinitely (they're training-mode-menu vocabulary, not
+   strictly "VSAV the game" vocabulary — lower priority than B's game-state
+   vocabulary).
+4. **`set_ground_special()`/pursuit (D)** → highest-risk, most tangled;
+   defer until 1-3 are done and the pattern is well-proven in this codebase.
+5. **`get_dummy_state()`'s own split** → last, once its dependencies have
+   already moved and the schema-preservation constraint can be tested
+   directly against the 9+ known consumers.
+
 ## The hard case: `get_character` / char_id `0x0B`
 
 Three independently-duplicated `get_character(base_addr)` functions exist
