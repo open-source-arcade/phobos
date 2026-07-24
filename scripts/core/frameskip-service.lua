@@ -4,11 +4,11 @@ local Reactive = require './scripts/core/reactive'
 local global_settings_register_a5    = "m68000.a5"
 local register_d1                    = "m68000.d1"
 local global_settings_base_addr      = MemoryMap.SYSTEM_BASE
-local logical_frame_counter_offset   = 0x81
-local animation_frame_counter_offset = 0xB4
-local frameskip_flag_offset          = 0x118
-local last_frame_skipped_offset      = 0x134
-local frameskip_next_frame_read_addr = 0x8E6A
+local logical_frame_counter_offset   = MemoryMap.Match.LOGICAL_FRAME_COUNTER
+local animation_frame_counter_offset = MemoryMap.Match.ANIMATION_FRAME_COUNTER
+local frameskip_flag_offset          = MemoryMap.Match.FRAMESKIP_FLAG
+local last_frame_skipped_offset      = MemoryMap.Match.LAST_FRAME_SKIPPED
+local frameskip_next_frame_read_addr = MemoryMap.ExecHooks.FRAMESKIP_NEXT_FRAME_READ
 local mod_32_bitmask                 = 0x1F
 
 local function reverse_table_and_pad(tbl)

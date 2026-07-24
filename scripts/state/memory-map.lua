@@ -216,6 +216,22 @@ MemoryMap.Match = {
   DISARMAMENT_INTRO      = 0x15D,
   CURRENT_STAGE          = 0x101, -- stage-data.lua
   RETURN_TO_CSS_TRIGGER  = 0x005, -- write-only, 0x0C forces a return to character select (Lua Hotkey 4)
+
+  -- frameskip-service.lua. LOGICAL_FRAME_COUNTER/ANIMATION_FRAME_COUNTER are
+  -- read off SYSTEM_BASE directly; FRAMESKIP_FLAG/LAST_FRAME_SKIPPED are read
+  -- off the live m68000.a5 register value instead (a per-call runtime base,
+  -- not SYSTEM_BASE) -- same offsets, different base, per frameskip-service.lua's
+  -- own registerexec callback.
+  LOGICAL_FRAME_COUNTER     = 0x081,
+  ANIMATION_FRAME_COUNTER   = 0x0B4, -- == 0xFF80B4
+  FRAMESKIP_FLAG            = 0x118,
+  LAST_FRAME_SKIPPED        = 0x134,
+}
+
+-- CPU code addresses for memory.registerexec() hooks -- NOT data offsets,
+-- do not add SYSTEM_BASE/P1_BASE/P2_BASE to these.
+MemoryMap.ExecHooks = {
+  FRAMESKIP_NEXT_FRAME_READ = 0x8E6A, -- frameskip-service.lua
 }
 
 -- ---------------------------------------------------------------------
