@@ -46,6 +46,7 @@ local specs = {
   "sound_spec",
   "rolling_spec",
   "vsav_character_quirks_spec",
+  "vsav_status_vocab_spec",
 }
 
 for _, s in ipairs(specs) do

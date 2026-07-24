@@ -192,74 +192,10 @@ end
 local p1_base_addr = MemoryMap.P1_BASE
 local p2_base_addr = MemoryMap.P2_BASE
 
-local STATUS_1_NAMES = {
-    [0x00] = "Normal",
-    [0x02] = "Hurt or Block",
-    [0x04] = "Throw",
-    [0x06] = "Be Thrown",
-    [0x08] = "Win Pose",
-    [0x0A] = "Time Up Lose",
-    [0x0C] = "Trigger Opponent Win-pose",
-    [0x0E] = "Intro",
-    [0x10] = "Cursed",
-    [0x12] = "Time Up Win",
-}
-local function parse_status_1(base_addr)
-    return STATUS_1_NAMES[memory.readbyte(base_addr + MemoryMap.Player.BLOCKING_OR_HIT_FLAG)]
-end
-
-local STATUS_2_NAMES = {
-    [0x00] = "Normal",
-    [0x02] = "Stand/Crouch Transition",
-    [0x04] = "Walk",
-    [0x06] = "Jump",
-    [0x08] = "Intro Animation",
-    [0x0A] = "Ground Normal Attack",
-    [0x0C] = "Proximity Block",
-    [0x0E] = "Special Attack",
-    [0x10] = "ES Attack",
-    [0x12] = "EX Attack",
-    [0x14] = "Dashing",
-    [0x16] = "DarkForce Activate",
-    [0x18] = "Dark Force w/ Flight Activate",
-    [0x1A] = "Dark Force Deactivate",
-    [0x1C] = "Dark Force w/ Sting Ray",
-    [0x1E] = "Vic Dark Force Grab - Whiff",
-    [0x20] = "Vic Dark Force Grab - Animation 1",
-    [0x22] = "Vic Dark Force Grab - Animation 2",
-    [0x24] = "Vic Dark Force Grab - Animation 3",
-    [0x26] = "Vic Dark Force Grab - Animation 4",
-    [0x28] = "Grapple Mash Startup - No Throw-Tech",
-    [0x2A] = "Grapple Mash",
-    [0x2C] = "Grapple Mash Recovery",
-}
-local function parse_status_2(base_addr)
-    return STATUS_2_NAMES[memory.readbyte(base_addr + MemoryMap.Player.ACTION_SUB_STATE)]
-end
-
-local CHARACTER_NAMES = {
-    [0x00] = "Bulleta",
-    [0x01] = "Demitri",
-    [0x02] = "Gallon",
-    [0x03] = "Victor",
-    [0x04] = "Zabel",
-    [0x05] = "Morrigan",
-    [0x06] = "Anakaris",
-    [0x07] = "Felicia",
-    [0x08] = "Bishamon",
-    [0x09] = "Aulbath",
-    [0x0A] = "Sasquatch",
-    [0x0B] = "Random Select",
-    [0x0C] = "Q-Bee",
-    [0x0D] = "Lei-Lei",
-    [0x0E] = "Lilith",
-    [0x0F] = "Jedah",
-    [0x12] = "Dark Gallon",
-    [0x18] = "Oboro",
-}
-local function get_character(base_addr)
-    return CHARACTER_NAMES[memory.readbyte(base_addr + MemoryMap.Player.CHAR_ID)]
-end
+local StatusVocab = require './scripts/state/vsav-status-vocab'
+local get_character = StatusVocab.get_character
+local parse_status_1 = StatusVocab.parse_status_1
+local parse_status_2 = StatusVocab.parse_status_2
 
 local function get_pursuit_ok(player)
     local pursuit_ok = false
