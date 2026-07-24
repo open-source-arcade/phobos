@@ -16,15 +16,16 @@ local p2_can_pursuit = false
 local p1_ground_special = false
 local p2_ground_special = false
 
-local GC_BUTTON_TYPES = {
-    [0x2] = "LP",
-    [0x3] = "LK",
-    [0x4] = "MP+HP",
-    [0x5] = "MK+HK",
-}
-local function get_gc_button()
-    return GC_BUTTON_TYPES[globals.config.options.gc_button] or "none"
-end
+local OptionVocab = require './scripts/state/vsav-option-vocab'
+local get_gc_button = OptionVocab.get_gc_button
+local get_guard_action = OptionVocab.get_guard_action
+local get_pb_type = OptionVocab.get_pb_type
+local get_pb_type_rec = OptionVocab.get_pb_type_rec
+local get_counter_attack_button = OptionVocab.get_counter_attack_button
+local get_counter_attack_stick = OptionVocab.get_counter_attack_stick
+local get_recording_slot = OptionVocab.get_recording_slot
+local get_p1_reversal_strength = OptionVocab.get_p1_reversal_strength
+local get_p2_reversal_strength = OptionVocab.get_p2_reversal_strength
 
 local function get_p2_facing()
 	local p2_facing_val  = memory.readbyte(p2_facing_addr)
@@ -102,93 +103,6 @@ local function setShouldRoll()
     end
 end
 
-local GUARD_ACTION_NAMES = {
-    [0x1] = "none",
-    [0x2] = "gc",
-    [0x3] = "pb",
-    [0x4] = "Character Specific Reversal",
-    [0x5] = "recording on reversal",
-    [0x6] = "reversal",
-    [0x7] = "Character Specific Counter",
-    [0x8] = "counter",
-    [0x9] = "recording on counter",
-    [0xA] = "recording on pushblock",
-}
-local function get_guard_action()
-    return GUARD_ACTION_NAMES[globals.config.options.guard_action]
-end
-
-local PB_TYPE_NAMES = {
-    [0x1] = "none",
-    [0x2] = "light",
-    [0x3] = "medium",
-    [0x4] = "heavy",
-    [0x5] = "ascending",
-    [0x6] = "descending",
-    [0x7] = "random",
-}
-local function get_pb_type()
-    return PB_TYPE_NAMES[globals.config.options.pb_type] or "none"
-end
-
-local function get_pb_type_rec()
-    return PB_TYPE_NAMES[globals.config.options.pb_type_rec] or "none"
-end
-
-local COUNTER_ATTACK_BUTTON_NAMES = {
-    [0x1] = "none",
-    [0x2] = "LP",
-    [0x3] = "LK",
-    [0x4] = "MP",
-    [0x5] = "MK",
-    [0x6] = "HP",
-    [0x7] = "HK",
-    [0x8] = "MP+HP",
-    [0x9] = "MK+HK",
-    [0xA] = "LP+LK",
-    [0xB] = "MP+MK",
-    [0xC] = "MP+MK",
-}
-local function get_counter_attack_button()
-    return COUNTER_ATTACK_BUTTON_NAMES[globals.config.options.counter_attack_button] or "none"
-end
-
-local COUNTER_ATTACK_STICK_NAMES = {
-    [0x1] = "none",
-    [0x2] = "up",
-    [0x3] = "up-back",
-    [0x4] = "down-back",
-    [0x5] = "up-forward",
-    [0x6] = "down-forward",
-    [0x7] = "QCF",
-    [0x8] = "QCB",
-    [0x9] = "HCF",
-    [0xA] = "HCB",
-    [0xB] = "DPF",
-    [0xC] = "DPB",
-    [0xD] = "360",
-    [0xE] = "720",
-    [0xF] = "back dash",
-    [0x10] = "back dash cancel",
-    [0x11] = "forward dash",
-    [0x12] = "forward dash cancel",
-}
-local function get_counter_attack_stick()
-    return COUNTER_ATTACK_STICK_NAMES[globals.config.options.counter_attack_stick] or "none"
-end
-
-local RECORDING_SLOT_NAMES = {
-    [0x1] = "last_recording.mis",
-    [0x2] = "slot_1.mis",
-    [0x3] = "slot_2.mis",
-    [0x4] = "slot_3.mis",
-    [0x5] = "slot_4.mis",
-    [0x6] = "slot_5.mis",
-}
-local function get_recording_slot()
-    return RECORDING_SLOT_NAMES[globals.config.options.recording_slot] or "none"
-end
-
 local p1_base_addr = MemoryMap.P1_BASE
 local p2_base_addr = MemoryMap.P2_BASE
 
@@ -241,20 +155,6 @@ local function get_p2_char_specific_reversal()
         end
         return move_object
     end
-end
-
-local REVERSAL_STRENGTH_VALUES = {
-    [1] = 0x00,
-    [2] = 0x02,
-    [3] = 0x04,
-    [4] = 0x06,
-}
-local function get_p1_reversal_strength()
-    return REVERSAL_STRENGTH_VALUES[globals.config.options.p1_reversal_strength]
-end
-
-local function get_p2_reversal_strength()
-    return REVERSAL_STRENGTH_VALUES[globals.config.options.p2_reversal_strength]
 end
 
 local function set_min_pb_inputs()
