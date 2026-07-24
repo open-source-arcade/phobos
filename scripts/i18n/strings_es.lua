@@ -3,6 +3,10 @@
 -- Source: strings_en.lua (English) + locales/<code>.lua (overrides).
 
 return {
+	combo_tracker = {
+		DAMAGE_PREFIX = "Damage: ",
+		HITS_PREFIX = "Hits: "
+	},
 	cps2_hitboxes = {
 		DEBUG_GOT_BOXES = "Cajas obtenidas...",
 		DEBUG_HITBOX_RIGHT = "Hitbox derecha",

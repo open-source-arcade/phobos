@@ -129,9 +129,20 @@ MemoryMap.Player = {
 
   WHITE_LIFE             = 0x050, -- word, "chip-recoverable" health (healthAndMeter.lua)
   RED_LIFE               = 0x052, -- word, permanent health
-  METER                  = 0x10A, -- word. NOTE: healthAndMeter.lua reads this via P2_BASE two lines below a
-                                   -- P1_BASE read named "p1_is_hurt" -- double check which side this is really
-                                   -- on before assuming it's symmetric; not re-derived here to avoid guessing.
+  METER                  = 0x10A, -- word, CURRENT STOCK'S FILL ONLY (0x000-0x090) -- see METER_STOCKS below for
+                                   -- the full continuous value. NOTE: healthAndMeter.lua reads this via P2_BASE
+                                   -- two lines below a P1_BASE read named "p1_is_hurt" -- double check which side
+                                   -- this is really on before assuming it's symmetric; not re-derived here to
+                                   -- avoid guessing.
+  METER_STOCKS           = 0x109, -- byte, number of full meter stocks banked (0-10). Confirmed via cross-check
+                                   -- against peon2's fbneo-training-mode (games/vsav/vsav.lua): its
+                                   -- p1meterstocks/p1meterbar (0xFF8509/0xFF850A) are exactly this offset and
+                                   -- METER above, one byte apart, from the same P1_BASE. Full continuous meter
+                                   -- (what a "meter lock/instant refill" feature needs) is
+                                   -- METER_STOCKS * METER_BAR_MAX + METER, METER_BAR_MAX == 0x90 (peon2's
+                                   -- constant, matches the observed single-stock ceiling here). Was previously
+                                   -- unnamed -- nothing in phobos read the stock count before this addition, so
+                                   -- MEMORY_MAP's existing METER alone under-reports total meter above 1 stock.
   CROUCH_ATTACK_INDICATOR = 0x100, -- byte == 2 means a crouching normal attack (autoguard.lua)
 
   -- Packed move-id data written to inject a fake incoming special/attack --
@@ -200,6 +211,32 @@ MemoryMap.Unconfirmed = {
   -- trigger flag, not actually CHAR_ID. Kept unconfirmed rather than
   -- aliased to CHAR_ID to avoid asserting the wrong meaning.
   PROJECTILE_TRIGGER_FLAG = 0xFF8782,
+
+  -- peon2's fbneo-training-mode (games/vsav/vsav.lua) reads facing via
+  -- p1direction/p2direction = 0xFF8520/0xFF8920 -- P1_BASE/P2_BASE + 0x120.
+  -- That does NOT match Player.FACING (0x00B), which is the address this
+  -- codebase's own dummyState.lua/framedata.lua/timers.lua etc. have used
+  -- for facing throughout. Not reconciled here: could be a second,
+  -- genuinely-different facing-ish byte (there's real CPS2 precedent for
+  -- more than one direction-flavored field -- e.g. stick-input-derived
+  -- facing vs. sprite-flip facing), or peon2 could simply be wrong for
+  -- this ROM revision. Flagged rather than silently trusted or discarded.
+  PEON2_DIRECTION_DISCREPANCY = 0x120,
+
+  -- peon2's playerOneInHitstun()/playerTwoInHitstun() read
+  -- 0xFF8544/0xFF8545 (P1_BASE + 0x144/0x145) -- distinct from
+  -- Player.BLOCKING_OR_HIT_FLAG (0x005), which is what this codebase's
+  -- dummyState.lua encodes as p1_is_blocking_or_hit/p2_is_blocking_or_hit
+  -- (byte == 2, per that field's own comment -- true for BOTH hitstun and
+  -- blockstun, does not distinguish them). If peon2's pair is a real,
+  -- hitstun-specific flag, it would let a combo/hit tracker exclude
+  -- blocked hits that phobos's existing flag can't tell apart from real
+  -- ones. Not adopted outright -- unconfirmed against this codebase's own
+  -- RE sources -- but recorded here since scripts/trackers/combo-tracker.lua
+  -- (new) has to pick something today and currently uses
+  -- BLOCKING_OR_HIT_FLAG, inheriting its block/hit ambiguity.
+  PEON2_HITSTUN_FLAG_LOW  = 0x144,
+  PEON2_HITSTUN_FLAG_HIGH = 0x145,
 }
 
 -- ---------------------------------------------------------------------
@@ -226,6 +263,18 @@ MemoryMap.Match = {
   ANIMATION_FRAME_COUNTER   = 0x0B4, -- == 0xFF80B4
   FRAMESKIP_FLAG            = 0x118,
   LAST_FRAME_SKIPPED        = 0x134,
+
+  -- Round timer digit; write-only freeze, 0x63 holds the displayed clock.
+  -- Not previously named here, but not new knowledge either -- the exact
+  -- same address+value pair (0xFF8109, 0x63) already appears twice in this
+  -- repo's own history (scripts/archive/jeds_vsav_tool.lua,
+  -- scripts/legacy/vsavscriptv2.lua) independent of peon2's copy
+  -- (fbneo-training-mode.lua's local infiniteTime()), which is what led to
+  -- naming it here for the new scripts/trainers/roundTimer.lua. config.lua
+  -- already carries an `infinite_time = true` default with no reader
+  -- anywhere in the live pipeline -- almost certainly this feature,
+  -- started and never finished.
+  ROUND_TIMER            = 0x109,
 }
 
 -- CPU code addresses for memory.registerexec() hooks -- NOT data offsets,
@@ -310,6 +359,28 @@ MemoryMap.KNOWN_ISSUES = [[
    naming in the source. Modeled here as MemoryMap.Match (no P1/P2
    split) rather than duplicated -- if these ever do need to differ per
    player, that's a real gap to fill in, not a naming cleanup.
+
+5. CROSS-CHECKED (2026-07) against peon2's fbneo-training-mode
+   (games/vsav/vsav.lua), while porting a handful of its capabilities to
+   this codebase (feature/peon-training-port branch). Where the two
+   projects' raw addresses overlap, they agree:
+     - p1health/p2health (0xFF8450/0xFF8850) == WHITE_LIFE (P1_BASE/
+       P2_BASE + 0x050); p1redhealth/p2redhealth (+0x02) == RED_LIFE.
+     - p1maxhealth/p2maxhealth (0x0120 == 288 decimal) == this codebase's
+       own config.lua p1_max_life/p2_max_life defaults (288).
+     - p1meterbar (0xFF850A) == METER (+0x10A).
+   Two places they DON'T agree -- not reconciled, see MemoryMap.Unconfirmed
+   .PEON2_DIRECTION_DISCREPANCY and .PEON2_HITSTUN_FLAG_LOW/HIGH:
+     - peon2's facing-direction address is P1_BASE/P2_BASE + 0x120; this
+       codebase's Player.FACING is + 0x00B.
+     - peon2's hitstun-specific address is P1_BASE/P2_BASE + 0x144/0x145;
+       this codebase only has BLOCKING_OR_HIT_FLAG (+0x005), which is
+       known to be true for both hitstun AND blockstun (see that field's
+       own comment) -- not the same granularity peon2 claims to have.
+   One genuinely new field peon2's data surfaced that this codebase had
+   never named: METER_STOCKS (P1_BASE/P2_BASE + 0x109, one byte before
+   METER) -- without it, METER alone under-reports total meter above a
+   single stock. Added above with METER's comment updated to say so.
 ]]
 
 return MemoryMap

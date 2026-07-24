@@ -332,6 +332,13 @@ return {
 		TOTAL_DMG_PREFIX = "Total Dmg: ",
 	},
 
+	-- scripts/trackers/combo-tracker.lua's HUD readout
+	-- (scripts/ui/hud/combo-counter.lua, not yet wired into hud.lua).
+	combo_tracker = {
+		HITS_PREFIX = "Hits: ",
+		DAMAGE_PREFIX = "Damage: ",
+	},
+
 	framedata = {
 		-- Tab-separated console frame-data table header.
 		HEADER = "startup\tatkrecov.\thitstun\tfr.adv.\thitfreeze",

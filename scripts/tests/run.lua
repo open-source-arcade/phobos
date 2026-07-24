@@ -48,6 +48,9 @@ local specs = {
   "vsav_character_quirks_spec",
   "vsav_status_vocab_spec",
   "vsav_option_vocab_spec",
+  "combo_tracker_spec",
+  "meter_lock_spec",
+  "round_timer_spec",
 }
 
 for _, s in ipairs(specs) do
