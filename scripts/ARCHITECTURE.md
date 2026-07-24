@@ -275,24 +275,30 @@ lose by accident if this table's construction is refactored carelessly.
 
 ### Recommended extraction order (small, independently-testable steps)
 
-1. **Character extensions (C above)** → new `scripts/state/vsav-character-quirks.lua`.
-   Zero behavior change, zero schema impact (these functions don't feed
-   `get_dummy_state()`'s output at all, they're direct memory pokes) — the
-   safest possible first step.
-2. **Status/character vocabulary (the `STATUS_1_NAMES`/`STATUS_2_NAMES`/
-   `CHARACTER_NAMES` triple in B)** → new `scripts/state/vsav-status-vocab.lua`.
-   Also reconcile `get_dummy_state()`'s redundant inline magic-number
-   booleans (`p1_proxy_block` etc.) to go through `parse_status_2()` instead,
-   once it's relocated — a real behavior-preserving cleanup, not just a move.
-3. **The remaining option-code lookup tables (rest of B)** → could stay in
-   dummyState.lua indefinitely (they're training-mode-menu vocabulary, not
-   strictly "VSAV the game" vocabulary — lower priority than B's game-state
-   vocabulary).
-4. **`set_ground_special()`/pursuit (D)** → highest-risk, most tangled;
-   defer until 1-3 are done and the pattern is well-proven in this codebase.
-5. **`get_dummy_state()`'s own split** → last, once its dependencies have
-   already moved and the schema-preservation constraint can be tested
-   directly against the 9+ known consumers.
+1. **DONE** — Character extensions (C above) → `scripts/state/vsav-character-quirks.lua`
+   (`5226145`). Zero behavior change, zero schema impact (these functions
+   don't feed `get_dummy_state()`'s output at all, they're direct memory
+   pokes) — the safest possible first step. 10 new tests.
+2. **DONE (partially)** — Status/character vocabulary (the `STATUS_1_NAMES`/
+   `STATUS_2_NAMES`/`CHARACTER_NAMES` triple in B) → `scripts/state/vsav-status-vocab.lua`
+   (`19ccbff`). Pure relocation via local aliases, `get_dummy_state()`'s call
+   sites untouched. 5 new tests. **NOT done**: reconciling
+   `get_dummy_state()`'s redundant inline magic-number booleans
+   (`p1_proxy_block` etc.) to go through `parse_status_2()` by name instead —
+   this changes derivation logic feeding 9+ consumer files' behavior and
+   hasn't been live-verified, left for a pass where that's possible.
+3. **DONE** — The remaining option-code lookup tables (rest of B) →
+   `scripts/state/vsav-option-vocab.lua` (`7e1e6c2`). Same safe pattern, done
+   anyway despite being lower architectural priority. 7 new tests.
+   `dummyState.lua`: 662 → 425 lines after steps 1-3, zero regressions
+   (73/73 passing).
+4. **Not started** — `set_ground_special()`/pursuit (D) → highest-risk, most
+   tangled; needs live verification before touching, not safe to do
+   unsupervised.
+5. **Not started** — `get_dummy_state()`'s own split → last, once its
+   dependencies have already moved and the schema-preservation constraint
+   can be tested directly against the 9+ known consumers (also needs live
+   verification).
 
 ## The hard case: `get_character` / char_id `0x0B`
 
