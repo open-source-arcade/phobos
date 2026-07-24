@@ -73,7 +73,7 @@ MemoryMap.Player = {
 
   HITFREEZE_TIMER        = 0x05C, -- byte ~= 0 (framedata.lua)
   LANDED_STATE           = 0x007, -- byte == 4 on landing (dummyNeutral.lua is_jumping(), adjacent to ACTION_SUB_STATE)
-  ROLL_DIRECTION         = 0x00A, -- byte, write-only: 0x01 toward, 0xFF away, 0x00 none (rolling.lua, P2 only observed)
+  ROLL_DIRECTION         = 0x00A, -- byte, write-only: 0x01 toward, 0xFF away, 0x00 none (rolling.lua, resolved to PlayerRoles.dummy_num())
 
   X_POS                  = 0x010, -- word
   Y_POS                  = 0x014, -- word

@@ -1,7 +1,7 @@
 local MemoryMap = require './scripts/state/memory-map'
+local PlayerRoles = require './scripts/state/player-roles'
 
 -- The values to write
-local roll_address       = MemoryMap.addr(2, MemoryMap.Player.ROLL_DIRECTION)
 local roll_toward_value  = 0x01
 local roll_away_value    = 0xFF
 
@@ -53,7 +53,11 @@ end
 
 local function rollToDirection( direction )
     if globals.state.dummy.enable_roll == true then
-        memory.writebyte(roll_address, direction)
+        -- Resolved fresh every call, not cached at module load -- the
+        -- dummy side can change at runtime (the "P1 Coin" hotkey), and a
+        -- load-time-cached address would silently keep targeting whichever
+        -- side was the dummy when this file was required.
+        memory.writebyte(MemoryMap.addr(PlayerRoles.dummy_num(), MemoryMap.Player.ROLL_DIRECTION), direction)
     end
 end
 
