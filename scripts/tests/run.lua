@@ -44,6 +44,7 @@ local specs = {
   "utilities_spec",
   "utilities_character_spec",
   "combo_tracker_spec",
+  "meter_lock_spec",
 }
 
 for _, s in ipairs(specs) do
