@@ -35,6 +35,18 @@ local rb, rbs, rw, rws, rd = memory.readbyte, memory.readbytesigned, memory.read
 local any_true, get_thrower, insert_throw, define_box, get_x, get_y
 local game, frame_buffer, throw_buffer
 
+-- Driver convention (see scripts/ARCHITECTURE.md): `profile` is a list of
+-- per-game entries, each naming the ROM shortnames it applies to
+-- (`games = {...}`) plus that game's addresses/box layout. whatgame()
+-- below matches emu.romname()/emu.parentname() against every entry's
+-- `games` list to pick the active one. Only VSAV is populated today;
+-- vhunt2/vsav2 are declared but never selected (no ROM of that shortname
+-- is ever loaded against this profile), so this is a real, if
+-- single-entry, multi-game seam -- not a hypothetical one. The
+-- hitbox/box-geometry decode logic below whatgame() is CPS2-hardware-
+-- family knowledge (shared box-pointer/table structure), not VSAV-only;
+-- only the `profile` data itself is per-game. Sibling implementation of
+-- the same convention: scripts/trainers/framedata.lua.
 local profile = {
 
 {	games = {"vsav", "vhunt2", "vsav2"},

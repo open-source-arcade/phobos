@@ -11,6 +11,15 @@ local print_results = function(c)
 		c.startup, c.atkrecov, c.hitstun, c.advantage, c.hitfreeze, c.non_projectile, c.freeze_details))
 end
 
+-- Driver convention (see scripts/ARCHITECTURE.md): `profile` is a list of
+-- per-game entries (`games = {...}` naming the ROM shortnames it applies
+-- to, plus that game's addresses/state-read functions), selected by
+-- matching emu.romname()/emu.parentname() in registerStart() below. Only
+-- VSAV is populated today; vhunt2/vsav2 are declared but never selected.
+-- The update_frame_data() algorithm below is written entirely against
+-- `game.*` function calls, never a raw address -- genuinely engine/driver-
+-- separated already. Sibling implementation of the same convention:
+-- scripts/state/cps2-hitboxes.lua.
 local profile = {
 	{
 		games = {"vsav","vhunt2","vsav2"},
