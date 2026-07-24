@@ -330,6 +330,8 @@ Mostrado sob Dash ATK CNCL na GUI.",
 			BGM_ON_DESC = "Volte ao CSS ao alternar ou a música ficará meio baixa (lua hotkey 4)",
 			BISHAMON_UBK_TRAINER_DESC = "Sobrepõe no 2P se você está em distância imbloqueável agachado ou em pé\
  para Karame Dama ou Bricks",
+			COMBO_COUNTER_DESC = "Shows a running hit count + damage total while a combo is in progress.\
+Known limitation: can't yet tell a real hit from a blocked chip-damage string, so a blocked string may count as hits.",
 			COUNTER_ATTACK_BUTTON_DESC = "Em geral a força do golpe usado\
 Se a direção for nenhuma, pode ser usado como contragolpe",
 			COUNTER_ATTACK_STICK_DESC = "O comando a ser inserido no reversal ou contras. Note que são feitos manualmente\
@@ -404,6 +406,8 @@ Atualmente não funciona com todos os golpes.",
 Verde é melhor! Vermelho é pior!",
 			INFINITE_DF_DESC = "O timer de dark force será mantido em um valor.\
 Desative para terminar!",
+			INFINITE_TIME_DESC = "Freezes the round timer so the match never times out.",
+			INSTANT_METER_REFILL_DESC = "Keeps this player's super meter pinned at max every frame.",
 			JUMP_IN_TRAINER_DESC = "Mostra a diferença de frames entre o 2P ser atingido e seu personagem aterrissar",
 			LANGUAGE_DESC = "Seleciona o idioma da interface.\
 Entra em vigor ao recarregar o script Lua.",
@@ -475,6 +479,7 @@ Use para treino sensível ao timing. MUITO ÚTIL!!!!"
 			ATTACK_DASH_GAP_TRAINER = "Mostrar gap ataque-dash",
 			BGM_ON = "Música ligada",
 			BISHAMON_UBK_TRAINER = "Mostrar treinador UBK de Bishamon",
+			COMBO_COUNTER = "Show Combo Counter",
 			COUNTER_ATTACK_BUTTON = "Botão de Reversal/Contra",
 			COUNTER_ATTACK_STICK = "Comando de Reversal/Contra",
 			CURSE_TIMER = "Mostrar timer de maldição",
@@ -500,6 +505,7 @@ Use para treino sensível ao timing. MUITO ÚTIL!!!!"
 			GUARD_ACTION_TYPE = "Tipo de ação de defesa",
 			HUD = "HUD",
 			IAD_TRAINER = "Mostrar treinador de IAD",
+			INFINITE_TIME = "Infinite Round Timer",
 			INVULN_TIMER = "Mostrar timer de invulnerabilidade",
 			JUMP_IN_TRAINER = "Mostrar treinador de jump-in",
 			LANGUAGE = "Idioma",
@@ -511,11 +517,13 @@ Use para treino sensível ao timing. MUITO ÚTIL!!!!"
 			MOVELIST = "Lista de golpes",
 			MOVE_STRENGTH_TESTING = "Teste: bug de pushback atrasado de PB ",
 			P1_INFINITE_DF = "Dark Force infinito 1P",
+			P1_INSTANT_METER_REFILL = "P1 Instant Meter Refill",
 			P1_MAX_LIFE = "Vida máx. 1P",
 			P1_REFILL_TIMER = "Timer de recarga 1P (seg)",
 			P1_REVERSAL_LIST = "Lista de Reversal 1P",
 			P2_BLOCK_CHANCE = "% de defesa aleatória 2P",
 			P2_INFINITE_DF = "Dark Force infinito 2P",
+			P2_INSTANT_METER_REFILL = "P2 Instant Meter Refill",
 			P2_MAX_LIFE = "Vida máx. 2P",
 			P2_REFILL_TIMER = "Timer de recarga 2P (seg)",
 			P2_REVERSAL_LIST = "Lista de Reversal 2P",

@@ -180,6 +180,9 @@ return {
           Widgets.integer_menu_item(S.menu.labels.P2_MAX_LIFE, training_settings, "p2_max_life", 0, 288, false, 288, nil, S.menu.descriptions.MAX_LIFE_DESC),
           Widgets.integer_menu_item(S.menu.labels.P2_REFILL_TIMER, training_settings, "p2_refill_timer", 0, 20, false, 0, nil, S.menu.descriptions.REFILL_TIMER_DESC),
           Widgets.checkbox_menu_item(S.menu.labels.P2_INFINITE_DF, training_settings, "p2_infinite_df", 0, S.menu.descriptions.INFINITE_DF_DESC),
+          Widgets.checkbox_menu_item(S.menu.labels.INFINITE_TIME, training_settings, "infinite_time", 0, S.menu.descriptions.INFINITE_TIME_DESC),
+          Widgets.checkbox_menu_item(S.menu.labels.P1_INSTANT_METER_REFILL, training_settings, "p1_instant_meter_refill", 0, S.menu.descriptions.INSTANT_METER_REFILL_DESC),
+          Widgets.checkbox_menu_item(S.menu.labels.P2_INSTANT_METER_REFILL, training_settings, "p2_instant_meter_refill", 0, S.menu.descriptions.INSTANT_METER_REFILL_DESC),
         }
       },
     {
@@ -221,6 +224,7 @@ return {
         Widgets.checkbox_menu_item(S.menu.labels.RECORDING_GUI, training_settings, "display_recording_gui",1, S.menu.descriptions.RECORDING_GUI_DESC),
         Widgets.checkbox_menu_item(S.menu.labels.DISPLAY_HITBOXES, training_settings, "display_hitbox_default",1, S.menu.descriptions.DISPLAY_HITBOXES_DESC),
         Widgets.checkbox_menu_item(S.menu.labels.PB_COUNTER, training_settings, "display_pb_counter",1, S.menu.descriptions.PB_COUNTER_DESC),
+        Widgets.checkbox_menu_item(S.menu.labels.COMBO_COUNTER, training_settings, "display_combo_counter",0, S.menu.descriptions.COMBO_COUNTER_DESC),
         Widgets.checkbox_menu_item(S.menu.labels.DAMAGE_CALC, training_settings, "show_damage_calc",1, S.menu.descriptions.DAMAGE_CALC_DESC),
         Widgets.checkbox_menu_item(S.menu.labels.SCROLLING_INPUT, training_settings, "show_scrolling_input",1, S.menu.descriptions.SCROLLING_INPUT_DESC),
         Widgets.checkbox_menu_item(S.menu.labels.GC_TRAINER, training_settings, "show_gc_trainer", 1,S.menu.descriptions.GC_TRAINER_DESC),

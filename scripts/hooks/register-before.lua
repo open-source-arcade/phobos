@@ -15,6 +15,9 @@ local dummyStateModule   = require './scripts/state/dummyState'
 local timersModule       = require './scripts/trainers/timers'
 local util               = require './scripts/utilities'
 local healthAndMeter     = require './scripts/trainers/healthAndMeter'
+local comboTrackerModule = require './scripts/trackers/combo-tracker'
+local meterLockModule    = require './scripts/trainers/meterLock'
+local roundTimerModule   = require './scripts/trainers/roundTimer'
 local vsavTestMenuModule = require './scripts/trainers/vsav-test-menu'
 local rollingModule      = require './scripts/trainers/rolling'
 local controllerModule   = require './scripts/core/controller'
@@ -51,6 +54,11 @@ local function frame()
 
 	globals.modules.util.disable_taunts()
 	healthAndMeter.registerBefore()
+	comboTrackerModule.registerBefore(globals.state.dummy)
+	meterLockModule.set_instant_refill(1, globals.config.options.p1_instant_meter_refill)
+	meterLockModule.set_instant_refill(2, globals.config.options.p2_instant_meter_refill)
+	meterLockModule.registerBefore()
+	roundTimerModule.registerBefore(globals.config.options.infinite_time)
 	cps2HitboxModule.registerBefore()
 	vsavTestMenuModule.registerBefore(globals.config.options.game_speed)
 	rollingModule.roll()

@@ -330,6 +330,8 @@ Se muestra bajo Dash ATK CNCL en la GUI.",
 			BGM_ON_DESC = "Vuelve al CSS al alternar o la música quedará algo baja (hotkey lua 4)",
 			BISHAMON_UBK_TRAINER_DESC = "Superpone en 2P si estás a distancia imbloqueable agachado o de pie\
  para Karame Dama o Bricks",
+			COMBO_COUNTER_DESC = "Shows a running hit count + damage total while a combo is in progress.\
+Known limitation: can't yet tell a real hit from a blocked chip-damage string, so a blocked string may count as hits.",
 			COUNTER_ATTACK_BUTTON_DESC = "En general la fuerza del movimiento usado\
 Si la dirección es ninguna, sirve como contragolpe",
 			COUNTER_ATTACK_STICK_DESC = "El movimiento a ingresar en reversal o contras. Ten en cuenta que se\
@@ -404,6 +406,8 @@ Actualmente no funciona con todos los movimientos.",
 ¡Verde es mejor! ¡Rojo es peor!",
 			INFINITE_DF_DESC = "El temporizador de dark force se mantendrá en un valor.\
 ¡Desactívalo para terminar!",
+			INFINITE_TIME_DESC = "Freezes the round timer so the match never times out.",
+			INSTANT_METER_REFILL_DESC = "Keeps this player's super meter pinned at max every frame.",
 			JUMP_IN_TRAINER_DESC = "Muestra la diferencia de frames entre que 2P es golpeado y tu personaje aterriza",
 			LANGUAGE_DESC = "Selecciona el idioma de la interfaz.\
 Surte efecto al recargar el script Lua.",
@@ -475,6 +479,7 @@ Crea un savestate al pulsar grabar, y lo carga antes de reproducir.\
 			ATTACK_DASH_GAP_TRAINER = "Mostrar hueco ataque-dash",
 			BGM_ON = "Música activada",
 			BISHAMON_UBK_TRAINER = "Mostrar entrenador UBK de Bishamon",
+			COMBO_COUNTER = "Show Combo Counter",
 			COUNTER_ATTACK_BUTTON = "Botón de Reversal/Contra",
 			COUNTER_ATTACK_STICK = "Dirección de Reversal/Contra",
 			CURSE_TIMER = "Mostrar temp. de maldición",
@@ -500,6 +505,7 @@ Crea un savestate al pulsar grabar, y lo carga antes de reproducir.\
 			GUARD_ACTION_TYPE = "Tipo de acción de guardia",
 			HUD = "HUD",
 			IAD_TRAINER = "Mostrar entrenador de IAD",
+			INFINITE_TIME = "Infinite Round Timer",
 			INVULN_TIMER = "Mostrar temp. de invulnerabilidad",
 			JUMP_IN_TRAINER = "Mostrar entrenador de salto",
 			LANGUAGE = "Idioma",
@@ -511,11 +517,13 @@ Crea un savestate al pulsar grabar, y lo carga antes de reproducir.\
 			MOVELIST = "Lista de movimientos",
 			MOVE_STRENGTH_TESTING = "Prueba: bug de retroceso de PB ",
 			P1_INFINITE_DF = "Dark Force infinito 1P",
+			P1_INSTANT_METER_REFILL = "P1 Instant Meter Refill",
 			P1_MAX_LIFE = "Vida máx. 1P",
 			P1_REFILL_TIMER = "Temporizador de recarga 1P (seg)",
 			P1_REVERSAL_LIST = "Lista de Reversal 1P",
 			P2_BLOCK_CHANCE = "% de guardia aleatoria 2P",
 			P2_INFINITE_DF = "Dark Force infinito 2P",
+			P2_INSTANT_METER_REFILL = "P2 Instant Meter Refill",
 			P2_MAX_LIFE = "Vida máx. 2P",
 			P2_REFILL_TIMER = "Temporizador de recarga 2P (seg)",
 			P2_REVERSAL_LIST = "Lista de Reversal 2P",

@@ -17,6 +17,8 @@ local frame_trap_trainer = require './scripts/ui/hud/frame_trap_trainer'
 local draw_push_dist = require './scripts/ui/hud/push_distance'
 local draw_bishamon_ubk_trainer = require './scripts/ui/hud/bishamon_ubk_trainer'
 local draw_controlling = require './scripts/ui/hud/controlling_indicator'
+local ComboCounterHud = require './scripts/ui/hud/combo-counter'
+local ComboTracker = require './scripts/trackers/combo-tracker'
 
 local hudModule = {
     ["registerStart"] = function()
@@ -39,6 +41,9 @@ local hudModule = {
 		if globals.config.options.display_recording_gui == true then
 			draw_rec()
 		end
+		local combo_state = ComboTracker.get_state()
+		ComboCounterHud.draw_combo_counter(combo_state[1], 21, 180)
+		ComboCounterHud.draw_combo_counter(combo_state[2], 280, 180)
     end
 }
 

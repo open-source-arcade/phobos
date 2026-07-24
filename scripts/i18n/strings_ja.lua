@@ -329,6 +329,8 @@ GUIのDash ATK CNCLに表示されます。",
 			BGM_ON_DESC = "切り替え時はCSSに戻ってください、でないとBGMが小さくなります(luaホットキー4)",
 			BISHAMON_UBK_TRAINER_DESC = "唐草弾やブロックのしゃがみ/立ちガード不能距離かどうかを\
 2Pにオーバーレイ表示",
+			COMBO_COUNTER_DESC = "Shows a running hit count + damage total while a combo is in progress.\
+Known limitation: can't yet tell a real hit from a blocked chip-damage string, so a blocked string may count as hits.",
 			COUNTER_ATTACK_BUTTON_DESC = "一般的に使用する技の強度\
 方向をなしにすると差し返しに使えます",
 			COUNTER_ATTACK_STICK_DESC = "リバーサル/カウンター時に入力する方向。\
@@ -403,6 +405,8 @@ GUIのGAP BTW ATK Dashに表示されます。",
 緑が最良! 赤が最悪!",
 			INFINITE_DF_DESC = "ダークフォースタイマーを一定値に固定します。\
 解除で終了!",
+			INFINITE_TIME_DESC = "Freezes the round timer so the match never times out.",
+			INSTANT_METER_REFILL_DESC = "Keeps this player's super meter pinned at max every frame.",
 			JUMP_IN_TRAINER_DESC = "2Pの被弾と自キャラの着地のフレーム差を表示します",
 			LANGUAGE_DESC = "インターフェイス言語を選択。\
 Luaスクリプトの再読み込み後に反映されます。",
@@ -474,6 +478,7 @@ FBNeoのLUA実装の粒度不足のため、他のリバーサル\
 			ATTACK_DASH_GAP_TRAINER = "攻撃→ダッシュ間隔表示",
 			BGM_ON = "BGM オン",
 			BISHAMON_UBK_TRAINER = "ビシャモン UBK表示",
+			COMBO_COUNTER = "Show Combo Counter",
 			COUNTER_ATTACK_BUTTON = "リバーサル/カウンターボタン",
 			COUNTER_ATTACK_STICK = "リバーサル/カウンター入力方向",
 			CURSE_TIMER = "呪いタイマー表示",
@@ -499,6 +504,7 @@ FBNeoのLUA実装の粒度不足のため、他のリバーサル\
 			GUARD_ACTION_TYPE = "ガードアクション種類",
 			HUD = "HUD",
 			IAD_TRAINER = "IADトレーナー表示",
+			INFINITE_TIME = "Infinite Round Timer",
 			INVULN_TIMER = "無敵タイマー表示",
 			JUMP_IN_TRAINER = "飛び込みトレーナー表示",
 			LANGUAGE = "言語",
@@ -510,11 +516,13 @@ FBNeoのLUA実装の粒度不足のため、他のリバーサル\
 			MOVELIST = "技表",
 			MOVE_STRENGTH_TESTING = "テスト: PB遅延押し戻しバグ ",
 			P1_INFINITE_DF = "1P 無限ダークフォース",
+			P1_INSTANT_METER_REFILL = "P1 Instant Meter Refill",
 			P1_MAX_LIFE = "1P 最大体力",
 			P1_REFILL_TIMER = "1P 回復タイマー(秒)",
 			P1_REVERSAL_LIST = "1P リバーサルリスト",
 			P2_BLOCK_CHANCE = "2P ランダムガード%",
 			P2_INFINITE_DF = "2P 無限ダークフォース",
+			P2_INSTANT_METER_REFILL = "P2 Instant Meter Refill",
 			P2_MAX_LIFE = "2P 最大体力",
 			P2_REFILL_TIMER = "2P 回復タイマー(秒)",
 			P2_REVERSAL_LIST = "2P リバーサルリスト",
