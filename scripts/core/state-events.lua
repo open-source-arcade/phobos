@@ -40,6 +40,11 @@ local latest_snapshot = nil
 -- p2_tech_hit is a genuinely new dummyState.lua field (no existing
 -- p2 copy to just wire in), added for pushblock-tracker.lua's
 -- bidirectionality -- see that file for what "tech_hit" actually means.)
+--
+-- This list is no longer the only way to get a delta subject -- see the
+-- StateEvents.deltas metatable below -- but stays as the known/eagerly-
+-- created set, since it's also useful as documentation of what
+-- dummyState.lua already exposes.
 local TRACKED_FIELDS = {
 	"p1_facing", "p2_facing",
 	"p1_pursuit_ok", "p2_pursuit_ok",
@@ -52,8 +57,28 @@ local TRACKED_FIELDS = {
 	"p1_block_stun_timer", "p2_block_stun_timer",
 }
 
+-- deltas is open, not fixed to TRACKED_FIELDS: any field name pushed by
+-- StateEvents.push()'s dummy_state table can be subscribed to via
+-- StateEvents.deltas[key] even if it was never added to TRACKED_FIELDS --
+-- the metatable lazily creates (and caches) a Reactive.delta the first
+-- time an unknown key is read. Safe to create late: Reactive.delta seeds
+-- from the stream's existing ring-buffer history (stream:at(0)/at(1)), not
+-- from being present before the first push. TRACKED_FIELDS/registerStart
+-- still pre-creates the known VSAV fields eagerly (so e.g. a subscribe()
+-- registered before the first frame doesn't have to trigger the lazy
+-- path), but nothing outside this file needs to be edited to track a new
+-- field -- the same "probe/gate on what's actually provided, don't
+-- require a fixed interface" spirit as peon2's gamefunctions capability
+-- table (see scripts/ARCHITECTURE.md).
 local StateEvents = {
-	deltas = {},
+	deltas = setmetatable({}, {
+		__index = function(deltas, key)
+			if type(key) ~= "string" then return nil end
+			local sig = Reactive.delta(frame_producer, key)
+			rawset(deltas, key, sig)
+			return sig
+		end,
+	}),
 }
 
 -- Called once per frame from hooks/register-before.lua, right where

@@ -48,3 +48,27 @@ H.test("state-events: every tracked field has a delta subject", function()
     ok(SE.deltas[k] ~= nil, "missing delta for " .. k)
   end
 end)
+
+H.test("state-events: an untracked field lazily gets a delta subject on first access", function()
+  push({ some_new_driver_field = false, frame = 20 })
+  push({ some_new_driver_field = true, frame = 21 })
+  local d = SE.deltas["some_new_driver_field"]:getValue()
+  eq(d.current, true)
+  eq(d.previous, false)
+  eq(d.frame, 21)
+end)
+
+H.test("state-events: a lazily-created delta subject seeds from existing history, not just future pushes", function()
+  push({ another_new_field = "a", frame = 30 })
+  push({ another_new_field = "b", frame = 31 })
+  -- first access happens AFTER both pushes above -- must still see them.
+  local d = SE.deltas["another_new_field"]:getValue()
+  eq(d.current, "b")
+  eq(d.previous, "a")
+end)
+
+H.test("state-events: repeated access to the same lazily-created key returns the same delta subject", function()
+  local first = SE.deltas["yet_another_field"]
+  local second = SE.deltas["yet_another_field"]
+  ok(first == second, "expected the same delta subject on repeated access")
+end)

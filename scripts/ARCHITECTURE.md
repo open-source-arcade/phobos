@@ -97,10 +97,23 @@ there's a second family to gate against.
 
 ## Target: capability-probe + orchestration-gated wiring
 
-Not implemented — there's only one driver (VSAV), so there's nothing to gate
-against yet. Documented here as the seam future driver-adding work should
-build toward, based on how peon2 actually solves this (not a rigid required
-interface, a three-part convention):
+Not implemented at the orchestration layer — there's only one driver (VSAV),
+so there's nothing to gate against yet. Documented here as the seam future
+driver-adding work should build toward, based on how peon2 actually solves
+this (not a rigid required interface, a three-part convention):
+
+**One real step already taken in this spirit**: `scripts/core/state-events.lua`'s
+`StateEvents.deltas` used to only serve a fixed `TRACKED_FIELDS` array; it now
+lazily creates a delta subject for *any* field name on first access via a
+metatable, seeded correctly from existing stream history even when created
+late. Any future driver's fields become trackable without editing this file
+at all — a small, real instance of "probe/gate on what's actually provided,
+don't require a fixed interface," done ahead of the bigger orchestration-layer
+work below. Also fixed while auditing the shared services:
+`scripts/trainers/rolling.lua` cached its roll-write address once at module
+load, hardcoded to P2, instead of resolving `PlayerRoles.dummy_num()` fresh —
+a real bug (wrong side after the "P1 Coin" toggle), not just a style
+inconsistency, now fixed and regression-tested.
 
 1. **Capability-probe table**, built once at load time by checking whether a
    driver defines each of a known list of *optional* hooks (peon2's
