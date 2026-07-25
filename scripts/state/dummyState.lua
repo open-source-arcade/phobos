@@ -167,7 +167,7 @@ local function set_min_pb_inputs()
       end
     end
   end
-  memory.registerexec(0x2760E, fn)
+  memory.registerexec(MemoryMap.ExecHooks.PUSHBLOCK_INPUT_COUNT_CHECK, fn)
 end
 
 local CharacterQuirks = require './scripts/state/vsav-character-quirks'
@@ -178,14 +178,14 @@ end
 
 
 local function set_pursuit_hooks()
-  memory.registerexec(0x27ACC, function()
+  memory.registerexec(MemoryMap.ExecHooks.PURSUIT_RESTRICTION_SET, function()
     if a6_contains_p1() and p1_can_pursuit then
       p1_can_pursuit = false
     elseif not a6_contains_p1() and p2_can_pursuit then
       p2_can_pursuit = false
     end
   end)
-  memory.registerexec(0x27B14, function()
+  memory.registerexec(MemoryMap.ExecHooks.PURSUIT_RESTRICTION_CLEAR, function()
     if a6_contains_p1() then
       p1_can_pursuit = true
     else

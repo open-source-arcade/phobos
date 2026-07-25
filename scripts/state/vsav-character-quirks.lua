@@ -78,10 +78,10 @@ local function set_lilith_gloomy_puppet_show()
 	local is_lilith = globals.modules.getCharacter(MemoryMap.P1_BASE) == "Lilith"
 	local selected_gps = globals.config.options.lilith_gps
 	if not is_lilith or selected_gps == 0 then
-		memory.registerexec(0x4F4F2, nil)
+		memory.registerexec(MemoryMap.ExecHooks.LILITH_PUPPET_SHOW_SELECT, nil)
 		return
 	end
-	memory.registerexec(0x4F4F2, function()
+	memory.registerexec(MemoryMap.ExecHooks.LILITH_PUPPET_SHOW_SELECT, function()
 		memory.setregister("m68000.d1", resolve_puppet_show_from_config(selected_gps))
 	end)
 end

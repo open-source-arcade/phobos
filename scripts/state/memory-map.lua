@@ -237,6 +237,24 @@ MemoryMap.Unconfirmed = {
   -- BLOCKING_OR_HIT_FLAG, inheriting its block/hit ambiguity.
   PEON2_HITSTUN_FLAG_LOW  = 0x144,
   PEON2_HITSTUN_FLAG_HIGH = 0x145,
+
+  -- Read by cps2-hitboxes.lua's object `active` predicate as bare literals
+  -- (rd(0xFF8004) == 0x40000, rw(0xFF8008) == 0x2, rw(0xFF800A) > 0), i.e. as
+  -- object-activity state during gameplay. Ghidra's annotation export names
+  -- this same run from the Mizuumi wiki RAM map as STAGE names --
+  -- wiki_tower_of_arrogance / wiki_deserted_cheateu / wiki_abaraya.
+  --
+  -- Both readings may be correct: the meaning likely depends on WHEN the bytes
+  -- are read (stage select / match start vs. mid-match), the same way character
+  -- id 0x0B reads as Zabel in some contexts and Random Select in others -- a
+  -- real game quirk this codebase deliberately does not reconcile. Recorded
+  -- unnamed rather than adopting either meaning, and the call sites are
+  -- deliberately left as literals until the phase question is settled;
+  -- naming them now would assert one context over the other.
+  -- Surfaced by tools/annotations_xref.py.
+  STAGE_OR_OBJECT_STATE_1 = 0xFF8004,
+  STAGE_OR_OBJECT_STATE_2 = 0xFF8008,
+  STAGE_OR_OBJECT_STATE_3 = 0xFF800A,
 }
 
 -- ---------------------------------------------------------------------
@@ -279,8 +297,31 @@ MemoryMap.Match = {
 
 -- CPU code addresses for memory.registerexec() hooks -- NOT data offsets,
 -- do not add SYSTEM_BASE/P1_BASE/P2_BASE to these.
+--
+-- Found by tools/addr_lint.py --include-code, which reports hex literals
+-- sitting in the first-argument position of a memory/cpu call. Every one of
+-- these was previously a bare literal at its single call site; the addresses
+-- are unchanged, only named.
 MemoryMap.ExecHooks = {
   FRAMESKIP_NEXT_FRAME_READ = 0x8E6A, -- frameskip-service.lua
+
+  -- dummyState.lua set_min_pb_inputs(): the routine that reads the
+  -- accumulated pushblock input count into d0. The hook clamps d0 to 0 when
+  -- the count is below the configured minimum, raising the inputs needed to
+  -- push-block.
+  PUSHBLOCK_INPUT_COUNT_CHECK = 0x2760E,
+
+  -- dummyState.lua set_pursuit_hooks(). Ghidra's export names 0x27ACC
+  -- "Pursuit" with the comment "Toy-Touch, SlapChop & Pursuit Restriction
+  -- Timer, 0xFF858A", which matches this hook's use exactly: reaching it
+  -- means the active side has spent its pursuit, reaching CLEAR restores it.
+  PURSUIT_RESTRICTION_SET   = 0x27ACC,
+  PURSUIT_RESTRICTION_CLEAR = 0x27B14,
+
+  -- vsav-character-quirks.lua set_lilith_gloomy_puppet_show(): the hook
+  -- overwrites d1 with the configured variant, selecting which Gloomy Puppet
+  -- Show comes out. Registered with nil to unhook when disabled.
+  LILITH_PUPPET_SHOW_SELECT = 0x4F4F2,
 }
 
 -- ---------------------------------------------------------------------

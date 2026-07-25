@@ -14,6 +14,11 @@
 *
 !*/scripts
 
+# Dev tooling (address linter / annotation cross-ref). The blanket `*` above
+# ignores directories too, so both the dir and its contents need un-ignoring.
+!tools
+!tools/*.py
+
 # But not these files...
 !.gitignore
 !run_vsav_training.bat
