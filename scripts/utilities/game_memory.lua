@@ -3,7 +3,7 @@
 -- kept in this folder rather than moved to trainers/ (a separate,
 -- bigger decision than splitting this file by type).
 
-local MemoryMap = require './scripts/state/memory-map'
+local MemoryMap = require 'scripts.state.memory-map'
 
 local function disable_taunts()
 		-- Set remaining taunts to 0 for better start button behavior

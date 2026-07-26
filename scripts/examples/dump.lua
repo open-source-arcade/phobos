@@ -10,8 +10,8 @@
   scripts/utilities.lua if it earns its keep.
 ]]
 
-local inspect = require './scripts/vendor/inspect'
-local serpent = require './scripts/vendor/serpent'
+local inspect = require 'scripts.vendor.inspect'
+local serpent = require 'scripts.vendor.serpent'
 
 local M = {}
 
@@ -30,7 +30,7 @@ function M.line(value)
 end
 
 -- Usage (inside the running script):
---   local dbg = require './scripts/examples/dump'
+--   local dbg = require 'scripts.examples.dump'
 --   dbg.dump(globals.state.dummy, "dummy state")
 --   gui.text(4, 4, dbg.line({ hp = 90, guarding = true }))
 

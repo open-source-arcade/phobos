@@ -19,7 +19,7 @@
   live-verified, so it's left for a pass where that's possible.
 ]]
 
-local MemoryMap = require './scripts/state/memory-map'
+local MemoryMap = require 'scripts.state.memory-map'
 
 local STATUS_1_NAMES = {
     [0x00] = "Normal",

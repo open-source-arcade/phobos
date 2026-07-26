@@ -7,18 +7,18 @@
   order.
 ]]
 
-local draw_fd = require './scripts/ui/hud/framedata'
-local draw_rec = require './scripts/ui/hud/recording_indicator'
-local Pushblock = require './scripts/ui/hud/pushblock'
-local DashTrainers = require './scripts/ui/hud/dash_trainers'
-local JumpTrainers = require './scripts/ui/hud/jump_trainers'
-local draw_airdash_trainer = require './scripts/ui/hud/airdash_trainer'
-local frame_trap_trainer = require './scripts/ui/hud/frame_trap_trainer'
-local draw_push_dist = require './scripts/ui/hud/push_distance'
-local draw_bishamon_ubk_trainer = require './scripts/ui/hud/bishamon_ubk_trainer'
-local draw_controlling = require './scripts/ui/hud/controlling_indicator'
-local ComboCounterHud = require './scripts/ui/hud/combo-counter'
-local ComboTracker = require './scripts/trackers/combo-tracker'
+local draw_fd = require 'scripts.ui.hud.framedata'
+local draw_rec = require 'scripts.ui.hud.recording_indicator'
+local Pushblock = require 'scripts.ui.hud.pushblock'
+local DashTrainers = require 'scripts.ui.hud.dash_trainers'
+local JumpTrainers = require 'scripts.ui.hud.jump_trainers'
+local draw_airdash_trainer = require 'scripts.ui.hud.airdash_trainer'
+local frame_trap_trainer = require 'scripts.ui.hud.frame_trap_trainer'
+local draw_push_dist = require 'scripts.ui.hud.push_distance'
+local draw_bishamon_ubk_trainer = require 'scripts.ui.hud.bishamon_ubk_trainer'
+local draw_controlling = require 'scripts.ui.hud.controlling_indicator'
+local ComboCounterHud = require 'scripts.ui.hud.combo-counter'
+local ComboTracker = require 'scripts.trackers.combo-tracker'
 
 local hudModule = {
     ["registerStart"] = function()

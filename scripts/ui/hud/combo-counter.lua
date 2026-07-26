@@ -18,7 +18,7 @@
   plus a config.lua default, not a rewrite.
 ]]
 
-local S = require './scripts/i18n/strings'
+local S = require 'scripts.i18n.strings'
 
 -- state: one combo-tracker slot (state[1] or state[2] from
 -- combo-tracker.lua's ComboTracker.get_state()). x/y: top-left corner.

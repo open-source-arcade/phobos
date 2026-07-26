@@ -2,9 +2,9 @@
 -- recording is done after the frame, not before, to catch input from
 -- playing macros.
 
-local systemsModule = require './scripts/core/systems'
-local hotkeyEvents   = require './scripts/core/hotkey-events'
-local Safe           = require './scripts/core/safe'
+local systemsModule = require 'scripts.core.systems'
+local hotkeyEvents   = require 'scripts.core.hotkey-events'
+local Safe           = require 'scripts.core.safe'
 
 local function frame()
 	-- Pushed here, not from hooks/register-before.lua, deliberately:

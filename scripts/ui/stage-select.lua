@@ -1,6 +1,6 @@
-local stageData = require "./scripts/ui/stage-data"
-local MemoryMap = require './scripts/state/memory-map'
-local HotkeyEvents = require './scripts/core/hotkey-events'
+local stageData = require "scripts.ui.stage-data"
+local MemoryMap = require 'scripts.state.memory-map'
+local HotkeyEvents = require 'scripts.core.hotkey-events'
 
 -- might be appropriate to move functionality related to char select to a
 -- dedicated char select module someday

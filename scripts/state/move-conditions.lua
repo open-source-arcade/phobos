@@ -29,7 +29,7 @@
   makes a move come out faster or on a frame it otherwise couldn't.
 ]]
 
-local MemoryMap = require './scripts/state/memory-map'
+local MemoryMap = require 'scripts.state.memory-map'
 
 local MoveConditions = {}
 

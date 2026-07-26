@@ -12,9 +12,9 @@
   autoguard.lua.
 ]]
 
-local RingBuffer = require './scripts/core/ringbuffer'
-local StateEvents = require './scripts/core/state-events'
-local PlayerRoles = require './scripts/state/player-roles'
+local RingBuffer = require 'scripts.core.ringbuffer'
+local StateEvents = require 'scripts.core.state-events'
+local PlayerRoles = require 'scripts.state.player-roles'
 
 local AttackTimingTracker = {}
 

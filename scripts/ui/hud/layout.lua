@@ -1,7 +1,7 @@
 -- Shared positioning helpers for the dash/frame-trap trainer overlays,
 -- which all need to flip sides based on which half of the screen P1 is on.
 
-local MemoryMap = require './scripts/state/memory-map'
+local MemoryMap = require 'scripts.state.memory-map'
 
 local Layout = {}
 

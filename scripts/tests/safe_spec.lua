@@ -4,7 +4,7 @@
 
 local H = require("harness")
 local eq, ok = H.assert.eq, H.assert.ok
-local Safe = require("./scripts/core/safe")
+local Safe = require("scripts.core.safe")
 
 H.test("safe: returns fn's first result on success", function()
   eq(Safe.call("t", function() return 42 end), 42)

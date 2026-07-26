@@ -10,8 +10,8 @@
 local H = require("harness")
 local eq, ok = H.assert.eq, H.assert.ok
 
-local Quirks = require("./scripts/state/vsav-character-quirks")
-local MemoryMap = require("./scripts/state/memory-map")
+local Quirks = require("scripts.state.vsav-character-quirks")
+local MemoryMap = require("scripts.state.memory-map")
 
 local mem_bytes, mem_words, mem_dwords, exec_hooks
 local function install_stubs(character)

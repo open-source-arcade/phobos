@@ -1,5 +1,5 @@
-local S = require './scripts/i18n/strings'
-local Render = require './scripts/ui/menu/render'
+local S = require 'scripts.i18n.strings'
+local Render = require 'scripts.ui.menu.render'
 
 local function integer_menu_item(_name, _object, _property_name, _min, _max, _loop, _default_value, _autofire_rate, description)
   if _default_value == nil then _default_value = _min end

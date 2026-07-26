@@ -1,5 +1,5 @@
-local MemoryMap = require './scripts/state/memory-map'
-local Reactive = require './scripts/core/reactive'
+local MemoryMap = require 'scripts.state.memory-map'
+local Reactive = require 'scripts.core.reactive'
 
 local global_settings_register_a5    = "m68000.a5"
 local register_d1                    = "m68000.d1"

@@ -2,7 +2,7 @@
 -- genuine bare require("debug") for the stdlib, kept distinct to avoid
 -- any doubt about which "debug" a require resolves to.
 
-local format = require './scripts/utilities/format'
+local format = require 'scripts.utilities.format'
 
 -- Migrated from vsav_training_master_script.lua. No callers anywhere in
 -- the codebase (kept for compatibility since it's exported).

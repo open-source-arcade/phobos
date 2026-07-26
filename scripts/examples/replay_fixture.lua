@@ -12,7 +12,7 @@
   1) CAPTURE (in FBNeo, e.g. from a hotkey): each frame, snapshot
      globals.state.dummy; on stop, write a loadable Lua fixture.
 
-       local cap = require './scripts/examples/replay_fixture'
+       local cap = require 'scripts.examples.replay_fixture'
        local frames = {}
        -- per frame: frames[#frames+1] = cap.shallow(globals.state.dummy)
        cap.save_fixture("scripts/tests/fixtures/dash_cancel.lua", frames)
@@ -27,7 +27,7 @@
        assert(SE.deltas["p1_is_dashing"]:getValue().current == true)
 ]]
 
-local serpent = require './scripts/vendor/serpent'
+local serpent = require 'scripts.vendor.serpent'
 
 local M = {}
 

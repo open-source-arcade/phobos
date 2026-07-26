@@ -1,4 +1,4 @@
-local MemoryMap = require './scripts/state/memory-map'
+local MemoryMap = require 'scripts.state.memory-map'
 
 local p1_char_active_addr = MemoryMap.CharSelect.P1_CHAR_ACTIVE
 local p2_char_active_addr = MemoryMap.CharSelect.P2_CHAR_ACTIVE

@@ -1,7 +1,7 @@
 -- training_settings.json persistence, built on utilities/json.lua.
 
-local jsonFile = require './scripts/utilities/json'
-local S = require './scripts/i18n/strings'
+local jsonFile = require 'scripts.utilities.json'
+local S = require 'scripts.i18n.strings'
 
 local function save_training_data()
 	if not jsonFile.write_object_to_json_file(training_settings, training_settings_file) then

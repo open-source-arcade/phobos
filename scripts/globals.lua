@@ -2,7 +2,7 @@
   Builds and returns the shared `globals` table -- moved out of
   vsav_training_master_script.lua so the entrypoint doesn't also carry a
   ~75-line table literal. The master script still does `globals =
-  require './scripts/globals'`, so `globals` itself stays a real global
+  require 'scripts.globals'`, so `globals` itself stays a real global
   (every other file reads/writes it as a bare global already) -- this
   file just builds the value, it doesn't reach into _G itself.
 
@@ -29,10 +29,10 @@
   other training setting, not a globals.config field of its own.)
 ]]
 
-local inpHistoryModule         = require './scripts/ui/inputHistory'
-local dummyStateModule         = require './scripts/state/dummyState'
-local rawStateServiceModule    = require './scripts/state/rawStateService'
-local playerStateServiceModule = require './scripts/state/playerStateService'
+local inpHistoryModule         = require 'scripts.ui.inputHistory'
+local dummyStateModule         = require 'scripts.state.dummyState'
+local rawStateServiceModule    = require 'scripts.state.rawStateService'
+local playerStateServiceModule = require 'scripts.state.playerStateService'
 
 local globals
 
@@ -50,7 +50,7 @@ globals = {
 		set_last_data = function (fd)
 			globals.ui.last_fd = fd
 		end,
-		frameskipService = require "./scripts/core/frameskip-service",
+		frameskipService = require "scripts.core.frameskip-service",
 		history_service_p1 = inpHistoryModule.get_history_p1(),
 		history_service_p2 = inpHistoryModule.get_history_p2(),
 		-- dummy_state_service can be read/subbed by anyone

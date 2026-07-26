@@ -1,4 +1,4 @@
-local MemoryMap = require './scripts/state/memory-map'
+local MemoryMap = require 'scripts.state.memory-map'
 
 -- NOTE: char_id 0x0B here returns "Zabel", while dummyState.lua's/
 -- utilities.lua's own get_character map 0x0B to "Random Select" -- per
@@ -35,24 +35,24 @@ end
 -- moved each literal to scripts/state/char-moves/<name>.lua (comments
 -- and all) and requires it directly here.
 local moves_lookup = {
-    ["Morrigan"]  = require './scripts/state/char-moves/morrigan',   -- https://twitter.com/VMP_KyleW/status/1062578209777082368
-    ["Bulleta"]   = require './scripts/state/char-moves/bulleta',	-- https://twitter.com/VMP_KyleW/status/1062246488745500672
-    ["Demitri"]   = require './scripts/state/char-moves/demitri',	-- https://twitter.com/VMP_KyleW/status/1062247999198261248
-    ["Gallon"]    = require './scripts/state/char-moves/gallon',	    -- https://twitter.com/VMP_KyleW/status/1062251253487398912
-    ["Victor"]    = require './scripts/state/char-moves/victor',	    -- https://twitter.com/VMP_KyleW/status/1062255444066881536
-    ["Zabel"]     = require './scripts/state/char-moves/zabel',      -- https://twitter.com/VMP_KyleW/status/1062575688199229440
-    ["Anakaris"]  = require './scripts/state/char-moves/anakaris',	-- https://twitter.com/VMP_KyleW/status/1062584507331559424
-    ["Felicia"]   = require './scripts/state/char-moves/felicia',	-- https://twitter.com/VMP_KyleW/status/1062587739080613889
-    ["Bishamon"]  = require './scripts/state/char-moves/bishamon', 	-- https://twitter.com/VMP_KyleW/status/1062592100498198529
-    ["Aulbath"]   = require './scripts/state/char-moves/aulbath',	-- https://twitter.com/VMP_KyleW/status/1062595023688986625
-    ["Sasquatch"] = require './scripts/state/char-moves/sasquatch', 	-- https://twitter.com/VMP_KyleW/status/1062975241603866624
-    ["Q-Bee"]     = require './scripts/state/char-moves/qbee',	    -- https://twitter.com/VMP_KyleW/status/1062980478993485825
-    ["Lei-Lei"]   = require './scripts/state/char-moves/leilei',     -- https://twitter.com/VMP_KyleW/status/1062983116220813312
-    ["Lilith"]    = require './scripts/state/char-moves/lilith',     -- https://twitter.com/VMP_KyleW/status/1062986908777689088
-    ["Jedah"]     = require './scripts/state/char-moves/jedah',      -- https://twitter.com/VMP_KyleW/status/1063252518686253056
--- ["Oboro"]     = require './scripts/state/char-moves/morrigan'	    -- https://twitter.com/VMP_KyleW/status/1063641654622441474
--- ["Hyper Zabel"] = require './scripts/state/char-moves/morrigan'   -- https://twitter.com/VMP_KyleW/status/1062978029595455489
-    ["Dark Gallon"] 	= require './scripts/state/char-moves/gallon'  -- https://twitter.com/VMP_KyleW/status/1062251253487398912
+    ["Morrigan"]  = require 'scripts.state.char-moves.morrigan',   -- https://twitter.com/VMP_KyleW/status/1062578209777082368
+    ["Bulleta"]   = require 'scripts.state.char-moves.bulleta',	-- https://twitter.com/VMP_KyleW/status/1062246488745500672
+    ["Demitri"]   = require 'scripts.state.char-moves.demitri',	-- https://twitter.com/VMP_KyleW/status/1062247999198261248
+    ["Gallon"]    = require 'scripts.state.char-moves.gallon',	    -- https://twitter.com/VMP_KyleW/status/1062251253487398912
+    ["Victor"]    = require 'scripts.state.char-moves.victor',	    -- https://twitter.com/VMP_KyleW/status/1062255444066881536
+    ["Zabel"]     = require 'scripts.state.char-moves.zabel',      -- https://twitter.com/VMP_KyleW/status/1062575688199229440
+    ["Anakaris"]  = require 'scripts.state.char-moves.anakaris',	-- https://twitter.com/VMP_KyleW/status/1062584507331559424
+    ["Felicia"]   = require 'scripts.state.char-moves.felicia',	-- https://twitter.com/VMP_KyleW/status/1062587739080613889
+    ["Bishamon"]  = require 'scripts.state.char-moves.bishamon', 	-- https://twitter.com/VMP_KyleW/status/1062592100498198529
+    ["Aulbath"]   = require 'scripts.state.char-moves.aulbath',	-- https://twitter.com/VMP_KyleW/status/1062595023688986625
+    ["Sasquatch"] = require 'scripts.state.char-moves.sasquatch', 	-- https://twitter.com/VMP_KyleW/status/1062975241603866624
+    ["Q-Bee"]     = require 'scripts.state.char-moves.qbee',	    -- https://twitter.com/VMP_KyleW/status/1062980478993485825
+    ["Lei-Lei"]   = require 'scripts.state.char-moves.leilei',     -- https://twitter.com/VMP_KyleW/status/1062983116220813312
+    ["Lilith"]    = require 'scripts.state.char-moves.lilith',     -- https://twitter.com/VMP_KyleW/status/1062986908777689088
+    ["Jedah"]     = require 'scripts.state.char-moves.jedah',      -- https://twitter.com/VMP_KyleW/status/1063252518686253056
+-- ["Oboro"]     = require 'scripts.state.char-moves.morrigan'	    -- https://twitter.com/VMP_KyleW/status/1063641654622441474
+-- ["Hyper Zabel"] = require 'scripts.state.char-moves.morrigan'   -- https://twitter.com/VMP_KyleW/status/1062978029595455489
+    ["Dark Gallon"] 	= require 'scripts.state.char-moves.gallon'  -- https://twitter.com/VMP_KyleW/status/1062251253487398912
 }
 local function get_player_moves(base_addr)
     local char_name = get_character(base_addr)

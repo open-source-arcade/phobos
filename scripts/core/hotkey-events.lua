@@ -17,7 +17,7 @@
   build. See macro.lua's history for what was removed.)
 ]]
 
-local Reactive = require './scripts/core/reactive'
+local Reactive = require 'scripts.core.reactive'
 
 local joypad_producer = Reactive.Stream.new(100)
 local joypad_deltas = {}

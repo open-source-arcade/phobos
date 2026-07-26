@@ -17,11 +17,11 @@
 -- last remaining field, couldn't move the same way (hooks/pre-match.lua
 -- reads it before globals/training_settings exist), and is now just a
 -- local constant in pre-match.lua -- so the file itself is gone.
-local macroModules = require './scripts/vendor/macro-modules'
+local macroModules = require 'scripts.vendor.macro-modules'
 for k, v in pairs(macroModules) do _G[k] = v end
 
-serialize                = require './scripts/vendor/ser'
-local configModule       = require './scripts/config'
+serialize                = require 'scripts.vendor.ser'
+local configModule       = require 'scripts.config'
 training_settings_file   = "training_settings.json"
 training_settings        = configModule.default_training_settings
 -- Hooks: each emu/savestate/gui lifecycle callback's body lives in its
@@ -31,21 +31,21 @@ training_settings        = configModule.default_training_settings
 -- pipelines rather than being driven from scripts/systems.lua's registry
 -- (real data dependencies between steps), and scripts/systems.lua itself
 -- for why registerAfter/guiRegister could be.
-local hotkeysHook        = require './scripts/hooks/hotkeys'
-local preMatchHook       = require './scripts/hooks/pre-match'
-local registerStartHook  = require './scripts/hooks/register-start'
-local registerBeforeHook = require './scripts/hooks/register-before'
-local registerAfterHook  = require './scripts/hooks/register-after'
-local registerExitHook   = require './scripts/hooks/register-exit'
-local savestateHooks     = require './scripts/hooks/savestate'
-local guiRegisterHook    = require './scripts/hooks/gui-register'
-local gameLoopService    = require './scripts/core/game-loop'
-local garbageCollector   = require './scripts/core/garbage-collector'
-local capabilities       = require './scripts/core/capabilities'
+local hotkeysHook        = require 'scripts.hooks.hotkeys'
+local preMatchHook       = require 'scripts.hooks.pre-match'
+local registerStartHook  = require 'scripts.hooks.register-start'
+local registerBeforeHook = require 'scripts.hooks.register-before'
+local registerAfterHook  = require 'scripts.hooks.register-after'
+local registerExitHook   = require 'scripts.hooks.register-exit'
+local savestateHooks     = require 'scripts.hooks.savestate'
+local guiRegisterHook    = require 'scripts.hooks.gui-register'
+local gameLoopService    = require 'scripts.core.game-loop'
+local garbageCollector   = require 'scripts.core.garbage-collector'
+local capabilities       = require 'scripts.core.capabilities'
 
 preMatchHook()
 
-globals = require './scripts/globals'
+globals = require 'scripts.globals'
 
 -- Prev/current per-frame dummy-state snapshots, read by playerObject.lua
 -- (dash/pursuit/pushblock/jump-in tracking) and guardCancel.lua

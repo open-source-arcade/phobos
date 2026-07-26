@@ -1,5 +1,5 @@
-local MemoryMap = require './scripts/state/memory-map'
-local PlayerRoles = require './scripts/state/player-roles'
+local MemoryMap = require 'scripts.state.memory-map'
+local PlayerRoles = require 'scripts.state.player-roles'
 
 -- The values to write
 local roll_toward_value  = 0x01

@@ -5,9 +5,9 @@
 -- `_player_id` parameter exists) -- dead in practice since this
 -- constructor is never invoked; preserved as-is, not this pass's job.
 
-local S = require './scripts/i18n/strings'
-local util = require './scripts/utilities'
-local Render = require './scripts/ui/menu/render'
+local S = require 'scripts.i18n.strings'
+local util = require 'scripts.utilities'
+local Render = require 'scripts.ui.menu.render'
 
 local function gauge_menu_item(_name, _object, _property_name, _unit, _fill_color, _gauge_max, _subdivision_count)
   local _o = {}

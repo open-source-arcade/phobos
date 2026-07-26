@@ -10,7 +10,7 @@
   frame delta) from wherever the HUD updates.
 ]]
 
-local flux = require './scripts/vendor/flux'
+local flux = require 'scripts.vendor.flux'
 
 local M = {}
 local toast = { alpha = 0, y = 20, text = "" }
@@ -34,7 +34,7 @@ function M.update(frame_dt)
 end
 
 -- Usage:
---   local toast = require './scripts/examples/hud_toast'
+--   local toast = require 'scripts.examples.hud_toast'
 --   -- on event: toast.show("GUARD CANCEL!")
 --   -- each frame (in a registerAfter/gui hook): toast.update(1)
 

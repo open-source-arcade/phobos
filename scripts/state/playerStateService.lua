@@ -2,8 +2,8 @@
 -- listen to queues from rawStateService
 -- populate tables, do processing, whatever
 -- prepare stuff for gui components
-local RingBuffer = require './scripts/core/ringbuffer'
-local Reactive = require './scripts/core/reactive'
+local RingBuffer = require 'scripts.core.ringbuffer'
+local Reactive = require 'scripts.core.reactive'
 local BUFFER_LEN = 5
 
 -- Reactive flags, kept current by subscribing directly to

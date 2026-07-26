@@ -10,7 +10,7 @@
 local H = require("harness")
 local eq = H.assert.eq
 
-local MeterLock = require("./scripts/trainers/meterLock")
+local MeterLock = require("scripts.trainers.meterLock")
 
 H.test("meter-lock: METER_MAX is stocks*bar_max (10 * 0x90 = 1440)", function()
 	eq(MeterLock.METER_MAX, 1440)

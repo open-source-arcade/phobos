@@ -1,6 +1,6 @@
-local util = require './scripts/utilities'
-local S = require './scripts/i18n/strings'
-local PlayerRoles = require './scripts/state/player-roles'
+local util = require 'scripts.utilities'
+local S = require 'scripts.i18n.strings'
+local PlayerRoles = require 'scripts.state.player-roles'
 
 local function draw_jump_in_trainer()
 	if globals.config.options.display_jump_in_trainer == true then

@@ -14,8 +14,8 @@
   via strings.refresh(), so no reload is needed.
 ]]
 
-local util = require './scripts/utilities'
-local S = require './scripts/i18n/strings'
+local util = require 'scripts.utilities'
+local S = require 'scripts.i18n.strings'
 
 local selected = nil          -- 1-based; initialised to current setting on first frame
 local last_inputs = nil       -- previous-frame joypad.get() for rising-edge detection

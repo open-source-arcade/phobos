@@ -9,7 +9,7 @@
   they're purely VSAV-character-specific bolt-ons.
 ]]
 
-local MemoryMap = require './scripts/state/memory-map'
+local MemoryMap = require 'scripts.state.memory-map'
 
 local function set_lei_lei_stun_item()
     local current = globals.config.options.lei_lei_stun_item

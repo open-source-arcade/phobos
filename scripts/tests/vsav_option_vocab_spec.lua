@@ -6,7 +6,7 @@
 local H = require("harness")
 local eq = H.assert.eq
 
-local OptionVocab = require("./scripts/state/vsav-option-vocab")
+local OptionVocab = require("scripts.state.vsav-option-vocab")
 
 local function install_stub(options)
 	globals = { config = { options = options } }

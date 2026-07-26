@@ -11,7 +11,7 @@
   by value instead of by name.
 
   Usage:
-    local MemoryMap = require './scripts/state/memory-map'
+    local MemoryMap = require 'scripts.state.memory-map'
     local dashing = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.IS_DASHING)) ~= 0
     local dashing2 = memory.readbyte(MemoryMap.addr(P2, MemoryMap.Player.IS_DASHING)) ~= 0
     -- or, if you already have a base address (e.g. from a player object):

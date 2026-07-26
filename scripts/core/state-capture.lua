@@ -8,7 +8,7 @@
   record() early-returns.
 ]]
 
-local serpent = require './scripts/vendor/serpent'
+local serpent = require 'scripts.vendor.serpent'
 
 local StateCapture = {}
 

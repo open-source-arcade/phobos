@@ -23,15 +23,15 @@
 
 local Systems = {}
 
-local Safe               = require "./scripts/core/safe"
-local vsavScriptModule   = require "./scripts/legacy/vsavscriptv2"
-local cps2HitboxModule   = require "./scripts/state/cps2-hitboxes"
-local frameDataModule    = require "./scripts/trainers/framedata"
-local macroLuaModule     = require "./scripts/vendor/macro"
-local hudModule          = require "./scripts/ui/hud"
-local timersModule       = require "./scripts/trainers/timers"
-local menuModule         = require "./scripts/ui/menu"
-local inpHistoryModule   = require "./scripts/ui/inputHistory"
+local Safe               = require "scripts.core.safe"
+local vsavScriptModule   = require "scripts.legacy.vsavscriptv2"
+local cps2HitboxModule   = require "scripts.state.cps2-hitboxes"
+local frameDataModule    = require "scripts.trainers.framedata"
+local macroLuaModule     = require "scripts.vendor.macro"
+local hudModule          = require "scripts.ui.hud"
+local timersModule       = require "scripts.trainers.timers"
+local menuModule         = require "scripts.ui.menu"
+local inpHistoryModule   = require "scripts.ui.inputHistory"
 
 -- Order matches the original hand-written call order exactly.
 local registerAfterSystems = {

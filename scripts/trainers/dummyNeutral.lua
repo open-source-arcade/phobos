@@ -1,4 +1,4 @@
-local PlayerRoles = require './scripts/state/player-roles'
+local PlayerRoles = require 'scripts.state.player-roles'
 
 -- Each state's `input` depends on the dummy's CURRENT facing (towards/away
 -- are runtime values, not literals) and which physical player is

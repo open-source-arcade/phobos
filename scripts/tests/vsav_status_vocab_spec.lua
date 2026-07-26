@@ -6,8 +6,8 @@
 local H = require("harness")
 local eq = H.assert.eq
 
-local StatusVocab = require("./scripts/state/vsav-status-vocab")
-local MemoryMap = require("./scripts/state/memory-map")
+local StatusVocab = require("scripts.state.vsav-status-vocab")
+local MemoryMap = require("scripts.state.memory-map")
 
 local mem_bytes
 local function install_stub()

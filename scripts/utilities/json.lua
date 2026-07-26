@@ -1,7 +1,7 @@
 -- Generic JSON file I/O (built on the vendored dkjson).
 
-local json = require './scripts/vendor/dkjson'
-local S = require './scripts/i18n/strings'
+local json = require 'scripts.vendor.dkjson'
+local S = require 'scripts.i18n.strings'
 
 local function read_object_from_json_file(_file_path)
 	local _f = io.open(_file_path, "r")

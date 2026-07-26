@@ -1,6 +1,6 @@
-local MemoryMap = require './scripts/state/memory-map'
-local S = require './scripts/i18n/strings'
-local PlayerRoles = require './scripts/state/player-roles'
+local MemoryMap = require 'scripts.state.memory-map'
+local S = require 'scripts.i18n.strings'
+local PlayerRoles = require 'scripts.state.player-roles'
 
 local print_header = function()
 	print(S.framedata.HEADER)

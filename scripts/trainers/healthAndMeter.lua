@@ -1,5 +1,5 @@
-local MemoryMap = require './scripts/state/memory-map'
-local S = require './scripts/i18n/strings'
+local MemoryMap = require 'scripts.state.memory-map'
+local S = require 'scripts.i18n.strings'
 
 local p2_last_hit_frame = 0
 local p1_last_hit_frame = 0

@@ -10,8 +10,8 @@
 local H = require("harness")
 local eq = H.assert.eq
 
-local RoundTimer = require("./scripts/trainers/roundTimer")
-local MemoryMap = require("./scripts/state/memory-map")
+local RoundTimer = require("scripts.trainers.roundTimer")
+local MemoryMap = require("scripts.state.memory-map")
 
 -- `memory` is installed freshly INSIDE each test body, not at file-load
 -- time -- see combo_tracker_spec.lua's comment on why (every spec's

@@ -11,8 +11,8 @@
 local H = require("harness")
 local eq = H.assert.eq
 
-local Rolling = require("./scripts/trainers/rolling")
-local MemoryMap = require("./scripts/state/memory-map")
+local Rolling = require("scripts.trainers.rolling")
+local MemoryMap = require("scripts.state.memory-map")
 
 local mem_bytes
 local function install_stubs(controlling_p1)

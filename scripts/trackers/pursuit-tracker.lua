@@ -8,7 +8,7 @@
   (timers.lua).
 ]]
 
-local StateEvents = require './scripts/core/state-events'
+local StateEvents = require 'scripts.core.state-events'
 
 local PursuitTracker = {}
 

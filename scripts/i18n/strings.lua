@@ -1,7 +1,7 @@
 --[[
   i18n loader with live language switching.
 
-  Consumers do `local S = require './scripts/i18n/strings'` and stay
+  Consumers do `local S = require 'scripts.i18n.strings'` and stay
   language-agnostic. This returns a STABLE catalog table whose contents
   can be re-pointed to a different language at runtime (S.refresh()), so
   a language change applies without reloading the whole Lua script.
@@ -56,13 +56,13 @@ end
 local function load_locale(idx)
 	local code = LANGUAGES[idx] or "en"
 	if code == "en" then
-		return require './scripts/i18n/strings_en'
+		return require 'scripts.i18n.strings_en'
 	end
 	local ok, catalog = pcall(require, './scripts/i18n/strings_' .. code)
 	if ok and type(catalog) == "table" then
 		return catalog
 	end
-	return require './scripts/i18n/strings_en'
+	return require 'scripts.i18n.strings_en'
 end
 
 local S = {}

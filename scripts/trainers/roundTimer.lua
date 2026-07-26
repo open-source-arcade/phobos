@@ -22,7 +22,7 @@
   convention for the same reason.
 ]]
 
-local MemoryMap = require './scripts/state/memory-map'
+local MemoryMap = require 'scripts.state.memory-map'
 
 local RoundTimer = {}
 

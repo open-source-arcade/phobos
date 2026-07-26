@@ -1,5 +1,5 @@
-local S = require './scripts/i18n/strings'
-local Render = require './scripts/ui/menu/render'
+local S = require 'scripts.i18n.strings'
+local Render = require 'scripts.ui.menu.render'
 
 local function list_menu_item(_name, _object, _property_name, _list, _default_value, _item_description, _default_description )
   if _default_value == nil then _default_value = 1 end

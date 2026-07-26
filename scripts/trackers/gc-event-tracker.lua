@@ -13,8 +13,8 @@
   GC state, not literally P1's.
 ]]
 
-local StateEvents = require './scripts/core/state-events'
-local PlayerRoles = require './scripts/state/player-roles'
+local StateEvents = require 'scripts.core.state-events'
+local PlayerRoles = require 'scripts.state.player-roles'
 
 local GcEventTracker = {}
 

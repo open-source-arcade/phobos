@@ -1,6 +1,6 @@
-local tech_hit_inputs = require './scripts/trainers/tech-hit-inputs'
-local util = require './scripts/utilities'
-local S = require './scripts/i18n/strings'
+local tech_hit_inputs = require 'scripts.trainers.tech-hit-inputs'
+local util = require 'scripts.utilities'
+local S = require 'scripts.i18n.strings'
 
 local function draw_pb_counter()
 	if globals.config.options.display_pb_counter == true then

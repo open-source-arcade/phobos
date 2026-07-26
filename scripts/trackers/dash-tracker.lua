@@ -12,9 +12,9 @@
   autoguard.lua already use for their own controlling_p1-aware state.
 ]]
 
-local RingBuffer = require './scripts/core/ringbuffer'
-local StateEvents = require './scripts/core/state-events'
-local PlayerRoles = require './scripts/state/player-roles'
+local RingBuffer = require 'scripts.core.ringbuffer'
+local StateEvents = require 'scripts.core.state-events'
+local PlayerRoles = require 'scripts.state.player-roles'
 
 local DashTracker = {}
 

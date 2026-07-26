@@ -9,7 +9,7 @@
 local H = require("harness")
 local eq, ok = H.assert.eq, H.assert.ok
 
-local SE = require("./scripts/core/state-events")
+local SE = require("scripts.core.state-events")
 SE.registerStart() -- builds StateEvents.deltas[key] for the tracked fields
 
 local function push(tbl) SE.push(tbl) end

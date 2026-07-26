@@ -10,7 +10,7 @@ local eq = H.assert.eq
 local mock_byte
 memory = { readbyte = function() return mock_byte end }
 
-local util = require("./scripts/utilities")
+local util = require("scripts.utilities")
 
 H.test("utilities: get_character maps every known char_id to its name", function()
   local cases = {

@@ -7,8 +7,8 @@
 --       * returned object has keys "current", "previous",
 --         "cycle", "frame", "tick"
 --     * this can be refactored but it works
-local Reactive = require './scripts/core/reactive'
-local S = require './scripts/i18n/strings'
+local Reactive = require 'scripts.core.reactive'
+local S = require 'scripts.i18n.strings'
 
 local exposed_deltas = {}
 local exposed_deltas_p2 = {}

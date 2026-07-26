@@ -1,7 +1,7 @@
-local util = require './scripts/utilities'
-local S = require './scripts/i18n/strings'
-local Layout = require './scripts/ui/hud/layout'
-local PlayerRoles = require './scripts/state/player-roles'
+local util = require 'scripts.utilities'
+local S = require 'scripts.i18n.strings'
+local Layout = require 'scripts.ui.hud.layout'
+local PlayerRoles = require 'scripts.state.player-roles'
 
 -- This function shows you the length of dashes in frames, and for sasquatch tells you if you got a short or long hop
 local function draw_dash_length_trainer()

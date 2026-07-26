@@ -1,5 +1,5 @@
-local S = require './scripts/i18n/strings'
-local Render = require './scripts/ui/menu/render'
+local S = require 'scripts.i18n.strings'
+local Render = require 'scripts.ui.menu.render'
 
 local function checkbox_menu_item(_name, _object, _property_name, _default_value, description)
   if _default_value == nil then _default_value = false end

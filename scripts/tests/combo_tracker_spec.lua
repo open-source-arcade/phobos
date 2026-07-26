@@ -11,7 +11,7 @@
 local H = require("harness")
 local eq, ok = H.assert.eq, H.assert.ok
 
-local ComboTracker = require("./scripts/trackers/combo-tracker")
+local ComboTracker = require("scripts.trackers.combo-tracker")
 
 H.test("combo-tracker: is_hurt on a virgin slot establishes a baseline, not yet a counted hit", function()
 	-- No prior frame to diff against (cold start / just loaded a savestate

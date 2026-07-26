@@ -84,7 +84,7 @@ function ComboTracker.update(state, player, red, white, is_hurt)
 	return slot
 end
 
-local MemoryMap = require './scripts/state/memory-map'
+local MemoryMap = require 'scripts.state.memory-map'
 
 local live_state = ComboTracker.new_state()
 

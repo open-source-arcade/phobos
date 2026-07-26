@@ -1,8 +1,8 @@
 -- remember 100 most recent states
-local Reactive = require './scripts/core/reactive'
+local Reactive = require 'scripts.core.reactive'
 local dummy_state_producer = Reactive.Stream.new(100)
 
-local MemoryMap = require './scripts/state/memory-map'
+local MemoryMap = require 'scripts.state.memory-map'
 
 -- "knocked down" is not a distinct flag -- it re-reads BLOCKING_OR_HIT_FLAG
 -- under a different name (see memory-map.lua's KNOWN_ISSUES). p1's copy is
@@ -16,7 +16,7 @@ local p2_can_pursuit = false
 local p1_ground_special = false
 local p2_ground_special = false
 
-local OptionVocab = require './scripts/state/vsav-option-vocab'
+local OptionVocab = require 'scripts.state.vsav-option-vocab'
 local get_gc_button = OptionVocab.get_gc_button
 local get_guard_action = OptionVocab.get_guard_action
 local get_pb_type = OptionVocab.get_pb_type
@@ -106,7 +106,7 @@ end
 local p1_base_addr = MemoryMap.P1_BASE
 local p2_base_addr = MemoryMap.P2_BASE
 
-local StatusVocab = require './scripts/state/vsav-status-vocab'
+local StatusVocab = require 'scripts.state.vsav-status-vocab'
 local get_character = StatusVocab.get_character
 local parse_status_1 = StatusVocab.parse_status_1
 local parse_status_2 = StatusVocab.parse_status_2
@@ -170,7 +170,7 @@ local function set_min_pb_inputs()
   memory.registerexec(MemoryMap.ExecHooks.PUSHBLOCK_INPUT_COUNT_CHECK, fn)
 end
 
-local CharacterQuirks = require './scripts/state/vsav-character-quirks'
+local CharacterQuirks = require 'scripts.state.vsav-character-quirks'
 
 local function a6_contains_p1()
   return memory.getregister("m68000.a6") == p1_base_addr

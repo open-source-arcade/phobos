@@ -1,7 +1,7 @@
-local MemoryMap = require './scripts/state/memory-map'
-local StateEvents = require './scripts/core/state-events'
-local PercentRoll = require './scripts/trainers/percent-roll'
-local PlayerRoles = require './scripts/state/player-roles'
+local MemoryMap = require 'scripts.state.memory-map'
+local StateEvents = require 'scripts.core.state-events'
+local PercentRoll = require 'scripts.trainers.percent-roll'
+local PlayerRoles = require 'scripts.state.player-roles'
 
 -- Values to write into memory
 local auto_guard_addr_1 = MemoryMap.System.AUTOGUARD_TOGGLE_1

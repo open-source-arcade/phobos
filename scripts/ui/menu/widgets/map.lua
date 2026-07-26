@@ -2,8 +2,8 @@
 -- Unused menu widget -- fully working, just not yet wired into any
 -- current menu item. Kept intentionally for whenever a feature needs one.
 
-local S = require './scripts/i18n/strings'
-local Render = require './scripts/ui/menu/render'
+local S = require 'scripts.i18n.strings'
+local Render = require 'scripts.ui.menu.render'
 
 local function map_menu_item(_name, _object, _property_name, _map_object, _map_property)
   local _o = {}

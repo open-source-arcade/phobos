@@ -2,14 +2,14 @@
   Barrel module: menu.lua's contents were split by concern into
   scripts/ui/menu/ (widgets.lua, tree.lua, navigation.lua, render.lua).
   This file re-assembles the same registerStart/guiRegister contract so
-  every existing `require './scripts/ui/menu'` caller keeps working
+  every existing `require 'scripts.ui.menu'` caller keeps working
   unchanged, and owns the per-frame orchestration: refresh the tree, hand
   off to navigation, then render.
 ]]
 
-local Tree = require './scripts/ui/menu/tree'
-local Navigation = require './scripts/ui/menu/navigation'
-local Render = require './scripts/ui/menu/render'
+local Tree = require 'scripts.ui.menu.tree'
+local Navigation = require 'scripts.ui.menu.navigation'
+local Render = require 'scripts.ui.menu.render'
 
 local function togglemenu()
 	globals.ui.show_menu =  not globals.ui.show_menu

@@ -2,7 +2,7 @@
 --Values
 ------------------------
 p2=0x000400
-local S = require './scripts/i18n/strings'
+local S = require 'scripts.i18n.strings'
 
 local function projectile_onscreen(hud)
 	local color

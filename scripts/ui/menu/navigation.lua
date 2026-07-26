@@ -4,7 +4,7 @@
 -- draw/left/right/up/down/validate/reset/cancel/is_disabled methods that
 -- widgets.lua's constructors attach to each entry.
 
-local util = require './scripts/utilities'
+local util = require 'scripts.utilities'
 
 local Navigation = {}
 

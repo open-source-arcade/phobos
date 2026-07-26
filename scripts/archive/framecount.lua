@@ -1,4 +1,4 @@
-local serialize  	    = require './scripts/vendor/ser'
+local serialize  	    = require 'scripts.vendor.ser'
 
 local init_clock = 0
 local fc = 0

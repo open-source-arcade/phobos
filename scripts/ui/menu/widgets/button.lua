@@ -5,8 +5,8 @@
 -- practice since this constructor is never invoked; preserved as-is, not
 -- this pass's job.
 
-local S = require './scripts/i18n/strings'
-local Render = require './scripts/ui/menu/render'
+local S = require 'scripts.i18n.strings'
+local Render = require 'scripts.ui.menu.render'
 
 local function button_menu_item(_name, _validate_function)
   local _o = {}

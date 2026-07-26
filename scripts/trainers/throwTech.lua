@@ -1,4 +1,4 @@
-local PlayerRoles = require './scripts/state/player-roles'
+local PlayerRoles = require 'scripts.state.player-roles'
 
 -- Throw-teching is a dummy-side defensive maneuver (same category as GC/
 -- pushblock) -- applies to whichever player is currently the dummy, not

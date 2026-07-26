@@ -1,7 +1,7 @@
-local MemoryMap = require './scripts/state/memory-map'
-local util = require './scripts/utilities'
-local S = require './scripts/i18n/strings'
-local PlayerRoles = require './scripts/state/player-roles'
+local MemoryMap = require 'scripts.state.memory-map'
+local util = require 'scripts.utilities'
+local S = require 'scripts.i18n.strings'
+local PlayerRoles = require 'scripts.state.player-roles'
 
 local rb, rw, rws, rd = memory.readbyte, memory.readword, memory.readwordsigned, memory.readdword
 

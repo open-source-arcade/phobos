@@ -23,7 +23,7 @@
   healthAndMeter.lua's Dark Force write today.
 ]]
 
-local MemoryMap = require './scripts/state/memory-map'
+local MemoryMap = require 'scripts.state.memory-map'
 
 local MeterLock = {}
 

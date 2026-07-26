@@ -1,5 +1,5 @@
-local S = require './scripts/i18n/strings'
-local PlayerRoles = require './scripts/state/player-roles'
+local S = require 'scripts.i18n.strings'
+local PlayerRoles = require 'scripts.state.player-roles'
 
 local function draw_bishamon_ubk_trainer()
 	-- player_char: is the PLAYER playing Bishamon (who wants UBK setup

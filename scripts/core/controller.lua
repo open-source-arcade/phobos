@@ -1,6 +1,6 @@
-local MemoryMap = require './scripts/state/memory-map'
-local util = require './scripts/utilities'
-local HotkeyEvents = require './scripts/core/hotkey-events'
+local MemoryMap = require 'scripts.state.memory-map'
+local util = require 'scripts.utilities'
+local HotkeyEvents = require 'scripts.core.hotkey-events'
 
 -- The 10 directional/button input keys every player has -- shared by
 -- swap_inputs (P1<->P2 swap) and process_pending_input_sequence's

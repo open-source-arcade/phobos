@@ -1,4 +1,4 @@
-local MemoryMap = require './scripts/state/memory-map'
+local MemoryMap = require 'scripts.state.memory-map'
 
 local CURRENT_STAGE_ADDR = MemoryMap.SYSTEM_BASE + MemoryMap.Match.CURRENT_STAGE
 

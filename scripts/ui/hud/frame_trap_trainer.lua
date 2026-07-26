@@ -1,7 +1,7 @@
-local MemoryMap = require './scripts/state/memory-map'
-local util = require './scripts/utilities'
-local S = require './scripts/i18n/strings'
-local Layout = require './scripts/ui/hud/layout'
+local MemoryMap = require 'scripts.state.memory-map'
+local util = require 'scripts.utilities'
+local S = require 'scripts.i18n.strings'
+local Layout = require 'scripts.ui.hud.layout'
 
 -- This function checks the frame gaps between a character recovering from hit or block and the next hit or block
 local function frame_trap_trainer()

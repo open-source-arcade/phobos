@@ -2,16 +2,16 @@
   Barrel module: utilities.lua's contents were split by type into
   scripts/utilities/ (table.lua, format.lua, json.lua, training_data.lua,
   devtools.lua, game_memory.lua). This file just re-assembles the exact
-  same export table so every existing `require './scripts/utilities'`
+  same export table so every existing `require 'scripts.utilities'`
   caller keeps working unchanged -- no other file needed to move.
 ]]
 
-local tableUtil   = require './scripts/utilities/table'
-local format      = require './scripts/utilities/format'
-local jsonFile     = require './scripts/utilities/json'
-local trainingData = require './scripts/utilities/training_data'
-local devtools     = require './scripts/utilities/devtools'
-local gameMemory   = require './scripts/utilities/game_memory'
+local tableUtil   = require 'scripts.utilities.table'
+local format      = require 'scripts.utilities.format'
+local jsonFile     = require 'scripts.utilities.json'
+local trainingData = require 'scripts.utilities.training_data'
+local devtools     = require 'scripts.utilities.devtools'
+local gameMemory   = require 'scripts.utilities.game_memory'
 
 local utilitiesModule = {
     ["script_path"]                = devtools.script_path,

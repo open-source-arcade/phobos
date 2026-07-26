@@ -2,11 +2,11 @@
 -- training_settings each frame, plus localize() which rebuilds every
 -- catalog-derived choice list/item on a language switch.
 
-local charMovesModule = require './scripts/state/charMoves'
-local MemoryMap = require './scripts/state/memory-map'
-local util = require './scripts/utilities'
-local S = require './scripts/i18n/strings'
-local Widgets = require './scripts/ui/menu/widgets'
+local charMovesModule = require 'scripts.state.charMoves'
+local MemoryMap = require 'scripts.state.memory-map'
+local util = require 'scripts.utilities'
+local S = require 'scripts.i18n.strings'
+local Widgets = require 'scripts.ui.menu.widgets'
 
 local Tree = {}
 

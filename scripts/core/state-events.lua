@@ -20,7 +20,7 @@
   the dict.
 ]]
 
-local Reactive = require './scripts/core/reactive'
+local Reactive = require 'scripts.core.reactive'
 
 local frame_producer = Reactive.Stream.new(100)
 local latest_snapshot = nil

@@ -9,7 +9,7 @@
 local H = require("harness")
 local eq, ok = H.assert.eq, H.assert.ok
 
-local util = require("./scripts/utilities")
+local util = require("scripts.utilities")
 
 H.test("utilities: copytable deep-copies nested arrays (not just top level)", function()
   local template = { { "forward" }, { "down", "forward" } }

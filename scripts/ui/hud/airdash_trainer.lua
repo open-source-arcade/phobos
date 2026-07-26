@@ -1,6 +1,6 @@
-local util = require './scripts/utilities'
-local S = require './scripts/i18n/strings'
-local PlayerRoles = require './scripts/state/player-roles'
+local util = require 'scripts.utilities'
+local S = require 'scripts.i18n.strings'
+local PlayerRoles = require 'scripts.state.player-roles'
 
 local function draw_airdash_trainer()
 	if globals.config.options.display_airdash_trainer == true then

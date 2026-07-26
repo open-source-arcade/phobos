@@ -11,8 +11,8 @@
 local H = require("harness")
 local eq, ok = H.assert.eq, H.assert.ok
 
-local MoveConditions = require("./scripts/state/move-conditions")
-local MemoryMap = require("./scripts/state/memory-map")
+local MoveConditions = require("scripts.state.move-conditions")
+local MemoryMap = require("scripts.state.memory-map")
 
 -- Stub memory so context() reads deterministic values. Fields are written at
 -- real MemoryMap offsets so a future offset change breaks these tests loudly
@@ -54,7 +54,7 @@ end)
 H.test("move-conditions: every shipped char-move keeps its conditions evaluable", function()
 	-- The real data, not a fixture: if a backfill ever lands a typo'd
 	-- condition name, that move would silently stop being offered.
-	local CharMoves = require("./scripts/state/char-moves/sasquatch")
+	local CharMoves = require("scripts.state.char-moves.sasquatch")
 	local ctx = ctx_for({})
 	local checked = 0
 	for _, move in ipairs(CharMoves) do

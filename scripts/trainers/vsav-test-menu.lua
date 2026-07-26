@@ -1,4 +1,4 @@
-local MemoryMap = require './scripts/state/memory-map'
+local MemoryMap = require 'scripts.state.memory-map'
 
 -- luacheck: ignore Y_FLIP_OFFSET COIN_MODE_OFFSET ENABLE_CONTINUES_OFFSET ENABLE_DEMO_SOUND_OFFSET SOUND_STEREO_MONO_OFFSET DIFFICULTY_OFFSET DAMAGE_LEVEL_OFFSET TIMER_SPEED_OFFSET BATS_PER_GAME_OFFSET EVENT_MODE_OFFSET AUTO_GUARD_SELECT_OFFSET
 -- this module contains and exposes functionality that is in the test menu

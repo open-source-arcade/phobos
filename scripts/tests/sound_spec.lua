@@ -11,7 +11,7 @@
 local H = require("harness")
 local eq = H.assert.eq
 
-local Sound = require("./scripts/trainers/sound")
+local Sound = require("scripts.trainers.sound")
 
 local mem_audio
 local function install_stubs(bgm_on)

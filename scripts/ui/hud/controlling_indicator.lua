@@ -1,4 +1,4 @@
-local S = require './scripts/i18n/strings'
+local S = require 'scripts.i18n.strings'
 
 local function draw_controlling()
 	if globals.ui.controlling_p1 == true then

@@ -1,5 +1,5 @@
-local S = require './scripts/i18n/strings'
-local Reactive = require './scripts/core/reactive'
+local S = require 'scripts.i18n.strings'
+local Reactive = require 'scripts.core.reactive'
 
 require "gd"
 local img_1_dir = gd.createFromPng("images/1_dir.png"):gdStr()

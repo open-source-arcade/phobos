@@ -1,9 +1,9 @@
 ---@author VMP_MBD (MBDesu)
 
 require 'gd'
-local S = require './scripts/i18n/strings'
-local MemoryMap = require './scripts/state/memory-map'
-local PlayerRoles = require './scripts/state/player-roles'
+local S = require 'scripts.i18n.strings'
+local MemoryMap = require 'scripts.state.memory-map'
+local PlayerRoles = require 'scripts.state.player-roles'
 
 -- consts
 -- INPUT_SNAPSHOT_OFFSET (0x122) has no existing named MemoryMap.Player

@@ -27,9 +27,9 @@ local hitboxConfig = {
 --------------------------------------------------------------------------------
 -- game-specific modules
 
-local MemoryMap = require './scripts/state/memory-map'
-local util = require './scripts/utilities'
-local S = require './scripts/i18n/strings'
+local MemoryMap = require 'scripts.state.memory-map'
+local util = require 'scripts.utilities'
+local S = require 'scripts.i18n.strings'
 
 local rb, rbs, rw, rws, rd = memory.readbyte, memory.readbytesigned, memory.readword, memory.readwordsigned, memory.readdword
 local any_true, get_thrower, insert_throw, define_box, get_x, get_y

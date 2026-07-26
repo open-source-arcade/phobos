@@ -1,5 +1,5 @@
-local util = require './scripts/utilities'
-local S = require './scripts/i18n/strings'
+local util = require 'scripts.utilities'
+local S = require 'scripts.i18n.strings'
 
 local function draw_push_dist()
 	if (globals and globals.config.options and globals.config.options.show_x_distance == 1) or not globals.state.pushboxes then

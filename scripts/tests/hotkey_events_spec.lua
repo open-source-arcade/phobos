@@ -15,7 +15,7 @@ local eq = H.assert.eq
 
 joypad = { _frame = {}, getup = function() return joypad._frame end }
 
-local HE = require("./scripts/core/hotkey-events")
+local HE = require("scripts.core.hotkey-events")
 
 local function frame(tbl)
   joypad._frame = tbl
