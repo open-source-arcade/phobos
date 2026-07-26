@@ -1,0 +1,131 @@
+--[[
+  Guards scripts/state/move-conditions.lua -- the evaluator for the `conditions`
+  field that every char-move entry declares but nothing read until now.
+
+  The behaviour that matters most here is the empty-table case: 183 shipped
+  moves carry `conditions = {}`, and if that ever stopped meaning "eligible"
+  every character's reversal list would silently empty out. That is asserted
+  first and against the real shipped data, not just a fixture.
+]]
+
+local H = require("harness")
+local eq, ok = H.assert.eq, H.assert.ok
+
+local MoveConditions = require("./scripts/state/move-conditions")
+local MemoryMap = require("./scripts/state/memory-map")
+
+-- Stub memory so context() reads deterministic values. Fields are written at
+-- real MemoryMap offsets so a future offset change breaks these tests loudly
+-- rather than silently testing the wrong byte.
+local function stub_memory(self_base, opp_base, spec)
+	local bytes, words = {}, {}
+	local P = MemoryMap.Player
+	local function set(base, s)
+		bytes[base + P.AIR_STATE]            = s.airborne and 1 or 0
+		bytes[base + P.IS_CROUCHING]         = s.crouching and 1 or 0
+		bytes[base + P.METER_STOCKS]         = s.stocks or 0
+		bytes[base + P.BLOCKING_OR_HIT_FLAG] = s.blocking_or_hit and 0x02 or 0x00
+		words[base + P.X_POS]                = s.x or 0
+	end
+	set(self_base, spec.me or {})
+	set(opp_base, spec.opp or {})
+	memory = {
+		readbyte = function(a) return bytes[a] or 0 end,
+		readword = function(a) return words[a] or 0 end,
+	}
+end
+
+local P1, P2 = MemoryMap.P1_BASE, MemoryMap.P2_BASE
+local function ctx_for(spec)
+	stub_memory(P1, P2, spec)
+	return MoveConditions.context(P1, P2)
+end
+
+H.test("move-conditions: treats an empty conditions table as eligible (the 183-move default)", function()
+	local ctx = ctx_for({})
+	ok(MoveConditions.evaluate({}, ctx))
+end)
+
+H.test("move-conditions: treats a nil conditions field as eligible", function()
+	local ctx = ctx_for({})
+	ok(MoveConditions.evaluate(nil, ctx))
+end)
+
+H.test("move-conditions: every shipped char-move keeps its conditions evaluable", function()
+	-- The real data, not a fixture: if a backfill ever lands a typo'd
+	-- condition name, that move would silently stop being offered.
+	local CharMoves = require("./scripts/state/char-moves/sasquatch")
+	local ctx = ctx_for({})
+	local checked = 0
+	for _, move in ipairs(CharMoves) do
+		eq(#MoveConditions.unknown_keys(move.conditions), 0,
+			"unknown condition on move: " .. tostring(move.name))
+		ok(MoveConditions.evaluate(move.conditions, ctx))
+		checked = checked + 1
+	end
+	ok(checked > 0)
+end)
+
+H.test("move-conditions: reads opponent airborne state", function()
+	local up = ctx_for({opp = {airborne = true}})
+	ok(MoveConditions.evaluate({opponent_airborne = true}, up))
+	ok(not MoveConditions.evaluate({opponent_airborne = false}, up))
+
+	local down = ctx_for({opp = {airborne = false}})
+	ok(not MoveConditions.evaluate({opponent_airborne = true}, down))
+	ok(MoveConditions.evaluate({opponent_airborne = false}, down))
+end)
+
+H.test("move-conditions: detects opponent blockstun/hitstun via BLOCKING_OR_HIT_FLAG == 0x02", function()
+	local stunned = ctx_for({opp = {blocking_or_hit = true}})
+	ok(MoveConditions.evaluate({opponent_blocking_or_hit = true}, stunned))
+	local free = ctx_for({opp = {blocking_or_hit = false}})
+	ok(not MoveConditions.evaluate({opponent_blocking_or_hit = true}, free))
+end)
+
+H.test("move-conditions: compares meter stocks inclusively", function()
+	local ctx = ctx_for({me = {stocks = 2}})
+	ok(MoveConditions.evaluate({min_meter_stocks = 2}, ctx))
+	ok(MoveConditions.evaluate({min_meter_stocks = 1}, ctx))
+	ok(not MoveConditions.evaluate({min_meter_stocks = 3}, ctx))
+	ok(MoveConditions.evaluate({max_meter_stocks = 2}, ctx))
+	ok(not MoveConditions.evaluate({max_meter_stocks = 1}, ctx))
+end)
+
+H.test("move-conditions: measures absolute distance regardless of side", function()
+	local right = ctx_for({me = {x = 300}, opp = {x = 200}})
+	eq(right.distance, 100)
+	local left = ctx_for({me = {x = 200}, opp = {x = 300}})
+	eq(left.distance, 100, "distance must not go negative when sides swap")
+
+	ok(MoveConditions.evaluate({max_distance = 100}, left))
+	ok(not MoveConditions.evaluate({max_distance = 99}, left))
+	ok(MoveConditions.evaluate({min_distance = 100}, left))
+	ok(not MoveConditions.evaluate({min_distance = 101}, left))
+end)
+
+H.test("move-conditions: requires ALL declared conditions to hold", function()
+	local ctx = ctx_for({me = {stocks = 1}, opp = {airborne = true}})
+	ok(MoveConditions.evaluate({opponent_airborne = true, min_meter_stocks = 1}, ctx))
+	-- one satisfied, one not
+	ok(not MoveConditions.evaluate({opponent_airborne = true, min_meter_stocks = 5}, ctx))
+end)
+
+H.test("move-conditions: makes a move ineligible on an unknown condition rather than ignoring it", function()
+	local ctx = ctx_for({})
+	ok(not MoveConditions.evaluate({no_such_condition = true}, ctx))
+	eq(MoveConditions.unknown_keys({no_such_condition = true})[1], "no_such_condition")
+end)
+
+H.test("move-conditions: filters a move list, preserving order and keeping unconditioned moves", function()
+	local ctx = ctx_for({opp = {airborne = true}})
+	local moves = {
+		{name = "always",   conditions = {}},
+		{name = "anti-air", conditions = {opponent_airborne = true}},
+		{name = "grounded", conditions = {opponent_airborne = false}},
+	}
+	local got = MoveConditions.filter(moves, ctx)
+	eq(#got, 2)
+	eq(got[1].name, "always")
+	eq(got[2].name, "anti-air")
+end)

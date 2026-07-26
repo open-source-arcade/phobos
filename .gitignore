@@ -14,6 +14,15 @@
 *
 !*/scripts
 
+# `*` above ignores directories too, and `!*/scripts` alone does NOT re-include
+# files nested deeper in the tree -- git will not recurse into a directory whose
+# parent is excluded. So already-tracked files under scripts/ updated normally
+# while any NEW one was silently dropped by `git add`, producing a commit that
+# looked fine but was missing the file. That bit twice (tools/*.py, then
+# move-conditions.lua + its spec). Re-include the tree explicitly.
+!scripts
+!scripts/**
+
 # Dev tooling (address linter / annotation cross-ref). The blanket `*` above
 # ignores directories too, so both the dir and its contents need un-ignoring.
 !tools
@@ -24,3 +33,7 @@
 !run_vsav_training.bat
 !run_vsav_training.sh
 # etc...
+# Macro scratch file: the numbered slot_*.mis saves are tracked on purpose, but
+# last_recording.mis is the auto-saved scratch of whatever was recorded most
+# recently. Only visible now that scripts/** is re-included above.
+scripts/macro/**/last_recording.mis
