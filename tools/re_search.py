@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""One query surface over every RE knowledge source, with provenance.
+
+The same fact routinely lives in four places -- the Ghidra annotation
+export, the RE wiki, memory-map.lua, and the breakpoint catalog -- and
+they are queried separately or not at all. The per-player CharSelect
+restriction timer sat documented in the wiki while it was being re-derived
+from the (P2-instance) annotation; the CSS cursor work re-discovered
+addresses the annotations had all along. This tool asks all four at once
+and says WHERE each answer came from:
+
+    tools/re_search.py "restriction timer"      # text (regex, case-insensitive)
+    tools/re_search.py --addr FF8439            # everything known about one address
+    tools/re_search.py cursor --source map,wiki # restrict sources
+    tools/re_search.py "char.?sel" --limit 5    # cap per-source output
+
+Text hits that carry an address are also grouped ACROSS sources at the
+bottom: one address named by several sources is either agreement or a
+disagreement to investigate -- both are worth seeing side by side.
+
+Source discovery follows tools/annotations_xref.py's content-based rule
+(never a hardcoded cross-repo path): $VSAV_ANNOTATIONS / $VSAV_KNOWLEDGE
+win; otherwise the usual checkout roots are searched for the identifying
+files. A missing source is reported and skipped, never fatal.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from addr_lint import MAP_PATH, build_index  # noqa: E402
+from annotations_xref import find_annotations  # noqa: E402
+
+REPO = Path(__file__).resolve().parent.parent
+CATALOG_PATH = REPO / "scripts" / "state" / "breakpoint-catalog.lua"
+
+MAP_TABLE_RE = re.compile(r"^MemoryMap\.(\w+)\s*=\s*\{")
+MAP_ENTRY_RE = re.compile(r"^\s*(\w+)\s*=\s*(0x[0-9A-Fa-f]+)\s*,?\s*(?:--\s*(.*))?$")
+CATALOG_ENTRY_RE = re.compile(
+    r'\{name\s*=\s*"([^"]+)",\s*address\s*=\s*(0x[0-9A-Fa-f]+),\s*char\s*=\s*"([^"]+)",'
+    r'\s*kind\s*=\s*"([^"]+)"[^}]*\}\s*,?\s*(?:--\s*(.*))?')
+
+
+def find_knowledge() -> Path | None:
+    """Locate the vsav-knowledge checkout by content (vsav-wiki-clean/)."""
+    env = os.environ.get("VSAV_KNOWLEDGE")
+    if env:
+        p = Path(env)
+        return p if (p / "vsav-wiki-clean").is_dir() else None
+    home = Path.home()
+    for root in (home / "dev" / "anita", home / "dev"):
+        if not root.is_dir():
+            continue
+        try:
+            entries = sorted(root.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_dir() and not entry.name.startswith(".") \
+                    and (entry / "vsav-wiki-clean").is_dir():
+                return entry
+    return None
+
+
+def norm_addr(text: str) -> int | None:
+    t = text.strip().lower().removeprefix("0x")
+    try:
+        return int(t, 16) & 0xFFFFFF
+    except ValueError:
+        return None
+
+
+# Each search_* returns a list of (provenance, line, addr_or_None).
+
+def search_annotations(pat, addr, limit):
+    path = find_annotations()
+    if path is None:
+        return None
+    data = json.loads(path.read_text())
+    hits = []
+    for key, v in sorted(data.items()):
+        a = norm_addr(key)
+        label, comment = v.get("label", ""), v.get("comment", "")
+        if addr is not None:
+            if a != addr:
+                continue
+        elif not (pat.search(label) or pat.search(comment)):
+            continue
+        text = " | ".join(x for x in (label, comment) if x) or "(unlabelled)"
+        hits.append((f"ghidra {key}", text, a))
+        if addr is None and len(hits) >= limit:
+            break
+    return hits
+
+
+def search_map(pat, addr, limit):
+    if not MAP_PATH.is_file():
+        return None
+    hits = []
+    if addr is not None:
+        for expr in build_index(MAP_PATH).get(addr, []):
+            hits.append((f"map 0x{addr:06X}", expr, addr))
+        return hits
+    # The map's comment style is a block ABOVE the entry, sometimes plus an
+    # inline tail -- both belong to the entry for search purposes.
+    table, pending = None, []
+    for line in MAP_PATH.read_text().splitlines():
+        m = MAP_TABLE_RE.match(line)
+        if m:
+            table, pending = m.group(1), []
+            continue
+        if table and line.strip().startswith("}"):
+            table, pending = None, []
+            continue
+        stripped = line.strip()
+        if stripped.startswith("--"):
+            pending.append(stripped.lstrip("- ").rstrip())
+            continue
+        e = MAP_ENTRY_RE.match(line)
+        if not e or table is None:
+            if not stripped:
+                pending = []
+            continue
+        name, value = e.group(1), int(e.group(2), 16)
+        comment = " ".join(pending + ([e.group(3)] if e.group(3) else []))
+        pending = []
+        # UNDERSCORED_NAMES should match space-separated queries too.
+        searchable = f"{name} {name.replace('_', ' ')} {comment}"
+        if pat.search(searchable):
+            hits.append((f"map {table}.{name}={e.group(2)}", comment or "(no comment)",
+                         value if value >= 0x10000 else None))
+            if len(hits) >= limit:
+                break
+    return hits
+
+
+def search_wiki(pat, addr, limit):
+    root = find_knowledge()
+    if root is None:
+        return None
+    needle = pat if addr is None else re.compile(f"{addr:06X}|{addr:X}", re.I)
+    hits = []
+    for md in sorted((root / "vsav-wiki-clean").glob("*.md")):
+        for lineno, line in enumerate(md.read_text(errors="replace").splitlines(), 1):
+            if needle.search(line):
+                hits.append((f"wiki {md.name}:{lineno}", line.strip(), None))
+                if len(hits) >= limit:
+                    return hits
+    return hits
+
+
+def search_catalog(pat, addr, limit):
+    if not CATALOG_PATH.is_file():
+        return None
+    hits = []
+    for line in CATALOG_PATH.read_text().splitlines():
+        e = CATALOG_ENTRY_RE.search(line)
+        if not e:
+            continue
+        name, a, char, kind, comment = (e.group(1), int(e.group(2), 16),
+                                        e.group(3), e.group(4), e.group(5) or "")
+        if addr is not None:
+            if a != addr:
+                continue
+        elif not (pat.search(name) or pat.search(comment)):
+            continue
+        text = f"{name} ({char} {kind})" + (f" -- {comment}" if comment else "")
+        hits.append((f"bp 0x{a:06X}", text, a))
+        if addr is None and len(hits) >= limit:
+            break
+    return hits
+
+
+SOURCES = {
+    "ghidra": search_annotations,
+    "map": search_map,
+    "wiki": search_wiki,
+    "bp": search_catalog,
+}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("query", nargs="?", help="regex, matched case-insensitively")
+    ap.add_argument("--addr", help="hex address (e.g. FF8439 or 0x20B38) instead of text")
+    ap.add_argument("--source", help="comma list from: " + ",".join(SOURCES))
+    ap.add_argument("--limit", type=int, default=20, help="max hits per source (text mode)")
+    ap.add_argument("--case", action="store_true", help="case-sensitive regex")
+    args = ap.parse_args()
+
+    if bool(args.query) == bool(args.addr):
+        ap.error("give exactly one of: a text query, or --addr")
+    addr = None
+    if args.addr:
+        addr = norm_addr(args.addr)
+        if addr is None:
+            ap.error(f"not a hex address: {args.addr}")
+    pat = re.compile(args.query, 0 if args.case else re.I) if args.query else None
+
+    wanted = list(SOURCES) if not args.source else [s.strip() for s in args.source.split(",")]
+    for s in wanted:
+        if s not in SOURCES:
+            ap.error(f"unknown source '{s}' (valid: {','.join(SOURCES)})")
+
+    by_addr: dict[int, list[tuple[str, str]]] = {}
+    total = 0
+    for name in wanted:
+        hits = SOURCES[name](pat, addr, args.limit)
+        if hits is None:
+            print(f"-- {name}: source not found (set $VSAV_ANNOTATIONS/$VSAV_KNOWLEDGE?)")
+            continue
+        print(f"-- {name}: {len(hits)} hit(s)"
+              + (f" (first {args.limit})" if addr is None and len(hits) >= args.limit else ""))
+        for prov, text, a in hits:
+            print(f"  [{prov}] {text}")
+            if a is not None:
+                by_addr.setdefault(a, []).append((prov.split()[0], text))
+        total += len(hits)
+
+    if addr is None:
+        shared = {a: v for a, v in by_addr.items() if len({s for s, _ in v}) > 1}
+        if shared:
+            print(f"-- {len(shared)} address(es) named by more than one source "
+                  "(agreement or disagreement -- read both):")
+            for a in sorted(shared):
+                print(f"  0x{a:06X}:")
+                for s, text in shared[a]:
+                    print(f"    {s:<7} {text}")
+
+    return 0 if total else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
