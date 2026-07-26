@@ -364,6 +364,11 @@ MemoryMap.CharSelect = {
   P1_TIMER               = 0xFF8426,
   P2_TIMER               = 0xFF8826,
   P2_CHAR_PALETTE        = 0xFF8BAE, -- only ever referenced commented-out
+  -- Counts 0x1E -> 0 over the first 30 frames of CSS; selection inputs are
+  -- ignored until it reaches zero (annotations: CHAR-SEL_InputValueAssesment
+  -- 0x020A3E). PHASE-DEPENDENT: mid-match this byte is an attack-hit flag
+  -- (wiki_character_select_restriction_timer) -- only read it on CSS.
+  RESTRICTION_TIMER      = 0xFF8839,
 }
 
 -- ---------------------------------------------------------------------

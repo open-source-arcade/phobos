@@ -277,14 +277,25 @@ function Harness.discover_keys(log, player)
     lp = "Weak Punch", mp = "Medium Punch", hp = "Strong Punch",
     lk = "Weak Kick",  mk = "Medium Kick",  hk = "Strong Kick",
   }
+  -- Key names come back as e.g. "P1 Weak Punch" -- match the player tag
+  -- case-insensitively, or P2 discovery silently returns P1's keys (which
+  -- is exactly what happened: every "P2 confirm" press landed on P1's pad).
   local tag = "p" .. tostring(player or 1)
   for role, suffix in pairs(want) do
     for _, n in ipairs(names) do
-      if n:sub(-#suffix) == suffix and n:find(tag) then keys[role] = n; break end
+      if n:sub(-#suffix) == suffix and n:lower():find(tag, 1, true) then
+        keys[role] = n; break
+      end
     end
     if not keys[role] then
+      -- Fall back only to names with NO player tag at all (single-player
+      -- naming schemes). Another player's key is worse than no key.
       for _, n in ipairs(names) do
-        if n:sub(-#suffix) == suffix then keys[role] = n; break end
+        local l = n:lower()
+        if n:sub(-#suffix) == suffix
+            and not (l:find("p1", 1, true) or l:find("p2", 1, true)) then
+          keys[role] = n; break
+        end
       end
     end
   end

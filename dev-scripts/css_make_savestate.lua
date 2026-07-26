@@ -51,6 +51,8 @@ local TAP, SETTLE = 3, 12
 local MAX_TAPS = 120
 
 local phase, pframe = "to_css", 0
+local steady, last_seen = 0, -1
+local p2keys = Dev.discover_keys(nil, 2)
 local dir_i, taps = 1, 0
 local visited, path = {}, {}
 local confirm_frames = 0
@@ -72,9 +74,20 @@ emu.registerafter(function()
       memory.writebyte(MemoryMap.SYSTEM_BASE + MemoryMap.Match.RETURN_TO_CSS_TRIGGER, 0x0C)
     end
     Dev.release_all()
-    if pframe > 30 and GamePhase.on_css() then
-      log(string.format("# on CSS, cursor starts on slot 0x%02X", cursor()))
-      phase, pframe = "navigate", 0
+    -- on_css() alone is NOT enough to start reading slots. css_transient.lua
+    -- showed the cursor holds 0x00 for ~100 frames while the match tears down
+    -- and CSS loads -- a not-ready value, not a slot. Beyond that, CSS opens
+    -- with a restriction timer (0x1E -> 0 over 30 frames) during which inputs
+    -- are ignored, so wait for BOTH a steady non-zero cursor and the timer
+    -- hitting zero before navigating.
+    if GamePhase.on_css() and cursor() ~= 0x00
+        and memory.readbyte(MemoryMap.CharSelect.RESTRICTION_TIMER) == 0 then
+      steady = (cursor() == last_seen) and (steady + 1) or 0
+      last_seen = cursor()
+      if steady >= 20 then
+        log(string.format("# on CSS and settled: cursor 0x%02X", cursor()))
+        phase, pframe = "navigate", 0
+      end
     elseif pframe > 600 then
       log("# never reached CSS")
       Dev.check(run, false, "reached character select")
@@ -86,9 +99,22 @@ emu.registerafter(function()
   -- 2. Walk the grid until the target slot is highlighted.
   if phase == "navigate" then
     local here = cursor()
+    -- Nothing has been pressed yet on pframe 1, so a first read that differs
+    -- from the settled value would be a genuine transient -- re-settle rather
+    -- than navigate on it. (It has never fired: the "reached after 0 taps"
+    -- that looked like this was the cursor legitimately moving under the
+    -- FIRST right-tap, before the tap counter's first evaluation at pframe 15.)
+    if pframe == 1 and here ~= last_seen then
+      log(string.format("# TRANSIENT: settled on 0x%02X but navigate read 0x%02X; re-settling",
+          last_seen, here))
+      steady, phase, pframe = 0, "to_css", 2   -- pframe>1 so the trigger isn't re-written
+      return
+    end
     if here == TARGET_SLOT then
-      log(string.format("# reached slot 0x%02X after %d taps: %s",
-          here, taps, table.concat(path, " ")))
+      -- taps counts completed tap+settle cycles; the cursor often lands
+      -- mid-cycle, so also say how many frames navigation actually took.
+      log(string.format("# reached slot 0x%02X after %d full taps (%d navigate frames): %s",
+          here, taps, pframe, table.concat(path, " ")))
       phase, pframe = "confirm", 0
       Dev.release_all()
       return
@@ -125,18 +151,22 @@ emu.registerafter(function()
   --    so P2 is confirmed too rather than assuming the CPU does it.
   if phase == "confirm" then
     confirm_frames = confirm_frames + 1
-    local pressing = (confirm_frames % 24) < 4
+    -- ANY single attack button confirms; each one just picks a costume
+    -- (annotations: CHAR-SEL_Input-Analysis 0x020B38, LP costume at 0x020B50).
+    -- The earlier 900-frame failure was never about the button: discover_keys
+    -- was handing P2 a P1 key, so P2 never confirmed. css_confirm_probe
+    -- proved LP edges on both real pads start the match in ~220 frames.
+    local pressing = (confirm_frames % 30) < 2
     local set = {}
     if pressing then
       if KEYS.lp then set[KEYS.lp] = true end
-      local p2 = Dev.discover_keys(nil, 2)
-      if p2.lp then set[p2.lp] = true end
+      if p2keys.lp then set[p2keys.lp] = true end
     end
     pcall(joypad.set, set)
 
     if GamePhase.in_match(1) then
       Dev.release_all()
-      log("# match started")
+      log(string.format("# match started after %d confirm frames", confirm_frames))
       phase, pframe = "settle_match", 0
     elseif confirm_frames > 900 then
       log("# confirmed repeatedly but no match started")

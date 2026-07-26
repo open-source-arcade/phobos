@@ -206,3 +206,37 @@ H.test("dev-harness: begin() proceeds when preconditions hold, and check/finish 
   io.open = realopen
   ok(string.find(table.concat(lines, ""), "SUMMARY: 1 passed, 1 failed", 1, true) ~= nil)
 end)
+
+H.test("dev-harness: discover_keys never hands one player another player's pad", function()
+  stub()
+  -- FBNeo names look exactly like this. The old tag match was case-sensitive
+  -- ("p2" vs "P2 Weak Punch"), so it always missed and the fallback handed P2
+  -- the alphabetically-first key -- P1's. Every "P2 confirm" press on the
+  -- character-select screen actually landed on P1's pad.
+  local pad = {
+    ["P1 Weak Punch"] = false, ["P1 Strong Punch"] = false, ["P1 Right"] = false,
+    ["P2 Weak Punch"] = false, ["P2 Strong Punch"] = false, ["P2 Right"] = false,
+  }
+  local realjoy = rawget(_G, "joypad")
+  joypad = {get = function() return pad end}
+  local k1 = Dev.discover_keys(nil, 1)
+  local k2 = Dev.discover_keys(nil, 2)
+  joypad = realjoy
+  eq(k1.lp, "P1 Weak Punch")
+  eq(k2.lp, "P2 Weak Punch", "P2 must get P2's key, not fall back to P1's")
+  eq(k2.right, "P2 Right")
+end)
+
+H.test("dev-harness: discover_keys falls back only to untagged key names", function()
+  stub()
+  -- Single-player naming scheme: no tag anywhere. The fallback may serve
+  -- these to either player. But it must never serve a key tagged for a
+  -- DIFFERENT player -- missing is safer than cross-wired.
+  local pad = {["Weak Punch"] = false, ["Right"] = false}
+  local realjoy = rawget(_G, "joypad")
+  joypad = {get = function() return pad end}
+  local k2 = Dev.discover_keys(nil, 2)
+  joypad = realjoy
+  eq(k2.lp, "Weak Punch")
+  eq(k2.right, "Right")
+end)
