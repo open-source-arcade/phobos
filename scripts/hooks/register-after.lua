@@ -5,6 +5,7 @@
 local systemsModule = require 'scripts.core.systems'
 local hotkeyEvents   = require 'scripts.core.hotkey-events'
 local Safe           = require 'scripts.core.safe'
+local charSelect     = require 'scripts.state.char-select'
 
 local function frame()
 	-- Pushed here, not from hooks/register-before.lua, deliberately:
@@ -17,6 +18,12 @@ local function frame()
 	-- rely on -- each one re-checks match_begun itself, same as their
 	-- original gating did.
 	hotkeyEvents.push()
+
+	-- Same placement reasoning as hotkeyEvents.push(): the char-select
+	-- driver does its work exactly when no match is live (forcing the
+	-- return to CSS, walking the cursors, confirming), so it must tick
+	-- before the match_begun gate. No-op while idle.
+	charSelect.tick()
 
 	if globals.state.game_state.match_begun == false then
 		return

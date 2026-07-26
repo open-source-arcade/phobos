@@ -32,6 +32,13 @@ Grid.__index = Grid
 
 Grid.DIRECTIONS = {"right", "down", "left", "up"}
 
+local function absorb(self, data)
+  for from, dirs in pairs(data) do
+    self.edges[from] = {}
+    for dir, to in pairs(dirs) do self.edges[from][dir] = to end
+  end
+end
+
 -- Load a persisted map, or start empty if the file doesn't exist yet.
 -- `path` is resolved by the caller's cwd (FBNeo chdirs to the script's
 -- directory, the test suite runs from the repo root -- pass accordingly).
@@ -40,13 +47,20 @@ function Grid.load(path)
   local chunk = loadfile(path)
   if chunk then
     local ok, data = pcall(chunk)
-    if ok and type(data) == "table" then
-      for from, dirs in pairs(data) do
-        self.edges[from] = {}
-        for dir, to in pairs(dirs) do self.edges[from][dir] = to end
-      end
-    end
+    if ok and type(data) == "table" then absorb(self, data) end
   end
+  return self
+end
+
+-- The committed, ROM-extracted map as a require -- resolvable from any
+-- cwd (training mode runs from scripts/, dev harnesses from dev-scripts/).
+-- Edges are deep-copied so runtime learning never mutates the shared
+-- module table. No path: save() is a no-op; a divergence surfaces as the
+-- caller's GRID CHANGED log instead of a silent file write.
+function Grid.load_default()
+  local self = setmetatable({path = nil, edges = {}, misses = {}, dirty = false}, Grid)
+  local ok, data = pcall(require, 'scripts.state.css-grid-map')
+  if ok and type(data) == "table" then absorb(self, data) end
   return self
 end
 
@@ -136,9 +150,10 @@ function Grid:edge_count()
 end
 
 -- Deterministic serialization (sorted slots, fixed direction order) so
--- successive saves diff minimally. No-op while nothing changed.
+-- successive saves diff minimally. No-op while nothing changed, and
+-- always a no-op for load_default() grids (no path to write to).
 function Grid:save()
-  if not self.dirty then return false end
+  if not self.dirty or not self.path then return false end
   local froms = {}
   for from in pairs(self.edges) do froms[#froms + 1] = from end
   table.sort(froms)

@@ -66,7 +66,7 @@ def decode(dump):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("dump", help="JSON from tools/ghidra/DumpBytes.py (0x21184-0x212E4)")
-    ap.add_argument("--map", default="dev-scripts/css_grid_map.lua")
+    ap.add_argument("--map", default="scripts/state/css-grid-map.lua")
     ap.add_argument("--write", action="store_true",
                     help="regenerate --map from the ROM table (cardinals, self-loops kept)")
     args = ap.parse_args()

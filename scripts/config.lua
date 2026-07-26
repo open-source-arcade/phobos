@@ -89,6 +89,11 @@ local default_training_settings = {
 	display_combo_counter = false,
 	game_speed = 3,
 	bgm_on = true,
+	-- Matchup menu: 1-based indices into char-select's selectable roster
+	-- (the 15 fighters in id order; Random Select excluded). Defaults are
+	-- the game's own CSS starting cursors: Demitri and Morrigan.
+	matchup_p1_char = 2,
+	matchup_p2_char = 6,
 	-- i18n: 1-based index into strings.lua's LANGUAGES list (1 = English,
 	-- 2 = Japanese, 3 = Spanish). Read by scripts/strings.lua to pick the
 	-- locale. Changing it in the menu applies live (see strings.refresh).

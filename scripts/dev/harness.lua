@@ -285,44 +285,12 @@ end
 -- Discover the real joypad key names instead of guessing them: a mismatch would
 -- otherwise press nothing at all, which looks exactly like "the move doesn't
 -- trigger this address". Returns a role->keyname table, empty if unavailable.
+-- Body extracted to scripts/utilities/joypad-keys.lua so the char-select
+-- driver can use it without requiring the dev harness; this wrapper keeps
+-- every existing call site and spec working unchanged.
+local joypadKeys = require 'scripts.utilities.joypad-keys'
 function Harness.discover_keys(log, player)
-  local keys = {}
-  local ok, t = pcall(joypad.get, player or 1)
-  if not ok or type(t) ~= "table" then
-    if log then log("# WARNING joypad.get unavailable: " .. tostring(t)) end
-    return keys
-  end
-  local names = {}
-  for k in pairs(t) do names[#names + 1] = k end
-  table.sort(names)
-  local want = {
-    up = "Up", down = "Down", left = "Left", right = "Right",
-    lp = "Weak Punch", mp = "Medium Punch", hp = "Strong Punch",
-    lk = "Weak Kick",  mk = "Medium Kick",  hk = "Strong Kick",
-  }
-  -- Key names come back as e.g. "P1 Weak Punch" -- match the player tag
-  -- case-insensitively, or P2 discovery silently returns P1's keys (which
-  -- is exactly what happened: every "P2 confirm" press landed on P1's pad).
-  local tag = "p" .. tostring(player or 1)
-  for role, suffix in pairs(want) do
-    for _, n in ipairs(names) do
-      if n:sub(-#suffix) == suffix and n:lower():find(tag, 1, true) then
-        keys[role] = n; break
-      end
-    end
-    if not keys[role] then
-      -- Fall back only to names with NO player tag at all (single-player
-      -- naming schemes). Another player's key is worse than no key.
-      for _, n in ipairs(names) do
-        local l = n:lower()
-        if n:sub(-#suffix) == suffix
-            and not (l:find("p1", 1, true) or l:find("p2", 1, true)) then
-          keys[role] = n; break
-        end
-      end
-    end
-  end
-  return keys
+  return joypadKeys.discover(log, player)
 end
 
 -- An input program is a list of {frames, {roles...}} steps, looped.

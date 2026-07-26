@@ -69,6 +69,7 @@ return {
 			GAUGE = "Gauge",
 			PLAYER = "Player",
 			DISPLAY = "Display",
+			MATCHUP = "Matchup",
 			ETC = "Etc",
 		},
 
@@ -153,6 +154,9 @@ return {
 			MOVE_STRENGTH_TESTING = "Testing: PB Delayed Pushback Bug ",
 			PROJECTILE_COUNT_LIMITER_TESTING = "Testing: Projectile Count Limiter ",
 			LANGUAGE = "Language",
+			MATCHUP_P1 = "P1 Character",
+			MATCHUP_P2 = "P2 Character",
+			MATCHUP_GO = "Load This Matchup",
 		},
 
 		descriptions = {
@@ -237,6 +241,9 @@ return {
 			GAME_SPEED_DESC = "Change the game speed\n0 = normal, 1-3 = turbo 1-3",
 			PUSHBOX_AXIS_DESC = "Display the x center of the pushbox",
 			LANGUAGE_DESC = "Select the interface language.\nTakes effect after reloading the Lua script.",
+			MATCHUP_P1_DESC = "Character P1 will play in the next matchup",
+			MATCHUP_P2_DESC = "Character P2 will play in the next matchup",
+			MATCHUP_GO_DESC = "Return to character select and load the matchup above.\nThe cursors are driven automatically.",
 		},
 	},
 

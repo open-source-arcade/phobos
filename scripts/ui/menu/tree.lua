@@ -7,6 +7,22 @@ local MemoryMap = require 'scripts.state.memory-map'
 local util = require 'scripts.utilities'
 local S = require 'scripts.i18n.strings'
 local Widgets = require 'scripts.ui.menu.widgets'
+local charSelect = require 'scripts.state.char-select'
+local gameMemory = require 'scripts.utilities.game_memory'
+
+-- The selectable roster for the Matchup menu: the 15 CSS fighters in id
+-- order, from the authoritative table. Random Select (0x0B) is excluded
+-- deliberately -- loading an arbitrary fighter behind a chosen name is
+-- exactly what the char-select driver refuses. Names are character names,
+-- not translated (same policy as move names).
+local MATCHUP_ROSTER_NAMES, MATCHUP_ROSTER_IDS = {}, {}
+for id = 0x00, 0x0F do
+  local name = gameMemory.character_names[id]
+  if name and id ~= MemoryMap.CharSelect.RANDOM_SLOT then
+    MATCHUP_ROSTER_NAMES[#MATCHUP_ROSTER_NAMES + 1] = name
+    MATCHUP_ROSTER_IDS[#MATCHUP_ROSTER_IDS + 1] = id
+  end
+end
 
 local Tree = {}
 
@@ -30,6 +46,7 @@ local block_chance_menu_item, reversal_calculation_menu_item
 local anak_menu_item, lei_lei_stun_menu_item, lilith_gps_menu_item
 local enable_slot_1_menu_item, enable_slot_2_menu_item, enable_slot_3_menu_item
 local enable_slot_4_menu_item, enable_slot_5_menu_item
+local matchup_p1_menu_item, matchup_p2_menu_item, matchup_go_menu_item
 
 -- Helpers below have no string-catalog dependency; some are referenced by
 -- Tree.build(), so they stay module-level (outside localize).
@@ -150,6 +167,15 @@ local function localize()
   enable_slot_4_menu_item.is_disabled = is_random_playback_on
   enable_slot_5_menu_item = Widgets.checkbox_menu_item(S.menu.labels.ENABLE_SLOT_5, training_settings, "enable_slot_5", 0, S.menu.descriptions.ENABLE_SLOT_DESC)
   enable_slot_5_menu_item.is_disabled = is_random_playback_on
+
+  matchup_p1_menu_item = Widgets.list_menu_item(S.menu.labels.MATCHUP_P1, training_settings, "matchup_p1_char", MATCHUP_ROSTER_NAMES, 2, S.menu.descriptions.MATCHUP_P1_DESC)
+  matchup_p2_menu_item = Widgets.list_menu_item(S.menu.labels.MATCHUP_P2, training_settings, "matchup_p2_char", MATCHUP_ROSTER_NAMES, 6, S.menu.descriptions.MATCHUP_P2_DESC)
+  matchup_go_menu_item = Widgets.button_menu_item(S.menu.labels.MATCHUP_GO, function()
+    charSelect.request(
+      MATCHUP_ROSTER_IDS[training_settings.matchup_p1_char] or 0x01,
+      MATCHUP_ROSTER_IDS[training_settings.matchup_p2_char] or 0x05)
+  end)
+  matchup_go_menu_item.is_disabled = function() return charSelect.active() end
 end
 
 localize()
@@ -241,6 +267,14 @@ return {
         Widgets.checkbox_menu_item(S.menu.labels.PB_STATS, training_settings, "display_pb_stats", false,S.menu.descriptions.PB_STATS_DESC),
         Widgets.checkbox_menu_item(S.menu.labels.JUMP_IN_TRAINER, training_settings, "display_jump_in_trainer", false,S.menu.descriptions.JUMP_IN_TRAINER_DESC),
         Widgets.checkbox_menu_item(S.menu.labels.SKIP_NEDGE_DISPLAYS, training_settings, "skip_nedge_displays", false, S.menu.descriptions.SKIP_NEDGE_DISPLAYS_DESC)
+      }
+    },
+    {
+      name = S.menu.categories.MATCHUP,
+      entries = {
+        matchup_p1_menu_item,
+        matchup_p2_menu_item,
+        matchup_go_menu_item,
       }
     },
     {

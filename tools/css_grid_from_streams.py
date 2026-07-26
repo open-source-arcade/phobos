@@ -82,7 +82,7 @@ def render_map(edges: dict) -> str:
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("streams", nargs="+", help="NDJSON stream files")
-    ap.add_argument("--map", default="dev-scripts/css_grid_map.lua",
+    ap.add_argument("--map", default="scripts/state/css-grid-map.lua",
                     help="committed map to audit against / merge onto")
     ap.add_argument("--write", action="store_true",
                     help="rewrite --map from map+evidence instead of just auditing")

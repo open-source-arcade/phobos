@@ -95,3 +95,15 @@ H.test("css-grid: misses are session-only, never persisted", function()
   eq(g2:unexplored(0x0B), "down", "a fresh session must retry what an old one missed")
   os.remove(TMP)
 end)
+
+H.test("css-grid: load_default serves the committed ROM map, save is a no-op", function()
+  local g = Grid.load_default()
+  eq(g:edge_count(), 64, "16 slots x 4 directions, the full ROM table")
+  eq(g.edges[0x0B].down, 0x0B, "the ROM's self-loop encoding survives the load")
+  eq(table.concat(g:route(0x01, 0x03)), "right")
+  g:learn(0x00, "right", 0x01)  -- divergence: dirty, but nowhere to write
+  eq(g:save(), false, "no path -- runtime learning must never write the module")
+  -- and the shared module table must not see the mutation
+  local fresh = Grid.load_default()
+  eq(fresh.edges[0x00].right, 0x0C, "edges are deep-copied per instance")
+end)

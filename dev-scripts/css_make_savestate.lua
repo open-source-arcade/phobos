@@ -78,7 +78,7 @@ local MAX_TAPS = 120
 
 -- Learned grid persisted beside this script; route over known edges,
 -- explore only blanks (see scripts/state/css-grid.lua).
-local grid = Grid.load("css_grid_map.lua")
+local grid = Grid.load_default()
 
 local phase, pframe = "to_css", 0
 local steady, last_seen = 0, -1

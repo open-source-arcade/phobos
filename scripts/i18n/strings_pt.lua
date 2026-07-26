@@ -175,6 +175,7 @@ Dash",
 			DISPLAY = "Tela",
 			ETC = "Outros",
 			GAUGE = "Medidores",
+			MATCHUP = "Matchup",
 			PLAYER = "Jogador",
 			RECORDING = "Gravação"
 		},
@@ -417,6 +418,10 @@ Entra em vigor ao recarregar o script Lua.",
 			LOOPED_PLAYBACK_DESC = "O slot de reprodução será reproduzido quando a gravação atual terminar\
 Isto funciona com os slots de reprodução aleatória ativados abaixo\
 assim como com as ações de defesa",
+			MATCHUP_GO_DESC = "Return to character select and load the matchup above.\
+The cursors are driven automatically.",
+			MATCHUP_P1_DESC = "Character P1 will play in the next matchup",
+			MATCHUP_P2_DESC = "Character P2 will play in the next matchup",
 			MAX_LIFE_DESC = "A vida máxima, 288 são duas barras",
 			MIN_PB_INPUTS_DESC = "Define o número mínimo de inputs para conseguir um tech hit (pushblock).\
 Normal = 3 inputs, como de costume",
@@ -513,6 +518,9 @@ Use para treino sensível ao timing. MUITO ÚTIL!!!!"
 			LILITH_GPS = "Gloomy Puppet Show",
 			LOOPED_PLAYBACK = "Reprodução em loop",
 			MASH_TIMER = "Mostrar timer de mash",
+			MATCHUP_GO = "Load This Matchup",
+			MATCHUP_P1 = "P1 Character",
+			MATCHUP_P2 = "P2 Character",
 			MIN_PB_INPUTS = "Mín. inputs de PB",
 			MOVELIST = "Lista de golpes",
 			MOVE_STRENGTH_TESTING = "Teste: bug de pushback atrasado de PB ",

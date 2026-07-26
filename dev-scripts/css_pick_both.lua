@@ -106,7 +106,7 @@ local TAP, SETTLE = 3, 12
 local CYCLE = TAP + SETTLE
 local MAX_TAPS = 120
 
-local grid = Grid.load("css_grid_map.lua")
+local grid = Grid.load_default()
 log(string.format("# grid map: %d known edges", grid:edge_count()))
 
 local P2KEYS = Dev.discover_keys(log, 2)

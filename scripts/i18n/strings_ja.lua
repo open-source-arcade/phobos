@@ -174,6 +174,7 @@ Luaホットキー4でいつでもCSSに戻る",
 			DISPLAY = "表示",
 			ETC = "その他",
 			GAUGE = "ゲージ",
+			MATCHUP = "Matchup",
 			PLAYER = "プレイヤー",
 			RECORDING = "録画"
 		},
@@ -416,6 +417,10 @@ Luaスクリプトの再読み込み後に反映されます。",
 			LOOPED_PLAYBACK_DESC = "現在の録画が終わると再生スロットが再生されます\
 下のランダム再生スロット有効時にも機能します\
 ガードアクションでも同様です",
+			MATCHUP_GO_DESC = "Return to character select and load the matchup above.\
+The cursors are driven automatically.",
+			MATCHUP_P1_DESC = "Character P1 will play in the next matchup",
+			MATCHUP_P2_DESC = "Character P2 will play in the next matchup",
 			MAX_LIFE_DESC = "最大体力、288 は2ゲージ分",
 			MIN_PB_INPUTS_DESC = "テックヒット(プッシュブロック)に必要な最小入力数を設定。\
 ノーマル = 3入力（通常通り）",
@@ -512,6 +517,9 @@ FBNeoのLUA実装の粒度不足のため、他のリバーサル\
 			LILITH_GPS = "グルーミーパペットショウ",
 			LOOPED_PLAYBACK = "ループ再生",
 			MASH_TIMER = "連打タイマー表示",
+			MATCHUP_GO = "Load This Matchup",
+			MATCHUP_P1 = "P1 Character",
+			MATCHUP_P2 = "P2 Character",
 			MIN_PB_INPUTS = "最小PB入力数",
 			MOVELIST = "技表",
 			MOVE_STRENGTH_TESTING = "テスト: PB遅延押し戻しバグ ",

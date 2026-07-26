@@ -175,6 +175,7 @@ Dash",
 			DISPLAY = "Pantalla",
 			ETC = "Otros",
 			GAUGE = "Medidores",
+			MATCHUP = "Matchup",
 			PLAYER = "Jugador",
 			RECORDING = "Grabación"
 		},
@@ -417,6 +418,10 @@ Surte efecto al recargar el script Lua.",
 			LOOPED_PLAYBACK_DESC = "La ranura de reproducción se reproducirá cuando termine la grabación actual\
 Esto funciona con las ranuras de reproducción aleatoria activadas abajo\
 así como con las acciones de guardia",
+			MATCHUP_GO_DESC = "Return to character select and load the matchup above.\
+The cursors are driven automatically.",
+			MATCHUP_P1_DESC = "Character P1 will play in the next matchup",
+			MATCHUP_P2_DESC = "Character P2 will play in the next matchup",
 			MAX_LIFE_DESC = "La vida máxima, 288 son dos barras",
 			MIN_PB_INPUTS_DESC = "Fija el número mínimo de entradas para lograr un tech hit (pushblock).\
 Normal = 3 entradas, como es habitual",
@@ -513,6 +518,9 @@ Crea un savestate al pulsar grabar, y lo carga antes de reproducir.\
 			LILITH_GPS = "Gloomy Puppet Show",
 			LOOPED_PLAYBACK = "Reproducción en bucle",
 			MASH_TIMER = "Mostrar temp. de mash",
+			MATCHUP_GO = "Load This Matchup",
+			MATCHUP_P1 = "P1 Character",
+			MATCHUP_P2 = "P2 Character",
 			MIN_PB_INPUTS = "Mín. entradas de PB",
 			MOVELIST = "Lista de movimientos",
 			MOVE_STRENGTH_TESTING = "Prueba: bug de retroceso de PB ",

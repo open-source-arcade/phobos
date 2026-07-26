@@ -1,25 +1,29 @@
 -- luacheck: ignore button_menu_item
--- Unused menu widget -- fully working, just not yet wired into any
--- current menu item. Kept intentionally for whenever a feature needs one.
--- The `frame_number` reads are a pre-existing bare-global read -- dead in
--- practice since this constructor is never invoked; preserved as-is, not
--- this pass's job.
+-- First live consumer: the Matchup category's "Load This Matchup" item
+-- (scripts/ui/menu/tree.lua). The old `frame_number` reads were a bare
+-- global that nothing ever set -- fine while the constructor was dormant,
+-- an arithmetic-on-nil error the moment it draws selected -- so the
+-- press-flash clock is emu.framecount() now.
 
 local S = require 'scripts.i18n.strings'
 local Render = require 'scripts.ui.menu.render'
+
+local function now_frame()
+  return (emu and emu.framecount) and emu.framecount() or 0
+end
 
 local function button_menu_item(_name, _validate_function)
   local _o = {}
   _o.name = _name
   _o.validate_function = _validate_function
-  _o.last_frame_validated = 0
+  _o.last_frame_validated = -1000
 
   function _o:draw(_x, _y, _selected)
     local _c = text_default_color
     if _selected then
       _c = Render.text_selected_color
 
-      if (frame_number - self.last_frame_validated < 5 ) then
+      if (now_frame() - self.last_frame_validated < 5 ) then
         _c = 0xFFFF00FF
       end
     end
@@ -28,7 +32,7 @@ local function button_menu_item(_name, _validate_function)
   end
 
   function _o:validate()
-    self.last_frame_validated = frame_number
+    self.last_frame_validated = now_frame()
     if self.validate_function then
       self.validate_function()
     end
