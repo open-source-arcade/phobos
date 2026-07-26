@@ -1,0 +1,153 @@
+# Working in phobos
+
+A README for Claude. Every rule here exists because ignoring it cost real time
+in this repo — the examples are actual mistakes, not hypotheticals.
+
+## What this repo is
+
+VSAV (Vampire Savior, CPS2) training-mode Lua, loaded by FBNeo. It is the source
+of truth for the RAM map. Related checkouts, all under `~/dev/anita/`:
+
+| repo | role |
+|---|---|
+| `phobos` | this repo — training scripts, dev harnesses, tooling |
+| `fbneo-rr` | the emulator fork (C++). Another agent often works here |
+| `lemalta` | the launcher/test runner (`lemalta test`, `launch`, `doctor`) |
+| `vsav-knowledge` | published knowledge base; mirrors this repo's map |
+
+Never hardcode paths between them. They have been renamed and regrouped more
+than once, and every hardcoded path broke. `lemalta` resolves them by content
+(`lemalta check-links` verifies).
+
+## Before writing a probe, read the existing RE
+
+`~/dev/anita/fbneo-rr/annotations/vsavj.json` holds **16,453 Ghidra
+annotations** — 12,582 with labels. Much of this game is already reverse
+engineered. Query it first:
+
+```bash
+python3 - <<'PY'
+import json,re
+d=json.load(open("annotations/vsavj.json"))
+pat=re.compile(r"YOUR TOPIC", re.I)
+for k,v in sorted(d.items()):
+    if pat.search(v.get("label","")+" "+v.get("comment","")):
+        print(k, v["label"], "|", v["comment"][:70])
+PY
+```
+
+`scripts/state/breakpoint-catalog.lua` is 585 of these already indexed by
+character; `tools/annotations_xref.py` diffs them against the RAM map.
+
+**This is the single most expensive lesson from this repo.** Investigating the
+character-select screen, four probes were written from scratch to rediscover the
+cursor address, the ready-state, and how selection works. The annotations
+already documented all of it — including `0xFF8842` "Start inputs at
+Random-Select Counter", which explains a failure that was instead chased by
+guessing buttons for hundreds of frames. One of the probe-derived conclusions
+was also *wrong* and got committed as fact.
+
+Empirical runs are for **confirming** known RE, not substituting for reading it.
+
+## Use the test harness, and let it fail fast
+
+Harnesses live in `dev-scripts/`, run via lemalta:
+
+```bash
+lemalta test --lua /home/nbee/dev/anita/phobos/dev-scripts/foo.lua \
+  --log foo.log --marker FOO_DONE --timeout 200
+```
+
+Headless by default (`--target desktop` to watch). Waiting for a window is the
+default — without it `pBurnDraw` is never set and objtap-style captures silently
+return zero. On timeout, lemalta collects evidence (screenshot, window titles,
+logs) into `logs/evidence/`.
+
+Always start a harness with `scripts/dev/harness.lua`:
+
+```lua
+local run = Dev.begin{
+  log = "foo.log", marker = "FOO_DONE",
+  savestate = "savestates/whatever.fs",       -- optional: load it first
+  require = { character = {[1] = "MO"}, in_match = true, inputs = true },
+}
+if not run then return end        -- aborted; SUMMARY + marker already written
+```
+
+Preconditions abort with a parseable `SUMMARY:` line, so lemalta fails in
+seconds naming the cause instead of timing out after minutes. Three runs once
+produced confident conclusions against a rig where the assumed character was
+never loaded and no input ever landed; that is what `require` prevents.
+
+Use `Dev.check(run, cond, "description")` for assertions and `Dev.finish(run)`
+at the end.
+
+## Verify that a check can actually fail
+
+A check that cannot fail is worse than no check, because it reads as evidence.
+A cross-check written here compared `ExecHooks` against only the *generated*
+subset, which by construction could never contain them — it always passed and
+proved nothing. Before trusting a new check, make it fail on purpose once.
+
+## Don't restate authoritative data
+
+`scripts/utilities/game_memory.lua` owns the char_id table.
+`scripts/state/memory-map.lua` owns addresses. `scripts/state/game-phase.lua`
+owns match/CSS phase.
+
+A hand-written char_id table was added here rather than calling
+`get_character()`; it had Demitri and Morrigan inverted, so a whole run armed
+one character's breakpoints while driving the other's inputs. If you need a
+mapping that exists, import it.
+
+`memory-map.lua` is authoritative and `vsav-knowledge` mirrors it — **commit
+here before regenerating the KB**, or its generator will delete what this repo
+doesn't yet have.
+
+## Measure before explaining
+
+Two wrong diagnoses in one session, both from over-explaining a single
+observation:
+
+- "ImGui has zero device-lost handling" — from grepping one file. The reset path
+  was fully handled; the real gap was a device *replacement*.
+- "the character-select cursor changes on its own" — a theory invented to fit one
+  odd read. Measured directly: 0 changes across 720 frames.
+
+State what was observed, then measure the explanation before asserting it.
+
+## Other agents work in these repos
+
+Check `git status` before committing — you may find changes that are not yours,
+interleaved in the same files. A worktree was force-removed here once, taking
+uncommitted work with it. Commit your own work promptly; don't sweep up someone
+else's.
+
+`fbneo-rr` in particular is frequently active. Coordinate before editing.
+
+## Tests
+
+```bash
+lua scripts/tests/run.lua        # must stay 100% passing
+luac -p <file>                   # syntax check any touched Lua
+```
+
+Register new specs in `scripts/tests/run.lua`.
+
+**Stub `memory` per test, not at require time.** Every spec is required before
+any test body runs, so a require-time assignment is clobbered by whichever spec
+loads last — and clobbers others in turn. This broke twice.
+
+## Conventions
+
+- Requires are dotted module names: `require 'scripts.state.memory-map'`. Not
+  cwd-relative paths — that form only worked from the repo root and is why a
+  `scripts` symlink used to be needed.
+- `.gitignore` is a **denylist**. It used to be "ignore everything, allow back",
+  which silently dropped new files from `git add` three times in one day. Keep
+  it a denylist.
+- Dummy behaviour must stay within what a human could actually input under the
+  same frameskip/`game_speed` settings. No impossible gamestates.
+- Some addresses are phase-dependent — the same bytes mean different things on
+  the select screen and mid-match (char_id `0x0B` is Zabel in one context and
+  Random Select in another). Qualify *when* a value is read before naming it.
