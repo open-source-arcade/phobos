@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -46,7 +47,37 @@ from addr_lint import (  # noqa: E402  (path set above)
     bitop_spans, classify, HEX_RE, DEFAULT_SCAN_DIRS, REPO,
 )
 
-DEFAULT_ANNOTATIONS = Path.home() / "dev" / "fightcade-fbneo" / "annotations" / "vsavj.json"
+def find_annotations(rom: str = "vsavj") -> Path | None:
+    """Locate <checkout>/annotations/<rom>.json by CONTENT, not by directory name.
+
+    This was hardcoded to ~/dev/fightcade-fbneo/annotations/vsavj.json and went
+    stale the moment that checkout was renamed and regrouped (it is now
+    ~/dev/anita/fbneo-rr). $VSAV_ANNOTATIONS wins; otherwise search the usual
+    checkout roots, one level deep, for any directory carrying the file.
+
+    Returns None rather than a path that doesn't exist, so callers report a
+    clear failure instead of dying on a stale default.
+    """
+    rel = Path("annotations") / f"{rom}.json"
+    env = os.environ.get("VSAV_ANNOTATIONS")
+    if env:
+        p = Path(env)
+        return p if p.is_file() else None
+    home = Path.home()
+    for root in (home / "dev" / "anita", home / "dev"):
+        if not root.is_dir():
+            continue
+        try:
+            entries = sorted(root.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_dir() and not entry.name.startswith(".") and (entry / rel).is_file():
+                return entry / rel
+    return None
+
+
+DEFAULT_ANNOTATIONS = find_annotations() or Path("annotations/vsavj.json")
 
 NEEDS_CONTEXT_LABEL = re.compile(r"^(wiki_|[DA][0-7]$)")
 
