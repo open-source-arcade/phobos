@@ -43,4 +43,8 @@ end
 return {
     disable_taunts = disable_taunts,
     get_character = get_character,
+    -- The id->name table itself, exported so callers can resolve names to
+    -- ids without hand-writing a second copy (a hand-written duplicate once
+    -- shipped with Demitri and Morrigan inverted).
+    character_names = CHARACTER_NAMES,
 }

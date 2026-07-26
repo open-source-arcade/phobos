@@ -1,58 +1,80 @@
 --[[
-  Drive character select with BOTH pads: P1 picks Lei-Lei, P2 picks Jedah,
-  then hold the loaded match on screen for visual inspection.
+  Select a matchup (or several, in rounds) on the character-select screen.
 
-  Same proven pieces as css_make_savestate.lua, doubled per player:
-  settle (steady non-zero cursor + restriction timer 0), a grid walk per
-  pad, LP to confirm (any attack button confirms -- CHAR-SEL_Input-Analysis
-  0x020B38). Slot==char_id is only OBSERVED for 0x01/0x05, so who actually
-  loaded is verified through the authoritative table after the match
-  starts -- wrong fighters fail loudly.
+  The matchup comes from the CSS_MATCHUP environment variable, which lemalta
+  passes straight through to the emulator:
 
-  Navigation routes over the LEARNED grid map (scripts/state/css-grid.lua,
-  persisted beside this script as css_grid_map.lua): BFS over known edges
-  when the map already connects cursor to target, exploring unknown
-  directions otherwise, learning every observed move either way. First run
-  explores; later runs walk shortest known routes. The exploration
-  fallback is a rotor walk: each slot remembers which direction to try
-  NEXT, advanced on every visit. The maker's old rule -- rotate direction
-  only when a tap doesn't move -- orbits forever on this screen, because
-  the grid has NO WALLS: every direction wraps, vertically included in
-  BOTH directions (measured from this script's own path logs: 0x08+up->0x00
-  and 0x00+up->0x07 cross rows going up, and the unbroken chain
-  0x05+down->0x0A+down->0x09+down->0x0B only fits down wrapping as well;
-  also watched live). So a
-  direction that "keeps working" keeps getting used, and the cursor loops
-  one row while the target sits on the other (watched happen: 120
-  right-taps circling row 1 hunting 0x0D). Movements are not inverses
-  either -- 0x01+down->0x06 but 0x06+up->0x03, the staggered-arc layout --
-  so route-planning from assumed symmetry would misstep too. Rotor walks
-  visit every edge, wrapping or not.
+    CSS_MATCHUP="Gallon vs Q-Bee" \
+      lemalta test --lua /home/nbee/dev/anita/phobos/dev-scripts/css_pick_both.lua \
+        --log css_pick_both.log --marker CSS_PICK_BOTH_DONE --timeout 300 --follow css
 
-  RUN (watchable):
-    lemalta test --target desktop \
-      --lua /home/nbee/dev/anita/phobos/dev-scripts/css_pick_both.lua \
-      --log css_pick_both.log --marker CSS_PICK_BOTH_DONE --timeout 300
+    # several rounds: each match holds a few seconds, then the run forces a
+    # return to CSS and selects the next pair
+    CSS_MATCHUP="Gallon vs Q-Bee; Victor vs Anakaris" lemalta test ...
+
+  Names resolve through the authoritative id table (game_memory
+  character_names), case-insensitive, punctuation ignored ("qbee", "Q-Bee",
+  "lei lei" all work). Slot == char_id on this screen; who actually loaded
+  is verified through the same table after each match starts.
+
+  Navigation routes over the ROM's own movement table
+  (dev-scripts/css_grid_map.lua, extracted from 0x0211E4
+  character_select_neighbors): BFS shortest route, exploration only if the
+  map were ever incomplete, LP to confirm (any attack button confirms --
+  CHAR-SEL_Input-Analysis 0x020B38). Every tap outcome still goes on the
+  observation stream and is learned/audited against the map: a GRID CHANGED
+  here is a real finding now, not exploration.
+
+  Defaults to "Lei-Lei vs Jedah" when CSS_MATCHUP is unset.
 ]]
 
-local MemoryMap = require 'scripts.state.memory-map'
-local GamePhase = require 'scripts.state.game-phase'
-local Dev       = require 'scripts.dev.harness'
-local Grid      = require 'scripts.state.css-grid'
+local MemoryMap  = require 'scripts.state.memory-map'
+local GamePhase  = require 'scripts.state.game-phase'
+local Dev        = require 'scripts.dev.harness'
+local Grid       = require 'scripts.state.css-grid'
+local gameMemory = require 'scripts.utilities.game_memory'
 
-local WANT = {
-  [1] = { name = "Lei-Lei", slot = 0x0D },
-  [2] = { name = "Jedah",   slot = 0x0F },
-}
-local HOLD_FRAMES = 900   -- ~15s of match on screen before the run finishes
+local HOLD_BETWEEN = 300  -- ~5s of each match before moving to the next round
+local HOLD_FINAL   = 600  -- ~10s on the last one
 
--- P1 detours via the Random Select slot before heading to its real target,
--- to PROVE the walk detects the randomizer rather than treating it as one
--- more portrait. Detection has to be demonstrated, not assumed.
-local P1_DETOUR = MemoryMap.CharSelect.RANDOM_SLOT
+-- ---------------------------------------------------------------------
+-- Resolve the requested matchup(s) BEFORE spending any emulator time.
+-- ---------------------------------------------------------------------
+
+local function canon(s) return s:lower():gsub("[^%w]", "") end
+
+local BY_NAME = {}
+for id, name in pairs(gameMemory.character_names) do
+  BY_NAME[canon(name)] = { id = id, name = name }
+end
+
+local function parse_matchups(spec)
+  local rounds, errs = {}, {}
+  for pair in spec:gmatch("[^;]+") do
+    local a, b = pair:match("^%s*(.-)%s+[vV][sS]%.?%s+(.-)%s*$")
+    if not a then a, b = pair:match("^%s*(.-)%s*/%s*(.-)%s*$") end
+    if not a then
+      errs[#errs + 1] = ("cannot parse %q (want 'X vs Y')"):format(pair)
+    else
+      local p1, p2 = BY_NAME[canon(a)], BY_NAME[canon(b)]
+      for txt, hit in pairs({[a] = p1, [b] = p2}) do
+        if not hit then errs[#errs + 1] = ("unknown character %q"):format(txt)
+        elseif hit.id == MemoryMap.CharSelect.RANDOM_SLOT then
+          errs[#errs + 1] = "Random Select is not a matchup target -- it would "
+            .. "load an arbitrary fighter behind a specific name"
+        end
+      end
+      if p1 and p2 then rounds[#rounds + 1] = { p1 = p1, p2 = p2 } end
+    end
+  end
+  return rounds, errs
+end
+
+local spec = os.getenv("CSS_MATCHUP") or "Lei-Lei vs Jedah"
+local rounds, errs = parse_matchups(spec)
 
 local run = Dev.begin{
-  title = "P1 picks " .. WANT[1].name .. ", P2 picks " .. WANT[2].name,
+  title = ("select matchup(s): %s"):format(spec),
   log = "css_pick_both.log",
   marker = "CSS_PICK_BOTH_DONE",
   require = { in_match = true, inputs = true },
@@ -61,25 +83,21 @@ local run = Dev.begin{
 if not run then return end
 local log = run.log
 
--- Every observed tap outcome goes on the stream, moves and non-moves
--- alike -- the reducer (tools/css_grid_from_streams.py) rebuilds/audits
--- the committed map from these accumulated records.
-local function emit_move(p, from, dir, to)
-  if run.streams then
-    run.streams:emit("css.move", {p = p, from = from, dir = dir, to = to,
-                                  moved = to ~= nil})
-  end
+if #errs > 0 or #rounds == 0 then
+  for _, e in ipairs(errs) do log("#   - " .. e) end
+  local names = {}
+  for _, v in pairs(BY_NAME) do names[#names + 1] = v.name end
+  table.sort(names)
+  log("# valid names: " .. table.concat(names, ", "))
+  Dev.check(run, false, "CSS_MATCHUP parsed")
+  Dev.finish(run)
+  return
 end
 
--- A FINAL target on the randomizer would load an arbitrary fighter behind a
--- specific name -- and the post-match name check would only catch it when the
--- random pick happens to miss. Refuse up front instead.
-for p = 1, 2 do
-  if WANT[p].slot == MemoryMap.CharSelect.RANDOM_SLOT then
-    Dev.check(run, false, string.format(
-      "P%d target %s sits on the Random Select slot -- refusing", p, WANT[p].name))
-    Dev.finish(run)
-    return
+local function emit_move(rnd, p, from, dir, to)
+  if run.streams then
+    run.streams:emit("css.move", {round = rnd, p = p, from = from, dir = dir,
+                                  to = to, moved = to ~= nil})
   end
 end
 
@@ -88,35 +106,53 @@ local TAP, SETTLE = 3, 12
 local CYCLE = TAP + SETTLE
 local MAX_TAPS = 120
 
--- The learned grid persists BESIDE this script (FBNeo chdirs here), so
--- every walker run routes over what previous runs discovered and only
--- explores where the map is still blank.
 local grid = Grid.load("css_grid_map.lua")
 log(string.format("# grid map: %d known edges", grid:edge_count()))
 
-local players = {}
-for p = 1, 2 do
-  players[p] = {
-    keys   = (p == 1) and run.keys or Dev.discover_keys(log, 2),
-    -- A queue of slots to reach in order; only the LAST is where the player
-    -- stays and confirms. P1's first stop is the randomizer detour.
-    targets = (p == 1) and {P1_DETOUR, WANT[1].slot} or {WANT[2].slot},
-    ti     = 1,
-    addr   = MemoryMap.addr(p, MemoryMap.Player.CHAR_SEL_CURSOR),
-    rotor  = {}, taps = 0, path = {},
-    arrived = false,
-  }
+local P2KEYS = Dev.discover_keys(log, 2)
+
+local round_i = 0
+local players
+local phase, pframe = "next_round", 0
+local steady, last_seen = 0, -1
+local confirm_frames = 0
+
+local function start_round()
+  round_i = round_i + 1
+  local r = rounds[round_i]
+  log(string.format("# round %d/%d: %s vs %s",
+      round_i, #rounds, r.p1.name, r.p2.name))
+  players = {}
+  for p = 1, 2 do
+    local want = (p == 1) and r.p1 or r.p2
+    players[p] = {
+      keys = (p == 1) and run.keys or P2KEYS,
+      want = want,
+      addr = MemoryMap.addr(p, MemoryMap.Player.CHAR_SEL_CURSOR),
+      rotor = {}, taps = 0, path = {}, arrived = false,
+    }
+  end
+  phase, pframe = "to_css", 0
+  steady, last_seen, confirm_frames = 0, -1, 0
 end
 
 local function cursor(p) return memory.readbyte(players[p].addr) end
 
-local phase, pframe = "to_css", 0
-local steady, last_seen = 0, -1
-local confirm_frames = 0
+local function fail_out(description)
+  if grid:save() then log("# grid map saved (partial)") end
+  Dev.check(run, false, description)
+  Dev.finish(run)
+  emu.registerafter(nil)
+end
 
 emu.registerafter(function()
   run.frame = run.frame + 1
   pframe = pframe + 1
+
+  if phase == "next_round" then
+    start_round()
+    return
+  end
 
   -- 1. Leave the current match for character select.
   if phase == "to_css" then
@@ -125,7 +161,12 @@ emu.registerafter(function()
       memory.writebyte(MemoryMap.SYSTEM_BASE + MemoryMap.Match.RETURN_TO_CSS_TRIGGER, 0x0C)
     end
     Dev.release_all()
-    if GamePhase.on_css() and cursor(1) ~= 0x00
+    -- css_transient.lua: on_css() only turns true once the cursors already
+    -- hold their final slots, so "on CSS + restriction timer expired + a
+    -- steady cursor" is the whole readiness story. Deliberately NO
+    -- cursor~=0 clause: 0x00 is Bulleta's slot, a legitimate place for the
+    -- cursor to start a later round on.
+    if GamePhase.on_css()
         and memory.readbyte(MemoryMap.CharSelect.P1_RESTRICTION_TIMER) == 0 then
       steady = (cursor(1) == last_seen) and (steady + 1) or 0
       last_seen = cursor(1)
@@ -135,77 +176,41 @@ emu.registerafter(function()
         phase, pframe = "navigate", 0
       end
     elseif pframe > 600 then
-      log("# never reached CSS")
-      Dev.check(run, false, "reached character select")
-      Dev.finish(run); emu.registerafter(nil)
+      fail_out(string.format("round %d reached character select", round_i))
     end
     return
   end
 
-  -- 2. Both pads walk their own cursor until each target is highlighted.
+  -- 2. Both pads walk to their targets over the ROM's movement table.
   if phase == "navigate" then
     local set = {}
     local all_arrived = true
     for p = 1, 2 do
       local pl = players[p]
       local here = cursor(p)
-      if here == pl.targets[pl.ti] then
-        -- Arrivals usually land mid-cycle, before the step==0 learning
-        -- point -- record the final edge too or the map stays one edge
-        -- short of every target it has ever reached.
+      if here == pl.want.id then
         if pl.step_dir and pl.step_start and here ~= pl.step_start then
           grid:learn(pl.step_start, pl.step_dir, here)
-          emit_move(p, pl.step_start, pl.step_dir, here)
-          -- The tap that landed here is spent: clear the step state or the
-          -- cycle's tail records a phantom "didn't move" miss at the new
-          -- slot for a direction that was never pressed there.
-          pl.step_start, pl.step_dir = here, nil
+          emit_move(round_i, p, pl.step_start, pl.step_dir, here)
+          pl.step_start, pl.step_dir = here, nil  -- spent; no phantom miss
         end
-        if pl.ti < #pl.targets then
-          -- Intermediate stop. Today that means the randomizer detour:
-          -- prove the slot is recognized, observe the game's own per-player
-          -- flag (vsav-knowledge RE wiki: player block +0x3C1), and move on
-          -- to the real target.
-          if here == MemoryMap.CharSelect.RANDOM_SLOT then
-            Dev.check(run, true, string.format(
-              "P%d detected the Random Select slot under its cursor", p))
-            local flag_addr = (p == 2) and MemoryMap.CharSelect.P2_RANDOM_FLAG
-                              or MemoryMap.CharSelect.P1_RANDOM_FLAG
-            local flag = memory.readbyte(flag_addr)
-            log(string.format("#   P%d RANDOM_FLAG (0x%06X) reads 0x%02X while P%d sits on it",
-                p, flag_addr, flag, p))
-            if run.streams then
-              run.streams:emit("css.random_slot", {p = p, hover = true, flag = flag})
-            end
-          end
-          pl.ti = pl.ti + 1
-          log(string.format("# P%d reached stop 0x%02X, next target 0x%02X",
-              p, here, pl.targets[pl.ti]))
-          all_arrived = false
-        elseif not pl.arrived then
+        if not pl.arrived then
           pl.arrived = true
-          log(string.format("# P%d on slot 0x%02X after %d full taps (%d navigate frames): %s",
-              p, here, pl.taps, pframe, table.concat(pl.path, " ")))
+          log(string.format("# P%d on slot 0x%02X (%s) after %d full taps (%d navigate frames): %s",
+              p, here, pl.want.name, pl.taps, pframe, table.concat(pl.path, " ")))
         end
       else
         pl.arrived = false
         all_arrived = false
         if pl.taps >= MAX_TAPS then
-          log(string.format("# P%d gave up after %d taps, stuck around slot 0x%02X",
-              p, pl.taps, here))
-          if grid:save() then log("# grid map saved (partial -- keep what was learned)") end
-          Dev.check(run, false, string.format("P%d navigated to slot 0x%02X", p, pl.targets[pl.ti]))
-          Dev.finish(run); emu.registerafter(nil)
+          fail_out(string.format("round %d: P%d navigated to slot 0x%02X (%s)",
+              round_i, p, pl.want.id, pl.want.name))
           return
         end
         local step = pframe % CYCLE
         if step == 1 then
           pl.step_start = here
-          -- Route over the learned map when it already connects here to
-          -- the target; otherwise explore an unknown direction from this
-          -- slot; otherwise (all four known but target unconnected) fall
-          -- back to the rotor so the walk can never wedge.
-          local route = grid:route(here, pl.targets[pl.ti])
+          local route = grid:route(here, pl.want.id)
           if route and #route > 0 then
             pl.step_dir = route[1]
           else
@@ -217,27 +222,23 @@ emu.registerafter(function()
             end
           end
         end
-        if step >= 1 and step <= TAP then
+        if not pl.step_dir then
+          -- cleared at an arrival boundary; nothing pressed this cycle
+        elseif step >= 1 and step <= TAP then
           local key = pl.keys[pl.step_dir]
           if key then set[key] = true end
         elseif step == 0 then
           pl.taps = pl.taps + 1
-          if not pl.step_dir then
-            -- Cleared at an arrival boundary: nothing was pressed for the
-            -- rest of this cycle, so there is no outcome to record.
-          elseif here ~= pl.step_start then
+          if here ~= pl.step_start then
             pl.path[#pl.path + 1] = string.format("%s->%02X", pl.step_dir, here)
             local learned = grid:learn(pl.step_start, pl.step_dir, here)
-            emit_move(p, pl.step_start, pl.step_dir, here)
+            emit_move(round_i, p, pl.step_start, pl.step_dir, here)
             if learned == "changed" then
               log(string.format("# GRID CHANGED: 0x%02X+%s used to land elsewhere, now 0x%02X",
                   pl.step_start, pl.step_dir, here))
             end
           else
-            -- No movement: genuine non-edge (0x0B+down) or a dropped
-            -- input. Report it so exploration stops retrying after
-            -- MISS_LIMIT; never persisted either way.
-            emit_move(p, pl.step_start, pl.step_dir, nil)
+            emit_move(round_i, p, pl.step_start, pl.step_dir, nil)
             if grid:note_miss(pl.step_start, pl.step_dir) == Grid.MISS_LIMIT then
               log(string.format("# P%d: 0x%02X+%s does not move; skipping it this session",
                   p, pl.step_start, pl.step_dir))
@@ -276,28 +277,33 @@ emu.registerafter(function()
       log(string.format("# match started after %d confirm frames", confirm_frames))
       phase, pframe = "inspect", 0
     elseif confirm_frames > 900 then
-      log("# confirmed repeatedly but no match started")
-      Dev.check(run, false, "match started after confirming")
-      Dev.finish(run); emu.registerafter(nil)
+      fail_out(string.format("round %d: match started after confirming", round_i))
     end
     return
   end
 
-  -- 4. Verify who actually loaded, then hold the match on screen a while so
-  --    a human can look at it before lemalta tears the window down.
+  -- 4. Verify who loaded, hold the match on screen, then next round / done.
   if phase == "inspect" then
     Dev.release_all()
+    local last = round_i == #rounds
     if pframe == 180 then
+      local r = rounds[round_i]
       log("# players now: " .. Dev.describe_players())
-      Dev.check(run, Dev.character(1) == WANT[1].name,
-        string.format("P1 is %s (wanted %s)", tostring(Dev.character(1)), WANT[1].name))
-      Dev.check(run, Dev.character(2) == WANT[2].name,
-        string.format("P2 is %s (wanted %s)", tostring(Dev.character(2)), WANT[2].name))
-      Dev.check(run, GamePhase.in_match(1), "in a live match")
-      log(string.format("# holding for visual inspection (~%ds)", HOLD_FRAMES / 60))
-    elseif pframe >= 180 + HOLD_FRAMES then
-      Dev.finish(run)
-      emu.registerafter(nil)
+      Dev.check(run, Dev.character(1) == r.p1.name,
+        string.format("round %d: P1 is %s (wanted %s)",
+            round_i, tostring(Dev.character(1)), r.p1.name))
+      Dev.check(run, Dev.character(2) == r.p2.name,
+        string.format("round %d: P2 is %s (wanted %s)",
+            round_i, tostring(Dev.character(2)), r.p2.name))
+      Dev.check(run, GamePhase.in_match(1),
+        string.format("round %d: in a live match", round_i))
+    elseif pframe >= 180 + (last and HOLD_FINAL or HOLD_BETWEEN) then
+      if last then
+        Dev.finish(run)
+        emu.registerafter(nil)
+      else
+        phase, pframe = "next_round", 0
+      end
     end
   end
 end)
