@@ -48,6 +48,7 @@ local specs = {
   "move_conditions_spec",
   "breakpoints_spec",
   "harness_spec",
+  "css_grid_spec",
 }
 
 for _, s in ipairs(specs) do

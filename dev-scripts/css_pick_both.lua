@@ -9,13 +9,25 @@
   loaded is verified through the authoritative table after the match
   starts -- wrong fighters fail loudly.
 
-  The walk is a rotor walk: each slot remembers which direction to try
-  NEXT, advanced on every visit. The maker's rule -- rotate direction only
-  when a tap doesn't move -- orbits forever on this screen, because rows
-  wrap horizontally: "right" always moves, so "down" is never tried and
-  the cursor loops one row while the target sits on the other (watched
-  happen: 120 right-taps circling row 1 hunting 0x0D). Rotor walks visit
-  every edge, so both rows get explored no matter how the grid wraps.
+  Navigation routes over the LEARNED grid map (scripts/state/css-grid.lua,
+  persisted beside this script as css_grid_map.lua): BFS over known edges
+  when the map already connects cursor to target, exploring unknown
+  directions otherwise, learning every observed move either way. First run
+  explores; later runs walk shortest known routes. The exploration
+  fallback is a rotor walk: each slot remembers which direction to try
+  NEXT, advanced on every visit. The maker's old rule -- rotate direction
+  only when a tap doesn't move -- orbits forever on this screen, because
+  the grid has NO WALLS: every direction wraps, vertically included in
+  BOTH directions (measured from this script's own path logs: 0x08+up->0x00
+  and 0x00+up->0x07 cross rows going up, and the unbroken chain
+  0x05+down->0x0A+down->0x09+down->0x0B only fits down wrapping as well;
+  also watched live). So a
+  direction that "keeps working" keeps getting used, and the cursor loops
+  one row while the target sits on the other (watched happen: 120
+  right-taps circling row 1 hunting 0x0D). Movements are not inverses
+  either -- 0x01+down->0x06 but 0x06+up->0x03, the staggered-arc layout --
+  so route-planning from assumed symmetry would misstep too. Rotor walks
+  visit every edge, wrapping or not.
 
   RUN (watchable):
     lemalta test --target desktop \
@@ -26,6 +38,7 @@
 local MemoryMap = require 'scripts.state.memory-map'
 local GamePhase = require 'scripts.state.game-phase'
 local Dev       = require 'scripts.dev.harness'
+local Grid      = require 'scripts.state.css-grid'
 
 local WANT = {
   [1] = { name = "Lei-Lei", slot = 0x0D },
@@ -59,10 +72,16 @@ for p = 1, 2 do
   end
 end
 
-local DIRECTIONS = {"right", "down", "left", "up"}
+local DIRECTIONS = Grid.DIRECTIONS
 local TAP, SETTLE = 3, 12
 local CYCLE = TAP + SETTLE
 local MAX_TAPS = 120
+
+-- The learned grid persists BESIDE this script (FBNeo chdirs here), so
+-- every walker run routes over what previous runs discovered and only
+-- explores where the map is still blank.
+local grid = Grid.load("css_grid_map.lua")
+log(string.format("# grid map: %d known edges", grid:edge_count()))
 
 local players = {}
 for p = 1, 2 do
@@ -120,6 +139,13 @@ emu.registerafter(function()
       local pl = players[p]
       local here = cursor(p)
       if here == pl.targets[pl.ti] then
+        -- Arrivals usually land mid-cycle, before the step==0 learning
+        -- point -- record the final edge too or the map stays one edge
+        -- short of every target it has ever reached.
+        if pl.step_dir and pl.step_start and here ~= pl.step_start then
+          grid:learn(pl.step_start, pl.step_dir, here)
+          pl.step_start = here
+        end
         if pl.ti < #pl.targets then
           -- Intermediate stop. Today that means the randomizer detour:
           -- prove the slot is recognized, observe the game's own flag
@@ -146,19 +172,29 @@ emu.registerafter(function()
         if pl.taps >= MAX_TAPS then
           log(string.format("# P%d gave up after %d taps, stuck around slot 0x%02X",
               p, pl.taps, here))
+          if grid:save() then log("# grid map saved (partial -- keep what was learned)") end
           Dev.check(run, false, string.format("P%d navigated to slot 0x%02X", p, pl.targets[pl.ti]))
           Dev.finish(run); emu.registerafter(nil)
           return
         end
         local step = pframe % CYCLE
         if step == 1 then
-          -- Rotor: take this slot's next untried-most direction and advance
-          -- its pointer, whether or not the tap ends up moving. Revisits
-          -- therefore leave a slot a different way each time.
           pl.step_start = here
-          local r = pl.rotor[here] or 1
-          pl.rotor[here] = r % #DIRECTIONS + 1
-          pl.step_dir = DIRECTIONS[r]
+          -- Route over the learned map when it already connects here to
+          -- the target; otherwise explore an unknown direction from this
+          -- slot; otherwise (all four known but target unconnected) fall
+          -- back to the rotor so the walk can never wedge.
+          local route = grid:route(here, pl.targets[pl.ti])
+          if route and #route > 0 then
+            pl.step_dir = route[1]
+          else
+            pl.step_dir = grid:unexplored(here)
+            if not pl.step_dir then
+              local r = pl.rotor[here] or 1
+              pl.rotor[here] = r % #DIRECTIONS + 1
+              pl.step_dir = DIRECTIONS[r]
+            end
+          end
         end
         if step >= 1 and step <= TAP then
           local key = pl.keys[pl.step_dir]
@@ -167,6 +203,19 @@ emu.registerafter(function()
           pl.taps = pl.taps + 1
           if here ~= pl.step_start then
             pl.path[#pl.path + 1] = string.format("%s->%02X", pl.step_dir, here)
+            local learned = grid:learn(pl.step_start, pl.step_dir, here)
+            if learned == "changed" then
+              log(string.format("# GRID CHANGED: 0x%02X+%s used to land elsewhere, now 0x%02X",
+                  pl.step_start, pl.step_dir, here))
+            end
+          else
+            -- No movement: genuine non-edge (0x0B+down) or a dropped
+            -- input. Report it so exploration stops retrying after
+            -- MISS_LIMIT; never persisted either way.
+            if grid:note_miss(pl.step_start, pl.step_dir) == Grid.MISS_LIMIT then
+              log(string.format("# P%d: 0x%02X+%s does not move; skipping it this session",
+                  p, pl.step_start, pl.step_dir))
+            end
           end
         end
       end
@@ -174,6 +223,9 @@ emu.registerafter(function()
     pcall(joypad.set, set)
 
     if all_arrived then
+      if grid:save() then
+        log(string.format("# grid map saved: %d known edges", grid:edge_count()))
+      end
       log("# both cursors on target; confirming with LP")
       phase, pframe = "confirm", 0
       Dev.release_all()

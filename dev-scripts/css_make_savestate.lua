@@ -14,8 +14,10 @@
   advanced on every visit, so revisits leave a slot a different way each
   time and every edge eventually gets walked. The earlier rule -- rotate
   only when a tap doesn't move -- orbited forever when the target sat on
-  the other row, because rows wrap horizontally and "right" always moves
-  (css_pick_both watched 120 right-taps circle row 1 hunting 0x0D).
+  the other row, because the grid has no walls: EVERY direction wraps,
+  up and down included (css_pick_both's measured paths), so "right" always
+  moves and nothing else was ever tried (css_pick_both watched 120
+  right-taps circle row 1 hunting 0x0D).
 
   Slot index appears to equal char_id (in css_probe P1 sat on slot 0x01 with
   char_id 0x01, P2 on 0x05 with 0x05), so the target is named through the same
@@ -31,6 +33,7 @@
 local MemoryMap = require 'scripts.state.memory-map'
 local GamePhase = require 'scripts.state.game-phase'
 local Dev       = require 'scripts.dev.harness'
+local Grid      = require 'scripts.state.css-grid'
 
 -- The fighter to select, and where the savestate goes. Kept at the top so a
 -- sweep over the roster only changes these two lines.
@@ -59,9 +62,13 @@ end
 local P1 = MemoryMap.P1_BASE
 local function cursor() return memory.readbyte(P1 + MemoryMap.Player.CHAR_SEL_CURSOR) end
 
-local DIRECTIONS = {"right", "down", "left", "up"}
+local DIRECTIONS = Grid.DIRECTIONS
 local TAP, SETTLE = 3, 12
 local MAX_TAPS = 120
+
+-- Learned grid persisted beside this script; route over known edges,
+-- explore only blanks (see scripts/state/css-grid.lua).
+local grid = Grid.load("css_grid_map.lua")
 
 local phase, pframe = "to_css", 0
 local steady, last_seen = 0, -1
@@ -125,16 +132,25 @@ emu.registerafter(function()
       return
     end
     if here == TARGET_SLOT then
+      -- Arrivals usually land mid-cycle, before the step==0 learning point;
+      -- record the final edge too or the map stays one short per target.
+      if step_dir and step_start and here ~= step_start then
+        grid:learn(step_start, step_dir, here)
+      end
       -- taps counts completed tap+settle cycles; the cursor often lands
       -- mid-cycle, so also say how many frames navigation actually took.
       log(string.format("# reached slot 0x%02X after %d full taps (%d navigate frames): %s",
           here, taps, pframe, table.concat(path, " ")))
+      if grid:save() then
+        log(string.format("# grid map saved: %d known edges", grid:edge_count()))
+      end
       phase, pframe = "confirm", 0
       Dev.release_all()
       return
     end
     if taps >= MAX_TAPS then
       log(string.format("# gave up after %d taps, stuck around slot 0x%02X", taps, here))
+      if grid:save() then log("# grid map saved (partial -- keep what was learned)") end
       Dev.check(run, false, "navigated to the target slot")
       Dev.finish(run); emu.registerafter(nil)
       return
@@ -142,12 +158,21 @@ emu.registerafter(function()
 
     local step = pframe % (TAP + SETTLE)
     if step == 1 then
-      -- Rotor: take this slot's next direction and advance its pointer,
-      -- whether or not the tap ends up moving.
       step_start = here
-      local r = rotor[here] or 1
-      rotor[here] = r % #DIRECTIONS + 1
-      step_dir = DIRECTIONS[r]
+      -- Route over the learned map when it connects here to the target;
+      -- explore an unknown direction otherwise; rotor as a last resort so
+      -- the walk can never wedge.
+      local route = grid:route(here, TARGET_SLOT)
+      if route and #route > 0 then
+        step_dir = route[1]
+      else
+        step_dir = grid:unexplored(here)
+        if not step_dir then
+          local r = rotor[here] or 1
+          rotor[here] = r % #DIRECTIONS + 1
+          step_dir = DIRECTIONS[r]
+        end
+      end
     end
     if step >= 1 and step <= TAP then
       tap(step_dir, true)
@@ -157,6 +182,18 @@ emu.registerafter(function()
       taps = taps + 1
       if here ~= step_start then
         path[#path + 1] = string.format("%s->%02X", step_dir, here)
+        local learned = grid:learn(step_start, step_dir, here)
+        if learned == "changed" then
+          log(string.format("# GRID CHANGED: 0x%02X+%s used to land elsewhere, now 0x%02X",
+              step_start, step_dir, here))
+        end
+      else
+        -- Genuine non-edge (0x0B+down) or dropped input; stop offering it
+        -- for exploration after MISS_LIMIT. Session-only, never persisted.
+        if grid:note_miss(step_start, step_dir) == Grid.MISS_LIMIT then
+          log(string.format("# 0x%02X+%s does not move; skipping it this session",
+              step_start, step_dir))
+        end
       end
     end
     return
