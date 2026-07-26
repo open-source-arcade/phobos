@@ -45,3 +45,8 @@
 # last_recording.mis is the auto-saved scratch of whatever was recorded most
 # recently. Only visible now that scripts/** is re-included above.
 scripts/macro/**/last_recording.mis
+
+# Harness RUN OUTPUT, not source. FBNeo chdir()s to the script's directory, so a
+# harness writing a relative log lands here; the .lua that produces it is
+# tracked, the log it emits on each run is not.
+dev-scripts/*.log

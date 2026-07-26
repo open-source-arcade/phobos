@@ -1,7 +1,0 @@
-# Soul Fist ground vs air: per-move or per-variant?
-# players: P1=Demitri (DE)  P2=Morrigan (MO)
-# PRECONDITIONS FAILED:
-#   - P1 is Demitri, expected MO
-# Stopping. Measuring against a rig known to be wrong produces confident nonsense, which is worse than no result.
-SUMMARY: 0 passed, 1 failed
-BP_VARIANT_DONE
