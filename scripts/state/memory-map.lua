@@ -369,6 +369,17 @@ MemoryMap.CharSelect = {
   -- 0x020A3E). PHASE-DEPENDENT: mid-match this byte is an attack-hit flag
   -- (wiki_character_select_restriction_timer) -- only read it on CSS.
   RESTRICTION_TIMER      = 0xFF8839,
+  -- Cursor value of the Random Select portrait. Same 0x0B that means Zabel
+  -- as a mid-match char_id -- on CSS it is the randomizer slot (this is the
+  -- canonical example of the phase-dependent-address rule). Never a valid
+  -- navigation target for anything that names a specific fighter.
+  RANDOM_SLOT            = 0x0B,
+  RANDOM_FLAG            = 0xFF8BC1, -- annotations: wiki_char_sel_random_flag.
+                                     -- Reads 0x00 while merely HOVERING the
+                                     -- random slot (css_pick_both), so it is
+                                     -- presumably set on confirm. Per-player
+                                     -- layout unmeasured; log it, don't
+                                     -- assert on it yet.
 }
 
 -- ---------------------------------------------------------------------

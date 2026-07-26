@@ -7,11 +7,15 @@
   and css_map_probe.lua showed the cursor genuinely moves under tapped
   directions.
 
-  Navigation is a bounded WALK rather than a precomputed route. css_map_probe
-  showed the grid is not a ring -- 0x03+right lands on 0x00 while 0x00+left
-  lands on 0x06, so directions are not inverses and a static route would be
-  brittle. Tapping a direction and re-reading the cursor is self-correcting:
-  it cannot drift, and it stops the moment the target is under the cursor.
+  Navigation is a bounded ROTOR WALK rather than a precomputed route.
+  css_map_probe showed the grid is not a ring -- 0x03+right lands on 0x00
+  while 0x00+left lands on 0x06, so directions are not inverses and a static
+  route would be brittle. Each slot remembers which direction to try next,
+  advanced on every visit, so revisits leave a slot a different way each
+  time and every edge eventually gets walked. The earlier rule -- rotate
+  only when a tap doesn't move -- orbited forever when the target sat on
+  the other row, because rows wrap horizontally and "right" always moves
+  (css_pick_both watched 120 right-taps circle row 1 hunting 0x0D).
 
   Slot index appears to equal char_id (in css_probe P1 sat on slot 0x01 with
   char_id 0x01, P2 on 0x05 with 0x05), so the target is named through the same
@@ -43,6 +47,15 @@ local run = Dev.begin{
 if not run then return end
 local log, KEYS = run.log, run.keys
 
+-- Targeting the Random Select slot would write an arbitrary fighter behind
+-- this file's name, and the post-selection verify only catches that when the
+-- random pick misses. Refuse up front.
+if TARGET_SLOT == MemoryMap.CharSelect.RANDOM_SLOT then
+  Dev.check(run, false, "TARGET_SLOT is the Random Select slot -- refusing to label a random pick")
+  Dev.finish(run)
+  return
+end
+
 local P1 = MemoryMap.P1_BASE
 local function cursor() return memory.readbyte(P1 + MemoryMap.Player.CHAR_SEL_CURSOR) end
 
@@ -53,8 +66,9 @@ local MAX_TAPS = 120
 local phase, pframe = "to_css", 0
 local steady, last_seen = 0, -1
 local p2keys = Dev.discover_keys(nil, 2)
-local dir_i, taps = 1, 0
-local visited, path = {}, {}
+local rotor, taps = {}, 0
+local step_start, step_dir
+local path = {}
 local confirm_frames = 0
 
 local function tap(dir, on)
@@ -128,20 +142,21 @@ emu.registerafter(function()
 
     local step = pframe % (TAP + SETTLE)
     if step == 1 then
-      visited[here] = true
+      -- Rotor: take this slot's next direction and advance its pointer,
+      -- whether or not the tap ends up moving.
+      step_start = here
+      local r = rotor[here] or 1
+      rotor[here] = r % #DIRECTIONS + 1
+      step_dir = DIRECTIONS[r]
     end
-    if step <= TAP then
-      tap(DIRECTIONS[dir_i], true)
+    if step >= 1 and step <= TAP then
+      tap(step_dir, true)
     elseif step == TAP + 1 then
-      tap(DIRECTIONS[dir_i], false)
+      tap(step_dir, false)
     elseif step == 0 then
-      local now = cursor()
       taps = taps + 1
-      if now ~= here then
-        path[#path + 1] = string.format("%s->%02X", DIRECTIONS[dir_i], now)
-      else
-        -- That direction is a wall here; try the next one.
-        dir_i = dir_i % #DIRECTIONS + 1
+      if here ~= step_start then
+        path[#path + 1] = string.format("%s->%02X", step_dir, here)
       end
     end
     return
