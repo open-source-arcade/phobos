@@ -49,6 +49,7 @@ local specs = {
   "breakpoints_spec",
   "harness_spec",
   "css_grid_spec",
+  "streams_spec",
 }
 
 for _, s in ipairs(specs) do

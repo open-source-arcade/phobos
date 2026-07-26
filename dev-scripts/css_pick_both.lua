@@ -56,9 +56,20 @@ local run = Dev.begin{
   log = "css_pick_both.log",
   marker = "CSS_PICK_BOTH_DONE",
   require = { in_match = true, inputs = true },
+  streams = true,
 }
 if not run then return end
 local log = run.log
+
+-- Every observed tap outcome goes on the stream, moves and non-moves
+-- alike -- the reducer (tools/css_grid_from_streams.py) rebuilds/audits
+-- the committed map from these accumulated records.
+local function emit_move(p, from, dir, to)
+  if run.streams then
+    run.streams:emit("css.move", {p = p, from = from, dir = dir, to = to,
+                                  moved = to ~= nil})
+  end
+end
 
 -- A FINAL target on the randomizer would load an arbitrary fighter behind a
 -- specific name -- and the post-match name check would only catch it when the
@@ -144,7 +155,11 @@ emu.registerafter(function()
         -- short of every target it has ever reached.
         if pl.step_dir and pl.step_start and here ~= pl.step_start then
           grid:learn(pl.step_start, pl.step_dir, here)
-          pl.step_start = here
+          emit_move(p, pl.step_start, pl.step_dir, here)
+          -- The tap that landed here is spent: clear the step state or the
+          -- cycle's tail records a phantom "didn't move" miss at the new
+          -- slot for a direction that was never pressed there.
+          pl.step_start, pl.step_dir = here, nil
         end
         if pl.ti < #pl.targets then
           -- Intermediate stop. Today that means the randomizer detour:
@@ -154,8 +169,12 @@ emu.registerafter(function()
           if here == MemoryMap.CharSelect.RANDOM_SLOT then
             Dev.check(run, true, string.format(
               "P%d detected the Random Select slot under its cursor", p))
+            local flag = memory.readbyte(MemoryMap.CharSelect.RANDOM_FLAG)
             log(string.format("#   RANDOM_FLAG (0xFF8BC1) reads 0x%02X while P%d sits on it",
-                memory.readbyte(MemoryMap.CharSelect.RANDOM_FLAG), p))
+                flag, p))
+            if run.streams then
+              run.streams:emit("css.random_slot", {p = p, hover = true, flag = flag})
+            end
           end
           pl.ti = pl.ti + 1
           log(string.format("# P%d reached stop 0x%02X, next target 0x%02X",
@@ -201,9 +220,13 @@ emu.registerafter(function()
           if key then set[key] = true end
         elseif step == 0 then
           pl.taps = pl.taps + 1
-          if here ~= pl.step_start then
+          if not pl.step_dir then
+            -- Cleared at an arrival boundary: nothing was pressed for the
+            -- rest of this cycle, so there is no outcome to record.
+          elseif here ~= pl.step_start then
             pl.path[#pl.path + 1] = string.format("%s->%02X", pl.step_dir, here)
             local learned = grid:learn(pl.step_start, pl.step_dir, here)
+            emit_move(p, pl.step_start, pl.step_dir, here)
             if learned == "changed" then
               log(string.format("# GRID CHANGED: 0x%02X+%s used to land elsewhere, now 0x%02X",
                   pl.step_start, pl.step_dir, here))
@@ -212,6 +235,7 @@ emu.registerafter(function()
             -- No movement: genuine non-edge (0x0B+down) or a dropped
             -- input. Report it so exploration stops retrying after
             -- MISS_LIMIT; never persisted either way.
+            emit_move(p, pl.step_start, pl.step_dir, nil)
             if grid:note_miss(pl.step_start, pl.step_dir) == Grid.MISS_LIMIT then
               log(string.format("# P%d: 0x%02X+%s does not move; skipping it this session",
                   p, pl.step_start, pl.step_dir))

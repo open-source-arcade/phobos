@@ -240,3 +240,27 @@ H.test("dev-harness: discover_keys falls back only to untagged key names", funct
   eq(k2.lp, "Weak Punch")
   eq(k2.right, "Right")
 end)
+
+H.test("dev-harness: begin(streams=true) opens an ndjson channel finish closes", function()
+  stub()
+  set_char(1, 0x05)
+  dwords[MemoryMap.P1_BASE + MemoryMap.Player.ANIM_FRAME_PTR] = 0x0012C362
+  local files = {}
+  local realopen = io.open
+  io.open = function(name)
+    files[name] = files[name] or {}
+    local sink = files[name]
+    return {write = function(_, s) sink[#sink + 1] = s end,
+            flush = function() end, close = function() sink.closed = true end}
+  end
+  local run = Dev.begin{log = "x.log", marker = "T_DONE", streams = true,
+                        run_id = "spec-run", require = {in_match = true}}
+  ok(run ~= nil and run.streams ~= nil, "streams channel created")
+  run.frame = 41
+  run.streams:emit("css.move", {from = 1, dir = "down", to = 6})
+  Dev.finish(run)
+  io.open = realopen
+  local stream = table.concat(files["x.ndjson"] or {})
+  eq(stream, '{"f":41,"run":"spec-run","t":"css.move","d":{"dir":"down","from":1,"to":6}}\n')
+  ok(files["x.ndjson"].closed, "finish() closes the stream")
+end)

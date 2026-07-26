@@ -46,9 +46,19 @@ local run = Dev.begin{
   log = "css_make_savestate.log",
   marker = "CSS_SAVE_DONE",
   require = { in_match = true, inputs = true },
+  streams = true,
 }
 if not run then return end
 local log, KEYS = run.log, run.keys
+
+-- Tap outcomes go on the stream for the reducer to audit the map against
+-- (tools/css_grid_from_streams.py); moves and non-moves alike.
+local function emit_move(from, dir, to)
+  if run.streams then
+    run.streams:emit("css.move", {p = 1, from = from, dir = dir, to = to,
+                                  moved = to ~= nil})
+  end
+end
 
 -- Targeting the Random Select slot would write an arbitrary fighter behind
 -- this file's name, and the post-selection verify only catches that when the
@@ -136,6 +146,7 @@ emu.registerafter(function()
       -- record the final edge too or the map stays one short per target.
       if step_dir and step_start and here ~= step_start then
         grid:learn(step_start, step_dir, here)
+        emit_move(step_start, step_dir, here)
       end
       -- taps counts completed tap+settle cycles; the cursor often lands
       -- mid-cycle, so also say how many frames navigation actually took.
@@ -183,6 +194,7 @@ emu.registerafter(function()
       if here ~= step_start then
         path[#path + 1] = string.format("%s->%02X", step_dir, here)
         local learned = grid:learn(step_start, step_dir, here)
+        emit_move(step_start, step_dir, here)
         if learned == "changed" then
           log(string.format("# GRID CHANGED: 0x%02X+%s used to land elsewhere, now 0x%02X",
               step_start, step_dir, here))
@@ -190,6 +202,7 @@ emu.registerafter(function()
       else
         -- Genuine non-edge (0x0B+down) or dropped input; stop offering it
         -- for exploration after MISS_LIMIT. Session-only, never persisted.
+        emit_move(step_start, step_dir, nil)
         if grid:note_miss(step_start, step_dir) == Grid.MISS_LIMIT then
           log(string.format("# 0x%02X+%s does not move; skipping it this session",
               step_start, step_dir))

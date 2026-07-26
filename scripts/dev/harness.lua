@@ -146,10 +146,29 @@ function Harness.begin(opts)
   end
 
   log("# preconditions ok")
-  return {
+  local run = {
     log = log, marker = marker, keys = keys,
     frame = 0, passed = 0, failed = 0,
   }
+
+  -- Optional structured observation channel (scripts/dev/streams.lua):
+  -- streams = true derives <log>.ndjson beside the log; a string names the
+  -- path explicitly. Records are frame-stamped from run.frame and tagged
+  -- with a run id, so streams correlate within a run and across runs.
+  if opts.streams then
+    local Streams = require 'scripts.dev.streams'
+    local spath = (type(opts.streams) == "string") and opts.streams
+                  or (opts.log:gsub("%.log$", "") .. ".ndjson")
+    local run_id = opts.run_id
+                   or (opts.log:gsub("%.log$", "") .. "-" .. os.date("%Y%m%d-%H%M%S"))
+    run.streams = Streams.open{
+      path = spath, run_id = run_id,
+      frame_fn = function() return run.frame end,
+    }
+    log("# streams: " .. spath .. " (run " .. run_id .. ")")
+  end
+
+  return run
 end
 
 -- Record a check inside the run, so the final SUMMARY reflects real assertions
@@ -166,6 +185,10 @@ function Harness.check(run, condition, description)
 end
 
 function Harness.finish(run)
+  if run.streams then
+    run.log(string.format("# streams: %d record(s) emitted", run.streams.emitted))
+    run.streams:close()
+  end
   emit_summary(run.log, run.marker, run.passed, run.failed)
 end
 

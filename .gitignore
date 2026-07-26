@@ -20,8 +20,11 @@
 # --- run output --------------------------------------------------------------
 # Harnesses write a log per run. FBNeo chdir()s to the script's own directory,
 # so these currently land beside the .lua that produced them; the script is
-# source, the log it emits is not.
+# source, the log it emits is not. Same for .ndjson observation streams
+# (scripts/dev/streams.lua): raw streams are evidence, never committed --
+# only what a reducer distills from them is (e.g. dev-scripts/css_grid_map.lua).
 *.log
+*.ndjson
 logs/
 
 # --- generated and cached ----------------------------------------------------
