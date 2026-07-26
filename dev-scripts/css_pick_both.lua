@@ -126,7 +126,7 @@ emu.registerafter(function()
     end
     Dev.release_all()
     if GamePhase.on_css() and cursor(1) ~= 0x00
-        and memory.readbyte(MemoryMap.CharSelect.RESTRICTION_TIMER) == 0 then
+        and memory.readbyte(MemoryMap.CharSelect.P1_RESTRICTION_TIMER) == 0 then
       steady = (cursor(1) == last_seen) and (steady + 1) or 0
       last_seen = cursor(1)
       if steady >= 20 then
@@ -163,15 +163,17 @@ emu.registerafter(function()
         end
         if pl.ti < #pl.targets then
           -- Intermediate stop. Today that means the randomizer detour:
-          -- prove the slot is recognized, observe the game's own flag
-          -- (per-player layout unmeasured, so log it rather than assert),
-          -- and move on to the real target.
+          -- prove the slot is recognized, observe the game's own per-player
+          -- flag (vsav-knowledge RE wiki: player block +0x3C1), and move on
+          -- to the real target.
           if here == MemoryMap.CharSelect.RANDOM_SLOT then
             Dev.check(run, true, string.format(
               "P%d detected the Random Select slot under its cursor", p))
-            local flag = memory.readbyte(MemoryMap.CharSelect.RANDOM_FLAG)
-            log(string.format("#   RANDOM_FLAG (0xFF8BC1) reads 0x%02X while P%d sits on it",
-                flag, p))
+            local flag_addr = (p == 2) and MemoryMap.CharSelect.P2_RANDOM_FLAG
+                              or MemoryMap.CharSelect.P1_RANDOM_FLAG
+            local flag = memory.readbyte(flag_addr)
+            log(string.format("#   P%d RANDOM_FLAG (0x%06X) reads 0x%02X while P%d sits on it",
+                p, flag_addr, flag, p))
             if run.streams then
               run.streams:emit("css.random_slot", {p = p, hover = true, flag = flag})
             end

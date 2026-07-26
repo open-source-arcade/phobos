@@ -364,22 +364,26 @@ MemoryMap.CharSelect = {
   P1_TIMER               = 0xFF8426,
   P2_TIMER               = 0xFF8826,
   P2_CHAR_PALETTE        = 0xFF8BAE, -- only ever referenced commented-out
-  -- Counts 0x1E -> 0 over the first 30 frames of CSS; selection inputs are
-  -- ignored until it reaches zero (annotations: CHAR-SEL_InputValueAssesment
-  -- 0x020A3E). PHASE-DEPENDENT: mid-match this byte is an attack-hit flag
-  -- (wiki_character_select_restriction_timer) -- only read it on CSS.
-  RESTRICTION_TIMER      = 0xFF8839,
+  -- PER-PLAYER (vsav-knowledge RE wiki: these are offsets off each player's
+  -- character-select block, +0x39 and +0x3C1). The P2 addresses were first
+  -- recorded here as if global -- they came from annotations keyed by
+  -- absolute address and happened to be the P2 instances.
+  --
+  -- Restriction timer: counts 0x1E -> 0 over the first 30 frames of CSS;
+  -- selection inputs are ignored until zero (annotations:
+  -- CHAR-SEL_InputValueAssesment 0x020A3E). PHASE-DEPENDENT: mid-match the
+  -- same byte is an attack-hit flag -- only read it on CSS.
+  P1_RESTRICTION_TIMER   = 0xFF8439,
+  P2_RESTRICTION_TIMER   = 0xFF8839,
   -- Cursor value of the Random Select portrait. Same 0x0B that means Zabel
   -- as a mid-match char_id -- on CSS it is the randomizer slot (this is the
   -- canonical example of the phase-dependent-address rule). Never a valid
   -- navigation target for anything that names a specific fighter.
   RANDOM_SLOT            = 0x0B,
-  RANDOM_FLAG            = 0xFF8BC1, -- annotations: wiki_char_sel_random_flag.
-                                     -- Reads 0x00 while merely HOVERING the
-                                     -- random slot (css_pick_both), so it is
-                                     -- presumably set on confirm. Per-player
-                                     -- layout unmeasured; log it, don't
-                                     -- assert on it yet.
+  -- Reads 0x00 while merely HOVERING the random slot (css_pick_both), so
+  -- presumably set on confirm.
+  P1_RANDOM_FLAG         = 0xFF87C1,
+  P2_RANDOM_FLAG         = 0xFF8BC1,
 }
 
 -- ---------------------------------------------------------------------

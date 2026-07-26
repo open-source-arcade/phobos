@@ -112,7 +112,7 @@ emu.registerafter(function()
     -- are ignored, so wait for BOTH a steady non-zero cursor and the timer
     -- hitting zero before navigating.
     if GamePhase.on_css() and cursor() ~= 0x00
-        and memory.readbyte(MemoryMap.CharSelect.RESTRICTION_TIMER) == 0 then
+        and memory.readbyte(MemoryMap.CharSelect.P1_RESTRICTION_TIMER) == 0 then
       steady = (cursor() == last_seen) and (steady + 1) or 0
       last_seen = cursor()
       if steady >= 20 then

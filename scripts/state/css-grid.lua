@@ -16,6 +16,11 @@
   The persisted file is plain Lua (`return { [0x00] = { right = 0x0C, ...`)
   so it diffs readably and loads with loadfile -- no parser, no deps.
   Off-emulator tests: scripts/tests/css_grid_spec.lua.
+
+  RE cross-reference: the vsav-knowledge wiki locates the ROM-side movement
+  logic at 0x21184 ("Character Select Formulas") but does not dump its
+  table; this learned map is the empirical complement. If that table ever
+  gets extracted from Ghidra, diff it against this file.
 ]]
 
 local Grid = {}
