@@ -78,6 +78,29 @@ MemoryMap.Player = {
   X_POS                  = 0x010, -- word
   Y_POS                  = 0x014, -- word
 
+  -- Animation pipeline. RE'd in the fbneo-rr fork via the objtap Cps2ObjDraw
+  -- sprite tap, not from any training-mode code -- see that repo's
+  -- docs/sprite-sheet-correlation-plan.md (Phase 3b-3h) and vsav-knowledge's
+  -- data/animation-pipeline.json. Nothing in phobos reads these yet; they're
+  -- recorded here because the Ghidra annotation bridge generates its RAM half
+  -- from this file, so naming them here is what gets them into the debugger's
+  -- annotations. Confirmed on BOTH players at the usual PLAYER_STRIDE.
+  --
+  -- ANIM_FRAME_PTR is the spine: a pointer into that character's own animation
+  -- table that advances by 0x18 (one 24-byte entry) per displayed frame. Each
+  -- entry's +0x04 is a longword to a sprite-list block, whose +0x05 is a piece
+  -- count followed by 4-byte piece descriptors: [tile#(word)][size][unused],
+  -- where size == ((height-1) << 4) | (width-1) in 16x16 tiles.
+  ANIM_FRAME_PTR         = 0x01C, -- longword, 219 changes / 217 (99%) lockstep with tile-set changes
+  ANIM_TIMER             = 0x020, -- byte, advances ~every displayed frame -- the per-frame driver
+  ANIM_NEW_FLAG          = 0x021, -- byte, flips when a new animation begins (36/36, 100%)
+
+  -- NOT the graphics bank, despite an earlier label saying so. The tile page is
+  -- two bits of the CPS2 object-table entry ((w1 & 0x6000) << 3), not work RAM,
+  -- and it varies per character -- Demitri renders in page 0x30000, Morrigan in
+  -- 0x00000. Kept named-but-unknown rather than carrying the disproved name.
+  UNKNOWN_018            = 0x018, -- longword, meaning unconfirmed
+
   CHARSELECT_TIMER       = 0x026, -- only ever referenced commented-out (gameState.lua)
   CHARSELECT_TIME_LIMIT  = 0x027, -- only ever referenced commented-out ("infinite char select time")
 
@@ -237,6 +260,13 @@ MemoryMap.Unconfirmed = {
   -- BLOCKING_OR_HIT_FLAG, inheriting its block/hit ambiguity.
   PEON2_HITSTUN_FLAG_LOW  = 0x144,
   PEON2_HITSTUN_FLAG_HIGH = 0x145,
+
+  -- Corroboration that two of the three are real fields whatever the peon2
+  -- names imply about their meaning: 0x145 is read live by
+  -- cps2-hitboxes.lua:127 (`rb(obj.base + 0x145) > 0 and
+  -- rb(obj.base + 0x1A4) == 0`), and 0x120 is the `addr_table_ptr` in the
+  -- archived cps2-hitboxes variants. So the offsets are sound even though the
+  -- hitstun/direction interpretations above remain unconfirmed.
 
   -- Read by cps2-hitboxes.lua's object `active` predicate as bare literals
   -- (rd(0xFF8004) == 0x40000, rw(0xFF8008) == 0x2, rw(0xFF800A) > 0), i.e. as
@@ -422,6 +452,48 @@ MemoryMap.KNOWN_ISSUES = [[
    never named: METER_STOCKS (P1_BASE/P2_BASE + 0x109, one byte before
    METER) -- without it, METER alone under-reports total meter above a
    single stock. Added above with METER's comment updated to say so.
+]]
+
+-- ---------------------------------------------------------------------
+-- Recovery note: RESOLVED -- nothing was actually lost
+-- ---------------------------------------------------------------------
+
+MemoryMap.RECOVERY_NOTE = [[
+RESOLVED 2026-07-26. An earlier version of this note recorded ten entries as
+RECOVERED from vsav-knowledge's data/memory-map.json, on the premise that the
+phobos session which created them was never committed and that its checkout
+was gone. That premise was wrong, and the RECOVERED markers it introduced have
+been removed.
+
+The work was never lost. It was sitting unpushed in a different phobos
+checkout, as nineteen commits ahead of fgc/main -- which is also why a
+filesystem search from a fresh clone couldn't find it and why fgc/main's tip
+still read 1a5e2c9. All ten entries exist there with their original provenance
+comments, and so does the code the note listed as "genuinely lost":
+
+  scripts/trainers/roundTimer.lua      commit 46af6a7 (the peon2 port)
+  scripts/trainers/meterLock.lua       commit 0c0f5cd (this is what reads
+                                       METER_STOCKS, via MemoryMap.addr)
+  frameskip-service.lua migration      commit 25796c4 -- already done; the
+                                       file reads MemoryMap.Match.* and
+                                       MemoryMap.ExecHooks.* names, not bare
+                                       literals, so the "live TODO" that note
+                                       described was already complete.
+
+This file now carries the original versions of those entries (they are richer
+than the reconstructions -- e.g. METER_STOCKS keeps its full peon2 cross-check
+derivation), merged with the genuinely new work that arrived alongside the
+mistaken note: the Player animation-pipeline chain (ANIM_FRAME_PTR /
+ANIM_TIMER / ANIM_NEW_FLAG), the UNKNOWN_018 correction, and the corroborating
+evidence for two of the PEON2_* offsets.
+
+The one durable lesson is the ordering hazard, which was real: vsav-knowledge's
+data/memory-map.json had been regenerated from an uncommitted working tree, so
+the JSON was AHEAD of this file rather than derived from it, and running that
+repo's tools/gen_memory_map.py against the older committed state deleted ten
+entries (23 insertions / 55 deletions, reverted). That generator assumes phobos
+is authoritative. Keep it that way: commit changes here before regenerating the
+knowledge base, and never treat the JSON as the source of truth.
 ]]
 
 return MemoryMap
