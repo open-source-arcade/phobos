@@ -78,6 +78,29 @@ MemoryMap.Player = {
   X_POS                  = 0x010, -- word
   Y_POS                  = 0x014, -- word
 
+  -- Animation pipeline. RE'd in the fbneo-rr fork via the objtap Cps2ObjDraw
+  -- sprite tap, not from any training-mode code -- see that repo's
+  -- docs/sprite-sheet-correlation-plan.md (Phase 3b-3h) and vsav-knowledge's
+  -- data/animation-pipeline.json. Nothing in phobos reads these yet; they're
+  -- recorded here because the Ghidra annotation bridge generates its RAM half
+  -- from this file, so naming them here is what gets them into the debugger's
+  -- annotations. Confirmed on BOTH players at the usual PLAYER_STRIDE.
+  --
+  -- ANIM_FRAME_PTR is the spine: a pointer into that character's own animation
+  -- table that advances by 0x18 (one 24-byte entry) per displayed frame. Each
+  -- entry's +0x04 is a longword to a sprite-list block, whose +0x05 is a piece
+  -- count followed by 4-byte piece descriptors: [tile#(word)][size][unused],
+  -- where size == ((height-1) << 4) | (width-1) in 16x16 tiles.
+  ANIM_FRAME_PTR         = 0x01C, -- longword, 219 changes / 217 (99%) lockstep with tile-set changes
+  ANIM_TIMER             = 0x020, -- byte, advances ~every displayed frame -- the per-frame driver
+  ANIM_NEW_FLAG          = 0x021, -- byte, flips when a new animation begins (36/36, 100%)
+
+  -- NOT the graphics bank, despite an earlier label saying so. The tile page is
+  -- two bits of the CPS2 object-table entry ((w1 & 0x6000) << 3), not work RAM,
+  -- and it varies per character -- Demitri renders in page 0x30000, Morrigan in
+  -- 0x00000. Kept named-but-unknown rather than carrying the disproved name.
+  UNKNOWN_018            = 0x018, -- longword, meaning unconfirmed
+
   CHARSELECT_TIMER       = 0x026, -- only ever referenced commented-out (gameState.lua)
   CHARSELECT_TIME_LIMIT  = 0x027, -- only ever referenced commented-out ("infinite char select time")
 
@@ -132,6 +155,8 @@ MemoryMap.Player = {
   METER                  = 0x10A, -- word. NOTE: healthAndMeter.lua reads this via P2_BASE two lines below a
                                    -- P1_BASE read named "p1_is_hurt" -- double check which side this is really
                                    -- on before assuming it's symmetric; not re-derived here to avoid guessing.
+  METER_STOCKS           = 0x109, -- byte, number of full meter stocks banked (0-10). Confirmed via cross-check.
+                                   -- RECOVERED (see the recovery note at the foot of this file).
   CROUCH_ATTACK_INDICATOR = 0x100, -- byte == 2 means a crouching normal attack (autoguard.lua)
 
   -- Packed move-id data written to inject a fake incoming special/attack --
@@ -200,6 +225,18 @@ MemoryMap.Unconfirmed = {
   -- trigger flag, not actually CHAR_ID. Kept unconfirmed rather than
   -- aliased to CHAR_ID to avoid asserting the wrong meaning.
   PROJECTILE_TRIGGER_FLAG = 0xFF8782,
+
+  -- Player-struct offsets carried over from the peon2 port, never fully
+  -- pinned down. RECOVERED (see the recovery note at the foot of this file);
+  -- the port's own code is gone, so these are names + offsets only.
+  -- Corroboration for two of them in code that IS still here: 0x145 is read
+  -- live by cps2-hitboxes.lua:127 (`rb(obj.base + 0x145) > 0 and
+  -- rb(obj.base + 0x1A4) == 0`), and 0x120 is the `addr_table_ptr` in the
+  -- archived cps2-hitboxes variants -- so at least those two are real
+  -- fields, whatever the peon2 names imply about their meaning.
+  PEON2_DIRECTION_DISCREPANCY = 0x120,
+  PEON2_HITSTUN_FLAG_LOW      = 0x144,
+  PEON2_HITSTUN_FLAG_HIGH     = 0x145,
 }
 
 -- ---------------------------------------------------------------------
@@ -216,6 +253,32 @@ MemoryMap.Match = {
   DISARMAMENT_INTRO      = 0x15D,
   CURRENT_STAGE          = 0x101, -- stage-data.lua
   RETURN_TO_CSS_TRIGGER  = 0x005, -- write-only, 0x0C forces a return to character select (Lua Hotkey 4)
+  ROUND_TIMER            = 0x109, -- RECOVERED (see the recovery note at the foot of this file)
+
+  -- The frameskip group. RECOVERED, but unlike the rest of the recovered
+  -- entries these are NOT lost knowledge -- scripts/core/frameskip-service.lua
+  -- still carries all four as bare locals (logical_frame_counter_offset,
+  -- animation_frame_counter_offset, frameskip_flag_offset,
+  -- last_frame_skipped_offset, lines 6-10). What was lost is only the
+  -- migration of those literals onto these names, which is this file's whole
+  -- job. Migrating frameskip-service.lua onto them is a live TODO.
+  LOGICAL_FRAME_COUNTER   = 0x081,
+  ANIMATION_FRAME_COUNTER = 0x0B4, -- == 0xFF80B4
+  FRAMESKIP_FLAG          = 0x118,
+  LAST_FRAME_SKIPPED      = 0x134,
+}
+
+-- ---------------------------------------------------------------------
+-- Addresses hooked for execution (memory.registerexec) rather than read as
+-- data -- a 68k code address, not a work-RAM field, so it doesn't belong in
+-- any of the struct tables above.
+-- ---------------------------------------------------------------------
+
+MemoryMap.ExecHooks = {
+  -- RECOVERED. Still present as a bare local in frameskip-service.lua:11
+  -- (frameskip_next_frame_read_addr); migrating it onto this name is part of
+  -- the same live TODO as the MemoryMap.Match frameskip group above.
+  FRAMESKIP_NEXT_FRAME_READ = 0x8E6A, -- frameskip-service.lua
 }
 
 -- ---------------------------------------------------------------------
@@ -294,6 +357,41 @@ MemoryMap.KNOWN_ISSUES = [[
    naming in the source. Modeled here as MemoryMap.Match (no P1/P2
    split) rather than duplicated -- if these ever do need to differ per
    player, that's a real gap to fill in, not a naming cleanup.
+]]
+
+-- ---------------------------------------------------------------------
+-- Recovery note: the entries marked RECOVERED above
+-- ---------------------------------------------------------------------
+
+MemoryMap.RECOVERY_NOTE = [[
+Ten entries in this file are marked RECOVERED: Player.METER_STOCKS, the three
+Unconfirmed.PEON2_* offsets, Match.ROUND_TIMER, the four Match frameskip and
+frame-counter entries, and the whole ExecHooks table. None of them were
+re-derived here. They were restored from vsav-knowledge's
+data/memory-map.json, which is the only surviving record of them.
+
+What happened: a phobos session on 2026-07-24 added these (per that repo's
+commit becb3be, "new MemoryMap.Match entries ... and a new ExecHooks table
+... from this session's frameskip-service.lua mislabeling fix and the
+peon2-port roundTimer.lua integration"). vsav-knowledge regenerated its JSON
+from that working tree at 13:39 that day. The phobos work itself was never
+committed or pushed -- origin/main's tip is 1a5e2c9, dated 2026-07-23 16:49 --
+and the checkout it lived in is gone. This directory is a fresh clone (its
+reflog has exactly one entry), so it never had the work. A filesystem-wide
+search for these field names found them only in the vsav-knowledge JSON.
+
+So the JSON was AHEAD of this file, not derived from it, and running
+vsav-knowledge's tools/gen_memory_map.py would have deleted all ten (it did:
+23 insertions / 55 deletions, reverted). Restoring them here puts phobos back
+in front, which is what that generator assumes.
+
+Genuinely lost, and not recoverable from the JSON: scripts/trainers/
+roundTimer.lua (the peon2 port -- absent from this checkout), the
+frameskip-service.lua "mislabeling fix", and whatever code read METER_STOCKS
+and the PEON2_* fields. The addresses survive; the code that used them does
+not. Anything below MemoryMap.Match's frameskip group is still live in
+frameskip-service.lua as bare literals, so that part is a migration TODO
+rather than a re-RE job.
 ]]
 
 return MemoryMap
