@@ -47,6 +47,7 @@ local specs = {
   "round_timer_spec",
   "move_conditions_spec",
   "breakpoints_spec",
+  "harness_spec",
 }
 
 for _, s in ipairs(specs) do

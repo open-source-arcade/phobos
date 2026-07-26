@@ -1,0 +1,154 @@
+--[[
+  Guards scripts/dev/harness.lua.
+
+  The assertions worth pinning are the ones whose absence produced wrong results
+  today: character identification (a hand-written id table had Demitri and
+  Morrigan swapped) and move detection (a breakpoint hit count cannot tell you
+  whether a move actually came out).
+]]
+
+local H = require("harness")
+local eq, ok = H.assert.eq, H.assert.ok
+
+local MemoryMap = require("scripts.state.memory-map")
+
+-- `memory` is a shared global and EVERY spec is required before ANY test body
+-- runs, so require-time stubbing cannot work in either direction: whatever is
+-- assigned last wins for everyone. Setting it here clobbered
+-- utilities_character_spec's reads, and another spec replacing the whole table
+-- deleted the readdword this one needs.
+--
+-- So install per test instead. Each test body calls stub(), which rebuilds the
+-- accessors over fresh tables -- no ordering dependency, and nothing leaks to
+-- another spec.
+local bytes, words, dwords
+
+local function stub()
+  bytes, words, dwords = {}, {}, {}
+  memory = memory or {}
+  memory.readbyte  = function(a) return bytes[a] or 0 end
+  memory.readword  = function(a) return words[a] or 0 end
+  memory.readdword = function(a) return dwords[a] or 0 end
+end
+
+local Dev = require("scripts.dev.harness")
+
+local function set_char(player, id)
+  local base = player == 2 and MemoryMap.P2_BASE or MemoryMap.P1_BASE
+  bytes[base + MemoryMap.Player.CHAR_ID] = id
+end
+
+H.test("dev-harness: resolves characters via the authoritative id table", function()
+  stub()
+  -- 0x01 is Demitri and 0x05 is Morrigan. A hand-written table used today had
+  -- these two swapped, which is why a whole run measured the wrong character.
+  set_char(1, 0x01)
+  set_char(2, 0x05)
+  eq(Dev.character(1), "Demitri")
+  eq(Dev.character(2), "Morrigan")
+end)
+
+H.test("dev-harness: maps characters to the annotation/catalogue code", function()
+  stub()
+  set_char(1, 0x05)
+  eq(Dev.code(1), "MO", "codes must match the breakpoint catalogue's prefixes")
+  set_char(1, 0x01)
+  eq(Dev.code(1), "DE")
+end)
+
+H.test("dev-harness: every known character name has a code", function()
+  stub()
+  -- A name without a code silently drops that character out of any
+  -- catalogue-filtered harness.
+  for id = 0x00, 0x0F do
+    set_char(1, id)
+    local name = Dev.character(1)
+    if name and name ~= "Random Select" then
+      ok(Dev.CODE_FOR[name] ~= nil, "no code for character: " .. tostring(name))
+    end
+  end
+end)
+
+H.test("dev-harness: is_character accepts either a name or a code", function()
+  stub()
+  set_char(1, 0x05)
+  ok(Dev.is_character(1, "Morrigan"))
+  ok(Dev.is_character(1, "MO"))
+  ok(not Dev.is_character(1, "Demitri"))
+  ok(not Dev.is_character(1, "DE"))
+end)
+
+H.test("dev-harness: require_character fails on the wrong character and says so", function()
+  stub()
+  set_char(1, 0x01)                      -- Demitri
+  local msgs = {}
+  local logged = function(s) msgs[#msgs + 1] = s end
+  eq(Dev.require_character(logged, 1, "Morrigan"), false)
+  ok(#msgs > 0)
+  ok(string.find(msgs[1], "Demitri", 1, true) ~= nil, "must name what WAS loaded")
+  ok(string.find(msgs[1], "Morrigan", 1, true) ~= nil, "must name what was expected")
+end)
+
+H.test("dev-harness: require_character passes on a match", function()
+  stub()
+  set_char(1, 0x05)
+  eq(Dev.require_character(function() end, 1, "MO"), true)
+end)
+
+H.test("dev-harness: in_match follows the animation pointer into ROM range", function()
+  stub()
+  local p = MemoryMap.P1_BASE + MemoryMap.Player.ANIM_FRAME_PTR
+  dwords[p] = 0x0012C362                 -- a real captured anim pointer
+  ok(Dev.in_match(1))
+  dwords[p] = 0x00000000                 -- menu / not playing
+  ok(not Dev.in_match(1))
+end)
+
+H.test("dev-harness: move watch counts special ENTRIES, not frames held", function()
+  stub()
+  local sub = MemoryMap.P1_BASE + MemoryMap.Player.ACTION_SUB_STATE
+  local w = Dev.new_move_watch(1)
+  bytes[sub] = 0x00; Dev.move_watch_tick(w)
+  bytes[sub] = Dev.SPECIAL
+  Dev.move_watch_tick(w); Dev.move_watch_tick(w); Dev.move_watch_tick(w)
+  bytes[sub] = 0x00; Dev.move_watch_tick(w)
+  bytes[sub] = Dev.SPECIAL; Dev.move_watch_tick(w)
+  eq(w.entries, 2, "two separate activations")
+  eq(w.frames, 4, "four frames spent in the special state")
+end)
+
+H.test("dev-harness: a dead input program yields zero specials", function()
+  stub()
+  -- The exact signature of today's failed runs: the harness ran, but nothing
+  -- ever came out. This must be distinguishable from a real activation.
+  local sub = MemoryMap.P1_BASE + MemoryMap.Player.ACTION_SUB_STATE
+  local w = Dev.new_move_watch(1)
+  bytes[sub] = 0x00
+  for _ = 1, 60 do Dev.move_watch_tick(w) end
+  eq(w.entries, 0)
+  ok(string.find(Dev.move_watch_summary(w), "specials=0", 1, true) ~= nil)
+end)
+
+H.test("dev-harness: driver advances through its program and loops", function()
+  stub()
+  local presses = {}
+  joypad = {set = function(t) presses[#presses + 1] = t end}
+  local d = Dev.new_driver({down = "P1 Down", right = "P1 Right", lp = "P1 Weak Punch"},
+                           Dev.PROGRAMS.qcf_punch)
+  for _ = 1, 200 do Dev.drive(d) end     -- longer than one full cycle
+  eq(#presses, 200)
+  local pressed_something = false
+  for _, p in ipairs(presses) do
+    if next(p) ~= nil then pressed_something = true; break end
+  end
+  ok(pressed_something, "a qcf program must actually press keys")
+end)
+
+H.test("dev-harness: discover_keys degrades without throwing", function()
+  stub()
+  joypad = {get = function() error("no joypad") end, set = function() end}
+  local msgs = {}
+  local keys = Dev.discover_keys(function(s) msgs[#msgs + 1] = s end, 1)
+  eq(next(keys), nil, "no keys resolved")
+  ok(#msgs > 0, "must warn rather than silently press nothing")
+end)
