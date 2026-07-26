@@ -152,3 +152,57 @@ H.test("dev-harness: discover_keys degrades without throwing", function()
   eq(next(keys), nil, "no keys resolved")
   ok(#msgs > 0, "must warn rather than silently press nothing")
 end)
+
+H.test("dev-harness: begin() aborts on a wrong character, writing SUMMARY + marker", function()
+  stub()
+  set_char(1, 0x01)                       -- Demitri
+  dwords[MemoryMap.P1_BASE + MemoryMap.Player.ANIM_FRAME_PTR] = 0x0012C362
+  local lines = {}
+  local realopen = io.open
+  io.open = function() return {write = function(_, s) lines[#lines+1] = s end,
+                               flush = function() end} end
+  local run = Dev.begin{log = "x.log", marker = "T_DONE",
+                        require = {character = {[1] = "MO"}}}
+  io.open = realopen
+  eq(run, nil, "must abort rather than return a run")
+  local blob = table.concat(lines, "")
+  -- lemalta polls for the marker then parses SUMMARY; without both it waits out
+  -- the entire timeout and reports nothing useful.
+  ok(string.find(blob, "SUMMARY: 0 passed, 1 failed", 1, true) ~= nil,
+     "must emit a parseable SUMMARY")
+  ok(string.find(blob, "T_DONE", 1, true) ~= nil, "must emit the marker")
+  ok(string.find(blob, "Demitri", 1, true) ~= nil, "must say what was actually loaded")
+end)
+
+H.test("dev-harness: begin() aborts when not in a match", function()
+  stub()
+  set_char(1, 0x05)                       -- right character...
+  dwords[MemoryMap.P1_BASE + MemoryMap.Player.ANIM_FRAME_PTR] = 0  -- ...but on a menu
+  local lines = {}
+  local realopen = io.open
+  io.open = function() return {write = function(_, s) lines[#lines+1] = s end,
+                               flush = function() end} end
+  local run = Dev.begin{log = "x.log", marker = "T_DONE",
+                        require = {character = {[1] = "MO"}, in_match = true}}
+  io.open = realopen
+  eq(run, nil)
+  ok(string.find(table.concat(lines, ""), "not in a live match", 1, true) ~= nil)
+end)
+
+H.test("dev-harness: begin() proceeds when preconditions hold, and check/finish tally", function()
+  stub()
+  set_char(1, 0x05)
+  dwords[MemoryMap.P1_BASE + MemoryMap.Player.ANIM_FRAME_PTR] = 0x0012C362
+  local lines = {}
+  local realopen = io.open
+  io.open = function() return {write = function(_, s) lines[#lines+1] = s end,
+                               flush = function() end} end
+  local run = Dev.begin{log = "x.log", marker = "T_DONE",
+                        require = {character = {[1] = "Morrigan"}, in_match = true}}
+  ok(run ~= nil, "preconditions hold, so the run proceeds")
+  Dev.check(run, true, "a passing check")
+  Dev.check(run, false, "a failing check")
+  Dev.finish(run)
+  io.open = realopen
+  ok(string.find(table.concat(lines, ""), "SUMMARY: 1 passed, 1 failed", 1, true) ~= nil)
+end)

@@ -25,6 +25,7 @@
 
 local MemoryMap  = require 'scripts.state.memory-map'
 local gameMemory = require 'scripts.utilities.game_memory'
+local GamePhase  = require 'scripts.state.game-phase'
 
 local Harness = {}
 
@@ -51,6 +52,121 @@ function Harness.logger(filename)
     if fh then fh:write(s .. "\n"); fh:flush() end
     print(s)
   end
+end
+
+-- ---------------------------------------------------------------------
+-- The run: declare preconditions, then measure
+-- ---------------------------------------------------------------------
+--
+-- A precondition that only logs is half a verb. lemalta polls the harness log
+-- for a completion marker and, when it finds one, parses
+-- "SUMMARY: <n> passed, <n> failed" to decide pass/fail. So a failed
+-- precondition should emit BOTH and stop -- otherwise the harness runs on
+-- against a rig it already knows is wrong, and lemalta sits through the whole
+-- timeout before reporting nothing useful.
+--
+--   local run = Harness.begin{
+--     log = "bp_variant.log", marker = "BP_VARIANT_DONE",
+--     require = { character = {[1] = "MO"}, in_match = true, inputs = true },
+--   }
+--   if not run then return end          -- aborted; marker + SUMMARY already written
+--
+-- Returns a run table on success, or nil having already written the failure.
+
+local function emit_summary(log, marker, passed, failed)
+  log(string.format("SUMMARY: %d passed, %d failed", passed, failed))
+  log(marker)
+end
+
+function Harness.begin(opts)
+  local log = Harness.logger(opts.log)
+  local marker = opts.marker or "HARNESS_DONE"
+  local req = opts.require or {}
+  local failures = {}
+
+  log("# " .. (opts.title or "harness"))
+
+  -- Savestate FIRST, before any precondition is judged: a harness that can put
+  -- the game into the state it needs beats one that can only complain. The
+  -- character/phase checks below then verify the load actually did what was
+  -- expected, rather than trusting it.
+  if opts.savestate then
+    log("# loading savestate: " .. opts.savestate)
+    local loaded = pcall(savestate.load, opts.savestate)
+    if not loaded then
+      failures[#failures + 1] = "savestate.load failed for " .. opts.savestate
+    else
+      -- Let the load settle; reads taken on the same frame can still show the
+      -- pre-load state.
+      for _ = 1, (opts.savestate_settle or 2) do emu.frameadvance() end
+    end
+  end
+
+  log("# players: " .. Harness.describe_players())
+  log("# phase: " .. Harness.phase())
+
+  if req.character then
+    for player, want in pairs(req.character) do
+      if not Harness.is_character(player, want) then
+        failures[#failures + 1] = string.format(
+          "P%d is %s, expected %s", player,
+          tostring(Harness.character(player)), tostring(want))
+      end
+    end
+  end
+
+  if req.in_match and not Harness.in_match(req.in_match_player or 1) then
+    failures[#failures + 1] = string.format(
+      "not in a live match (phase is '%s') -- wrong savestate, or the game is "
+      .. "on a menu", Harness.phase())
+  end
+
+  if req.on_css and not Harness.on_css() then
+    failures[#failures + 1] = string.format(
+      "not on the character-select screen (phase is '%s')", Harness.phase())
+  end
+
+  local keys
+  if req.inputs then
+    keys = Harness.discover_keys(log, req.input_player or 1)
+    if next(keys) == nil then
+      failures[#failures + 1] =
+        "no joypad keys resolved -- the run would press nothing, which looks " ..
+        "exactly like 'the move never triggers'"
+    end
+  end
+
+  if #failures > 0 then
+    log("# PRECONDITIONS FAILED:")
+    for _, f in ipairs(failures) do log("#   - " .. f) end
+    log("# Stopping. Measuring against a rig known to be wrong produces " ..
+        "confident nonsense, which is worse than no result.")
+    emit_summary(log, marker, 0, #failures)
+    return nil
+  end
+
+  log("# preconditions ok")
+  return {
+    log = log, marker = marker, keys = keys,
+    frame = 0, passed = 0, failed = 0,
+  }
+end
+
+-- Record a check inside the run, so the final SUMMARY reflects real assertions
+-- rather than just "it reached the end".
+function Harness.check(run, condition, description)
+  if condition then
+    run.passed = run.passed + 1
+    run.log("# ok   " .. description)
+  else
+    run.failed = run.failed + 1
+    run.log("# FAIL " .. description)
+  end
+  return condition
+end
+
+function Harness.finish(run)
+  emit_summary(run.log, run.marker, run.passed, run.failed)
 end
 
 -- ---------------------------------------------------------------------
@@ -97,13 +213,12 @@ function Harness.require_character(log, player, want)
   return false
 end
 
--- A live match, not a menu or attract mode. Checked via the animation pointer
--- advancing, which is the same signal the animation-pipeline RE relies on.
-function Harness.in_match(player)
-  local base = Harness.base_for(player or 1)
-  local ptr = memory.readdword(base + MemoryMap.Player.ANIM_FRAME_PTR)
-  return ptr >= 0x100000 and ptr < 0x400000
-end
+-- Phase predicates delegate to scripts/state/game-phase.lua, which the live
+-- trainer uses too -- these are facts about the game, not about testing, and
+-- having two copies is how they drift.
+function Harness.in_match(player) return GamePhase.in_match(player) end
+function Harness.on_css()         return GamePhase.on_css() end
+function Harness.phase()          return GamePhase.name() end
 
 -- ---------------------------------------------------------------------
 -- Did a move actually come out?
