@@ -23,6 +23,14 @@
 !scripts
 !scripts/**
 
+# Same trap, third occurrence: dev-scripts/ holds the probe and verification
+# harnesses that DERIVE things later committed as fact (css_probe.lua found the
+# character-select signals; css_verify.lua confirmed the predicate against a
+# real transition). Excluding them shipped conclusions whose evidence wasn't in
+# the repo, so nobody could reproduce them.
+!dev-scripts
+!dev-scripts/**
+
 # Dev tooling (address linter / annotation cross-ref). The blanket `*` above
 # ignores directories too, so both the dir and its contents need un-ignoring.
 !tools
