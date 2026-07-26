@@ -1,52 +1,55 @@
-# Ignore everything
-*avi
-*config
-*fightcade
-*neocdiso
-*recordings
-*ROMs
-*support
-*ui
-*savestates
+# phobos tracks its own source: the Lua training scripts, the dev harnesses,
+# the Python tooling, and the docs. Almost nothing is excluded.
+#
+# This was previously an "ignore everything, then allow back" list (`*` plus a
+# handful of `!` rules), inherited from when phobos lived INSIDE an FBNeo
+# checkout and had to avoid tracking the emulator's roms/savestates/binaries.
+# It no longer lives there, and the pattern had a sharp edge: git will not
+# recurse into a directory whose parent is excluded, so a NEW file under a path
+# that hadn't been explicitly re-included was dropped by `git add` without any
+# message, while already-tracked files kept updating normally. The commit looked
+# fine and was missing the file. That happened three times in one day --
+# tools/*.py, then scripts/state/move-conditions.lua and its spec, then the
+# dev-scripts/ probe harnesses (which was worst, because the commit citing them
+# as its evidence shipped without them).
+#
+# So: denylist. Name what should NOT be tracked, and let everything else in.
+# Anything genuinely excluded belongs in a predictable place rather than
+# scattered through the tree.
+
+# --- run output --------------------------------------------------------------
+# Harnesses write a log per run. FBNeo chdir()s to the script's own directory,
+# so these currently land beside the .lua that produced them; the script is
+# source, the log it emits is not.
+*.log
+logs/
+
+# --- generated and cached ----------------------------------------------------
+__pycache__/
+*.pyc
+*.luac
+
+# --- editor and OS -----------------------------------------------------------
+.vscode/
+.idea/
+.DS_Store
+*~
+*.swp
+
+# --- emulator artifacts ------------------------------------------------------
+# phobos is loaded BY FBNeo, so running one from this directory can drop these
+# here. Kept out because they are large, binary, and not this repo's material.
 *.exe
 *.dll
 *.zip
-*
-!*/scripts
+*.7z
+roms/
+savestates/
+recordings/
+neocdiso/
 
-# `*` above ignores directories too, and `!*/scripts` alone does NOT re-include
-# files nested deeper in the tree -- git will not recurse into a directory whose
-# parent is excluded. So already-tracked files under scripts/ updated normally
-# while any NEW one was silently dropped by `git add`, producing a commit that
-# looked fine but was missing the file. That bit twice (tools/*.py, then
-# move-conditions.lua + its spec). Re-include the tree explicitly.
-!scripts
-!scripts/**
-
-# Same trap, third occurrence: dev-scripts/ holds the probe and verification
-# harnesses that DERIVE things later committed as fact (css_probe.lua found the
-# character-select signals; css_verify.lua confirmed the predicate against a
-# real transition). Excluding them shipped conclusions whose evidence wasn't in
-# the repo, so nobody could reproduce them.
-!dev-scripts
-!dev-scripts/**
-
-# Dev tooling (address linter / annotation cross-ref). The blanket `*` above
-# ignores directories too, so both the dir and its contents need un-ignoring.
-!tools
-!tools/*.py
-
-# But not these files...
-!.gitignore
-!run_vsav_training.bat
-!run_vsav_training.sh
-# etc...
-# Macro scratch file: the numbered slot_*.mis saves are tracked on purpose, but
-# last_recording.mis is the auto-saved scratch of whatever was recorded most
-# recently. Only visible now that scripts/** is re-included above.
+# --- macro scratch -----------------------------------------------------------
+# The numbered slot_*.mis saves are recorded deliberately and ARE tracked.
+# last_recording.mis is just the auto-save of whatever was recorded most
+# recently, rewritten on every recording.
 scripts/macro/**/last_recording.mis
-
-# Harness RUN OUTPUT, not source. FBNeo chdir()s to the script's directory, so a
-# harness writing a relative log lands here; the .lua that produces it is
-# tracked, the log it emits on each run is not.
-dev-scripts/*.log
