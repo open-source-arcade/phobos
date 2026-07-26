@@ -17,10 +17,14 @@
   so it diffs readably and loads with loadfile -- no parser, no deps.
   Off-emulator tests: scripts/tests/css_grid_spec.lua.
 
-  RE cross-reference: the vsav-knowledge wiki locates the ROM-side movement
-  logic at 0x21184 ("Character Select Formulas") but does not dump its
-  table; this learned map is the empirical complement. If that table ever
-  gets extracted from Ghidra, diff it against this file.
+  RE cross-reference: the table IS the ROM's -- extracted from
+  0x0211E4 (character_select_neighbors, 16 slots x 8 direction-ids, one
+  copy per player) via tools/ghidra/DumpBytes.py + css_grid_from_rom.py.
+  All 43 empirically learned edges matched it exactly; the ROM encodes
+  "does not move" as self-loops (0x0B+down, 0x0F+up), and also defines
+  four DIAGONAL movements (ids 4-7) that walkers do not press yet. This
+  module still learns at runtime, but a GRID CHANGED against the
+  extracted map is a real finding, not exploration.
 ]]
 
 local Grid = {}
