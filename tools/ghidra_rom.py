@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""Read bytes out of the VSAV program image via Ghidra, as a library.
+
+WHY THIS EXISTS
+    Extracting a ROM table used to mean hand-typing an analyzeHeadless
+    invocation with absolute paths to the Ghidra install and the project:
+
+        /home/nbee/dev/ghidra/build/dist/ghidra_12.1_DEV/support/analyzeHeadless \\
+            /home/nbee/dev/vsav_knowledge vsavj -process -readOnly -noanalysis \\
+            -scriptPath .../tools/ghidra -postScript DumpBytes.py 8e60 8ec0 out.json
+
+    That is slow (~30s per call), unmemorable, and hardcodes paths between
+    checkouts -- which this project has been bitten by repeatedly, and is
+    why lemalta resolves its siblings by CONTENT rather than by name. Same
+    rule applies here.
+
+RESOLUTION (env first, then content, never a hardcoded path)
+    Ghidra install : $GHIDRA_HOME, else a directory containing
+                     support/analyzeHeadless found under the usual roots.
+    Project        : $GHIDRA_PROJLOC + $GHIDRA_PROJECT, else a *.gpr found
+                     under those roots -- PREFERRING one named for this
+                     game. That preference is load-bearing, not cosmetic:
+                     this machine holds both vsavj.gpr and revsav.gpr, and
+                     picking alphabetically silently reads a DIFFERENT
+                     program image. Addresses would still resolve and the
+                     bytes would still look plausible, which is the worst
+                     kind of wrong. Set $GHIDRA_PROJECT to be explicit.
+    These are the same markers lemalta uses (_PATH_MARKERS), so a machine
+    configured for one is configured for both.
+
+CACHING
+    Dumps are cached under .ghidra-cache/ (gitignored) keyed by range.
+    A dump is a pure function of the program image, so a hit is always
+    valid; --refresh forces a re-read. This turns a 30-second round trip
+    into an instant one, which is the difference between "extract the
+    table once" and "explore the ROM".
+
+USE AS A LIBRARY
+    from ghidra_rom import dump, u32
+    b = dump(0x8E6C, 0x8EAC)          # list of ints
+    pattern = u32(b, 0x8E6C, 0x8E8C)  # big-endian longword at an address
+
+USE AS A CLI
+    tools/ghidra_rom.py 8e6c 8eac              # hexdump
+    tools/ghidra_rom.py 8e6c 8eac --json out.json
+    tools/ghidra_rom.py 8e6c 8eac --refresh    # ignore the cache
+
+The image is the decrypted big-endian m68k program at its live addresses,
+so offsets here match the emulator, annotations/vsavj.json, and the RE
+wiki -- no rebasing needed.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+CACHE = REPO / ".ghidra-cache"
+DUMP_SCRIPT = "DumpBytes.py"
+
+# Roots searched when the env vars are unset. Deliberately shallow: a
+# deep filesystem walk looking for Ghidra is slower than just asking.
+SEARCH_ROOTS = [Path.home() / "dev", Path.home(), Path("/opt")]
+
+# The program image this repo's addresses refer to. vsavj is the Japanese
+# VSAV set the annotations and the RE wiki are written against.
+PREFERRED_PROJECTS = ("vsavj",)
+
+
+class GhidraNotFound(RuntimeError):
+    """Raised with the exact fix, rather than a bare 'not found'."""
+
+
+def find_ghidra_home() -> Path:
+    env = os.environ.get("GHIDRA_HOME")
+    if env:
+        p = Path(env)
+        if (p / "support" / "analyzeHeadless").exists():
+            return p
+        raise GhidraNotFound(
+            f"GHIDRA_HOME={env} has no support/analyzeHeadless")
+    # Depth-limited rather than a full walk: a source build nests the
+    # install several levels down (e.g. ~/dev/ghidra/build/dist/ghidra_X),
+    # while a release tarball sits right at the root. Search increasing
+    # depth and stop at the first hit; sorted() picks the highest version
+    # when several are present.
+    for root in SEARCH_ROOTS:
+        if not root.is_dir():
+            continue
+        for depth in range(0, 5):
+            pat = "*/" * depth + "support/analyzeHeadless"
+            try:
+                hits = sorted(root.glob(pat))
+            except OSError:
+                continue
+            if hits:
+                return hits[-1].parent.parent
+    raise GhidraNotFound(
+        "no Ghidra install found. Set GHIDRA_HOME to the directory "
+        "containing support/analyzeHeadless.")
+
+
+def find_project() -> tuple[Path, str]:
+    """(project_location, project_name) -- the two analyzeHeadless wants."""
+    loc = os.environ.get("GHIDRA_PROJLOC")
+    name = os.environ.get("GHIDRA_PROJECT")
+    if loc and name:
+        return Path(loc), name
+    roots = [Path(loc)] if loc else SEARCH_ROOTS
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for pat in ("*.gpr", "*/*.gpr", "*/*/*.gpr"):
+            hits = sorted(root.glob(pat))
+            if not hits:
+                continue
+            # Prefer a project named for the game this repo is about; a
+            # sibling project (revsav) would otherwise win on sort order
+            # and be read without complaint.
+            for want in PREFERRED_PROJECTS:
+                for h in hits:
+                    if h.stem == want:
+                        return h.parent, h.stem
+            if len(hits) > 1:
+                names = ", ".join(sorted(h.stem for h in hits))
+                raise GhidraNotFound(
+                    f"several Ghidra projects found ({names}) and none match "
+                    f"{PREFERRED_PROJECTS}. Set GHIDRA_PROJECT to choose -- "
+                    "reading the wrong image yields plausible, wrong bytes.")
+            return hits[0].parent, hits[0].stem
+    raise GhidraNotFound(
+        "no Ghidra project (*.gpr) found. Set GHIDRA_PROJLOC to its "
+        "directory and GHIDRA_PROJECT to its name.")
+
+
+def _cache_path(start: int, end: int) -> Path:
+    return CACHE / f"{start:06X}-{end:06X}.json"
+
+
+def dump(start: int, end: int, refresh: bool = False,
+         quiet: bool = True) -> list[int]:
+    """Bytes in [start, end). Cached; a dump is a pure function of the image."""
+    if end <= start:
+        raise ValueError(f"empty range 0x{start:X}..0x{end:X}")
+    cached = _cache_path(start, end)
+    if cached.exists() and not refresh:
+        return json.loads(cached.read_text())["bytes"]
+
+    home = find_ghidra_home()
+    loc, name = find_project()
+    CACHE.mkdir(parents=True, exist_ok=True)
+    out = cached.with_suffix(".raw.json")
+
+    cmd = [
+        str(home / "support" / "analyzeHeadless"), str(loc), name,
+        "-process", "-readOnly", "-noanalysis",
+        "-scriptPath", str(HERE / "ghidra"),
+        "-postScript", DUMP_SCRIPT, f"{start:x}", f"{end:x}", str(out),
+    ]
+    if not quiet:
+        print("  " + " ".join(cmd), file=sys.stderr)
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if not out.exists():
+        raise GhidraNotFound(
+            "analyzeHeadless produced no dump.\n"
+            f"  ghidra : {home}\n  project: {loc} / {name}\n"
+            f"  stderr : {proc.stderr[-600:]}")
+    data = json.loads(out.read_text())
+    cached.write_text(json.dumps(data))
+    out.unlink(missing_ok=True)
+    return data["bytes"]
+
+
+def u8(b: list[int], base: int, addr: int) -> int:
+    return b[addr - base]
+
+
+def u16(b: list[int], base: int, addr: int) -> int:
+    o = addr - base
+    return (b[o] << 8) | b[o + 1]
+
+
+def u32(b: list[int], base: int, addr: int) -> int:
+    """Big-endian longword -- the m68k's native order, and the ROM's."""
+    o = addr - base
+    return (b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]
+
+
+def hexdump(b: list[int], base: int, width: int = 16) -> str:
+    lines = []
+    for off in range(0, len(b), width):
+        row = " ".join(f"{v:02X}" for v in b[off:off + width])
+        lines.append(f"0x{base + off:06X}: {row}")
+    return "\n".join(lines)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("start", nargs="?", help="start address, hex")
+    ap.add_argument("end", nargs="?", help="end address (exclusive), hex")
+    ap.add_argument("--json", help="also write the raw dump here")
+    ap.add_argument("--refresh", action="store_true", help="ignore the cache")
+    ap.add_argument("--where", action="store_true",
+                    help="just report which Ghidra install/project resolved")
+    a = ap.parse_args()
+
+    if a.where:
+        print(f"ghidra  : {find_ghidra_home()}")
+        loc, name = find_project()
+        print(f"project : {loc} / {name}")
+        print(f"cache   : {CACHE}")
+        return 0
+
+    if not a.start or not a.end:
+        ap.error("start and end are required (or use --where)")
+    start, end = int(a.start, 16), int(a.end, 16)
+    try:
+        b = dump(start, end, refresh=a.refresh, quiet=False)
+    except GhidraNotFound as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(hexdump(b, start))
+    if a.json:
+        Path(a.json).write_text(json.dumps({"start": start, "end": end, "bytes": b}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

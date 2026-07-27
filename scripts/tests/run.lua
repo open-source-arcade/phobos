@@ -58,6 +58,7 @@ local specs = {
   "sync_probe_spec",
   "sync_panel_spec",
   "pipeline_probe_spec",
+  "frameskip_spec",
 }
 
 for _, s in ipairs(specs) do

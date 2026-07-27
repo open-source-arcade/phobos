@@ -56,3 +56,6 @@ neocdiso/
 # last_recording.mis is just the auto-save of whatever was recorded most
 # recently, rewritten on every recording.
 scripts/macro/**/last_recording.mis
+
+# Ghidra byte dumps: regenerable from the program image, keyed by range
+.ghidra-cache/
