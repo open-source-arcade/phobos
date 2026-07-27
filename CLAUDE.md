@@ -49,6 +49,29 @@ was also *wrong* and got committed as fact.
 
 Empirical runs are for **confirming** known RE, not substituting for reading it.
 
+### Querying it narrowly fails the same way as not querying it
+
+Two later sessions *did* query the annotations and still reached a wrong
+conclusion. Both failures are cheap to avoid:
+
+**Search the topic, not the structure name you already have in mind.** A
+search for sprite-*structure* labels returned six hedged `?_` names, and the
+handoff doc concluded from that "the sprite structures are barely reverse
+engineered — derive from `cps_obj_tap` instead". A broad
+`anim|sprite|idle|walk|dash|attack|frame` search returns **439** entries,
+including a `<XX>_anim_table` for all 15 characters and **110 individually
+named Demitri animation blocks** — every normal, special, throw, super, taunt
+and dash, with addresses and sizes. The data was named confidently all along;
+only the sprite *plumbing* is hedged. Grep wide, then narrow.
+
+**Check which character your capture is on before judging coverage.** The same
+doc probed Morrigan, whose region has essentially no named blocks, and
+generalised to "the annotations are thin". Coverage is very uneven — Demitri is
+richly annotated, most characters are not. A capture of the wrong character
+looks exactly like an absence of data. This is the same failure as
+settle-and-hope one section down: measuring the wrong window and believing the
+result.
+
 ## Use the test harness, and let it fail fast
 
 Harnesses live in `dev-scripts/`, run via lemalta:

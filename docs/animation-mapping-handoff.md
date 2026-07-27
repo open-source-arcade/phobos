@@ -203,6 +203,70 @@ annotation work).
 
 ---
 
+## What the annotations actually give you `[ROM]`
+
+Source: `~/dev/anita/fbneo-rr/annotations/vsavj.json` — 16,453
+address-keyed entries, `{label, comment, size}`, exported from the
+Ghidra project at `~/dev/vsav_knowledge` (`vsavj.gpr`; **set
+`GHIDRA_PROJECT=vsavj`** — `revsav.gpr` is also there and picking
+alphabetically silently reads a different image).
+
+**Query it directly** — it is a plain JSON dict keyed by uppercase hex,
+so a five-line Python join is all the tooling required. Search
+*broadly* (`anim|sprite|idle|walk|dash|attack|frame`), not for the one
+structure name you have in mind; that narrow search is what produced
+the wrong conclusion above.
+
+### Per-character animation tables
+
+| char | `anim_table` | char | `anim_table` | char | `anim_table` |
+|---|---|---|---|---|---|
+| BU | `0x112C2C` | HZ | `0x16730A` | AU | `0x1D8D8E` |
+| DE | `0x12C2FE` | MO | `0x178F1C` | SA | `0x1EC0B0` |
+| VI | `0x150910` | AN | `0x18AF7A` | QB | `0x1FC7CE` |
+| ZA | `0x1643B6` | FE | `0x1B1918` | LE | `0x2171F2` |
+| BI | `0x1C4C62` | | | LI | `0x22F8AA` |
+| | | | | JE | `0x248A94` |
+
+**Coverage is very uneven.** Demitri has 110 named blocks and Bishamon
+a partial set; the rest have the table plus `Attacks` / `Hurt` /
+`Projectile` markers and little else. Work Demitri first.
+
+### Animation control functions — a second, unexplored route
+
+The join names an animation *after* you have captured its pointer.
+These name the code that *sets* one, which is the route to forcing a
+specific animation rather than waiting for it:
+
+| addr | label |
+|---|---|
+| `0x015084` | **`LoadAnimationById`** ← the obvious lever |
+| `0x015092` | `SetPlayerAnimation` |
+| `0x015030` | `ReduceAnimationTimer` |
+| `0x027ECE` | `LoadAnimationData` |
+| `0x027EB8` / `0x027EC0` / `0x027EC8` | `Load{Attack,Hurt,NonAttack}Animation` |
+| `0x027E86` | `LoadCancelableAttackAnimation` |
+| `0x02238A` | `AnimationPrep` |
+| `0x030872` | `SetAnimation` |
+| `0x05B844` | `set_anim_init_flag` |
+| `0x0545BE` | `LoadProjectileAnimationFrame` |
+
+`LoadAnimationById` taking an id is the strongest lead for a *complete*
+enumeration — it would let you walk every id and record the resulting
+pointer, rather than only reaching animations you can perform. Not
+tried; its signature is unverified.
+
+### Sprite-side labels, still hedged
+
+`0x01AF9E ?_LoadSpriteData`, `0x01BEB4 ?_SetPlayerSpritePalette`,
+`0x133354 ?_DE_animation_sprite_offsets`,
+`0x1346B8 ?_DE_sprite_animation_struct`, `0x206256 ?_anim_offset_table`.
+These are the six that misled the earlier draft into thinking the whole
+area was guesswork — they are hedged, but they are not the animation
+data, which is named confidently.
+
+---
+
 ## Worked example: `Forward_Dash_Start` `[ROM]`
 
 Read straight out of the ROM (`tools/ghidra_rom.py 12f0da 12f13a`), the
@@ -260,7 +324,11 @@ checking across several animations before it is believed.
 | purpose | tool |
 |---|---|
 | search existing RE | `tools/re_search.py` |
-| read ROM | `tools/ghidra_rom.py` (content-resolved, cached) |
+| **named animations / all RE labels** | **`~/dev/anita/fbneo-rr/annotations/vsavj.json`** (16,453 entries — search it broadly) |
+| **the decoded chain + its corrections** | **`~/dev/anita/vsav-knowledge/data/animation-pipeline.json`** |
+| **how that chain was derived** | **`~/dev/anita/fbneo-rr/docs/sprite-sheet-correlation-plan.md`** (Phases 3b–3h) |
+| what Ghidra knows that our map doesn't | `tools/annotations_xref.py` (report-only) |
+| read ROM | `tools/ghidra_rom.py` (content-resolved, cached; `GHIDRA_PROJECT=vsavj`) |
 | decode/audit a ROM table | `tools/frameskip_from_rom.py` (pattern to copy) |
 | RAM/CPU experiments | `scripts/dev/investigate.lua` |
 | palette group + animation table | `scripts/state/sprite-map.lua` |
