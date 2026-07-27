@@ -281,6 +281,87 @@ def cmd_write(n: Namer, chars: list[str] | None) -> int:
     return 0
 
 
+# Ticks on which a label was live AND its pieces were found on screen, before
+# the label is treated as tested. Three rather than one because a single tick
+# can coincide with a transition, and because a flag that flips on first sight
+# would turn a guess into a fact -- which is the whole thing this guards.
+CONFIRM_MIN = 3
+
+
+def cmd_confirm(path: Path, apply: bool) -> int:
+    """Fold live observations into the database's `confirmed` flags.
+
+    Report-only unless --apply. The distinction matters: `confirmed` is a claim
+    that the game agreed with a human's annotation, so flipping it should be a
+    deliberate act, not a side effect of having played for a while.
+    """
+    try:
+        obs = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"cannot read observations: {e}", file=sys.stderr)
+        return 2
+    labels = obs.get("labels") or {}
+    if not labels:
+        print(f"{path}: no labels recorded "
+              f"({obs.get('ticks', 0)} ticks). Nothing to confirm.")
+        return 1
+
+    ready, weak = [], []
+    for label, e in sorted(labels.items()):
+        (ready if e.get("verified", 0) >= CONFIRM_MIN else weak).append((label, e))
+
+    print(f"{path}: {obs.get('ticks', 0)} ticks, {len(labels)} label(s)\n")
+    print(f"CONFIRMED ({len(ready)}) — seen live with pieces verified on screen")
+    for label, e in ready:
+        sig = ", ".join(e.get("signature") or []) or "(no input held)"
+        print(f"  {label:<30} {e['verified']:>4}/{e['count']:<5} verified   [{sig}]")
+
+    if weak:
+        print(f"\nSEEN BUT NOT CONFIRMED ({len(weak)}) — under {CONFIRM_MIN} "
+              f"verified ticks")
+        for label, e in weak:
+            print(f"  {label:<30} {e.get('verified', 0):>4}/{e['count']:<5}")
+
+    unnamed = obs.get("unnamed") or {}
+    if unnamed:
+        print(f"\nUNNAMED POINTERS ({len(unnamed)}) — the gaps, and where to "
+              f"aim the next annotation pass")
+        for ptr, n in sorted(unnamed.items(), key=lambda kv: -kv[1])[:15]:
+            print(f"  {ptr}  seen {n}x")
+        if len(unnamed) > 15:
+            print(f"  ... and {len(unnamed) - 15} more")
+
+    if not apply:
+        print(f"\nreport only — re-run with --apply to set confirmed = true "
+              f"for the {len(ready)} label(s) above")
+        return 0
+
+    if not LUA_OUT.exists():
+        print(f"missing {LUA_OUT} — run --write first", file=sys.stderr)
+        return 2
+    text = LUA_OUT.read_text()
+    names = {label for label, _ in ready}
+    changed = 0
+
+    def flip(m):
+        nonlocal changed
+        if m.group("label") in names and m.group("val") == "false":
+            changed += 1
+            return m.group(0).replace("confirmed = false", "confirmed = true")
+        return m.group(0)
+
+    text = re.sub(
+        r'label = "(?P<label>[^"]+)", char = "[^"]*",\s*\n\s*'
+        r'confirmed = (?P<val>true|false)',
+        flip, text)
+    LUA_OUT.write_text(text)
+    print(f"\nset confirmed = true on {changed} block(s) in {LUA_OUT.name}")
+    if changed < len(ready):
+        print(f"  ({len(ready) - changed} already confirmed, or not in the "
+              f"database — labels are not created here)")
+    return 0
+
+
 def read_ptrs(path: Path) -> dict[int, int]:
     """anim_ptr -> count, from an ndjson capture. Tolerant of nesting."""
     out: dict[int, int] = {}
@@ -453,7 +534,11 @@ def main() -> int:
     g.add_argument("--decode", help="dump a named block's frame records from ROM")
     g.add_argument("--write", action="store_true",
                    help="regenerate scripts/state/anim-names.lua from ROM")
+    g.add_argument("--confirm", type=Path, metavar="OBS.json",
+                   help="fold live observations into the confirmed flags")
     ap.add_argument("--only", help="restrict --write to these chars, e.g. DE,BI")
+    ap.add_argument("--apply", action="store_true",
+                    help="with --confirm: actually set the flags (default: report)")
     a = ap.parse_args()
 
     path = Path(a.annotations) if a.annotations else find_annotations()
@@ -477,6 +562,8 @@ def main() -> int:
     if a.write:
         chars = [c.strip().upper() for c in a.only.split(",")] if a.only else None
         return cmd_write(n, chars)
+    if a.confirm:
+        return cmd_confirm(a.confirm, a.apply)
     print(f"annotations: {path}  ({len(ann)} entries)\n")
     return cmd_coverage(n)
 

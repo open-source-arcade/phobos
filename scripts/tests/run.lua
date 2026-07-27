@@ -62,6 +62,7 @@ local specs = {
   "pointer_panel_spec",
   "sprite_map_spec",
   "sprite_explorer_spec",
+  "anim_observations_spec",
 }
 
 for _, s in ipairs(specs) do

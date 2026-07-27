@@ -33,6 +33,18 @@
 local MemoryMap     = require 'scripts.state.memory-map'
 local SpriteExplorer = require 'scripts.dev.sprite-explorer'
 local AnimNames     = require 'scripts.state.anim-names'
+local Obs           = require 'scripts.dev.anim-observations'
+local JsonFile      = require 'scripts.utilities.json'
+
+-- Evidence accumulates ACROSS sessions. A single sitting rarely exercises a
+-- character's whole move list, so starting blind each time would mean the
+-- database never fills in. Prior observations are merged on load and the file
+-- is rewritten as play continues.
+local OBS_PATH  = "scripts/anim-observations.json"
+local FLUSH_EVERY = 600          -- ticks; ~10s of drawn play, cheap enough
+
+local store = Obs.merge(Obs.new(), JsonFile.read_object_from_json_file(OBS_PATH))
+local since_flush = 0
 
 local ui = { frozen = false, show_p2 = false, seen = {} }
 local state = { player = "P1", ptr = 0, prev_ptr = nil, screen = {} }
@@ -92,10 +104,32 @@ local function sample(data)
   state.block, state.index = block, index
   state.frame = block and block.seq[index] or nil
 
-  -- Running tally of which moves have actually been seen live. This is the
-  -- raw material for the `confirmed` flag: a label stops being an untested
-  -- annotation once a driven input is observed landing in its block.
   if block then ui.seen[block.label] = (ui.seen[block.label] or 0) + 1 end
+
+  -- Only DRAWN ticks are evidence. On a skipped tick there is no fresh object
+  -- list, so "verified" would be measuring the previous frame -- the same
+  -- mistake that made the panel show red before.
+  if not drawn then return end
+
+  local pad = {}
+  pcall(function() pad = joypad.get() or {} end)
+
+  local verified = false
+  if state.frame and state.frame.tiles then
+    local page, hits = SpriteExplorer.resolve_page(state.frame.tiles, state.screen)
+    verified = page ~= nil and hits > 0
+  end
+
+  Obs.record(store, block and block.label or nil, index, pad, verified, ptr)
+
+  since_flush = since_flush + 1
+  if since_flush >= FLUSH_EVERY then
+    since_flush = 0
+    -- Write failures are reported, not swallowed: silently losing a session's
+    -- evidence is exactly the failure this file exists to prevent.
+    local ok_write = JsonFile.write_object_to_json_file(Obs.summary(store), OBS_PATH)
+    ui.last_write = ok_write and "saved" or "SAVE FAILED"
+  end
 end
 
 local frameskip = require 'scripts.core.frameskip-service'
@@ -116,11 +150,19 @@ imgui.register(function()
   SpriteExplorer.draw(state)
 
   imgui.Separator()
-  local n = 0
-  for _ in pairs(ui.seen) do n = n + 1 end
+  local n, unnamed = 0, 0
+  for _ in pairs(store.labels) do n = n + 1 end
+  for _ in pairs(store.unnamed) do unnamed = unnamed + 1 end
   imgui.TextColored(150, 155, 160, 255,
-    ("%d distinct move(s) seen live   %d drawn / %d skipped ticks")
-      :format(n, ui.drawn_ticks or 0, ui.skipped_ticks or 0))
+    ("%d move(s) recorded, %d unnamed ptr(s)   %d drawn / %d skipped ticks   %s")
+      :format(n, unnamed, ui.drawn_ticks or 0, ui.skipped_ticks or 0,
+              ui.last_write or "not yet saved"))
+
+  if imgui.Button and imgui.Button("save now") then
+    ui.last_write = JsonFile.write_object_to_json_file(Obs.summary(store), OBS_PATH)
+      and "saved" or "SAVE FAILED"
+    since_flush = 0
+  end
 end)
 
 print(("[sprite-explorer] loaded -- %d animations in the database")
