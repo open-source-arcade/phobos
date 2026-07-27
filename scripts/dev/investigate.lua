@@ -54,8 +54,14 @@ local Dev = require 'scripts.dev.harness'
 
 local Investigate = {}
 
+-- memory.getregister wants a CPU-qualified name: "m68000.d0", not "d0".
+-- Bare names return nil silently, which reads as "this hook captured no
+-- CPU state" rather than "you asked the wrong question" -- that cost a
+-- run. Only the m68000.* registers are wired up in this build (the
+-- other-CPU path is present but commented out and falls through to nil).
 local REG_NAMES = { "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7",
                     "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7" }
+local REG_PREFIX = "m68000."
 
 -- Snapshot the m68k registers. memory.getregister's naming differs
 -- between builds, so a failed read yields nil rather than throwing --
@@ -63,8 +69,8 @@ local REG_NAMES = { "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7",
 local function read_registers()
   local out = {}
   for _, name in ipairs(REG_NAMES) do
-    local ok, v = pcall(memory.getregister, name)
-    if ok then out[name] = v end
+    local ok, v = pcall(memory.getregister, REG_PREFIX .. name)
+    if ok and v ~= nil then out[name] = v end
   end
   return out
 end
