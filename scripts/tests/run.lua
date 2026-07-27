@@ -54,6 +54,7 @@ local specs = {
   "input_history_spec",
   "snapshot_history_spec",
   "alloc_profiler_spec",
+  "app_spec",
 }
 
 for _, s in ipairs(specs) do

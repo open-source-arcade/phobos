@@ -15,12 +15,21 @@ local Library = require("scripts.savestate.library")
 
 -- One process-unique root for this spec run; each test gets its own
 -- subdirectory under it.
+-- os.time() has one-second granularity and math.random is UNSEEDED in
+-- Lua 5.1 -- it returns the same value every process -- so this name
+-- collides for any two runs inside the same second. That is not
+-- theoretical: running the suite repeatedly while iterating produced
+-- exactly that, and the sandbox from the previous run made add/rename
+-- tests fail on state they did not create. Each sandbox is therefore
+-- wiped before use, which makes a collision harmless rather than
+-- merely unlikely.
 local ROOT = "/tmp/sslib_spec_" .. tostring(os.time()) .. "_" .. tostring(math.random(1e6))
 local sandbox_n = 0
 
 local function sandbox()
   sandbox_n = sandbox_n + 1
   local dir = ROOT .. "/t" .. sandbox_n
+  os.execute("rm -rf '" .. dir .. "'")
   os.execute("mkdir -p '" .. dir .. "/savestates'")
   return dir
 end
