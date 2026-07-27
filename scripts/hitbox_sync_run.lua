@@ -31,6 +31,7 @@ local MemoryMap  = require 'scripts.state.memory-map'
 local Hitboxes   = require 'scripts.state.cps2-hitboxes'
 local SyncProbe  = require 'scripts.dev.sync-probe'
 local SyncHud    = require 'scripts.dev.sync-hud'
+local PipelineProbe = require 'scripts.dev.pipeline-probe'
 
 local WANT = tonumber(os.getenv("SYNC_FRAMES") or "") or 1800
 
@@ -52,6 +53,15 @@ local A_SKIP  = BASE + MemoryMap.Match.FRAMESKIP_FLAG
 local A_LAST  = BASE + MemoryMap.Match.LAST_FRAME_SKIPPED
 
 local probe = SyncProbe.new{ window = 900 }
+local pipeline = PipelineProbe.new()
+
+local clocks = {}
+local function read_clocks()
+  clocks.emu   = emu.framecount()
+  clocks.anim  = memory.readbyte(A_ANIM)
+  clocks.logic = memory.readbyte(A_LOGIC)
+  return clocks
+end
 local samples, note, finished = 0, nil, false
 local live = {}
 
@@ -78,6 +88,18 @@ local function report()
     log(("#   cycle %s : mean %.2f  range %d..%d  n %d")
       :format(tostring(r.cycle), r.mean, r.min, r.max, r.n))
   end
+  -- The floor under every figure above: is the overlay even painted with
+  -- RAM in the state that produced the picture?
+  local pr = pipeline:report()
+  log(("# PIPELINE draw-vs-end-of-frame  emu %s  anim %s  logic %s  (n %d)")
+    :format(tostring(pr.emu.mode), tostring(pr.anim.mode),
+            tostring(pr.logic.mode), pr.samples))
+  log(("#   consistent? emu=%s anim=%s logic=%s")
+    :format(tostring(pr.emu.constant), tostring(pr.anim.constant),
+            tostring(pr.logic.constant)))
+  log("# " .. pipeline:verdict())
+  Dev.check(run, true, pipeline:verdict())
+
   local varies = probe:varies_by_cycle()
   log(("# VERDICT: %s"):format(varies
     and "lag VARIES with frameskip cycle - no single DRAW_DELAY fits all"
@@ -94,6 +116,7 @@ end
 
 local function tick()
   if finished then return end
+  pipeline:mark_draw(read_clocks())
   local l = read_live()
   local stamp = Hitboxes.debug_draw_stamp()
   local sample, why = probe:observe(l, stamp)
@@ -118,6 +141,26 @@ end
 -- Layer the HUD onto the app's own gui callback. App.step() re-registers
 -- every frame, so the wrapper is built once and reused -- rebuilding a
 -- closure here would allocate every frame.
+-- Chain onto the app's frame hooks by intercepting the registrations
+-- before it makes them: emu.registerbefore/after REPLACE rather than
+-- chain, so registering afterwards would drop the app's own.
+local real_before, real_after = emu.registerbefore, emu.registerafter
+local app_before, app_after
+emu.registerbefore = function(fn)
+  app_before = fn
+  return real_before(function()
+    if app_before then app_before() end
+    pipeline:mark_before(read_clocks())
+  end)
+end
+emu.registerafter = function(fn)
+  app_after = fn
+  return real_after(function()
+    if app_after then app_after() end
+    pipeline:mark_after(read_clocks())
+  end)
+end
+
 local app = require 'scripts.app'
 local real_register = gui.register
 local base_fn, wrapper

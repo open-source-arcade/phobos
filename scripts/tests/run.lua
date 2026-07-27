@@ -57,6 +57,7 @@ local specs = {
   "app_spec",
   "sync_probe_spec",
   "sync_panel_spec",
+  "pipeline_probe_spec",
 }
 
 for _, s in ipairs(specs) do

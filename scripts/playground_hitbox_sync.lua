@@ -41,6 +41,18 @@ local A_SKIP  = BASE + MemoryMap.Match.FRAMESKIP_FLAG
 local A_LAST  = BASE + MemoryMap.Match.LAST_FRAME_SKIPPED
 
 local probe = SyncProbe.new{ window = 3600 }
+local pipeline = PipelineProbe.new()
+
+-- Reused clock table: this is read three times per frame and a fresh
+-- table each time would be exactly the per-frame garbage the allocation
+-- profiler exists to find.
+local clocks = {}
+local function read_clocks()
+  clocks.emu   = emu.framecount()
+  clocks.anim  = memory.readbyte(BASE + MemoryMap.Match.ANIMATION_FRAME_COUNTER)
+  clocks.logic = memory.readbyte(BASE + MemoryMap.Match.LOGICAL_FRAME_COUNTER)
+  return clocks
+end
 
 local ui = {
   paused = false,
@@ -90,14 +102,17 @@ local function sample()
 end
 
 local SyncPanel = require 'scripts.dev.sync-panel'
+local PipelineProbe = require 'scripts.dev.pipeline-probe'
 
 imgui.register(function()
   sample()        -- before Begin, so collapsing the panel does not stop it
-  SyncPanel.draw(probe, live, note, ui)
+  pipeline:mark_draw(read_clocks())
+  SyncPanel.draw(probe, live, note, ui, pipeline)
   -- The panel only asks; performing the reset is the caller's job.
   if ui.reset_requested then
     ui.reset_requested = false
     probe = SyncProbe.new{ window = 3600 }
+    pipeline = PipelineProbe.new()
     note = nil
   end
 end)
@@ -106,6 +121,26 @@ end)
 -- not where you are looking. Layered by wrapping gui.register once --
 -- App.step re-registers every frame, so rebuilding the wrapper here
 -- would allocate per frame.
+-- Chain onto the app's frame hooks by intercepting the registrations
+-- before it makes them. emu.registerbefore/after REPLACE rather than
+-- chain, so registering afterwards would silently drop the app's own.
+local real_before, real_after = emu.registerbefore, emu.registerafter
+local app_before, app_after
+emu.registerbefore = function(fn)
+  app_before = fn
+  return real_before(function()
+    if app_before then app_before() end
+    pipeline:mark_before(read_clocks())
+  end)
+end
+emu.registerafter = function(fn)
+  app_after = fn
+  return real_after(function()
+    if app_after then app_after() end
+    pipeline:mark_after(read_clocks())
+  end)
+end
+
 local app = require 'scripts.app'
 local real_register = gui.register
 local base_fn, wrapper

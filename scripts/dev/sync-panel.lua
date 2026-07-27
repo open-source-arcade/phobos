@@ -25,7 +25,7 @@ local AMBER = { 255, 200,  87, 255 }
 local RED   = { 255, 107, 107, 255 }
 local DIM   = { 154, 160, 166, 255 }
 
-function SyncPanel.draw(probe, live, note, ui)
+function SyncPanel.draw(probe, live, note, ui, pipeline)
   imgui.SetNextWindowSize(420, 380)
   if not imgui.Begin("Hitbox sync") then imgui.End() return end
 
@@ -77,6 +77,26 @@ function SyncPanel.draw(probe, live, note, ui)
     elseif d.stable and d.total > 60 then
       imgui.TextColored(GREEN[1], GREEN[2], GREEN[3], GREEN[4],
         string.format("stable at %d logic frame(s) behind", d.mode))
+    end
+  end
+
+  -- Pipeline offset: does the overlay paint with RAM in the state that
+  -- produced the picture? This is the floor under every figure above --
+  -- a non-zero here cannot be fixed by any DRAW_DELAY, because the error
+  -- is in the render path rather than the script.
+  if pipeline then
+    imgui.Separator()
+    imgui.Text("pipeline: draw vs end-of-frame")
+    local pr = pipeline:report()
+    if pr.samples == 0 then
+      imgui.TextColored(DIM[1], DIM[2], DIM[3], DIM[4], "   no samples yet")
+    else
+      imgui.Text(string.format("   emu %s   anim %s   logic %s   n %d",
+        tostring(pr.emu.mode), tostring(pr.anim.mode), tostring(pr.logic.mode),
+        pr.samples))
+      local inframe = pipeline:draws_in_frame()
+      local c = inframe and GREEN or RED
+      imgui.TextColored(c[1], c[2], c[3], c[4], "   " .. pipeline:verdict())
     end
   end
 
