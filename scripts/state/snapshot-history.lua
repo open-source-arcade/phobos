@@ -30,6 +30,13 @@
   unconditionally, so a refilled slot never carries a stale value from
   its previous life. A future conditional key would need clear-on-reuse
   here; there is a spec covering exactly that expectation.
+
+  WARMUP: the ring's tables are created lazily, so the first DEPTH frames
+  after a reset still allocate one snapshot each (~5 KB) before settling
+  to zero. That is one-time and equal to what the old code held anyway --
+  but it does mean an alloc_profile() window opened in the first ~100
+  frames of a match measures warmup, not steady state. Profile after the
+  match has been running a moment.
 ]]
 
 local SnapshotHistory = {}

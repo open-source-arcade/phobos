@@ -53,6 +53,7 @@ local specs = {
   "savestate_library_spec",
   "input_history_spec",
   "snapshot_history_spec",
+  "alloc_profiler_spec",
 }
 
 for _, s in ipairs(specs) do

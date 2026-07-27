@@ -31,6 +31,18 @@ local inpHistoryModule   = require 'scripts.ui.inputHistory'
 local stateEvents        = require 'scripts.core.state-events'
 local stateCaptureModule = require 'scripts.core.state-capture'
 local snapshotHistory    = require 'scripts.state.snapshot-history'
+local allocProfiler      = require 'scripts.dev.alloc-profiler'
+
+-- Named helpers so the profiled call sites above pass an existing
+-- function rather than building a closure every frame (which would
+-- allocate, and show up as the very churn being measured).
+local function get_dummy_snapshot()
+	return dummyStateModule.registerBefore()
+		.get_dummy_state(snapshotHistory.slot(emu.framecount()))
+end
+local function read_player_vars_call()
+	return playerObject.read_player_vars(player_objects[1], player_objects[2])
+end
 local Safe               = require 'scripts.core.safe'
 
 -- The per-frame pipeline. Threads globals.state._input/dummy/macroLua etc.
@@ -38,39 +50,49 @@ local Safe               = require 'scripts.core.safe'
 -- output would cascade) -- instead the whole thing runs under Safe.call
 -- (see the return below): a throw is caught + logged once and the frame is
 -- skipped, but the script survives instead of the hook dying.
+-- Per-call allocation attribution. `P` is a straight pass-through
+-- (one boolean test) unless an alloc_profile() window is running, so
+-- these wrappers can live in the hot path permanently -- which is the
+-- point: the next time the heap sawtooths, the answer is one console
+-- command away instead of a bespoke stub harness per module.
+local P = allocProfiler.measure
+
 local function frame()
-	gameStateModule.registerBefore()
+	-- Advances (and auto-closes) any profiling window. Must run before the
+	-- match_begun early-return below, or a window opened outside a match
+	-- would never finish and would leave the GC stopped.
+	allocProfiler.frame()
+	P("gameState", gameStateModule.registerBefore)
 	if globals.state.game_state.match_begun == false then
 		return
 	end
-	soundModule.registerBefore()
-	charMovesModule.registerBefore()
+	P("sound", soundModule.registerBefore)
+	P("charMoves", charMovesModule.registerBefore)
 
-	globals.config.options 		 = configModule.registerBefore()
-	globals.state.pushboxes     = cps2HitboxModule.getPushboxes()
-	globals.state.char_moves    = charMovesModule.registerBefore()
+	globals.config.options 		 = P("config", configModule.registerBefore)
+	globals.state.pushboxes     = P("hitboxes.getPushboxes", cps2HitboxModule.getPushboxes)
+	globals.state.char_moves    = P("charMoves", charMovesModule.registerBefore)
 	-- Fill the frame's recycled history slot in place rather than building
 	-- a fresh 99-key table (5.06 KB) every frame -- see snapshot-history.lua.
 	-- current_frame is assigned a few lines down, so take the frame here.
-	globals.state.dummy   		 = dummyStateModule.registerBefore()
-		.get_dummy_state(snapshotHistory.slot(emu.framecount()))
-	globals.state.timers 		 = timersModule.registerBefore()
+	globals.state.dummy   		 = P("dummyState.snapshot", get_dummy_snapshot)
+	globals.state.timers 		 = P("timers", timersModule.registerBefore)
 	globals.state.current_frame = emu.framecount()
 
 	globals.modules.util.disable_taunts()
-	healthAndMeter.registerBefore()
-	comboTrackerModule.registerBefore(globals.state.dummy)
+	P("healthAndMeter", healthAndMeter.registerBefore)
+	P("comboTracker", comboTrackerModule.registerBefore, globals.state.dummy)
 	meterLockModule.set_instant_refill(1, globals.config.options.p1_instant_meter_refill)
 	meterLockModule.set_instant_refill(2, globals.config.options.p2_instant_meter_refill)
-	meterLockModule.registerBefore()
-	roundTimerModule.registerBefore(globals.config.options.infinite_time)
-	cps2HitboxModule.registerBefore()
-	vsavTestMenuModule.registerBefore(globals.config.options.game_speed)
-	rollingModule.roll()
+	P("meterLock", meterLockModule.registerBefore)
+	P("roundTimer", roundTimerModule.registerBefore, globals.config.options.infinite_time)
+	P("hitboxes.registerBefore", cps2HitboxModule.registerBefore)
+	P("vsavTestMenu", vsavTestMenuModule.registerBefore, globals.config.options.game_speed)
+	P("rolling", rollingModule.roll)
 
-	globals.state._input = controllerModule.registerBefore()
+	globals.state._input = P("controller", controllerModule.registerBefore)
 
-	globals.ui.macroLua  = macroLuaModule.registerBefore()
+	globals.ui.macroLua  = P("macroLua", macroLuaModule.registerBefore)
 	globals.ui.macroLua.setloop()
 
 	if globals.config.options.display_pb_stats == false then
@@ -83,11 +105,11 @@ local function frame()
 	-- window is maintained by the ring itself -- no per-frame insert, no
 	-- manual eviction, and no util.tablelength() walking 100 entries.
 	if globals and globals.state.current_frame then
-		stateEvents.push(globals.state.dummy)
-		stateCaptureModule.record(globals.state.dummy)
+		P("stateEvents.push", stateEvents.push, globals.state.dummy)
+		P("stateCapture.record", stateCaptureModule.record, globals.state.dummy)
 	end
 
-	playerObject.read_player_vars(player_objects[1], player_objects[2])
+	P("playerObject.read_vars", read_player_vars_call)
 
 	if globals.ui.macroLua.playing == true then
 		local macroLua_keys = globals.ui.macroLua.get_keytable()

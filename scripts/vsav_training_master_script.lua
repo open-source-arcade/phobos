@@ -54,6 +54,23 @@ globals = require 'scripts.globals'
 -- Honour the configured window if one is set.
 require('scripts.state.snapshot-history').configure(globals.stats.dummy_snapshot_history_max)
 
+-- Allocation profiler entry point, deliberately a GLOBAL so it can be
+-- typed straight into the ImGui Lua console:
+--     alloc_profile()      -- 300 frames, then print KB/frame per module
+--     alloc_profile(600)
+-- The GC is paused for the window (see scripts/dev/alloc-profiler.lua),
+-- so the heap climbs while it runs and settles when it finishes.
+function alloc_profile(frame_count)
+	local AllocProfiler = require 'scripts.dev.alloc-profiler'
+	local n = tonumber(frame_count) or 300
+	local ok, err = AllocProfiler.start(n, AllocProfiler.print_report)
+	if not ok then
+		print("[alloc] " .. tostring(err))
+		return
+	end
+	print(("[alloc] profiling %d frames; GC paused until it completes..."):format(n))
+end
+
 hotkeysHook.registerAll()
 
 emu.registerstart(registerStartHook)
