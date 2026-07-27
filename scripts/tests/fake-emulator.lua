@@ -38,7 +38,7 @@ local GLOBAL_NAMES = {
   "memory", "emu", "joypad", "gui", "gd", "savestate", "sound", "input",
   "globals", "serialize", "training_settings", "training_settings_file",
   "player_objects", "last_dummy_dict", "alloc_profile", "display_hud",
-  "display_movelist", "bit", "fba", "mame",
+  "display_movelist", "bit", "fba", "mame", "imgui", "canvas",
 }
 
 -- LuaJIT's bit library, in pure Lua 5.1.
@@ -124,6 +124,13 @@ function Fake.install(opts)
     screen_h = opts.screen_h or 224,
     romname = opts.romname or "vsav",
     keys = {},                -- what input.get() reports
+    imgui = {                 -- what an ImGui panel drew this pass
+      windows = {}, text = {}, ends = 0,
+      visible = true,         -- what Begin() returns
+      click = nil,            -- Button(label) returns true for this label
+      toggle = {},            -- Checkbox(label) -> forced new value
+      suspect_float_colour = 0,
+    },
   }
 
   local function read(addr)
@@ -224,6 +231,52 @@ function Fake.install(opts)
   _G.sound = { get = function() return {} end }
   -- Keyboard/hotkey polling. Returns "nothing pressed" unless a test
   -- sets env.keys, which is what hotkey-driven behaviour would key off.
+  -- ImGui panels. Widget calls are RECORDED so a spec can assert what a
+  -- panel drew, and the two binding quirks that bit real code are
+  -- reproduced faithfully: TextColored takes 0-255 components (floats
+  -- render near-black on the real thing), and Checkbox returns
+  -- (changed, new_value) -- a panel that keeps only the first return has
+  -- a toggle that snaps back every frame.
+  _G.imgui = {
+    register = function(fn) env.registered.imgui = fn end,
+    Begin = function(name)
+      env.imgui.windows[#env.imgui.windows + 1] = name
+      return env.imgui.visible
+    end,
+    End = function() env.imgui.ends = env.imgui.ends + 1 end,
+    Text = function(t) env.imgui.text[#env.imgui.text + 1] = tostring(t) end,
+    TextColored = function(r, g, b, a, t)
+      if r and (r > 0 and r <= 1) and (g or 0) <= 1 and (b or 0) <= 1 then
+        env.imgui.suspect_float_colour = env.imgui.suspect_float_colour + 1
+      end
+      env.imgui.text[#env.imgui.text + 1] = tostring(t)
+    end,
+    Button = function(label)
+      return env.imgui.click == label
+    end,
+    Checkbox = function(label, value)
+      local forced = env.imgui.toggle[label]
+      if forced ~= nil then return true, forced end
+      return false, value
+    end,
+    Selectable = function() return false end,
+    SliderInt = function(_, v) return false, v end,
+    SliderFloat = function(_, v) return false, v end,
+    InputText = function(_, v) return false, v end,
+    SameLine = function() end,
+    Separator = function() end,
+    Spacing = function() end,
+    SetNextWindowSize = function() end,
+    SetNextWindowPos = function() end,
+    GetMousePos = function() return 0, 0 end,
+  }
+  _G.canvas = {
+    register = function(fn) env.registered.canvas = fn end,
+    setsize = function() end, setposition = function() end,
+    getsize = function() return 720, 840 end,
+    getposition = function() return 0, 0 end,
+  }
+
   _G.input = {
     get = function() return env.keys end,
     getcurrentinputform = function() return env.keys end,

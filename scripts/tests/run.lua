@@ -56,6 +56,7 @@ local specs = {
   "alloc_profiler_spec",
   "app_spec",
   "sync_probe_spec",
+  "sync_panel_spec",
 }
 
 for _, s in ipairs(specs) do
