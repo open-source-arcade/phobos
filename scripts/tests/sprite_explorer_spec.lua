@@ -1,0 +1,78 @@
+--[[
+  Spec for scripts/dev/sprite-explorer.lua.
+
+  The failure that matters: silently picking a tile page. Tiles in the
+  database are page-less, and the page is per-character and unreadable from
+  the struct -- so it has to be recovered by scoring candidates against what
+  is on screen. If a tie or a total miss quietly returned the first candidate,
+  the panel would attribute another character's sprites to this one and look
+  entirely convincing doing it. resolve_page() must refuse instead.
+]]
+
+local H  = require("harness")
+local SE = require("scripts.dev.sprite-explorer")
+
+local function screen(tiles)
+  local s = {}
+  for _, t in ipairs(tiles) do s[t] = (s[t] or 0) + 1 end
+  return s
+end
+
+H.test("sprite explorer: resolves the page a character is drawn from", function()
+  local tiles = { 0x36D2, 0x371F, 0x36C7 }
+  -- Demitri renders in page 0x30000.
+  local page, hits, total = SE.resolve_page(tiles, screen{ 0x336D2, 0x3371F, 0x336C7 })
+  H.assert.eq(page, 0x30000, "picked the page every piece appears in")
+  H.assert.eq(hits, 3, "all three pieces accounted for")
+  H.assert.eq(total, 3)
+end)
+
+H.test("sprite explorer: a wrong page is decisively rejected, not tie-broken", function()
+  local tiles = { 0x36D2, 0x371F, 0x36C7 }
+  -- Only page 0x00000 matches; 0x30000 scores zero.
+  local page = SE.resolve_page(tiles, screen{ 0x036D2, 0x0371F, 0x036C7 })
+  H.assert.eq(page, 0x00000, "the page that actually accounts for the pieces wins")
+end)
+
+H.test("sprite explorer: nothing on screen yields no page, not a guess", function()
+  local page, hits = SE.resolve_page({ 0x36D2, 0x371F }, screen{})
+  H.assert.eq(page, nil, "refuses to name a page when the character is not drawn")
+  H.assert.eq(hits, 0)
+end)
+
+H.test("sprite explorer: an ambiguous page is refused", function()
+  -- One piece in each of two pages: both score 1, neither is trustworthy.
+  local page, hits = SE.resolve_page({ 0x36D2, 0x371F },
+                                     screen{ 0x036D2, 0x3371F })
+  H.assert.eq(page, nil, "a tie is refused rather than resolved arbitrarily")
+  H.assert.eq(hits, 1, "the best score is still reported, for display")
+end)
+
+H.test("sprite explorer: an empty frame yields no page and does not error", function()
+  local page, hits, total = SE.resolve_page({}, screen{ 0x336D2 })
+  H.assert.eq(page, nil)
+  H.assert.eq(total, 0, "no pieces means nothing to account for")
+end)
+
+H.test("sprite explorer: compare marks each piece drawn or missing", function()
+  local rows = SE.compare({ 0x36D2, 0x371F }, { 0x00, 0x42 }, 0x30000,
+                          screen{ 0x336D2 })
+  H.assert.eq(#rows, 2)
+  H.assert.eq(rows[1].drawn, true, "0x336D2 is on screen")
+  H.assert.eq(rows[1].resolved, 0x336D2, "page applied to the stored tile")
+  H.assert.eq(rows[2].drawn, false, "0x3371F is not, and is not glossed over")
+end)
+
+H.test("sprite explorer: size byte decodes as ((h-1)<<4)|(w-1) in 16x16 tiles", function()
+  local w, h = SE.dims(0x00) H.assert.eq(w, 1) H.assert.eq(h, 1)
+  w, h = SE.dims(0x01)       H.assert.eq(w, 2) H.assert.eq(h, 1)
+  w, h = SE.dims(0x10)       H.assert.eq(w, 1) H.assert.eq(h, 2)
+  w, h = SE.dims(0x42)       H.assert.eq(w, 3) H.assert.eq(h, 5)
+  H.assert.eq(SE.dims(nil), nil, "a missing size is not invented")
+end)
+
+H.test("sprite explorer: screen_tiles ignores objects with no tile", function()
+  local s = SE.screen_tiles({ { tile = 0x336D2 }, { pal = 10 }, { tile = 0x336D2 } })
+  H.assert.eq(s[0x336D2], 2, "counted twice")
+  H.assert.eq(s[nil], nil)
+end)

@@ -117,6 +117,170 @@ class Namer:
         return "??"
 
 
+LUA_OUT = (Path(__file__).resolve().parent.parent
+           / "scripts" / "state" / "anim-names.lua")
+
+
+def _rom():
+    from ghidra_rom import dump, u8, u16, u32  # noqa: E402
+    return dump, u8, u16, u32
+
+
+def frame_sprite_lists(n: Namer, chars: list[str] | None = None):
+    """(blocks, {anim_addr: [sprite_list_addr per frame]}).
+
+    Two bulk dumps, not one per block: a Ghidra call costs ~30s, so the range
+    is read once and sliced in memory. The sprite-list blocks live in a
+    different region from the anim records, hence the second pass -- their
+    addresses are only known after the first is parsed.
+    """
+    dump, _u8, _u16, u32 = _rom()
+    blocks = [b for b in n.blocks
+              if chars is None or n.char_of(b[0]) in chars]
+    if not blocks:
+        return [], {}
+    lo = min(a for a, _, _ in blocks)
+    hi = max(a + s for a, s, _ in blocks)
+    anim = dump(lo, hi)
+
+    lists: dict[int, list[int]] = {}
+    for addr, size, _ in blocks:
+        lists[addr] = [u32(anim, lo, addr + i * FRAME + 0x04)
+                       for i in range(size // FRAME)]
+    return blocks, lists
+
+
+def piece_table(lists: dict[int, list[int]]):
+    """{sprite_list_addr: [(tile, size_byte), ...]}, one entry per piece.
+
+    Layout (animation-pipeline.json, Phase 3h): +0x05 is the piece count, and
+    +0x0A starts a run of 4-byte descriptors [tile#(word)][size][unused]. The
+    size byte is ((h-1)<<4)|(w-1) in 16x16 tiles -- NOT flip/priority, which
+    is what it was mistaken for before Phase 3h measured it at 99.4%.
+    """
+    dump, u8, u16, _u32 = _rom()
+    targets = sorted({sl for fr in lists.values() for sl in fr if sl})
+    if not targets:
+        return {}
+    lo, hi = targets[0], targets[-1] + 0x200
+    b = dump(lo, hi)
+
+    out: dict[int, list[tuple[int, int]]] = {}
+    for sl in targets:
+        try:
+            count = u8(b, lo, sl + 0x05)
+            out[sl] = [(u16(b, lo, sl + 0x0A + i * 4),
+                        u8(b, lo, sl + 0x0A + i * 4 + 2))
+                       for i in range(count)]
+        except IndexError:
+            out[sl] = []          # ran off the dump; recorded as empty, not guessed
+    return out
+
+
+def render_lua(n: Namer, blocks, lists, pieces) -> str:
+    rows = []
+    for addr, size, label in blocks:
+        frames = size // FRAME
+        fr = []
+        for sl in lists.get(addr, []):
+            ps = pieces.get(sl, [])
+            # Hex, because every other view of a tile number is hex -- objtap,
+            # the Tile Viewer, the piece descriptors themselves. Decimal here
+            # would mean converting by hand at every comparison.
+            tiles = ", ".join(f"0x{t:04X}" for t, _ in ps)
+            sizes = ", ".join(f"0x{s:02X}" for _, s in ps)
+            fr.append(f"      {{ list = 0x{sl:06X}, "
+                      f"tiles = {{ {tiles} }}, sizes = {{ {sizes} }} }},")
+        rows.append(
+            f'  {{ addr = 0x{addr:06X}, frames = {frames}, '
+            f'label = "{label}", char = "{n.char_of(addr)}",\n'
+            f'    confirmed = false,\n'
+            f'    seq = {{\n' + "\n".join(fr) + "\n    } },")
+    body = "\n".join(rows)
+    total = sum(s // FRAME for _, s, _ in blocks)
+    return f'''--[[
+  Animation -> move-name database, generated from ROM. DO NOT HAND-EDIT.
+
+      tools/anim_names_from_rom.py --write     regenerate
+      tools/anim_names_from_rom.py --audit     check it against the annotations
+
+  An animation is a run of 24-byte frame records; the live cursor into that
+  run is 0xFF841C (P1) / 0xFF8C1C (P2), advancing +0x18 per displayed frame.
+  So a live pointer names itself: it falls inside exactly one block below,
+  the label is the move, and (ptr - addr) / 24 is the frame index.
+
+  Each frame carries the sprite-list block it draws (`list`) and that
+  block's piece descriptors -- `tiles` are 16-bit tile numbers, `sizes` are
+  ((h-1)<<4)|(w-1) in 16x16 tiles.
+
+  TILE NUMBERS HERE ARE PAGE-LESS. The on-screen tile is `page + tile`,
+  where page = (object-table word w1 & 0x6000) << 3, i.e. one of 0x00000 /
+  0x10000 / 0x20000 / 0x30000, and it is PER-CHARACTER -- Demitri renders in
+  0x30000, Morrigan in 0x00000. It is not a RAM field and cannot be read
+  from the struct; resolve it by testing all four pages against what is
+  actually drawn (a wrong page scores ~0, so it is decisive).
+
+  `confirmed` is FALSE for every entry here on purpose. These labels are a
+  human's Ghidra annotations: the structure is verified (--audit), but that
+  a block labelled "5HP" really is standing heavy punch is NOT. It becomes
+  true only when a driven input is observed landing in that block.
+
+  {len(blocks)} animations, {total} frames.
+]]
+
+local AnimNames = {{}}
+
+AnimNames.BLOCKS = {{
+{body}
+}}
+
+-- Binary search: BLOCKS is emitted in ascending address order.
+-- math.floor rather than // -- this is Lua 5.1, where // is a syntax error.
+function AnimNames.lookup(ptr)
+  local lo, hi = 1, #AnimNames.BLOCKS
+  while lo <= hi do
+    local mid = math.floor((lo + hi) / 2)
+    local b = AnimNames.BLOCKS[mid]
+    if ptr < b.addr then
+      hi = mid - 1
+    elseif ptr >= b.addr + b.frames * 0x18 then
+      lo = mid + 1
+    else
+      return b, math.floor((ptr - b.addr) / 0x18) + 1
+    end
+  end
+  return nil, nil
+end
+
+function AnimNames.frame(ptr)
+  local b, idx = AnimNames.lookup(ptr)
+  if not b then return nil end
+  return b.seq[idx], b, idx
+end
+
+return AnimNames
+'''
+
+
+def cmd_write(n: Namer, chars: list[str] | None) -> int:
+    blocks, lists = frame_sprite_lists(n, chars)
+    if not blocks:
+        print("no named blocks to write", file=sys.stderr)
+        return 2
+    pieces = piece_table(lists)
+    LUA_OUT.parent.mkdir(parents=True, exist_ok=True)
+    LUA_OUT.write_text(render_lua(n, blocks, lists, pieces))
+    empty = sum(1 for sl, ps in pieces.items() if not ps)
+    print(f"wrote {LUA_OUT}")
+    print(f"  {len(blocks)} animations, "
+          f"{sum(s // FRAME for _, s, _ in blocks)} frames, "
+          f"{len(pieces)} distinct sprite-list blocks")
+    if empty:
+        print(f"  {empty} sprite-list block(s) yielded no pieces "
+              f"(read past the dump) -- recorded empty, not guessed")
+    return 0
+
+
 def read_ptrs(path: Path) -> dict[int, int]:
     """anim_ptr -> count, from an ndjson capture. Tolerant of nesting."""
     out: dict[int, int] = {}
@@ -287,6 +451,9 @@ def main() -> int:
     g.add_argument("--join", type=Path, help="join an ndjson capture's anim_ptr values")
     g.add_argument("--audit", action="store_true", help="check the invariants")
     g.add_argument("--decode", help="dump a named block's frame records from ROM")
+    g.add_argument("--write", action="store_true",
+                   help="regenerate scripts/state/anim-names.lua from ROM")
+    ap.add_argument("--only", help="restrict --write to these chars, e.g. DE,BI")
     a = ap.parse_args()
 
     path = Path(a.annotations) if a.annotations else find_annotations()
@@ -307,6 +474,9 @@ def main() -> int:
         return cmd_audit(n, ann)
     if a.decode:
         return cmd_decode(n, int(a.decode, 0))
+    if a.write:
+        chars = [c.strip().upper() for c in a.only.split(",")] if a.only else None
+        return cmd_write(n, chars)
     print(f"annotations: {path}  ({len(ann)} entries)\n")
     return cmd_coverage(n)
 
