@@ -35,6 +35,29 @@ local SpriteExplorer = require 'scripts.dev.sprite-explorer'
 local AnimNames     = require 'scripts.state.anim-names'
 local Obs           = require 'scripts.dev.anim-observations'
 local JsonFile      = require 'scripts.utilities.json'
+local InputChecks   = require 'scripts.state.input-checks'
+
+--[[ Which motion the GAME recognised, rather than which buttons were held.
+
+  anim-observations already tallies held inputs, but holding HP while 5HP
+  plays is correlation and can be coincidence. These hooks are the game's own
+  answer, so a hit is causal evidence. The most recent one is remembered for a
+  few ticks and attributed to whatever animation starts next -- a motion is
+  recognised slightly before the animation it triggers, never after.
+
+  Unverified: none of these addresses has been observed firing. A hook that
+  never fires records nothing, which is indistinguishable from a move with no
+  motion, so the fired-count is shown in the panel to tell those apart.
+]]
+local TRIGGER_WINDOW = 8      -- ticks a recognised motion stays attributable
+local trigger = { motion = nil, age = 99, fired = 0 }
+
+for _, e in ipairs(InputChecks.ENTRIES) do
+  pcall(memory.registerexec, e.addr, function()
+    trigger.motion, trigger.age = e.motion, 0
+    trigger.fired = trigger.fired + 1
+  end)
+end
 
 -- Evidence accumulates ACROSS sessions. A single sitting rarely exercises a
 -- character's whole move list, so starting blind each time would mean the
@@ -46,7 +69,7 @@ local FLUSH_EVERY = 600          -- ticks; ~10s of drawn play, cheap enough
 local store = Obs.merge(Obs.new(), JsonFile.read_object_from_json_file(OBS_PATH))
 local since_flush = 0
 
-local ui = { frozen = false, show_p2 = false, seen = {} }
+local ui = { frozen = false, show_p2 = false, seen = {}, triggers = {}, break_on = nil }
 local state = { player = "P1", ptr = 0, prev_ptr = nil, screen = {} }
 
 -- objtap is the whole point of the cross-check; without it the panel can
@@ -65,6 +88,18 @@ local function objects()
     if o then out[#out + 1] = o end
   end
   return out
+end
+
+-- What gets written. The motion attributions ride alongside the observation
+-- summary rather than inside it, because they come from a different and so far
+-- UNVERIFIED source (the INPUT_* exec hooks). Keeping them separate means a
+-- hook that never fires shows up as an empty section, not as a move with no
+-- trigger -- those are different facts.
+local function snapshot()
+  local snap = Obs.summary(store)
+  snap.triggers = ui.triggers
+  snap.motion_hooks_fired = trigger.fired
+  return snap
 end
 
 --[[ Sample on the TICK clock, cross-check on the FRAME clock.
@@ -100,9 +135,33 @@ local function sample(data)
   end
 
   local block, index = AnimNames.lookup(ptr)
+  local prev_block = state.block
   state.prev_frame = state.frame
   state.block, state.index = block, index
   state.frame = block and block.seq[index] or nil
+
+  trigger.age = trigger.age + 1
+
+  -- BREAK ON MOVE. Freezing the moment a chosen move goes live is the only
+  -- way to inspect a 4-frame startup: by the time you see it and reach for
+  -- the freeze box it is several animations ago. Fires on the TRANSITION into
+  -- the move, not every tick it stays live, or it would re-freeze instantly
+  -- after every unfreeze.
+  local entered = block and (not prev_block or prev_block.label ~= block.label)
+  if entered and ui.break_on and block.label == ui.break_on then
+    ui.frozen = true
+    ui.broke_on = ("%s  (motion: %s)"):format(
+      block.label,
+      (trigger.motion and trigger.age <= TRIGGER_WINDOW) and trigger.motion or "none seen")
+  end
+
+  -- Attribute the recognised motion to the animation it triggered.
+  if entered and block and trigger.motion and trigger.age <= TRIGGER_WINDOW then
+    ui.triggers[block.label] = ui.triggers[block.label] or {}
+    ui.triggers[block.label][trigger.motion] =
+      (ui.triggers[block.label][trigger.motion] or 0) + 1
+  end
+  state.trigger = (trigger.age <= TRIGGER_WINDOW) and trigger.motion or nil
 
   if block then ui.seen[block.label] = (ui.seen[block.label] or 0) + 1 end
 
@@ -127,7 +186,7 @@ local function sample(data)
     since_flush = 0
     -- Write failures are reported, not swallowed: silently losing a session's
     -- evidence is exactly the failure this file exists to prevent.
-    local ok_write = JsonFile.write_object_to_json_file(Obs.summary(store), OBS_PATH)
+    local ok_write = JsonFile.write_object_to_json_file(snapshot(), OBS_PATH)
     ui.last_write = ok_write and "saved" or "SAVE FAILED"
   end
 end
@@ -158,8 +217,32 @@ imgui.register(function()
       :format(n, unnamed, ui.drawn_ticks or 0, ui.skipped_ticks or 0,
               ui.last_write or "not yet saved"))
 
+  -- Break-on-move: pick from what has actually been seen this session, so
+  -- the list is always reachable moves rather than 111 mostly-unreachable ones.
+  imgui.TextColored(220, 220, 220, 255,
+    ("break on: %s"):format(ui.break_on or "(off)"))
+  if ui.break_on and imgui.Button and imgui.Button("clear break") then
+    ui.break_on = nil
+  end
+  if ui.broke_on then
+    imgui.TextColored(255, 200, 87, 255, ("BROKE ON  %s"):format(ui.broke_on))
+  end
+  local shown = 0
+  for label in pairs(ui.seen) do
+    if shown < 8 and label ~= ui.break_on then
+      if imgui.Button and imgui.Button("brk " .. label) then
+        ui.break_on, ui.broke_on = label, nil
+      end
+      shown = shown + 1
+    end
+  end
+
+  imgui.TextColored(150, 155, 160, 255,
+    ("motion hooks fired: %d   last: %s"):format(
+      trigger.fired, state.trigger or "-"))
+
   if imgui.Button and imgui.Button("save now") then
-    ui.last_write = JsonFile.write_object_to_json_file(Obs.summary(store), OBS_PATH)
+    ui.last_write = JsonFile.write_object_to_json_file(snapshot(), OBS_PATH)
       and "saved" or "SAVE FAILED"
     since_flush = 0
   end

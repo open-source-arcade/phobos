@@ -287,6 +287,82 @@ def cmd_write(n: Namer, chars: list[str] | None) -> int:
 # would turn a guess into a fact -- which is the whole thing this guards.
 CONFIRM_MIN = 3
 
+INPUTS_OUT = (Path(__file__).resolve().parent.parent
+              / "scripts" / "state" / "input-checks.lua")
+
+
+def cmd_write_inputs(ann: dict[int, dict]) -> int:
+    """Emit scripts/state/input-checks.lua -- VSAV's motion recognisers.
+
+    These sit in one regular 8-byte-spaced run, which is what a dispatch
+    table looks like: 236+P, 214+K, 623+P, 41236+Start, 360+P, 720+K, the
+    charge motions, and VSAV's command sequences (Midnight Bliss's
+    LP-MP-Towards-MK-MK and friends).
+
+    WHY THEY MATTER HERE. anim-observations records which buttons were HELD
+    while a move was live, which is correlation and can be coincidence. These
+    addresses are the game's own answer to "what motion did I just
+    recognise", so hooking them turns a statistical signature into a causal
+    one. Nothing about the hook is verified yet -- these are annotation
+    labels, same caveat as the animation blocks.
+    """
+    checks = sorted((a, v["label"]) for a, v in ann.items()
+                    if v.get("label", "").startswith("INPUT_"))
+    if not checks:
+        print("no INPUT_* annotations found", file=sys.stderr)
+        return 2
+    rows = []
+    for a, label in checks:
+        motion = label[len("INPUT_"):]
+        if motion.endswith("_Check"):
+            motion = motion[:-len("_Check")]
+        elif motion.endswith("_Attempt"):
+            motion = motion[:-len("_Attempt")]
+        rows.append(f'  {{ addr = 0x{a:06X}, motion = "{motion}", '
+                    f'label = "{label}" }},')
+    gaps = {b - a for (a, _), (b, _) in zip(checks, checks[1:])}
+    INPUTS_OUT.write_text(f'''--[[
+  VSAV's motion recognisers, generated from the Ghidra annotations.
+  DO NOT HAND-EDIT -- regenerate with:
+
+      tools/anim_names_from_rom.py --write-inputs
+
+  {len(checks)} entries spanning 0x{checks[0][0]:06X}..0x{checks[-1][0]:06X}.
+  MOST sit 8 bytes apart in one run, which is what a dispatch table looks
+  like -- but not all: the observed gaps are {sorted(gaps)}, so a few entries
+  sit well away from the main run and should not be assumed to be part of the
+  same table. Reported rather than smoothed over.
+
+  Hook these with memory.registerexec to learn which motion the game itself
+  recognised, rather than inferring it from which buttons were held. That is
+  the difference between "HP was down while 5HP played" (which can be
+  coincidence) and "the game matched this motion".
+
+  UNVERIFIED. These are annotation labels; no hook here has been observed
+  firing. Treat a hit as evidence, not proof, exactly like the animation
+  labels in anim-names.lua.
+]]
+
+local InputChecks = {{}}
+
+InputChecks.ENTRIES = {{
+{chr(10).join(rows)}
+}}
+
+function InputChecks.by_motion(motion)
+  for _, e in ipairs(InputChecks.ENTRIES) do
+    if e.motion == motion then return e end
+  end
+  return nil
+end
+
+return InputChecks
+''')
+    print(f"wrote {INPUTS_OUT}")
+    print(f"  {len(checks)} motion recognisers, "
+          f"0x{checks[0][0]:06X}..0x{checks[-1][0]:06X}, spacing {sorted(gaps)}")
+    return 0
+
 
 def cmd_confirm(path: Path, apply: bool) -> int:
     """Fold live observations into the database's `confirmed` flags.
@@ -534,6 +610,8 @@ def main() -> int:
     g.add_argument("--decode", help="dump a named block's frame records from ROM")
     g.add_argument("--write", action="store_true",
                    help="regenerate scripts/state/anim-names.lua from ROM")
+    g.add_argument("--write-inputs", action="store_true",
+                   help="regenerate scripts/state/input-checks.lua")
     g.add_argument("--confirm", type=Path, metavar="OBS.json",
                    help="fold live observations into the confirmed flags")
     ap.add_argument("--only", help="restrict --write to these chars, e.g. DE,BI")
@@ -562,6 +640,8 @@ def main() -> int:
     if a.write:
         chars = [c.strip().upper() for c in a.only.split(",")] if a.only else None
         return cmd_write(n, chars)
+    if a.write_inputs:
+        return cmd_write_inputs(ann)
     if a.confirm:
         return cmd_confirm(a.confirm, a.apply)
     print(f"annotations: {path}  ({len(ann)} entries)\n")
