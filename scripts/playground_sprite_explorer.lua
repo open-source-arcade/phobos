@@ -55,7 +55,20 @@ local function objects()
   return out
 end
 
-local function sample()
+--[[ Sample on the TICK clock, cross-check on the FRAME clock.
+
+  The animation pointer advances per logic tick, so it must be read every
+  tick or transitions are missed. cps_obj_tap, though, only reflects frames
+  that were actually DRAWN -- on a skipped tick its contents belong to the
+  previous drawn frame. Comparing the current frame's pieces against a stale
+  object list marks every piece missing, which reads as "the database is
+  wrong" when the truth is "nothing was drawn to compare against".
+
+  So the screen snapshot is refreshed only on drawn ticks, and the panel is
+  told the comparison is held over rather than silently showing red. This is
+  the same tick-vs-frame trap documented in docs/frameskip-and-hitboxes.md.
+]]
+local function sample(data)
   if ui.frozen then return end
   local base = ui.show_p2 and MemoryMap.P2_BASE or MemoryMap.P1_BASE
   local ok, ptr = pcall(memory.readdword, base + 0x1C)
@@ -64,9 +77,18 @@ local function sample()
   state.prev_ptr = state.ptr
   state.ptr = ptr
   state.player = ui.show_p2 and "P2" or "P1"
-  state.screen = SpriteExplorer.screen_tiles(objects())
+
+  local drawn = not (data and data.last_frame_was_skipped)
+  state.stale = not drawn
+  if drawn then
+    state.screen = SpriteExplorer.screen_tiles(objects())
+    ui.drawn_ticks = (ui.drawn_ticks or 0) + 1
+  else
+    ui.skipped_ticks = (ui.skipped_ticks or 0) + 1
+  end
 
   local block, index = AnimNames.lookup(ptr)
+  state.prev_frame = state.frame
   state.block, state.index = block, index
   state.frame = block and block.seq[index] or nil
 
@@ -78,7 +100,7 @@ end
 
 local frameskip = require 'scripts.core.frameskip-service'
 local app = require 'scripts.app'
-frameskip.get_current_frame_frameskip_data():subscribe(function() sample() end)
+frameskip.get_current_frame_frameskip_data():subscribe(function(data) sample(data) end)
 
 imgui.register(function()
   local changed
@@ -97,7 +119,8 @@ imgui.register(function()
   local n = 0
   for _ in pairs(ui.seen) do n = n + 1 end
   imgui.TextColored(150, 155, 160, 255,
-    ("%d distinct move(s) seen live this session"):format(n))
+    ("%d distinct move(s) seen live   %d drawn / %d skipped ticks")
+      :format(n, ui.drawn_ticks or 0, ui.skipped_ticks or 0))
 end)
 
 print(("[sprite-explorer] loaded -- %d animations in the database")

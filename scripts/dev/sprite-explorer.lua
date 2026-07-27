@@ -136,11 +136,35 @@ function SpriteExplorer.draw(state)
   local page, hits, total = SpriteExplorer.resolve_page(tiles, state.screen or {})
 
   text(WHITE, ("sprite-list 0x%06X   pieces %d"):format(frame.list or 0, #tiles))
+
+  -- A skipped tick has nothing freshly drawn to compare against. Saying so is
+  -- the difference between "the database is wrong" and "there is no evidence
+  -- this tick" -- which is exactly the distinction that makes a wall of red
+  -- misleading rather than informative.
+  if state.stale then
+    text(HOT, "tick SKIPPED - comparison held from the last drawn frame")
+  end
+
   if page then
     text(GREEN, ("page 0x%05X   %d/%d pieces on screen"):format(page, hits, total))
   else
     text(RED, ("page UNRESOLVED   best %d/%d"):format(hits, total))
-    text(DIM, "0 hits means the character is not drawing this frame;")
+    -- Before blaming the database, check the obvious alternative: the screen
+    -- may be showing the PREVIOUS animation frame. The drawn image lags the
+    -- logic state (the same delay cps2-hitboxes compensates for with its
+    -- delay buffer), so at a transition the live pointer has already moved on
+    -- while the pixels have not. That is a timing fact, not a mismatch, and
+    -- calling it out is the difference between a diagnosis and a wall of red.
+    local lag = state.prev_frame and state.prev_frame.tiles
+    if lag then
+      local lp, lh = SpriteExplorer.resolve_page(lag, state.screen or {})
+      if lp and lh > hits then
+        text(HOT, ("screen matches the PREVIOUS frame (%d/%d on page 0x%05X)")
+                    :format(lh, #lag, lp))
+        text(DIM, "display lag, not a database error — the pointer moved first.")
+      end
+    end
+    text(DIM, "0 hits can also mean this player simply is not drawing;")
     text(DIM, "a tie means two pages score alike — neither is trusted.")
   end
 
