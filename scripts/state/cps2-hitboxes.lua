@@ -533,10 +533,21 @@ local update_hitboxes = function()
 	local screen_top_ptr  = game.address.screen_top or screen_left_ptr + 0x4
 	allocProfiler.measure("hitbox.shift_deepcopy", shift_frame_buffer)
 
+	-- Stamp the slot with the GAME'S OWN clocks at the moment its box data
+	-- was read. Read back at draw time (debug_draw_stamp), this measures
+	-- how far behind the display actually is IN THE GAME'S UNITS, rather
+	-- than inferring it from emulator frame counts -- which is the whole
+	-- difficulty, since VSAV's internal frameskip means game logic and the
+	-- emulator's draw loop do not advance together. Four byte reads.
 	frame_buffer[DRAW_DELAY+1] = {
 		match_active = game.active(),
 		screen_left = rws(screen_left_ptr),
 		screen_top  = rws(screen_top_ptr),
+		stamp_logic = rb(MemoryMap.SYSTEM_BASE + MemoryMap.Match.LOGICAL_FRAME_COUNTER),
+		stamp_anim  = rb(MemoryMap.SYSTEM_BASE + MemoryMap.Match.ANIMATION_FRAME_COUNTER),
+		stamp_skip  = rb(MemoryMap.SYSTEM_BASE + MemoryMap.Match.FRAMESKIP_FLAG),
+		stamp_last_skipped = rb(MemoryMap.SYSTEM_BASE + MemoryMap.Match.LAST_FRAME_SKIPPED),
+		stamp_emu   = emu.framecount(),
 	}
 	local f = frame_buffer[DRAW_DELAY+1]
 	if not f.match_active then
@@ -765,6 +776,19 @@ local cps2HitboxModule = {
 	-- computed from the buffer's own data, so it does not depend on
 	-- render timing (which drifts between runs and made an earlier
 	-- draw-call-based test useless).
+	-- The clocks recorded when the CURRENTLY DRAWN slot was built, plus
+	-- how deep the delay buffer is. scripts/dev/sync-probe.lua subtracts
+	-- these from the live clocks to get the real display lag.
+	["debug_draw_stamp"] = function()
+		local f = frame_buffer and frame_buffer[1]
+		if not f then return nil end
+		return {
+			logic = f.stamp_logic, anim = f.stamp_anim,
+			skip = f.stamp_skip, last_skipped = f.stamp_last_skipped,
+			emu = f.stamp_emu, active = f.match_active and true or false,
+			draw_delay = DRAW_DELAY,
+		}
+	end,
 	["debug_draw_slot_fingerprint"] = function()
 		local f = frame_buffer[1]
 		if not f then return 0, 0 end
