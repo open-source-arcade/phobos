@@ -25,14 +25,43 @@ local Reactive = {}
 
 -- Where caught subscriber errors go. Overridable (e.g. wire to the game's
 -- logger / the ImGui console). Default keeps the process alive and visible.
+--
+-- DEDUPED: a subscriber that throws every frame used to print a fresh
+-- line (and allocate a fresh error string) 60 times a second -- console
+-- spam that also reads as a Lua-heap leak on the profiler. Identical
+-- errors now print once, then only at growing intervals with a count.
+Reactive.error_counts = {}
 Reactive.on_error = function(err)
-  print("reactive: subscriber error: " .. tostring(err))
+  local text = tostring(err)
+  local head = text:match("^[^\n]*")
+  local n = (Reactive.error_counts[head] or 0) + 1
+  Reactive.error_counts[head] = n
+  if n == 1 then
+    print("reactive: subscriber error: " .. text)
+    if not Reactive.capture_tracebacks then
+      print("reactive: (set Reactive.capture_tracebacks=true for a stack trace)")
+    end
+  elseif n == 10 or n % 600 == 0 then
+    print(("reactive: subscriber error x%d: %s"):format(n, head))
+  end
+end
+
+-- Off by default: the traceback path wraps each call in a closure, which
+-- allocates in the hot path. Flip it on when hunting a specific error;
+-- leave it off in normal play.
+Reactive.capture_tracebacks = false
+
+local function call_guarded(fn, value)
+  if Reactive.capture_tracebacks then
+    return xpcall(function() return fn(value) end, debug.traceback)
+  end
+  return pcall(fn, value)
 end
 
 local function emit(subs, value)
   -- high->low so a subscriber that removes itself mid-emit is safe.
   for i = #subs, 1, -1 do
-    local ok, err = pcall(subs[i], value)
+    local ok, err = call_guarded(subs[i], value)
     if not ok then Reactive.on_error(err) end
   end
 end
@@ -54,7 +83,7 @@ end
 
 function Signal:subscribe(fn)
   self._subs[#self._subs + 1] = fn
-  local ok, err = pcall(fn, self._value) -- fire immediately with current
+  local ok, err = call_guarded(fn, self._value) -- fire immediately with current
   if not ok then Reactive.on_error(err) end
   local subs = self._subs
   return function() detach(subs, fn) end

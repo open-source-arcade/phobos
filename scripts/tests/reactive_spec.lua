@@ -114,3 +114,41 @@ H.test("reactive: delta preserves a `false` previous (no and/or collapse)", func
   eq(v.current, true)
   eq(v.previous, false) -- must be false, NOT nil
 end)
+
+H.test("reactive: identical subscriber errors are deduped, not spammed", function()
+  local printed = {}
+  local realprint = print
+  print = function(m) printed[#printed + 1] = m end
+  local prev_counts = Reactive.error_counts
+  Reactive.error_counts = {}
+  local s = Reactive.Signal.new(0)
+  s:subscribe(function() error("boom-dedupe") end)  -- fires once on subscribe
+  for _ = 1, 20 do s:set(1) end                      -- and 20 more times
+  print = realprint
+  local first, repeats = 0, 0
+  for _, m in ipairs(printed) do
+    if m:find("subscriber error: ", 1, true) then first = first + 1 end
+    if m:find("subscriber error x", 1, true) then repeats = repeats + 1 end
+  end
+  eq(first, 1, "the full error prints exactly once")
+  ok(repeats >= 1 and repeats <= 3, "repeats collapse to occasional counted lines")
+  local n = 0
+  for _, c in pairs(Reactive.error_counts) do n = n + c end
+  eq(n, 21, "every occurrence is still counted")
+  Reactive.error_counts = prev_counts
+end)
+
+H.test("reactive: capture_tracebacks attaches a stack to the error", function()
+  local caught
+  local prev_handler, prev_counts = Reactive.on_error, Reactive.error_counts
+  Reactive.on_error = function(err) caught = err end
+  Reactive.error_counts = {}
+  Reactive.capture_tracebacks = true
+  local s = Reactive.Signal.new(0)
+  s:subscribe(function() error("boom-traced") end)
+  Reactive.capture_tracebacks = false
+  Reactive.on_error, Reactive.error_counts = prev_handler, prev_counts
+  ok(caught and caught:find("boom-traced", 1, true), "error text present")
+  ok(caught and caught:find("stack traceback", 1, true),
+     "traceback attached when capture is on")
+end)
