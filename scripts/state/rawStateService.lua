@@ -100,6 +100,11 @@ local rawStateServiceModule = {
 	  -- log inputs to console
     globals.modules.history_service_p1:subscribe(function(input_data)
 	local cycle, frame, tick = cycler:getValue(), framer:getValue(), ticker:getValue()
+	-- cycler starts nil until the first counted tick (see its declaration
+	-- above); input pushes arrive before that (e.g. on the character
+	-- select screen), and a nil cycle made string.format throw on every
+	-- push. An input log with no timing anchor is meaningless -- skip it.
+	if cycle == nil then return end
 	local dir = input_data.direction
 	local btns = format_btns(input_data.buttons)
 	print(string.format(S.raw_state_service.INPUT_LOG_FORMAT,
