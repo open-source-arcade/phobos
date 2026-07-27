@@ -51,6 +51,7 @@ local specs = {
   "css_grid_spec",
   "streams_spec",
   "savestate_library_spec",
+  "input_history_spec",
 }
 
 for _, s in ipairs(specs) do

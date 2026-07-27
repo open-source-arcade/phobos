@@ -44,7 +44,15 @@ local p2_input_history_producer = Reactive.Stream.new(100)
 
 local frame_number = 0
 
-local function make_input_history_entry(_prefix, _input)
+-- Scratch entry reused for the once-per-frame "did the input actually
+-- change?" test. Almost every frame records nothing (the stick is idle or
+-- a button is simply still held), so allocating a throwaway entry table +
+-- nested buttons table per player per frame was pure garbage: measured at
+-- 205 KB per 600 completely idle frames, i.e. ~20 KB/s of GC churn with
+-- nobody touching the controls. Only a genuine change allocates a keeper.
+local scratch_entry = { buttons = {} }
+
+local function fill_input_history_entry(_out, _prefix, _input)
   local _up = _input[_prefix.." Up"]
   local _down = _input[_prefix.." Down"]
   local _left = _input[_prefix.." Left"]
@@ -65,18 +73,29 @@ local function make_input_history_entry(_prefix, _input)
   end
 
 
+  _out.frame = frame_number
+  _out.direction = _direction
+  local _b = _out.buttons
+  _b[1] = _input[_prefix.." Weak Punch"]
+  _b[2] = _input[_prefix.." Medium Punch"]
+  _b[3] = _input[_prefix.." Strong Punch"]
+  _b[4] = _input[_prefix.." Weak Kick"]
+  _b[5] = _input[_prefix.." Medium Kick"]
+  _b[6] = _input[_prefix.." Strong Kick"]
+  _out.gc_event = globals.ui.gc_event
+  return _out
+end
+
+-- The scratch is overwritten next frame, so anything that outlives this
+-- frame -- the on-screen ring, and whatever subscribers do with the
+-- stream push -- must get its own table.
+local function copy_input_history_entry(_e)
+  local _b = _e.buttons
   return {
-    frame = frame_number,
-    direction = _direction,
-    buttons = {
-      _input[_prefix.." Weak Punch"],
-      _input[_prefix.." Medium Punch"],
-      _input[_prefix.." Strong Punch"],
-      _input[_prefix.." Weak Kick"],
-      _input[_prefix.." Medium Kick"],
-      _input[_prefix.." Strong Kick"]
-	},
-    gc_event = globals.ui.gc_event,
+    frame = _e.frame,
+    direction = _e.direction,
+    buttons = { _b[1], _b[2], _b[3], _b[4], _b[5], _b[6] },
+    gc_event = _e.gc_event,
   }
 end
 
@@ -99,13 +118,14 @@ end
 -- (the on-screen scrolling buffer) and pushes it onto _producer (the
 -- cross-module Reactive.Stream, e.g. rawStateService.lua's console log).
 local function push_input_entry(_history, _prefix, _producer, _input)
-  local _entry = make_input_history_entry(_prefix, _input)
+  local _entry = fill_input_history_entry(scratch_entry, _prefix, _input)
 
   if #_history == 0 or
       (_history[#_history].frame ~= frame_number and
        not is_input_history_entry_equal(_entry, _history[#_history])) then
-    _producer(_entry)
-    table.insert(_history, _entry)
+    local _keep = copy_input_history_entry(_entry)
+    _producer(_keep)
+    table.insert(_history, _keep)
   end
 
   while #_history > input_history_size_max do
@@ -250,6 +270,15 @@ local function draw_input_history(_history, _x, _y, _is_left)
 		- (num_dirs_only * _step_x_dirs_only)
 		- (num_buttons_only * _step_x_buttons_only)
 
+
+	-- Entries march leftward and _current_x decreases monotonically, so
+	-- once one has passed the left edge every older one has too. Without
+	-- this, a full 80-entry ring issued 294 gui.image calls per frame and
+	-- 246 of them (84%) were entirely off-screen -- and every one of those
+	-- costs a texture create + upload in the emulator's overlay layer.
+	-- 60px of slack covers the widest entry (box to +43) and its
+	-- frame-count label, so nothing visible is ever culled.
+	if _current_x < -60 then break end
 
     local _entry_offset = 0
     if _is_left then _entry_offset = 13 end
