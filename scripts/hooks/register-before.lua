@@ -30,6 +30,7 @@ local throwTechModule    = require 'scripts.trainers.throwTech'
 local inpHistoryModule   = require 'scripts.ui.inputHistory'
 local stateEvents        = require 'scripts.core.state-events'
 local stateCaptureModule = require 'scripts.core.state-capture'
+local snapshotHistory    = require 'scripts.state.snapshot-history'
 local Safe               = require 'scripts.core.safe'
 
 -- The per-frame pipeline. Threads globals.state._input/dummy/macroLua etc.
@@ -48,7 +49,11 @@ local function frame()
 	globals.config.options 		 = configModule.registerBefore()
 	globals.state.pushboxes     = cps2HitboxModule.getPushboxes()
 	globals.state.char_moves    = charMovesModule.registerBefore()
-	globals.state.dummy   		 = dummyStateModule.registerBefore().get_dummy_state()
+	-- Fill the frame's recycled history slot in place rather than building
+	-- a fresh 99-key table (5.06 KB) every frame -- see snapshot-history.lua.
+	-- current_frame is assigned a few lines down, so take the frame here.
+	globals.state.dummy   		 = dummyStateModule.registerBefore()
+		.get_dummy_state(snapshotHistory.slot(emu.framecount()))
 	globals.state.timers 		 = timersModule.registerBefore()
 	globals.state.current_frame = emu.framecount()
 
@@ -73,15 +78,11 @@ local function frame()
 		globals.stats.successful_pb_counter = {}
 	end
 
-	if
-		globals and
-		globals.state.current_frame and
-		last_dummy_dict
-	then
-		last_dummy_dict[globals.state.current_frame] = globals.state.dummy
-		if util.tablelength(last_dummy_dict) > globals.stats.dummy_snapshot_history_max then
-			last_dummy_dict[globals.state.current_frame - globals.stats.dummy_snapshot_history_max] = nil
-		end
+	-- The frame's snapshot was already recorded by snapshotHistory.slot()
+	-- above (that IS the table globals.state.dummy points at), so the
+	-- window is maintained by the ring itself -- no per-frame insert, no
+	-- manual eviction, and no util.tablelength() walking 100 entries.
+	if globals and globals.state.current_frame then
 		stateEvents.push(globals.state.dummy)
 		stateCaptureModule.record(globals.state.dummy)
 	end

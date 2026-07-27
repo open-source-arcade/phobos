@@ -52,6 +52,7 @@ local specs = {
   "streams_spec",
   "savestate_library_spec",
   "input_history_spec",
+  "snapshot_history_spec",
 }
 
 for _, s in ipairs(specs) do

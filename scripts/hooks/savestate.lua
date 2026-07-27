@@ -13,6 +13,7 @@ local dummyStateModule  = require 'scripts.state.dummyState'
 local frameDataModule   = require 'scripts.trainers.framedata'
 local vsavScriptModule  = require 'scripts.legacy.vsavscriptv2'
 local cps2HitboxModule  = require 'scripts.state.cps2-hitboxes'
+local snapshotHistory   = require 'scripts.state.snapshot-history'
 
 local SavestateHooks = {}
 
@@ -25,7 +26,12 @@ function SavestateHooks.registerLoad(slot)
 	globals.modules.controllerModule.enable_both_players()
 	globals.config.options = configModule.registerBefore()
 	gameStateModule.registerBefore()
-	globals.state.dummy   = dummyStateModule.registerBefore().get_dummy_state()
+	-- A load jumps the frame counter, so the retained window describes a
+	-- timeline that no longer exists -- drop it rather than let a
+	-- consumer diff across the seam, then seed the new first frame.
+	snapshotHistory.reset()
+	globals.state.dummy   = dummyStateModule.registerBefore()
+		.get_dummy_state(snapshotHistory.slot(emu.framecount()))
 
 	configModule.registerBefore()
 	frameDataModule.registerLoad()

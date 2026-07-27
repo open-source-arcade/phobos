@@ -3,6 +3,7 @@ local S = require 'scripts.i18n.strings'
 local StateEvents = require 'scripts.core.state-events'
 local PercentRoll = require 'scripts.trainers.percent-roll'
 local PlayerRoles = require 'scripts.state.player-roles'
+local SnapshotHistory = require 'scripts.state.snapshot-history'
 
 local function shouldGC()
 	return PercentRoll.roll(globals.config.options.gc_freq)
@@ -81,12 +82,9 @@ local function guardCancelCheck(run_dummy_input, macroLua_funcs)
 	local should_perform = shouldGC()
 	if not should_perform then return {} end
 
-	if 
-		not last_dummy_dict or
-		not last_dummy_dict[globals.state.current_frame] or
-		not last_dummy_dict[globals.state.current_frame - 1]
-	then
-		return {} 
+	local _frame = globals.state.current_frame
+	if not SnapshotHistory.has(_frame, _frame - 1) then
+		return {}
 	end
 
 	-- Guard-cancel training targets whichever player is currently the
@@ -98,9 +96,11 @@ local function guardCancelCheck(run_dummy_input, macroLua_funcs)
 	local defender_prefix = "p"..defender_num
 	local _defender = player_objects[defender_num]
 
-	local current = last_dummy_dict[globals.state.current_frame]
-	local prev    = last_dummy_dict[globals.state.current_frame - 1]
-	local state_minus_2  = last_dummy_dict[globals.state.current_frame - 2]
+	-- Read fields from these now, don't stash them: snapshot-history.lua
+	-- recycles a snapshot's table after DEPTH frames.
+	local current = SnapshotHistory.at(_frame)
+	local prev    = SnapshotHistory.at(_frame - 1)
+	local state_minus_2  = SnapshotHistory.at(_frame - 2)
 	local delay = globals.config.options.gc_delay
 	local delay_type = "delay_before"
 	-- wasJustGuarding's rising-edge/latch logic moved to registerStart's

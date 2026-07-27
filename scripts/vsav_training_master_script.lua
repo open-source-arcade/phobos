@@ -47,11 +47,12 @@ preMatchHook()
 
 globals = require 'scripts.globals'
 
--- Prev/current per-frame dummy-state snapshots, read by playerObject.lua
--- (dash/pursuit/pushblock/jump-in tracking) and guardCancel.lua
--- (reversal/dash timing) -- live, not the dead debug-graph mechanism
--- (last_dummy_config) that used to sit alongside this and got removed.
-last_dummy_dict = {}
+-- Prev/current per-frame dummy-state snapshots (read by guardCancel.lua for
+-- reversal/dash timing) now live behind scripts/state/snapshot-history.lua
+-- instead of the bare `last_dummy_dict` global this used to declare: the
+-- ring reuses its snapshot tables, which removed ~300 KB/s of garbage.
+-- Honour the configured window if one is set.
+require('scripts.state.snapshot-history').configure(globals.stats.dummy_snapshot_history_max)
 
 hotkeysHook.registerAll()
 

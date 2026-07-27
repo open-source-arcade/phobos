@@ -265,138 +265,151 @@ local function get_distance_between_players()
     return distance
 end
 
-local config = {}
-local function get_dummy_state()
-    config = {
-        distance_between_players = get_distance_between_players(),
+-- Fills `out` IN PLACE when given, so a caller that owns a recycled
+-- table (scripts/state/snapshot-history.lua) pays no allocation per
+-- frame. Measured: building this table fresh costs 5.06 KB a call, and
+-- it is called about twice per displayed frame -- ~600 KB/s of garbage,
+-- which is the sawtooth the profiler shows. Without `out` it still
+-- allocates, for callers that genuinely want their own copy.
+-- Buffers for the dummy_state_service stream (see the updater below for
+-- why these are separate from the snapshot-history ring).
+local SERVICE_BUFFERS = 4
+local service_buffers = {}
+for i = 1, SERVICE_BUFFERS do service_buffers[i] = {} end
+local service_slot = 0
 
-        p1_char               = get_character(p1_base_addr),
-        p1_status_1           = parse_status_1(p1_base_addr),
-        p1_status_2           = parse_status_2(p1_base_addr),
-        p1_block_stun_timer   = memory.readbyte(MemoryMap.PlayerAbsolute.P1_BLOCK_STUN_TIMER),
-        p1_proxy_block        = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x0C,
-        p1_block_state        = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x00,
-        p1_es_attack_flag     = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x12,
-        p1_ex_attack_flag     = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x10,
-        p1_dashing            = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x14,
-        p1_attack_flag        = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.IS_ATTACKING)) ~= 0x00,
-        p1_reversal           = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.REVERSAL)),
-        p1_facing             = get_p1_facing(),
-        p1_away_btn           = get_p1_away(),
-        p1_toward_btn         = get_p1_towards(),
-        p1_is_dashing         = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.IS_DASHING)) ~= 0,
-        p1_is_attacking       = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.IS_ATTACKING)) ~= 0,
-        p1_in_air             = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.AIR_STATE)) ~= 0,
-        p1_y                  = memory.readword(MemoryMap.addr(1, MemoryMap.Player.Y_POS)),
-        p1_guarding           = memory.readbyte(MemoryMap.PlayerAbsolute.P1_GUARDING) ~= 0,
-        p1_is_blocking_or_hit = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.BLOCKING_OR_HIT_FLAG)) == 2,
-        p1_pushback_timer     = memory.readword(MemoryMap.addr(1, MemoryMap.Player.PUSHBACK_TIMER)),
-        p1_is_crouching       = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.IS_CROUCHING)) ~= 0,
+local function get_dummy_state(out)
+    local c = out or {}
+    c.distance_between_players = get_distance_between_players()
+
+    c.p1_char = get_character(p1_base_addr)
+    c.p1_status_1 = parse_status_1(p1_base_addr)
+    c.p1_status_2 = parse_status_2(p1_base_addr)
+    c.p1_block_stun_timer = memory.readbyte(MemoryMap.PlayerAbsolute.P1_BLOCK_STUN_TIMER)
+    c.p1_proxy_block = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x0C
+    c.p1_block_state = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x00
+    c.p1_es_attack_flag = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x12
+    c.p1_ex_attack_flag = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x10
+    c.p1_dashing = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x14
+    c.p1_attack_flag = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.IS_ATTACKING)) ~= 0x00
+    c.p1_reversal = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.REVERSAL))
+    c.p1_facing = get_p1_facing()
+    c.p1_away_btn = get_p1_away()
+    c.p1_toward_btn = get_p1_towards()
+    c.p1_is_dashing = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.IS_DASHING)) ~= 0
+    c.p1_is_attacking = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.IS_ATTACKING)) ~= 0
+    c.p1_in_air = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.AIR_STATE)) ~= 0
+    c.p1_y = memory.readword(MemoryMap.addr(1, MemoryMap.Player.Y_POS))
+    c.p1_guarding = memory.readbyte(MemoryMap.PlayerAbsolute.P1_GUARDING) ~= 0
+    c.p1_is_blocking_or_hit = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.BLOCKING_OR_HIT_FLAG)) == 2
+    c.p1_pushback_timer = memory.readword(MemoryMap.addr(1, MemoryMap.Player.PUSHBACK_TIMER))
+    c.p1_is_crouching = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.IS_CROUCHING)) ~= 0
         -- "tech_hit" is VSAV's pushblock mechanic (a defensive maneuver in
         -- response to being hit/blocking, same category as GC), not throw
         -- teching -- p1_tech_hit's "did P1 successfully pushblock" is
         -- detected via the OTHER player's pushback timer reacting (the
         -- attacker gets shoved back), so p2_tech_hit mirrors that with the
         -- addresses swapped.
-        p1_tech_hit           = memory.readword(MemoryMap.addr(2, MemoryMap.Player.PUSH_BLOCK_PUSHBACK_TIMER)) ~= 0,
-        p2_tech_hit           = memory.readword(MemoryMap.addr(1, MemoryMap.Player.PUSH_BLOCK_PUSHBACK_TIMER)) ~= 0,
-        p1_can_pursuit        = p1_can_pursuit,
-        p1_pursuit_ok         = get_pursuit_ok(1),
+    c.p1_tech_hit = memory.readword(MemoryMap.addr(2, MemoryMap.Player.PUSH_BLOCK_PUSHBACK_TIMER)) ~= 0
+    c.p2_tech_hit = memory.readword(MemoryMap.addr(1, MemoryMap.Player.PUSH_BLOCK_PUSHBACK_TIMER)) ~= 0
+    c.p1_can_pursuit = p1_can_pursuit
+    c.p1_pursuit_ok = get_pursuit_ok(1)
 
-        p1_chain              = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.CHAIN_FLAG)) ~= 0x00,
-        p1_dash_Attack        = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.DASH_ATTACK)) ~= 0x00,
-        p1_is_tech_hit        = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.IS_TECH_HIT)) ~= 0,
-        p1_otg_restriction    = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.OTG_RESTRICTION)) ~= 0,
-        p1_DF_on_the_crab     = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.DARK_FORCE_ON_CRAB)) ~= 0,
-        p1_disarmament        = memory.readbyte(MemoryMap.SYSTEM_BASE + MemoryMap.Match.DISARMAMENT) ~= 0,
-        p1_time_over_lose     = memory.readbyte(MemoryMap.SYSTEM_BASE + MemoryMap.Match.TIME_OVER_LOSE) ~= 0,
-        p1_time_over_win      = memory.readbyte(MemoryMap.SYSTEM_BASE + MemoryMap.Match.TIME_OVER_WIN) ~= 0,
-        p1_disarmament_intro  = memory.readbyte(MemoryMap.SYSTEM_BASE + MemoryMap.Match.DISARMAMENT_INTRO) ~= 0,
-        p1_is_hit             = memory.readdword(MemoryMap.addr(1, MemoryMap.Player.ACTION_STATE)) == 0x02020400,
-        p1_not_actively_hurt  = memory.readword(MemoryMap.addr(1, MemoryMap.Player.ACTION_STATE)) == 0x0200,
-        p1_is_special         = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x0E,
-        p1_is_es              = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x10,
-        p1_is_ex              = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x12,
-        p1_is_df_startup      = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x16,
-        p1_is_df_recovery     = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x1A,
-        p1_jump_attack        = memory.readword(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x0606,
-        p1_cancel_timer       = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.CANCEL_TIMER)) ~= 0,
-        p1_ground_special     = p1_ground_special,
+    c.p1_chain = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.CHAIN_FLAG)) ~= 0x00
+    c.p1_dash_Attack = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.DASH_ATTACK)) ~= 0x00
+    c.p1_is_tech_hit = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.IS_TECH_HIT)) ~= 0
+    c.p1_otg_restriction = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.OTG_RESTRICTION)) ~= 0
+    c.p1_DF_on_the_crab = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.DARK_FORCE_ON_CRAB)) ~= 0
+    c.p1_disarmament = memory.readbyte(MemoryMap.SYSTEM_BASE + MemoryMap.Match.DISARMAMENT) ~= 0
+    c.p1_time_over_lose = memory.readbyte(MemoryMap.SYSTEM_BASE + MemoryMap.Match.TIME_OVER_LOSE) ~= 0
+    c.p1_time_over_win = memory.readbyte(MemoryMap.SYSTEM_BASE + MemoryMap.Match.TIME_OVER_WIN) ~= 0
+    c.p1_disarmament_intro = memory.readbyte(MemoryMap.SYSTEM_BASE + MemoryMap.Match.DISARMAMENT_INTRO) ~= 0
+    c.p1_is_hit = memory.readdword(MemoryMap.addr(1, MemoryMap.Player.ACTION_STATE)) == 0x02020400
+    c.p1_not_actively_hurt = memory.readword(MemoryMap.addr(1, MemoryMap.Player.ACTION_STATE)) == 0x0200
+    c.p1_is_special = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x0E
+    c.p1_is_es = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x10
+    c.p1_is_ex = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x12
+    c.p1_is_df_startup = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x16
+    c.p1_is_df_recovery = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x1A
+    c.p1_jump_attack = memory.readword(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE)) == 0x0606
+    c.p1_cancel_timer = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.CANCEL_TIMER)) ~= 0
+    c.p1_ground_special = p1_ground_special
 
-        p2_char               = get_character(p2_base_addr),
-        p2_status_1           = parse_status_1(p2_base_addr),
-        p2_status_2           = parse_status_2(p2_base_addr),
-        p2_knocked_down       = memory.readbyte(dummy_knocked_down_addr), -- our knocked down is actually guard stun
-        p2_facing             = get_p2_facing(),
-        p2_away_btn           = get_p2_away(),
-        p2_toward_btn         = get_p2_towards(),
+    c.p2_char = get_character(p2_base_addr)
+    c.p2_status_1 = parse_status_1(p2_base_addr)
+    c.p2_status_2 = parse_status_2(p2_base_addr)
+    c.p2_knocked_down = memory.readbyte(dummy_knocked_down_addr) -- our knocked down is actually guard stun
+    c.p2_facing = get_p2_facing()
+    c.p2_away_btn = get_p2_away()
+    c.p2_toward_btn = get_p2_towards()
         -- ~= 0 added to match p1_is_dashing/p1_in_air's boolean coercion --
         -- these returned the raw byte before, which would have silently
         -- broken `delta.current == true`-style checks (1 ~= true in Lua)
         -- once trackers started subscribing to these for PlayerRoles
         -- bidirectionality.
-        p2_is_dashing         = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.IS_DASHING)) ~= 0,
-        p2_in_air             = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.AIR_STATE)) ~= 0,
-        p2_guarding           = memory.readbyte(MemoryMap.PlayerAbsolute.P2_GUARDING) ~= 0,
-        p2_is_blocking_or_hit = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.BLOCKING_OR_HIT_FLAG)) == 2,
-        p2_is_attacking       = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.IS_ATTACKING)) ~= 0,
-        p2_y                  = memory.readword(MemoryMap.addr(2, MemoryMap.Player.Y_POS)),
-        p2_pushback_timer     = memory.readword(MemoryMap.addr(2, MemoryMap.Player.PUSHBACK_TIMER)),
+    c.p2_is_dashing = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.IS_DASHING)) ~= 0
+    c.p2_in_air = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.AIR_STATE)) ~= 0
+    c.p2_guarding = memory.readbyte(MemoryMap.PlayerAbsolute.P2_GUARDING) ~= 0
+    c.p2_is_blocking_or_hit = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.BLOCKING_OR_HIT_FLAG)) == 2
+    c.p2_is_attacking = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.IS_ATTACKING)) ~= 0
+    c.p2_y = memory.readword(MemoryMap.addr(2, MemoryMap.Player.Y_POS))
+    c.p2_pushback_timer = memory.readword(MemoryMap.addr(2, MemoryMap.Player.PUSHBACK_TIMER))
         -- KNOWN_ISSUES #2 resolved: the stride-based address
         -- (P2_BLOCK_STUN_TIMER_ALT, == P1_BLOCK_STUN_TIMER + PLAYER_STRIDE)
         -- confirmed correct, not the bare literal P2_BLOCK_STUN_TIMER.
         -- This field was previously dead (zero consumers) using the wrong
         -- address; now live via state-events.lua for guardCancel.lua.
-        p2_block_stun_timer   = memory.readbyte(MemoryMap.PlayerAbsolute.P2_BLOCK_STUN_TIMER_ALT),
-        p2_proxy_block        = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.ACTION_SUB_STATE)) == 0x0C,
-        p2_block_state        = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.ACTION_SUB_STATE)) == 0x00,
-        p2_attack_flag        = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.IS_ATTACKING)) ~= 0x00,
-        p2_reversal           = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.REVERSAL)),
-        p2_reversal_frame     = memory.readdword(MemoryMap.addr(2, MemoryMap.Player.ACTION_STATE)) == 0x02020400,
-        p2_is_crouching       = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.IS_CROUCHING)),
-        p2_can_pursuit        = p2_can_pursuit,
-        p2_chain              = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.CHAIN_FLAG)) ~= 0,
-        p2_dash_Attack        = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.DASH_ATTACK)) ~= 0,
-        p2_is_tech_hit        = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.IS_TECH_HIT)) ~= 0,
-        p2_otg_restriction    = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.OTG_RESTRICTION)) ~= 0,
-        p2_DF_on_the_crab     = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.DARK_FORCE_ON_CRAB)) ~= 0,
-        p2_disarmament        = memory.readbyte(MemoryMap.SYSTEM_BASE + MemoryMap.Match.DISARMAMENT) ~= 0,
-        p2_time_over_lose     = memory.readbyte(MemoryMap.SYSTEM_BASE + MemoryMap.Match.TIME_OVER_LOSE) ~= 0,
-        p2_time_over_win      = memory.readbyte(MemoryMap.SYSTEM_BASE + MemoryMap.Match.TIME_OVER_WIN) ~= 0,
-        p2_disarmament_intro  = memory.readbyte(MemoryMap.SYSTEM_BASE + MemoryMap.Match.DISARMAMENT_INTRO) ~= 0,
-        p2_is_hit             = memory.readdword(MemoryMap.addr(2, MemoryMap.Player.ACTION_STATE)) == 0x02020400,
-        p2_not_actively_hurt  = memory.readword(MemoryMap.addr(2, MemoryMap.Player.ACTION_STATE)) == 0x0200,
-        p2_is_special         = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.ACTION_STATE)) == 0x0E,
-        p2_is_es              = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.ACTION_STATE)) == 10,
-        p2_is_ex              = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.ACTION_STATE)) == 12,
-        p2_is_df_startup      = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.ACTION_STATE)) == 16,
-        p2_is_df_recovery     = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.ACTION_STATE)) == 0x1A,
-        p2_jump_attack        = memory.readword(MemoryMap.addr(2, MemoryMap.Player.ACTION_SUB_STATE)) == 0x0606,
-        p2_cancel_timer       = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.CANCEL_TIMER)) ~= 0,
-        p2_ground_special     = p2_ground_special,
-        p2_pursuit_ok         = get_pursuit_ok(2),
+    c.p2_block_stun_timer = memory.readbyte(MemoryMap.PlayerAbsolute.P2_BLOCK_STUN_TIMER_ALT)
+    c.p2_proxy_block = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.ACTION_SUB_STATE)) == 0x0C
+    c.p2_block_state = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.ACTION_SUB_STATE)) == 0x00
+    c.p2_attack_flag = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.IS_ATTACKING)) ~= 0x00
+    c.p2_reversal = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.REVERSAL))
+    c.p2_reversal_frame = memory.readdword(MemoryMap.addr(2, MemoryMap.Player.ACTION_STATE)) == 0x02020400
+    c.p2_is_crouching = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.IS_CROUCHING))
+    c.p2_can_pursuit = p2_can_pursuit
+    c.p2_chain = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.CHAIN_FLAG)) ~= 0
+    c.p2_dash_Attack = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.DASH_ATTACK)) ~= 0
+    c.p2_is_tech_hit = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.IS_TECH_HIT)) ~= 0
+    c.p2_otg_restriction = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.OTG_RESTRICTION)) ~= 0
+    c.p2_DF_on_the_crab = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.DARK_FORCE_ON_CRAB)) ~= 0
+    c.p2_disarmament = memory.readbyte(MemoryMap.SYSTEM_BASE + MemoryMap.Match.DISARMAMENT) ~= 0
+    c.p2_time_over_lose = memory.readbyte(MemoryMap.SYSTEM_BASE + MemoryMap.Match.TIME_OVER_LOSE) ~= 0
+    c.p2_time_over_win = memory.readbyte(MemoryMap.SYSTEM_BASE + MemoryMap.Match.TIME_OVER_WIN) ~= 0
+    c.p2_disarmament_intro = memory.readbyte(MemoryMap.SYSTEM_BASE + MemoryMap.Match.DISARMAMENT_INTRO) ~= 0
+    c.p2_is_hit = memory.readdword(MemoryMap.addr(2, MemoryMap.Player.ACTION_STATE)) == 0x02020400
+    c.p2_not_actively_hurt = memory.readword(MemoryMap.addr(2, MemoryMap.Player.ACTION_STATE)) == 0x0200
+    c.p2_is_special = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.ACTION_STATE)) == 0x0E
+    c.p2_is_es = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.ACTION_STATE)) == 10
+    c.p2_is_ex = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.ACTION_STATE)) == 12
+    c.p2_is_df_startup = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.ACTION_STATE)) == 16
+    c.p2_is_df_recovery = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.ACTION_STATE)) == 0x1A
+    c.p2_jump_attack = memory.readword(MemoryMap.addr(2, MemoryMap.Player.ACTION_SUB_STATE)) == 0x0606
+    c.p2_cancel_timer = memory.readbyte(MemoryMap.addr(2, MemoryMap.Player.CANCEL_TIMER)) ~= 0
+    c.p2_ground_special = p2_ground_special
+    c.p2_pursuit_ok = get_pursuit_ok(2)
 
-        enable_roll  = setShouldRoll(),
-        guard_action = get_guard_action(),
-        gc_button    = get_gc_button(),
+    c.enable_roll = setShouldRoll()
+    c.guard_action = get_guard_action()
+    c.gc_button = get_gc_button()
 
-        counter_attack_button = get_counter_attack_button(),
-        counter_attack_stick  = get_counter_attack_stick(),
+    c.counter_attack_button = get_counter_attack_button()
+    c.counter_attack_stick = get_counter_attack_stick()
 
-        recording_slot = get_recording_slot(), 
+    c.recording_slot = get_recording_slot()
 
-        pb_type        = get_pb_type(),
-        pb_type_rec    = get_pb_type_rec(),
-        p1_char_specific_reversal = get_p1_char_specific_reversal(),
-        p1_reversal_strength      = get_p1_reversal_strength(),
-        p2_char_specific_reversal = get_p2_char_specific_reversal(),
-        p2_reversal_strength      = get_p2_reversal_strength(),
+    c.pb_type = get_pb_type()
+    c.pb_type_rec = get_pb_type_rec()
+    c.p1_char_specific_reversal = get_p1_char_specific_reversal()
+    c.p1_reversal_strength = get_p1_reversal_strength()
+    c.p2_char_specific_reversal = get_p2_char_specific_reversal()
+    c.p2_reversal_strength = get_p2_reversal_strength()
 
-        refresh_dummy = get_dummy_state,
+    c.refresh_dummy = get_dummy_state
 
-    }
-    return config
+    return c
 end
+
+local register_before_api = { get_dummy_state = get_dummy_state }
 
 local dummyStateModule = {
     ["registerBefore"] = function()
@@ -406,12 +419,24 @@ local dummyStateModule = {
         set_min_pb_inputs()
         set_pursuit_hooks()
         set_ground_special()
-        return {
-            get_dummy_state = get_dummy_state,
-        }
+        -- Constant table, not a fresh one per call: this runs every frame
+        -- and the contents never vary.
+        return register_before_api
     end,
     ["dummy_state_service_updater"] = function(cycle, frame, tick)
-        local state = get_dummy_state()
+        -- Own rotation, deliberately NOT the snapshot-history ring: that
+        -- ring advances once per displayed frame, this fires on the
+        -- frameskip-tick cadence, and sharing it would let two writers
+        -- claim the same slot in one frame -- which is exactly how
+        -- Reactive.delta's at(0) and at(1) would end up aliasing and
+        -- every state-delta trainer would silently stop firing
+        -- (current would always equal previous).
+        --
+        -- delta only ever reads at(0)/at(1), so 2 buffers is the real
+        -- requirement; 4 is cheap (~20 KB once) and leaves margin if
+        -- something ever reads one deeper.
+        service_slot = (service_slot % SERVICE_BUFFERS) + 1
+        local state = get_dummy_state(service_buffers[service_slot])
         state["cycle"] = cycle
         state["frame"] = frame
         state["tick"] = tick
