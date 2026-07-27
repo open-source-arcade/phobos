@@ -151,3 +151,107 @@ loads last — and clobbers others in turn. This broke twice.
 - Some addresses are phase-dependent — the same bytes mean different things on
   the select screen and mid-match (char_id `0x0B` is Zabel in one context and
   Random Select in another). Qualify *when* a value is read before naming it.
+
+## Loading the training stack from a harness
+
+`scripts/vsav_training_master_script.lua` is an ENTRY POINT, not a
+library. Three separate things bite, and all three present identically
+as a silent hang:
+
+1. `require` **never returns** -- it ends in `while true do ... end`.
+   Everything after the require is dead code. Require
+   `scripts.app` instead, which does the same wiring and RETURNS; call
+   `app.run()` last, or `app.step()` to drive frames yourself.
+2. The stack reads assets **relative to cwd**, and FBNeo chdirs to the
+   script's own directory. `inputHistory.lua` does
+   `gd.createFromPng("images/1_dir.png")`, which only resolves from
+   `scripts/`. A harness in `dev-scripts/` dies with "attempt to index a
+   nil value".
+3. Loading **yields**, so it cannot be wrapped in `pcall` -- "attempt to
+   yield across C-call boundary", before the stack ever loads.
+
+`emu.registerbefore/after` REPLACE rather than chain. Registering after
+the app loads silently drops the app's own hooks; intercept the
+registration function before requiring the app instead.
+
+The stack's controller also overwrites `joypad.set` later in the frame,
+so a probe that loads the stack cannot drive input. Patching global
+`joypad.set` to merge inputs breaks startup outright. Drive input in a
+harness that does NOT load the stack (like the savestate sweep), and
+hand state over via a savestate.
+
+## Sample on the TICK clock, not the frame clock
+
+VSAV computes logic on an internal frameskip cadence: at "turbo 3" one
+tick in four is computed and **never displayed**. Anything hooked to
+`emu.registerbefore` is structurally blind to those ticks -- a state
+that exists only inside one is invisible, deterministically, on a known
+schedule (`scripts/state/frameskip.lua` can predict exactly which).
+
+`scripts/core/frameskip-service.lua` publishes a per-TICK stream via an
+exec hook at the frameskip routine's return, and
+`scripts/dev/investigate.lua` defaults to it. Note the service registers
+its hook in ITS `registerStart`, which only runs during a full app boot
+-- a lightweight harness must start it explicitly or the stream never
+fires and the run times out with no samples and no error.
+
+Beware which denominator a rate has. At turbo 3 the per-TICK skip rate
+is 0.250 but a probe sampling once per DRAWN frame sees 0.333. Comparing
+one against the other sent a whole investigation hunting a decoding bug
+that did not exist.
+
+## Don't settle-and-hope; gate on state the game publishes
+
+Twice in one session a probe used "wait N frames, then sample" and
+silently measured the wrong window: a 60-frame settle outlasted the
+~40-frame jump it was meant to capture, and a match-start sample sat
+inside the round-start freeze so nothing animated. Both produced clean,
+confident, meaningless output.
+
+Gate on something the game says: `scripts/state/game-phase.lua` for
+match/CSS phase, `0x12D` ("In-Match, No Active Battle Indicator") for
+the round-start freeze, then add a margin.
+
+## Make the instrument prove it could have failed
+
+A measurement that cannot detect the thing it is for reads exactly like
+a clean result. Two habits that caught real problems today:
+
+* **Run the control.** Two runs of IDENTICAL code disagreeing is the
+  cheapest possible check. A hitbox fingerprint "regression" turned out
+  to be pure frameskip phase noise, and only the control found it.
+* **Assert the input varied.** `investigate.lua` fails a run with only
+  one distinct state; the sync probe fails when a one-frame shift would
+  be undetectable; `sprite-map` refuses a palette that never changes
+  (a static HUD is a perfect constant function of the animation and
+  would otherwise join the character's sprite group).
+
+## Some API gotchas that fail silently
+
+* `memory.getregister` wants a CPU-qualified name: `"m68000.d0"`, not
+  `"d0"`. Bare names return nil, so a hook looks like it captured no CPU
+  state rather than like the question was malformed.
+* `imgui.TextColored` takes **0-255** components in this binding, not
+  ImGui's native floats. Floats render near-black.
+* `imgui.Checkbox` returns **(changed, new_value)**. Keeping the first
+  return makes every toggle snap back the following frame.
+* `lemalta --target` / `--lua` are TOP-LEVEL options: they precede the
+  subcommand (`lemalta --target desktop test ...`).
+* `lemalta status` already exists (live FBNeo instances) -- it is not a
+  free name for a cross-repo version command.
+
+## Reading the ROM
+
+Use `tools/ghidra_rom.py`, not a hand-typed `analyzeHeadless` line. It
+resolves the install and project by content (the way lemalta resolves
+its siblings), and caches dumps by range -- 5.7s to 0.03s on a repeat.
+
+It deliberately refuses to guess between projects: this machine holds
+both `vsavj.gpr` and `revsav.gpr`, and picking alphabetically reads a
+DIFFERENT program image where addresses still resolve and bytes still
+look plausible.
+
+And prefer the instructions over the annotation prose when they
+disagree. `0x008E5E`'s comment says "% 31"; the instruction is
+`ANDI.W #$001F` -- mod 32. Assuming 31 gave 8/31 = 0.258 for a rate that
+is really 8/32 = 0.250, and cost an afternoon.
