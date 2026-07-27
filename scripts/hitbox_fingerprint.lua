@@ -27,9 +27,11 @@
   genuinely change frame to frame. A delay-buffer error then shows up as
   a shifted sequence.
 
-  Loads the stack the same way alloc_profile_run.lua does; see that
-  file's header for why this lives in scripts/, why there is no pcall,
-  and why the require never returns.
+  Loads the stack via scripts/app.lua, which returns -- so this registers
+  an ordinary chained after-hook instead of monkey-patching an unrelated
+  module for a per-frame tick, which is what it had to do when the entry
+  point never returned. Still lives in scripts/ because the stack reads
+  its assets relative to cwd.
 
   RUN (writes hitbox_fingerprint.ndjson beside this file):
     lemalta test --lua /home/nbee/dev/anita/phobos/scripts/hitbox_fingerprint.lua \
@@ -72,7 +74,7 @@ local run = Dev.begin{
 if not run then return end
 local log, KEYS = run.log, run.keys
 
-local sampling = false
+local done = false
 local ticks = 0        -- probe-local clock, driven by the emulated frame hook
 local frames = 0
 local nonzero = 0
@@ -111,6 +113,7 @@ end
 
 local function sample()
   ticks = ticks + 1
+  if done then return end
   if ticks < SETTLE then return end
   drive()
 
@@ -129,7 +132,6 @@ local function sample()
       fc = emu.framecount() })
 
   if frames >= FRAMES then
-    sampling = false
     local total = 0
     local distinct = {}
     for i, v in ipairs(sums) do
@@ -150,21 +152,22 @@ local function sample()
       ("boxes actually changed over time (%d distinct fingerprints; a static "
        .. "scene would give ~1 and could not detect an off-by-one)"):format(ndistinct))
     Dev.finish(run)
+    done = true
   end
 end
 
--- Per-frame hook: piggyback the profiler's frame tick, which
--- hooks/register-before.lua calls unconditionally at the top of every
--- frame. emu.registerafter is unusable here -- the master script
--- installs its own and there is no "after the require" to chain from,
--- since the require never returns.
-local AllocProfiler = require 'scripts.dev.alloc-profiler'
-local real_frame = AllocProfiler.frame
-sampling = true
-AllocProfiler.frame = function()
-  real_frame()
-  if sampling then sample() end
-end
+-- Chain a normal after-hook onto the app's own.
+--
+-- This used to piggyback allocProfiler.frame() -- monkey-patching an
+-- unrelated module purely to obtain a per-frame tick -- because the old
+-- entry point never returned, so there was no "after the app loads" in
+-- which to register anything. scripts/app.lua returns now, so this is
+-- just a hook chained the ordinary way.
+local app = require 'scripts.app'
+local prev_after = emu.registerafter(function()
+  if prev_after then prev_after() end
+  sample()
+end)
 
-log("# handing control to the training stack's main loop")
-require 'scripts.vsav_training_master_script'
+log("# app wired; running its loop")
+app.run()
