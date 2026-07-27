@@ -211,11 +211,27 @@ Ghidra project at `~/dev/vsav_knowledge` (`vsavj.gpr`; **set
 `GHIDRA_PROJECT=vsavj`** — `revsav.gpr` is also there and picking
 alphabetically silently reads a different image).
 
-**Query it directly** — it is a plain JSON dict keyed by uppercase hex,
-so a five-line Python join is all the tooling required. Search
-*broadly* (`anim|sprite|idle|walk|dash|attack|frame`), not for the one
-structure name you have in mind; that narrow search is what produced
-the wrong conclusion above.
+**`tools/anim_names_from_rom.py` does the join** — it resolves the
+annotations by content (via `annotations_xref.find_annotations`), so
+there is nothing to configure:
+
+```
+tools/anim_names_from_rom.py                      # coverage, all characters
+tools/anim_names_from_rom.py --char DE            # one character's moves
+tools/anim_names_from_rom.py --ptr 0x12F10A       # -> Forward_Dash_Start frame 3/4
+tools/anim_names_from_rom.py --join capture.ndjson
+tools/anim_names_from_rom.py --audit              # check the invariants
+tools/anim_names_from_rom.py --decode 0x12F0DA    # frame records, from ROM
+```
+
+`--audit` currently reports **177 blocks, 0 overlaps, 0 bad sizes, 0
+prefix/region mismatches**, and was verified against deliberately
+doctored annotations to confirm it catches all three.
+
+When searching the raw JSON by hand, search *broadly*
+(`anim|sprite|idle|walk|dash|attack|frame`), not for the one structure
+name you have in mind; that narrow search is what produced the wrong
+conclusion above.
 
 ### Per-character animation tables
 
@@ -302,14 +318,14 @@ checking across several animations before it is believed.
 
 ## Suggested order
 
-1. **Re-run the capture with Demitri as the driven player**, then join
-   pointers against `annotations/vsavj.json`. This alone should produce
-   a named animation table with no new probe machinery. The Phase 3f
-   prior art already ran Demitri-vs-Morrigan with P1 driven, so it is a
-   known-good configuration to copy.
+1. **Re-run the capture with Demitri as the driven player**, then
+   `tools/anim_names_from_rom.py --join <capture>.ndjson`. This alone
+   should produce a named animation table with no new probe machinery.
+   The Phase 3f prior art already ran Demitri-vs-Morrigan with P1
+   driven, so it is a known-good configuration to copy.
 2. Commit that table the way `frameskip.lua` / `css-grid-map.lua` are
-   committed, with a tool that re-derives and audits it against the
-   annotations.
+   committed. `anim_names_from_rom.py` already does the read-and-audit
+   half; it needs a `--write` mode and a Lua module to write into.
 3. Decide whether the 39 unnamed gaps between Demitri's named blocks
    are worth naming live — that is where the live method still earns
    its keep.
@@ -324,6 +340,7 @@ checking across several animations before it is believed.
 | purpose | tool |
 |---|---|
 | search existing RE | `tools/re_search.py` |
+| **name a captured animation pointer** | **`tools/anim_names_from_rom.py`** (join, coverage, audit, decode) |
 | **named animations / all RE labels** | **`~/dev/anita/fbneo-rr/annotations/vsavj.json`** (16,453 entries — search it broadly) |
 | **the decoded chain + its corrections** | **`~/dev/anita/vsav-knowledge/data/animation-pipeline.json`** |
 | **how that chain was derived** | **`~/dev/anita/fbneo-rr/docs/sprite-sheet-correlation-plan.md`** (Phases 3b–3h) |

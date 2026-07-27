@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""Name VSAV animations by joining captured animation pointers against Ghidra.
+
+Same shape as tools/frameskip_from_rom.py and tools/css_grid_from_rom.py: the
+authoritative data already exists outside this repo, so read it, audit it, and
+report what doesn't line up rather than restating it.
+
+THE JOIN
+
+    0xFF841C (P1) / 0xFF8C1C (P2) holds a pointer into a per-character
+    animation table, walking +0x18 (24 bytes) per displayed frame. The Ghidra
+    annotations name contiguous runs of those entries -- DE_idle, 5HP,
+    Forward_Dash_Start, Midnight_Bliss_3 -- each with an address and a size.
+    So a captured pointer falls inside exactly one named block:
+
+        label       = the move
+        (ptr - addr) // 24 = the frame index within it
+
+    No palette correlation, no live probe, no move injection. This replaced
+    the sampling approach described in docs/animation-mapping-handoff.md.
+
+WHY 24 IS NOT A MAGIC NUMBER
+
+    The stride was measured live (pointer walks 0x12C362 -> C37A -> C392,
+    each +0x18) and, independently, every one of Demitri's 110 named blocks
+    has a size divisible by 24. Two derivations that never saw each other.
+    --audit re-checks that invariant, so if it ever breaks you find out here
+    rather than in a silently-wrong table.
+
+COVERAGE IS UNEVEN, AND THAT IS THE POINT OF --coverage
+
+    Demitri is richly annotated; most characters have an anim_table and a few
+    markers. A capture of an unannotated character produces zero matches,
+    which looks exactly like a broken join -- so this tool always reports the
+    unnamed remainder instead of quietly dropping it.
+
+USAGE
+    tools/anim_names_from_rom.py                      # coverage, all characters
+    tools/anim_names_from_rom.py --char DE            # list one character's moves
+    tools/anim_names_from_rom.py --ptr 0x12F0E0       # name a single pointer
+    tools/anim_names_from_rom.py --join capture.ndjson
+    tools/anim_names_from_rom.py --audit              # check the invariants
+    tools/anim_names_from_rom.py --decode 0x12F0DA    # dump entries from ROM
+"""
+from __future__ import annotations
+
+import argparse
+import bisect
+import json
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from annotations_xref import find_annotations, load_annotations  # noqa: E402
+
+FRAME = 0x18  # 24-byte animation frame record; see the header
+
+# Labels that mark a region or a group rather than a run of frame records.
+# They carry size 1-2, so the size filter already excludes them, but naming
+# them keeps --audit's accounting honest instead of lumping them into "other".
+MARKER = re.compile(r"anim_table$|^(Attacks|Hurt|Projectiles?|\?)$")
+CHAR_TABLE = re.compile(r"^([A-Z]{2,3})_anim_table$")
+
+
+def char_regions(ann: dict[int, dict]) -> list[tuple[int, int, str]]:
+    """(start, end, char) spans, derived from the <XX>_anim_table labels.
+
+    Derived, not hardcoded -- but only approximate, and deliberately so. There
+    are 15 anim_tables for 19 PalMod units, and labels like GA_* (Gallon) turn
+    up inside the span that follows DE_anim_table. Rather than invent a
+    boundary, the span is "table to next table" and --audit reports every
+    label whose own prefix disagrees with the span it landed in. Report the
+    mismatch, don't resolve it silently.
+    """
+    tables = sorted((a, m.group(1)) for a, v in ann.items()
+                    if (m := CHAR_TABLE.match(v.get("label", ""))))
+    if not tables:
+        return []
+    # The LAST region must be bounded by evidence, not left open. Left open it
+    # runs to the end of the image and swallows the palette data at ~0x38xxxx,
+    # where 32-byte entries labelled LP/MP/HP are one RGB444 palette each
+    # (16 colours x 2 bytes) under PalMod's button-collection names -- not
+    # animations, and not malformed ones either. See --audit.
+    blocks = anim_blocks(ann)
+    last = max((a + s for a, s, _ in blocks), default=tables[-1][0])
+    ends = [a for a, _ in tables[1:]] + [max(last, tables[-1][0])]
+    return [(a, e, c) for (a, c), e in zip(tables, ends)]
+
+
+def anim_blocks(ann: dict[int, dict]) -> list[tuple[int, int, str]]:
+    """(addr, size, label) for every annotation that looks like a frame run."""
+    return sorted((a, v["size"], v["label"]) for a, v in ann.items()
+                  if v.get("size", 0) >= FRAME and v["size"] % FRAME == 0)
+
+
+class Namer:
+    def __init__(self, ann: dict[int, dict]):
+        self.blocks = anim_blocks(ann)
+        self.starts = [b[0] for b in self.blocks]
+        self.regions = char_regions(ann)
+
+    def name(self, ptr: int):
+        """-> (label, addr, frames, frame_index) or None if unannotated."""
+        i = bisect.bisect_right(self.starts, ptr) - 1
+        if i < 0:
+            return None
+        addr, size, label = self.blocks[i]
+        if not addr <= ptr < addr + size:
+            return None
+        return label, addr, size // FRAME, (ptr - addr) // FRAME
+
+    def char_of(self, addr: int) -> str:
+        for lo, hi, c in self.regions:
+            if lo <= addr < hi:
+                return c
+        return "??"
+
+
+def read_ptrs(path: Path) -> dict[int, int]:
+    """anim_ptr -> count, from an ndjson capture. Tolerant of nesting."""
+    out: dict[int, int] = {}
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        for scope in (rec, rec.get("d") or {}):
+            if isinstance(scope, dict):
+                for key in ("anim_ptr", "animptr", "anim_pointer"):
+                    v = scope.get(key)
+                    if isinstance(v, int) and v:
+                        out[v] = out.get(v, 0) + 1
+    return out
+
+
+def cmd_coverage(n: Namer) -> int:
+    print(f"{'char':<6}{'region':<22}{'blocks':>7}{'frames':>8}   richest")
+    for lo, hi, c in n.regions:
+        got = [b for b in n.blocks if lo <= b[0] < hi]
+        frames = sum(s // FRAME for _, s, _ in got)
+        top = max(got, key=lambda b: b[1])[2] if got else "-"
+        span = f"0x{lo:06X}-0x{hi:06X}" if hi < (1 << 30) else f"0x{lo:06X}-"
+        print(f"{c:<6}{span:<22}{len(got):>7}{frames:>8}   {top}")
+    print(f"\n{len(n.blocks)} named blocks total, "
+          f"{sum(s // FRAME for _, s, _ in n.blocks)} frames")
+    print("Coverage is uneven by design of the annotation effort, not a bug -- "
+          "work the richly\nannotated characters first, and expect zero "
+          "matches when capturing the others.")
+    return 0
+
+
+def cmd_char(n: Namer, char: str) -> int:
+    span = next((r for r in n.regions if r[2] == char.upper()), None)
+    if span is None:
+        print(f"no anim_table for {char!r}. known: "
+              f"{', '.join(c for _, _, c in n.regions)}", file=sys.stderr)
+        return 2
+    lo, hi, c = span
+    got = [b for b in n.blocks if lo <= b[0] < hi]
+    print(f"{c}  0x{lo:06X}  {len(got)} named blocks\n")
+    print(f"{'addr':<10}{'frames':>7}  label")
+    prev_end = None
+    for addr, size, label in got:
+        if prev_end is not None and addr > prev_end:
+            print(f"{'':<10}{'':>7}  ... {(addr - prev_end)} bytes unnamed")
+        print(f"0x{addr:06X}{size // FRAME:>7}  {label}")
+        prev_end = addr + size
+    return 0
+
+
+def cmd_ptr(n: Namer, ptr: int) -> int:
+    hit = n.name(ptr)
+    if not hit:
+        print(f"0x{ptr:06X}  UNNAMED  (region {n.char_of(ptr)})")
+        return 1
+    label, addr, frames, idx = hit
+    print(f"0x{ptr:06X}  {label}  frame {idx + 1}/{frames}  "
+          f"(block 0x{addr:06X}, char {n.char_of(addr)})")
+    return 0
+
+
+def cmd_join(n: Namer, path: Path) -> int:
+    ptrs = read_ptrs(path)
+    if not ptrs:
+        print(f"no anim_ptr values found in {path}", file=sys.stderr)
+        return 2
+    named: dict[str, set[int]] = {}
+    unnamed: list[int] = []
+    for p in sorted(ptrs):
+        hit = n.name(p)
+        if hit:
+            named.setdefault(hit[0], set()).add(hit[3])
+        else:
+            unnamed.append(p)
+    print(f"{path.name}: {len(ptrs)} distinct pointers, "
+          f"{len(ptrs) - len(unnamed)} named, {len(unnamed)} unnamed\n")
+    for label, idxs in sorted(named.items(), key=lambda kv: -len(kv[1])):
+        print(f"  {label:<34} frames {sorted(i + 1 for i in idxs)}")
+    if unnamed:
+        regions = {n.char_of(p) for p in unnamed}
+        print(f"\n  {len(unnamed)} unnamed, in region(s): "
+              f"{', '.join(sorted(regions))}")
+        print(f"  range 0x{min(unnamed):06X}-0x{max(unnamed):06X}")
+        if not named:
+            print("  ALL unnamed -- check which character the capture ran on "
+                  "before\n  concluding the annotations are thin (see --coverage).")
+    return 0
+
+
+def cmd_audit(n: Namer, ann: dict[int, dict]) -> int:
+    bad = 0
+    overlaps = [(a, b) for a, b in zip(n.blocks, n.blocks[1:])
+                if a[0] + a[1] > b[0]]
+    for a, b in overlaps:
+        print(f"  OVERLAP 0x{a[0]:06X}+{a[1]} ({a[2]}) into 0x{b[0]:06X} ({b[2]})")
+        bad += 1
+
+    # The size filter admits only multiples of 24; anything sized like a frame
+    # run but NOT a multiple is the interesting failure, so look at the raw set
+    # -- but only INSIDE a character animation region. Unscoped, this flags
+    # every 32-byte palette in the image as a broken animation.
+    lo = min(r[0] for r in n.regions)
+    hi = max(r[1] for r in n.regions)
+    odd = [(a, v["size"], v["label"]) for a, v in ann.items()
+           if lo <= a < hi and v.get("size", 0) > FRAME and v["size"] % FRAME
+           and not MARKER.search(v["label"])]
+    for a, s, lb in sorted(odd):
+        print(f"  NOT A MULTIPLE OF {FRAME}: 0x{a:06X} size={s} {lb}")
+        bad += 1
+
+    mismatched = [(a, s, lb) for a, s, lb in n.blocks
+                  if (m := re.match(r"^([A-Z]{2,3})_", lb))
+                  and m.group(1) != n.char_of(a)
+                  and m.group(1) in {c for _, _, c in n.regions}]
+    for a, _, lb in mismatched:
+        print(f"  PREFIX/REGION MISMATCH: 0x{a:06X} {lb} sits in {n.char_of(a)}'s span")
+
+    print(f"\n{len(n.blocks)} blocks: {len(overlaps)} overlaps, "
+          f"{len(odd)} bad sizes, {len(mismatched)} prefix/region mismatches")
+    if mismatched:
+        print("Mismatches are reported, not resolved -- 15 anim_tables cover 19 "
+              "units, so a\nspan boundary is an approximation. Trust the label, "
+              "not the span.")
+    return 1 if bad else 0
+
+
+def cmd_decode(n: Namer, addr: int) -> int:
+    try:
+        from ghidra_rom import dump, GhidraNotFound  # noqa: E402
+    except ImportError as e:  # pragma: no cover
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    hit = next((b for b in n.blocks if b[0] == addr), None)
+    if hit is None:
+        print(f"0x{addr:06X} is not the start of a named block", file=sys.stderr)
+        return 2
+    _, size, label = hit
+    try:
+        b = dump(addr, addr + size)
+    except GhidraNotFound as e:
+        print(f"error: {e}\n(set GHIDRA_PROJECT=vsavj -- revsav.gpr sits beside "
+              f"it and reads a different image)", file=sys.stderr)
+        return 2
+    print(f"{label}  0x{addr:06X}  {size} bytes = {size // FRAME} frames\n")
+    print(f"{'#':>3}  {'type':>4} {'flags':>5}  {'sprite-list':>11}  raw")
+    for i in range(size // FRAME):
+        e = b[i * FRAME:(i + 1) * FRAME]
+        block = int.from_bytes(e[4:8], "big")
+        print(f"{i + 1:>3}  0x{e[0]:02X}   0x{e[1]:02X}   0x{block:08X}  "
+              f"{' '.join(f'{x:02X}' for x in e)}")
+    print("\n+0x00 type marker, +0x01 flags (0x80 = tile-group switch / end),")
+    print("+0x04 longword -> the sprite-list block that draws this pose.")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--annotations", help="override the annotations JSON")
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--char", help="list one character's named animations")
+    g.add_argument("--ptr", help="name a single animation pointer (hex ok)")
+    g.add_argument("--join", type=Path, help="join an ndjson capture's anim_ptr values")
+    g.add_argument("--audit", action="store_true", help="check the invariants")
+    g.add_argument("--decode", help="dump a named block's frame records from ROM")
+    a = ap.parse_args()
+
+    path = Path(a.annotations) if a.annotations else find_annotations()
+    if not path or not path.is_file():
+        print("annotations not found -- set $VSAV_ANNOTATIONS to "
+              "<checkout>/annotations/vsavj.json", file=sys.stderr)
+        return 2
+    ann = load_annotations(path)
+    n = Namer(ann)
+
+    if a.char:
+        return cmd_char(n, a.char)
+    if a.ptr:
+        return cmd_ptr(n, int(a.ptr, 0))
+    if a.join:
+        return cmd_join(n, a.join)
+    if a.audit:
+        return cmd_audit(n, ann)
+    if a.decode:
+        return cmd_decode(n, int(a.decode, 0))
+    print(f"annotations: {path}  ({len(ann)} entries)\n")
+    return cmd_coverage(n)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -72,6 +72,58 @@ looks exactly like an absence of data. This is the same failure as
 settle-and-hope one section down: measuring the wrong window and believing the
 result.
 
+## Anything novel goes in a doc, in the same change that found it
+
+A finding that exists only in a chat transcript is lost. The rule is simple:
+**if you learned something that was not already written down, write it down
+before the task is "done"** — a new address, a corrected layout, a disproved
+assumption, a tool that silently no-ops, a lead you did not have time to chase.
+
+Two things this is not. It is not a changelog: record what a successor needs to
+*act*, not what you did. And it is not a place for confidence you have not
+earned — mark claims (`[ROM]` / `[MEASURED]` / `[OBSERVED]` / `[OPEN]`) so the
+next person knows what to trust, and record **dead ends and negative results
+too**, since an unrecorded dead end gets rediscovered at full price.
+
+Say where the finding came from. A bare fact is much less useful than a fact
+plus the command that produced it.
+
+**This has already gone wrong here.** `LoadAnimationById` and the per-character
+`anim_table` addresses were found, discussed, and left out of the handoff doc,
+which is exactly the failure that doc exists to prevent. Audit your own writeup
+against what you actually found before calling it done.
+
+## A probe should either use existing tooling or become some
+
+Before writing a one-off probe, look at `tools/` and `scripts/dev/` — the thing
+you need often exists (`ghidra_rom.py` for ROM reads, `re_search.py` and
+`annotations_xref.py` for existing RE, `investigate.lua` for RAM/CPU
+experiments). Reach for those first.
+
+When nothing fits, **the question is whether the probe should be a tool, not
+whether writing one is in scope.** The signals are: you would run it more than
+once, someone else would want the same answer, or its result deserves auditing
+later. `frameskip_from_rom.py`, `css_grid_from_rom.py` and
+`anim_names_from_rom.py` all started as throwaway scripts and are now the
+reason those tables can be re-derived instead of trusted.
+
+The shape that keeps paying off: **read the authoritative source, audit the
+committed copy against it, and report what disagrees** — rather than a script
+that prints an answer once and is deleted. Extend an existing tool with a flag
+before adding a new one.
+
+## Say so when the problem is bigger than the task
+
+If the real problem is architectural, or the task as framed cannot work, **say
+that** — clearly, once, with a recommendation — instead of quietly delivering
+the narrow thing. Proposing a new tool, a refactor, or a different approach
+entirely is welcome and expected, including when nobody asked.
+
+Two conditions. Land the actual request as well, or state plainly that you did
+not and why; a design opinion is not a substitute for the work. And keep the
+proposal proportionate — a paragraph naming the problem, the suggested fix, and
+its cost beats a document nobody asked for.
+
 ## Use the test harness, and let it fail fast
 
 Harnesses live in `dev-scripts/`, run via lemalta:
