@@ -29,7 +29,13 @@ local menuModule = {
     end,
     ["guiRegister"] = function()
       Tree.refresh_language()
-      local menu = Tree.build()
+
+      -- Only the move lists are needed every frame (dummyState reads them
+      -- through globals.stats). The widget tree is built ONLY while the
+      -- menu is on screen -- building it unconditionally allocated a
+      -- measured 36.9 KB every frame, 2.2 MB/s, for a tree nothing was
+      -- going to draw.
+      Tree.refresh_move_lists()
 
       if globals then
         local p1_moves, p2_moves = Tree.current_move_lists()
@@ -38,6 +44,7 @@ local menuModule = {
       end
 
       if globals.ui.show_menu then
+        local menu = Tree.build()
         Navigation.handle_input(menu)
         local main_i, sub_i, is_main, popup = Navigation.get_state()
         Render.draw_menu(menu, main_i, sub_i, is_main, popup)

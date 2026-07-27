@@ -314,9 +314,22 @@ end
 -- Rebuilds the reversal-list items every frame (not just on language
 -- switch) since they depend on the current character, then returns the
 -- fresh category/entry tree.
-function Tree.build()
+-- The reversal-name lists alone, without the widget tree.
+--
+-- Split out because these two ARE needed every frame -- menu.lua copies
+-- them into globals.stats.p*_current_move_list, which dummyState's
+-- get_p*_char_specific_reversal() reads on every snapshot -- while the
+-- rest of build() (dozens of widget tables) is only needed when the menu
+-- is actually on screen. Building the whole tree unconditionally cost a
+-- measured 36.9 KB/frame / 2.2 MB/s with the menu CLOSED, which was the
+-- single largest source of Lua garbage in the running trainer.
+function Tree.refresh_move_lists()
   p1_reversal_names = set_p1_reversal_names()
   p2_reversal_names = set_p2_reversal_names()
+end
+
+function Tree.build()
+  Tree.refresh_move_lists()
   p1_reversal_list_menu_item = Widgets.list_menu_item(S.menu.labels.P1_REVERSAL_LIST, training_settings, "p1_reversal_list", p1_reversal_names, 1, nil, S.menu.descriptions.P2_REVERSAL_LIST_DESC )
   p1_reversal_list_menu_item.is_disabled = char_specific_reversal_is_disabled
   p2_reversal_list_menu_item = Widgets.list_menu_item(S.menu.labels.P2_REVERSAL_LIST, training_settings, "p2_reversal_list", p2_reversal_names, 1, nil, S.menu.descriptions.P2_REVERSAL_LIST_DESC)

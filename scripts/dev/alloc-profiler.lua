@@ -38,6 +38,8 @@ local frames = 0
 local window = 0
 local heap_at_start = 0
 local on_finish = nil
+-- Pending window (see AllocProfiler.arm).
+local armed_delay, armed_window, armed_cb = nil, nil, nil
 
 function AllocProfiler.is_enabled() return enabled end
 
@@ -96,15 +98,53 @@ function AllocProfiler.wrap(name, fn)
   return function(...) return AllocProfiler.measure(name, fn, ...) end
 end
 
+-- Arm a window to open in `delay_frames` frames' time.
+--
+-- Needed because vsav_training_master_script.lua ends in an infinite main
+-- loop, so `require`ing it never returns: a caller cannot load the stack
+-- and *then* wait N frames and start profiling, because there is no
+-- "then". Arming first and letting the stack's own per-frame hook open
+-- the window is the only ordering that works. The delay matters because
+-- the snapshot ring allocates its tables lazily over its first DEPTH
+-- frames (snapshot-history.lua), so profiling immediately measures
+-- warmup rather than steady state.
+function AllocProfiler.arm(delay_frames, window_frames, finish_cb)
+  if enabled then return false, "a profiling window is already running" end
+  armed_delay = math.max(0, math.floor(tonumber(delay_frames) or 0))
+  armed_window = window_frames
+  armed_cb = finish_cb
+  return true
+end
+
+function AllocProfiler.is_armed() return armed_delay ~= nil end
+
 -- Call once per frame. Ends the window automatically when it is full, so
 -- the GC can never be left stopped by a caller that forgot to finish.
 function AllocProfiler.frame()
+  if armed_delay then
+    if armed_delay > 0 then
+      armed_delay = armed_delay - 1
+      return
+    end
+    local w, cb = armed_window, armed_cb
+    armed_delay, armed_window, armed_cb = nil, nil, nil
+    AllocProfiler.start(w, cb)
+    return
+  end
   if not enabled then return end
   frames = frames + 1
   if frames >= window then finish() end
 end
 
 -- Sorted rows plus totals. Safe to call after a window has ended.
+--
+-- CAVEAT ON NESTING: measure() calls nest (hooks/register-after.lua wraps
+-- "after.systems", which internally books "cps2-hitbox:after"), and a
+-- parent's delta INCLUDES its children's. So `attributed_kb` double-counts
+-- wherever wrapping is nested, and `unattributed_kb` can go negative --
+-- which is a signal that wrappers nest, NOT that allocation vanished.
+-- Per-site rows are individually correct; only the sum is affected.
+-- Read a nested parent as "this subtree", not "this site alone".
 function AllocProfiler.report(total_growth)
   local rows = {}
   local attributed = 0

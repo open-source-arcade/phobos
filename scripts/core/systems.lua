@@ -24,6 +24,7 @@
 local Systems = {}
 
 local Safe               = require "scripts.core.safe"
+local allocProfiler      = require "scripts.dev.alloc-profiler"
 local vsavScriptModule   = require "scripts.legacy.vsavscriptv2"
 local cps2HitboxModule   = require "scripts.state.cps2-hitboxes"
 local frameDataModule    = require "scripts.trainers.framedata"
@@ -61,14 +62,21 @@ local guiRegisterSystemsAfterCheats = {
 
 -- Each system is dispatched under Safe.call: an error in one system is
 -- isolated (logged once) instead of aborting the rest of the frame's draws.
+-- Every dispatched system is also booked against its own name by the
+-- allocation profiler (a no-op unless a window is running). This is the
+-- one chokepoint every draw/after system passes through, so instrumenting
+-- here attributes hud, hitboxes, menu, input history, framedata and macro
+-- without touching any of them.
+local P = allocProfiler.measure
+
 local function run(systems, hook_name)
   for _, system in ipairs(systems) do
     local fn = system.module[hook_name]
     if fn and (not system.when or system.when()) then
       if system.args then
-        Safe.call(system.name, fn, system.args())
+        P(system.name, Safe.call, system.name, fn, system.args())
       else
-        Safe.call(system.name, fn)
+        P(system.name, Safe.call, system.name, fn)
       end
     end
   end

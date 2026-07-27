@@ -10,6 +10,8 @@ local systemsModule    = require 'scripts.core.systems'
 local vsavScriptModule = require 'scripts.legacy.vsavscriptv2'
 local languagePicker   = require 'scripts.ui.language-picker'
 local Safe             = require 'scripts.core.safe'
+local allocProfiler    = require 'scripts.dev.alloc-profiler'
+local P = allocProfiler.measure
 
 local function frame()
 	if globals == nil or globals.config.options == nil then
@@ -33,9 +35,9 @@ local function frame()
 	)
 		return
 	end
-	systemsModule.guiRegisterBeforeCheats()
-	vsavScriptModule.runCheats()
-	systemsModule.guiRegisterAfterCheats()
+	P("gui.beforeCheats", systemsModule.guiRegisterBeforeCheats)
+	P("gui.runCheats", vsavScriptModule.runCheats)
+	P("gui.afterCheats", systemsModule.guiRegisterAfterCheats)
 end
 
 return function()
