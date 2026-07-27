@@ -51,6 +51,12 @@ local A_LOGIC = BASE + MemoryMap.Match.LOGICAL_FRAME_COUNTER
 local A_ANIM  = BASE + MemoryMap.Match.ANIMATION_FRAME_COUNTER
 local A_SKIP  = BASE + MemoryMap.Match.FRAMESKIP_FLAG
 local A_LAST  = BASE + MemoryMap.Match.LAST_FRAME_SKIPPED
+-- 0xFF8116, the value the frameskip routine at 0x008E4C actually reads
+-- (per the Ghidra annotations) to index the pattern table at ROM 0x8e6c.
+-- Read rather than assumed: the training setting of the same name did
+-- not predict the observed skip rate, so the mapping between them is not
+-- the identity.
+local A_SPEED = BASE + 0x116
 
 local probe = SyncProbe.new{ window = 900 }
 local pipeline = PipelineProbe.new()
@@ -90,6 +96,13 @@ local function report()
   end
   -- The floor under every figure above: is the overlay even painted with
   -- RAM in the state that produced the picture?
+  -- Observed skip cadence vs what the ROM pattern table predicts.
+  local speed = memory.readbyte(A_SPEED)
+  log(("# GAME SPEED byte at 0xFF8116 = %d (0x%02X)"):format(speed, speed))
+  log(("# training_settings.game_speed = %s")
+    :format(tostring(globals and globals.config and globals.config.options
+            and globals.config.options.game_speed)))
+
   local pr = pipeline:report()
   log(("# PIPELINE draw-vs-end-of-frame  emu %s  anim %s  logic %s  (n %d)")
     :format(tostring(pr.emu.mode), tostring(pr.anim.mode),
@@ -101,9 +114,16 @@ local function report()
   Dev.check(run, true, pipeline:verdict())
 
   local varies = probe:varies_by_cycle()
-  log(("# VERDICT: %s"):format(varies
-    and "lag VARIES with frameskip cycle - no single DRAW_DELAY fits all"
-    or ("lag is consistent at " .. tostring(d.mode) .. " logic frame(s)")))
+  -- Careful with the wording: a lag that varies in LOGIC TICKS does not
+  -- mean the buffer is inconsistent. DRAW_DELAY is denominated in
+  -- emulator frames and is constant there; the game advances 1 or 2
+  -- logic ticks per frame (4 per 3), so a fixed frame delay reads as two
+  -- different tick values. Say what was measured, not a diagnosis.
+  log(("# VERDICT: logic-tick lag %s"):format(varies
+    and ("varies (" .. tostring(d.min) .. ".." .. tostring(d.max)
+         .. ") with skip state -- expected for a fixed frame delay, since "
+         .. "the game runs 4 logic ticks per 3 frames")
+    or ("is constant at " .. tostring(d.mode))))
 
   Dev.check(run, d.total > 0, ("collected %d sync samples"):format(d.total))
   -- State the measurement; do not assert a direction that has not been

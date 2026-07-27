@@ -40,10 +40,53 @@
       lag 2 logic frames : 33.2%   (frameskip flag 0xFF)
       lag 3 logic frames : 66.8%   (frameskip flag 0x00)
 
-  Perfectly correlated with FRAMESKIP_FLAG and never mixed -- the display
-  is 2 frames behind on skipped ticks and 3 on drawn ones. So the hitbox
-  display is NOT uniformly in sync, and no constant delay can make it so;
-  compensating for it correctly requires knowing the skip state.
+  Perfectly correlated with FRAMESKIP_FLAG and never mixed.
+
+  WHAT THAT ACTUALLY MEANS -- an earlier reading of this was wrong. The
+  buffer's delay is CONSTANT: DRAW_DELAY = 2 slots, shifted once per
+  emulator frame, so the drawn boxes are always exactly 2 EMULATOR FRAMES
+  old, with no variation. What varies is the ruler. Measured in the same
+  run, the game's logic counter advances by 1 on two thirds of emulator
+  frames and by 2 on the remaining third -- VSAV runs 4 logic ticks per 3
+  displayed frames. A constant 2-frame delay therefore reads as 2 OR 3
+  logic ticks depending on whether one of those two frames was a
+  double-advance. Same 2:1 ratio in both distributions, which is why they
+  match exactly.
+
+  So this is not an inconsistent buffer, and "no single DRAW_DELAY fits"
+  (as an earlier verdict string put it) was wrong: DRAW_DELAY is in
+  frames and is perfectly consistent in frames. The real question is
+  which unit alignment should be judged in -- and it exposes something
+  sharper: the skipped tick's state is never given a frame of its own,
+  so one logic state per cycle is never displayed at all. For a training
+  tool that is the finding worth chasing, not the constant.
+
+  THE FRAMESKIP RULE IS NOT EMPIRICAL -- IT IS IN THE ROM. The Ghidra
+  annotations (fbneo-rr/annotations/vsavj.json, 0x008E4C-0x008E66)
+  document the whole decision:
+
+      D0 = game_speed            (0xFF8116)
+      D0 = 0x8e6c + D0           frameskip_pattern base + speed
+      D1 = frame_counter         (0xFF8081 = LOGICAL_FRAME_COUNTER)
+      D1 = D1 % 31               limited to 0-31
+      if bit D1 of pattern[D0]:  0xFF8118 = 0xFF, this frame is skipped
+
+  The table at ROM 0x8e6c is a ramp of bit patterns, dumped and decoded
+  (tools/ghidra/DumpBytes.py over 0x8e60-0x8ec0): all zeros at the slow
+  end (never skip) through 0x55555555 at the fast end (skip every other
+  frame). So the cadence is deterministic and predictable per speed, not
+  something to sample a distribution of.
+
+  MEASURED, AND STILL OPEN: the skip rate is 0.332 of frames, identical
+  across two runs (199/598 and 133/400 -- both 33.2%). The byte the
+  routine actually reads at 0xFF8116 is 8, while
+  training_settings.game_speed is 3, so those two are NOT the same
+  quantity. Neither a byte offset (0x8e6c+8) nor a longword-indexed one
+  (0x8e6c+8*4) predicts 0.332 -- they give 0.065 and 0.258. The exact
+  addressing mode has to come from the instructions at 0x8E56, not from
+  the comment, and until it does the ROM table cannot be used to predict
+  the cadence. Recorded here so the next attempt starts from the
+  discrepancy rather than rediscovering it.
 
   NOTE ON THE KEY: `cycle` here is whatever the caller passes, and
   hitbox_sync_run.lua passes FRAMESKIP_FLAG, which is a boolean (0x00 or

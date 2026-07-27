@@ -84,7 +84,7 @@ function SyncHud.draw(probe, live, stamp, note, x, y)
 
   -- The headline finding, if there is one.
   if probe:varies_by_cycle() then
-    gui.text(x, line(5), ">> LAG VARIES WITH SKIP STATE - no single DRAW_DELAY fits",
+    gui.text(x, line(5), ">> tick-lag varies with skip state (4 ticks per 3 frames)",
       COL_ALERT)
   elseif d.stable and d.total > 60 then
     gui.text(x, line(5), string.format(">> stable at %d logic frame(s) behind",

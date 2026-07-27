@@ -71,9 +71,9 @@ function SyncPanel.draw(probe, live, note, ui, pipeline)
     imgui.Separator()
     if probe:varies_by_cycle() then
       imgui.TextColored(RED[1], RED[2], RED[3], RED[4],
-        "lag VARIES with skip state")
+        "tick-lag varies with skip state")
       imgui.TextColored(DIM[1], DIM[2], DIM[3], DIM[4],
-        "no single DRAW_DELAY can be correct for both")
+        "expected: fixed frame delay, 4 logic ticks per 3 frames")
     elseif d.stable and d.total > 60 then
       imgui.TextColored(GREEN[1], GREEN[2], GREEN[3], GREEN[4],
         string.format("stable at %d logic frame(s) behind", d.mode))

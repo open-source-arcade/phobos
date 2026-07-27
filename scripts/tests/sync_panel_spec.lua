@@ -51,8 +51,14 @@ H.test("sync panel: draws the lag, distribution and verdict", function()
     local text = joined(env)
     H.assert.ok(text:find("logic lag"), "shows the distribution heading")
     H.assert.ok(text:find("by frameskip flag"), "breaks lag down by skip state")
-    H.assert.ok(text:find("VARIES with skip state"),
-      "reports the cycle-dependent verdict for a cycle-dependent probe")
+    -- Wording matters here: a tick-lag that varies does NOT mean the
+    -- buffer is inconsistent (DRAW_DELAY is denominated in frames and is
+    -- constant there), so the panel must describe the observation rather
+    -- than diagnose a fault.
+    H.assert.ok(text:find("tick%-lag varies"),
+      "reports the tick-lag variation for a cycle-dependent probe")
+    H.assert.ok(text:find("4 logic ticks per 3 frames"),
+      "and explains why a fixed frame delay reads as two tick values")
   end)
 end)
 
