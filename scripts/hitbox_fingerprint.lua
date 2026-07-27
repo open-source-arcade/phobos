@@ -60,14 +60,18 @@ local Dev = require 'scripts.dev.harness'
 local Hitboxes = require 'scripts.state.cps2-hitboxes'
 local MemoryMap = require 'scripts.state.memory-map'
 
-local SETTLE = 60      -- let the loaded state settle before driving
-local FRAMES = 400     -- sampled frames
+-- No settle delay: the fixture savestate is captured MID-JUMP and the
+-- arc plays out in about 40 frames, so waiting even one second before
+-- sampling throws away the entire moving portion and leaves a static
+-- scene -- which is exactly what happened, silently, when this was 60.
+local SETTLE = 0
+local FRAMES = 150     -- sampled frames; the jump arc is the first ~40
 
 local run = Dev.begin{
   title = "hitbox delay-buffer fingerprint",
   log = "hitbox_fingerprint.log",
   marker = "HITBOX_FP_DONE",
-  savestate = "../dev-scripts/savestates/vsavj_p1_morrigan.fs",
+  savestate = "../dev-scripts/savestates/vsavj_p1_morrigan_midjump.fs",
   require = { in_match = true, inputs = true },
   streams = true,
 }
@@ -125,11 +129,22 @@ local function sample()
   -- constant fingerprint could mean the buffer is broken, the game is
   -- paused, or the stack is overriding our inputs -- these tell them
   -- apart instead of leaving it to guesswork.
+  -- game.active() (cps2-hitboxes.lua:131) gates the whole hitbox
+  -- pipeline on these; if it reads false the buffer stays empty and the
+  -- fingerprint is 0 no matter how much the fighters move.
+  local a4  = memory.readdword(0xFF8004)
+  local a8  = memory.readdword(0xFF8008)
+  local w8  = memory.readword(0xFF8008)
+  local wA  = memory.readword(0xFF800A)
   local p1x = memory.readword(MemoryMap.addr(1, MemoryMap.Player.X_POS))
   local p1anim = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE))
   run.streams:emit("hitbox.frame",
     { f = frames, sum = sum, fields = n, p1x = p1x, anim = p1anim,
-      fc = emu.framecount() })
+      fc = emu.framecount(), a4 = a4, a8 = a8, w8 = w8, wA = wA,
+      -- hooks/register-after.lua gates the whole systems dispatch --
+      -- including the hitbox update -- on this flag.
+      begun = (globals and globals.state and globals.state.game_state
+               and globals.state.game_state.match_begun) and 1 or 0 })
 
   if frames >= FRAMES then
     local total = 0
@@ -141,16 +156,28 @@ local function sample()
     local ndistinct = 0
     for _ in pairs(distinct) do ndistinct = ndistinct + 1 end
 
-    log(("# FINGERPRINT frames=%d total=%d distinct=%d"):format(frames, total, ndistinct))
+    -- SHIFT SENSITIVITY: the failure this test exists to catch is the
+    -- drawn boxes lagging the game state by one frame too many or too
+    -- few, which shows up as the whole sequence sliding one position.
+    -- That is only detectable where consecutive frames DIFFER, so count
+    -- them: it is exactly the number of positions at which a one-frame
+    -- shift would be visible. A static scene scores 0 and the test is
+    -- decorative no matter how many frames it samples.
+    local shift_sensitive = 0
+    for i = 2, #sums do
+      if sums[i] ~= sums[i - 1] then shift_sensitive = shift_sensitive + 1 end
+    end
+
+    log(("# FINGERPRINT frames=%d total=%d distinct=%d shift_sensitive=%d")
+      :format(frames, total, ndistinct, shift_sensitive))
     Dev.check(run, frames == FRAMES, ("sampled %d frames"):format(frames))
     Dev.check(run, nonzero > FRAMES * 0.9,
       ("the buffer held real box data on %d/%d frames"):format(nonzero, frames))
-    -- The point of driving input: a static scene yields one repeated
-    -- value and cannot detect a delay-buffer shift. Demand real variety,
-    -- otherwise this test is decorative.
-    Dev.check(run, ndistinct > FRAMES / 10,
-      ("boxes actually changed over time (%d distinct fingerprints; a static "
-       .. "scene would give ~1 and could not detect an off-by-one)"):format(ndistinct))
+    Dev.check(run, ndistinct > 20,
+      ("boxes changed over time (%d distinct fingerprints)"):format(ndistinct))
+    Dev.check(run, shift_sensitive > 20,
+      ("a one-frame delay error would be visible at %d positions -- this test "
+       .. "can actually detect the bug it exists for"):format(shift_sensitive))
     Dev.finish(run)
     done = true
   end
