@@ -758,6 +758,34 @@ local cps2HitboxModule = {
 	["guiRegister"] = function(display_hitbox_default)
 		render_hitboxes()
 	end,
+	-- Test seam. frame_buffer is a module local, so a regression test for
+	-- how it is ADVANCED (see shift_frame_buffer above) has no way to
+	-- observe the thing under test. This returns a deterministic
+	-- fingerprint of the slot render_hitboxes() actually draws from --
+	-- computed from the buffer's own data, so it does not depend on
+	-- render timing (which drifts between runs and made an earlier
+	-- draw-call-based test useless).
+	["debug_draw_slot_fingerprint"] = function()
+		local f = frame_buffer[1]
+		if not f then return 0, 0 end
+		local h, n = 0, 0
+		local function mix(v)
+			h = (h * 31 + (tonumber(v) or 0)) % 2147483647
+			n = n + 1
+		end
+		mix(f.match_active and 1 or 0)
+		mix(f.screen_left); mix(f.screen_top); mix(f.max_boxes)
+		for _, obj in ipairs(f) do
+			mix(obj.pos_x); mix(obj.pos_y)
+			for i = 1, #obj do
+				local b = obj[i]
+				if type(b) == "table" then
+					mix(b.left); mix(b.top); mix(b.right); mix(b.bottom)
+				end
+			end
+		end
+		return h, n
+	end,
 	["getPushboxes"] = function()
 		return hitboxConfig.pushboxes
 	end,

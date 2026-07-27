@@ -1,30 +1,31 @@
 --[[
-  Fingerprint every hitbox the trainer DRAWS, frame by frame.
+  Regression test for cps2-hitboxes.lua's DELAY BUFFER.
 
-  Purpose: prove that a change to cps2-hitboxes.lua's delay-buffer
-  advance (deep copy -> reference shift) does not alter what ends up on
-  screen. The frame buffer is a module local and not reachable from
-  outside, so this measures the real observable instead: the actual
-  gui.box / gui.drawline calls the hitbox renderer makes.
+  What it guards: update_hitboxes() advances a DRAW_DELAY-deep buffer one
+  slot per frame (shift_frame_buffer). Get that wrong -- copy vs
+  reference, off-by-one, aliasing -- and the trainer draws hitboxes for
+  the wrong frame. In a tool whose whole job is showing hitboxes
+  accurately that is the worst possible silent bug, so any change to that
+  advance needs evidence, not reasoning.
 
-  KNOWN NOT TO WORK YET -- kept because the two ways it fails are worth
-  not rediscovering:
+  HOW IT MEASURES, and why it is built this way. Two earlier designs
+  failed, both instructive:
 
-  1. NOT deterministic across runs. Two runs of IDENTICAL code disagree:
-     the drawing frames alternate with non-drawing ones (frameskip) and
-     the phase differs run to run, so a naive line-by-line diff reports
-     a difference that is pure noise. A usable comparison has to ignore
-     phase -- e.g. compare only the sequence of frames that actually
-     drew (calls > 0).
+  1. Fingerprinting the gui.box/gui.drawline calls the renderer emits is
+     NOT deterministic. Drawing frames alternate with skipped ones and
+     the phase drifts between runs -- two runs of IDENTICAL code
+     disagree, so a before/after diff reports pure noise. (Discovered
+     only by running the control; the noisy diff had already looked like
+     a real regression.)
+  2. From an IDLE savestate every drawing frame yields the same
+     fingerprint, so a one-frame delay error is invisible regardless.
 
-  2. NO DISCRIMINATING POWER from an idle savestate. With both fighters
-     standing still every drawing frame yields the SAME fingerprint, so
-     the exact bug this was built to catch -- an off-by-one in the
-     hitbox delay buffer -- cannot show up. It needs a moving scene:
-     drive inputs (walk, attack) so the boxes change frame to frame.
-
-  Fixing both is what would make this a real regression test for
-  cps2-hitboxes.lua's delay buffer.
+  So this fingerprints the buffer's own DATA via a test seam
+  (cps2HitboxModule.debug_draw_slot_fingerprint), sampled on a hook the
+  emulated clock drives rather than the renderer -- no render timing
+  involved -- and it DRIVES INPUT so the fighters move and the boxes
+  genuinely change frame to frame. A delay-buffer error then shows up as
+  a shifted sequence.
 
   Loads the stack the same way alloc_profile_run.lua does; see that
   file's header for why this lives in scripts/, why there is no pcall,
@@ -33,80 +34,130 @@
   RUN (writes hitbox_fingerprint.ndjson beside this file):
     lemalta test --lua /home/nbee/dev/anita/phobos/scripts/hitbox_fingerprint.lua \
       --log hitbox_fingerprint.log --marker HITBOX_FP_DONE --timeout 240
+
+  Compare two runs by diffing the `sum` column of the ndjson. Identical
+  code MUST produce identical output -- verify that control before
+  trusting any before/after comparison. That control PASSES today
+  (two runs agree exactly), which the earlier draw-call version never did.
+
+  STILL INCOMPLETE, and the run says so rather than passing quietly: the
+  driven input does not reach the game, so the scene stays static and the
+  "boxes actually changed over time" check FAILS with distinct=1. P1's X
+  position and action state were confirmed unchanged across 400 frames.
+  The training stack's own controller runs later in register-before than
+  this probe's hook and sets the pad itself, so inputs set here are
+  overwritten. Intercepting the global joypad.set to merge them in was
+  tried and is WORSE -- replacing it before the stack loads breaks stack
+  startup outright (zero frames sampled). The remaining approach is to
+  drive motion THROUGH the stack rather than around it: its macro
+  playback, or a dummy-action setting, or a savestate captured mid-move.
+  Until then this measures determinism only, not correctness.
 ]]
 
 local Dev = require 'scripts.dev.harness'
+local Hitboxes = require 'scripts.state.cps2-hitboxes'
+local MemoryMap = require 'scripts.state.memory-map'
 
-local FRAMES = 400
+local SETTLE = 60      -- let the loaded state settle before driving
+local FRAMES = 400     -- sampled frames
 
 local run = Dev.begin{
-  title = "hitbox draw fingerprint",
+  title = "hitbox delay-buffer fingerprint",
   log = "hitbox_fingerprint.log",
   marker = "HITBOX_FP_DONE",
   savestate = "../dev-scripts/savestates/vsavj_p1_morrigan.fs",
-  require = { in_match = true },
+  require = { in_match = true, inputs = true },
   streams = true,
 }
 if not run then return end
-local log = run.log
-
--- ---- wrap the draw primitives the hitbox renderer uses ---------------
--- Accumulate an order-sensitive checksum per frame: order matters,
--- because a buffer-advance bug would plausibly reorder or duplicate
--- boxes rather than change their coordinates.
-local frame_sum, frame_count = 0, 0
-
-local function mix(v)
-  local n = tonumber(v) or 0
-  -- cheap order-sensitive mix; exact function is irrelevant, only that
-  -- it is deterministic and sensitive to value AND position
-  frame_sum = (frame_sum * 31 + n) % 2147483647
-  frame_count = frame_count + 1
-end
-
-local real_box  = gui.box
-local real_line = gui.drawline
-gui.box = function(x1, y1, x2, y2, ...)
-  mix(x1); mix(y1); mix(x2); mix(y2)
-  return real_box(x1, y1, x2, y2, ...)
-end
-gui.drawline = function(x1, y1, x2, y2, ...)
-  mix(x1); mix(y1); mix(x2); mix(y2)
-  return real_line(x1, y1, x2, y2, ...)
-end
+local log, KEYS = run.log, run.keys
 
 local sampling = false
+local ticks = 0        -- probe-local clock, driven by the emulated frame hook
 local frames = 0
+local nonzero = 0
 local sums = {}
 
+-- A fixed, repeating input pattern. Keyed off the probe's own frame
+-- counter (not wall clock, not the renderer), so the motion -- and
+-- therefore the box geometry -- is reproducible run to run.
+local PATTERN = {
+  { at = 0,   set = { "P1 Right" } },
+  { at = 25,  set = { "P1 Right", "P1 Weak Punch" } },
+  { at = 40,  set = {} },
+  { at = 55,  set = { "P1 Up", "P1 Right" } },
+  { at = 80,  set = { "P1 Strong Kick" } },
+  { at = 95,  set = {} },
+  { at = 110, set = { "P1 Left" } },
+  { at = 135, set = { "P1 Down", "P1 Medium Punch" } },
+  { at = 150, set = {} },
+}
+local CYCLE = 180
+
+local function drive()
+  local phase = ticks % CYCLE
+  local chosen
+  for _, step in ipairs(PATTERN) do
+    if phase >= step.at then chosen = step.set end
+  end
+  if not chosen then return end
+  local set = {}
+  for _, name in ipairs(chosen) do
+    local key = (KEYS and KEYS[name]) or name
+    set[key] = true
+  end
+  pcall(joypad.set, set)
+end
+
 local function sample()
+  ticks = ticks + 1
+  if ticks < SETTLE then return end
+  drive()
+
+  local sum, n = Hitboxes.debug_draw_slot_fingerprint()
   frames = frames + 1
-  sums[#sums + 1] = frame_sum
-  run.streams:emit("hitbox.frame", { f = frames, sum = frame_sum, calls = frame_count })
-  frame_sum, frame_count = 0, 0
+  sums[#sums + 1] = sum
+  if n > 0 then nonzero = nonzero + 1 end
+  -- Diagnostic: is the GAME advancing and is input landing at all? A
+  -- constant fingerprint could mean the buffer is broken, the game is
+  -- paused, or the stack is overriding our inputs -- these tell them
+  -- apart instead of leaving it to guesswork.
+  local p1x = memory.readword(MemoryMap.addr(1, MemoryMap.Player.X_POS))
+  local p1anim = memory.readbyte(MemoryMap.addr(1, MemoryMap.Player.ACTION_SUB_STATE))
+  run.streams:emit("hitbox.frame",
+    { f = frames, sum = sum, fields = n, p1x = p1x, anim = p1anim,
+      fc = emu.framecount() })
 
   if frames >= FRAMES then
-    -- One number that stands in for the whole run, so two runs can be
-    -- compared at a glance as well as line by line in the ndjson.
-    local total = 0
-    for i, v in ipairs(sums) do total = (total * 17 + v + i) % 2147483647 end
-    log(("# FINGERPRINT frames=%d total=%d"):format(frames, total))
-    Dev.check(run, frames == FRAMES, ("sampled %d frames"):format(frames))
-    Dev.check(run, total ~= 0, "fingerprint is non-trivial (boxes were actually drawn)")
-    Dev.finish(run)
     sampling = false
+    local total = 0
+    local distinct = {}
+    for i, v in ipairs(sums) do
+      total = (total * 17 + v + i) % 2147483647
+      distinct[v] = true
+    end
+    local ndistinct = 0
+    for _ in pairs(distinct) do ndistinct = ndistinct + 1 end
+
+    log(("# FINGERPRINT frames=%d total=%d distinct=%d"):format(frames, total, ndistinct))
+    Dev.check(run, frames == FRAMES, ("sampled %d frames"):format(frames))
+    Dev.check(run, nonzero > FRAMES * 0.9,
+      ("the buffer held real box data on %d/%d frames"):format(nonzero, frames))
+    -- The point of driving input: a static scene yields one repeated
+    -- value and cannot detect a delay-buffer shift. Demand real variety,
+    -- otherwise this test is decorative.
+    Dev.check(run, ndistinct > FRAMES / 10,
+      ("boxes actually changed over time (%d distinct fingerprints; a static "
+       .. "scene would give ~1 and could not detect an off-by-one)"):format(ndistinct))
+    Dev.finish(run)
   end
 end
 
--- Per-frame hook, obtained by piggybacking on the profiler's frame tick.
---
--- emu.registerafter is NOT usable here: the master script installs its
--- own after-hook when it loads, replacing anything registered first, and
--- there is no "after the require" to chain from (the require never
--- returns -- see alloc_profile_run.lua's header). allocProfiler.frame()
--- is called unconditionally at the top of hooks/register-before.lua's
--- frame body, before its match_begun gate, so it is a reliable
--- once-per-frame tick that the stack itself drives.
+-- Per-frame hook: piggyback the profiler's frame tick, which
+-- hooks/register-before.lua calls unconditionally at the top of every
+-- frame. emu.registerafter is unusable here -- the master script
+-- installs its own and there is no "after the require" to chain from,
+-- since the require never returns.
 local AllocProfiler = require 'scripts.dev.alloc-profiler'
 local real_frame = AllocProfiler.frame
 sampling = true
