@@ -29,6 +29,7 @@ local hitboxConfig = {
 
 local MemoryMap = require 'scripts.state.memory-map'
 local util = require 'scripts.utilities'
+local allocProfiler = require 'scripts.dev.alloc-profiler'
 local S = require 'scripts.i18n.strings'
 
 local rb, rbs, rw, rws, rd = memory.readbyte, memory.readbytesigned, memory.readword, memory.readwordsigned, memory.readdword
@@ -497,15 +498,40 @@ local read_projectiles = function(f)
 end
 
 
+-- Advance the delay buffer one slot, DEEP-COPYING each slot forward
+-- (util.copytable == tableUtil.deepcopy).
+--
+-- MEASURED HOT SPOT, NOT YET FIXED: the allocation profiler books this
+-- at 9.6 KB/frame / 575 KB/s -- over half this module's garbage and the
+-- largest single Lua allocator left in the trainer after the menu fix.
+--
+-- The copy looks unnecessary: the newest slot is assigned a brand new
+-- table immediately below (`frame_buffer[DRAW_DELAY+1] = {...}`), so the
+-- aliasing a deep copy guards against cannot outlive this function, and
+-- a plain reference shift should be equivalent.
+--
+-- That is reasoning, not evidence, and it is NOT what ships here. An
+-- attempt to verify it by fingerprinting every gui.box/gui.drawline over
+-- 400 frames (scripts/hitbox_fingerprint.lua) failed as a test twice
+-- over: two runs of IDENTICAL code disagree (frameskip phase drifts
+-- between runs), and from an idle savestate every drawing frame produces
+-- the same fingerprint, so a one-frame delay error would be invisible
+-- anyway. A real verification needs a moving scene plus a
+-- phase-insensitive comparison. Named at module scope so the profiler
+-- can keep measuring it in the meantime.
+local function shift_frame_buffer()
+	for f = 1, DRAW_DELAY do
+		frame_buffer[f] = util.copytable(frame_buffer[f+1])
+	end
+end
+
 local update_hitboxes = function()
 	if not game then
 		return
 	end
 	local screen_left_ptr = game.address.screen_left or game.get_cam_ptr()
 	local screen_top_ptr  = game.address.screen_top or screen_left_ptr + 0x4
-	for f = 1, DRAW_DELAY do
-		frame_buffer[f] = util.copytable(frame_buffer[f+1])
-	end
+	allocProfiler.measure("hitbox.shift_deepcopy", shift_frame_buffer)
 
 	frame_buffer[DRAW_DELAY+1] = {
 		match_active = game.active(),
