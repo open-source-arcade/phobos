@@ -60,6 +60,7 @@ local specs = {
   "pipeline_probe_spec",
   "frameskip_spec",
   "pointer_panel_spec",
+  "sprite_map_spec",
 }
 
 for _, s in ipairs(specs) do
