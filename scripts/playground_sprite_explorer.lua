@@ -310,7 +310,7 @@ local function sample(data)
           -- First observation wins: offsets are frame-relative and should be
           -- identical every time, so a later differing one is a finding.
           if rec.pieces[tostring(i)] == nil then
-            rec.pieces[tostring(i)] = { dx = q.dx, dy = q.dy,
+            rec.pieces[tostring(i)] = { dx = q.dx, dy = q.dy, flip = q.flip,
                                         tile = state.frame.tiles[i] }
           end
         end
@@ -322,7 +322,7 @@ local function sample(data)
         -- frame. Merged, the sprite fills in as you revisit the animation.
         local merged = {}
         for k, q in pairs(rec.pieces) do
-          merged[tonumber(k)] = { dx = q.dx, dy = q.dy }
+          merged[tonumber(k)] = { dx = q.dx, dy = q.dy, flip = q.flip }
         end
         state.merged_positions = merged
       end

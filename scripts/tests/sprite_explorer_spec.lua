@@ -376,3 +376,44 @@ H.test("sprite explorer: the canvas only grows, so the image stops resizing", fu
   H.assert.eq(w3, w2, "a later small frame keeps the canvas, or the image jumps")
   H.assert.eq(h3, h2)
 end)
+
+--[[ The CPS2 sub-tile layout.
+
+  The failure that matters: assuming a bx x by block uses consecutive tiles.
+  It does not -- rows step by SIXTEEN and the column wraps inside the low
+  nibble (cps_obj.cpp:519, the "pgear fix"). Single tiles look fine either
+  way, which is what made this survive: the bug only shows on multi-tile
+  pieces, as a scrambled sprite whose parts are individually correct.
+]]
+H.test("sprite explorer: sub-tiles step by 16 per row, wrapping the low nibble", function()
+  -- n = 0x336D0, low nibble 0
+  H.assert.eq(SE.tile_at(0x336D0, 0, 0), 0x336D0)
+  H.assert.eq(SE.tile_at(0x336D0, 1, 0), 0x336D1, "column +1")
+  H.assert.eq(SE.tile_at(0x336D0, 0, 1), 0x336E0, "row steps by 16, not by width")
+  H.assert.eq(SE.tile_at(0x336D0, 0, 2), 0x336F0)
+end)
+
+H.test("sprite explorer: the column wraps in the low nibble rather than carrying", function()
+  -- n = 0x336DE: dx=1 -> 0x...F, dx=2 must WRAP to 0x...0, not carry to 0x...E0
+  H.assert.eq(SE.tile_at(0x336DE, 1, 0), 0x336DF)
+  H.assert.eq(SE.tile_at(0x336DE, 2, 0), 0x336D0,
+    "wraps within the row's nibble -- this is the pgear fix, not an overflow")
+  H.assert.eq(SE.tile_at(0x336DE, 2, 1), 0x336E0, "and the row offset still applies")
+end)
+
+H.test("sprite explorer: flip mirrors placement, not just pixels", function()
+  local bx, by = 3, 2
+  local ex, ey = SE.flip_cell(0, 0, bx, by, 0)
+  H.assert.eq(ex, 0) H.assert.eq(ey, 0, "unflipped is identity")
+
+  ex, ey = SE.flip_cell(0, 0, bx, by, 1)          -- flipX
+  H.assert.eq(ex, 2, "leftmost cell is drawn rightmost")
+  H.assert.eq(ey, 0, "Y untouched by an X flip")
+
+  ex, ey = SE.flip_cell(0, 0, bx, by, 2)          -- flipY
+  H.assert.eq(ex, 0)
+  H.assert.eq(ey, 1, "topmost cell is drawn bottommost")
+
+  ex, ey = SE.flip_cell(0, 0, bx, by, 3)          -- both
+  H.assert.eq(ex, 2) H.assert.eq(ey, 1)
+end)

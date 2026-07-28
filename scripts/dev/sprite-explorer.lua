@@ -217,8 +217,10 @@ function SpriteExplorer.draw_piece(tile, size, pal)
 
   for i = 0, w * h - 1 do
     if slots >= cap then break end
-    -- CPS2 lays a block's tiles out consecutively, across then down.
-    local ok, s = pcall(tilegfx.tile, tile + i, pal or 0)
+    -- Rows step by 16 and the column wraps in the low nibble -- see
+    -- tile_at(). The obvious `tile + i` is wrong for any multi-tile piece.
+    local col, row = i % w, math.floor(i / w)
+    local ok, s = pcall(tilegfx.tile, SpriteExplorer.tile_at(tile, col, row), pal or 0)
     if ok and s then
       if slots > 0 then imgui.SameLine() end
       pcall(imgui.Image, s, px, px)
@@ -322,6 +324,40 @@ function SpriteExplorer.positions(tiles, page, objects)
   return out, minx, miny
 end
 
+--[[ Which tile sits at (dx, dy) within a bx x by block.
+
+  NOT `n + dy * bx + dx`, which is the obvious guess and is wrong. The
+  hardware walks rows in steps of SIXTEEN and wraps the column inside the low
+  nibble (src/burn/drv/capcom/cps_obj.cpp:519, the "pgear fix"):
+
+      nCpstTile = (n & ~0x0F) + (dy << 4) + ((n + dx) & 0x0F);
+
+  So a 2x4 block does not use eight consecutive tiles at all -- it takes four
+  rows sixteen apart, and the column wraps within each row's nibble rather
+  than carrying. Assuming consecutive tiles is what made multi-tile pieces
+  come out scrambled while single tiles looked fine.
+]]
+function SpriteExplorer.tile_at(n, dx, dy)
+  local base = n - (n % 16)
+  return base + dy * 16 + ((n + dx) % 16)
+end
+
+--[[ Where a sub-tile lands, given the block's flip.
+
+  Flip mirrors the PLACEMENT as well as the pixels: cps_obj.cpp:507-517 maps
+  dx -> bx-dx-1 for flipX and dy -> by-dy-1 for flipY, then draws each tile
+  flipped too. Mirroring only the pixels, or only the placement, produces a
+  sprite whose parts are individually right and collectively wrong.
+
+  flip bit 0 = X, bit 1 = Y (nFlip = (a >> 5) & 3).
+]]
+function SpriteExplorer.flip_cell(dx, dy, bx, by, flip)
+  flip = flip or 0
+  local ex = (flip % 2 == 1) and (bx - dx - 1) or dx
+  local ey = (math.floor(flip / 2) % 2 == 1) and (by - dy - 1) or dy
+  return ex, ey
+end
+
 --[[ ONE COMPOSITED SPRITE, assembled in Lua.
 
   The panel could only ever list pieces because imgui.Image draws at the
@@ -411,18 +447,23 @@ function SpriteExplorer.composite(frame, page, pal, pos)
     if q and q.dx then
       local w, h = SpriteExplorer.dims(sizes[i])
       w, h = w or 1, h or 1
+      local flip = q.flip or 0
       for row = 0, h - 1 do
         for col = 0, w - 1 do
-          local s = tile_pixels(page + tiles[i] + row * w + col, pal)
+          local n = page + tiles[i]
+          local s = tile_pixels(SpriteExplorer.tile_at(n, col, row), pal)
+          local ex, ey = SpriteExplorer.flip_cell(col, row, w, h, flip)
           if s then
             local base = 11
+            local flipX = (flip % 2 == 1)
+            local flipY = (math.floor(flip / 2) % 2 == 1)
             for y = 0, 15 do
-              local ty = oy + q.dy + row * 16 + y
+              local ty = oy + q.dy + ey * 16 + (flipY and (15 - y) or y)
               if ty >= 0 and ty < H then
-                local dst = ty * W + ox + q.dx + col * 16
+                local dst = ty * W + ox + q.dx + ex * 16
                 local src = base + y * 16 * 4
                 for x = 0, 15 do
-                  local tx = ox + q.dx + col * 16 + x
+                  local tx = ox + q.dx + ex * 16 + (flipX and (15 - x) or x)
                   if tx >= 0 and tx < W then
                     local o = src + x * 4
                     local a = s:byte(o + 1)
