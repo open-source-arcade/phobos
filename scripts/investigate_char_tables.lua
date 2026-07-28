@@ -65,7 +65,13 @@ local run = Dev.begin{
   title = "verify the per-character tables feed the player struct, and watch +0x44 over a jump",
   log = "investigate_char_tables.log",
   marker = "CHAR_TABLES_DONE",
-  savestate = "../dev-scripts/savestates/vsavj_p1_demitri.fs",
+  -- $CHAR_TABLES_CHAR picks the savestate, so the SAME probe can be run
+  -- across characters. That sweep is the decisive test: one character
+  -- reaching its own table value could be coincidence -- -8 is a small
+  -- number and the field ranges over small numbers -- but several characters
+  -- each reaching THEIR OWN different value cannot be.
+  savestate = "../dev-scripts/savestates/vsavj_p1_"
+              .. (os.getenv("CHAR_TABLES_CHAR") or "demitri") .. ".fs",
   require = { in_match = true, inputs = true },
   streams = true,
 }
@@ -95,12 +101,13 @@ log(("# player+0x44 = %d       table says %d"):format(
 
 Dev.check(run, expect_bank ~= nil and live_bank == expect_bank,
           "player+0x18 matches the graphics-bank table")
--- REFUTED, and kept as a regression guard rather than deleted. The store at
--- 0x03D64A is MOVE.W ...,(d16,A4) and A4 is NOT the player base -- A6 is.
--- Demitri reads -1 here while the table says -8. If this ever starts passing,
--- something has changed and the refutation deserves revisiting.
+-- The AT-REST value is not the table value, and comparing them at rest is
+-- what produced a premature refutation. It is -1 here while the table says
+-- -8 -- but during a jump the field reaches -8 exactly. So this assertion
+-- says only what it can: the idle value differs. Whether the table feeds the
+-- field is decided in the jump section below, across characters.
 Dev.check(run, expect_44 ~= nil and live_44 ~= expect_44,
-          "player+0x44 does NOT match 0x03D664 (the table feeds A4, not A6)")
+          "player+0x44 at REST differs from the table (it is not the idle value)")
 
 local page = GfxBanks.page_for(char_id)
 log(("# derived tile page: 0x%05X"):format(page or 0))
@@ -198,8 +205,37 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
       log(("# ticks where BOTH moved: %d   only Y: %d   only +0x044: %d")
             :format(both, y_only, v_only))
       log(("# Y reversed direction at the apex: %s"):format(tostring(apex_flip)))
-      log(("# +0x044 range over the jump: %d..%d")
-            :format(series[1].v44, series[#series].v44))
+      -- The MINIMUM matters, not the endpoints: the table values are all
+      -- negative, so if the table feeds this field the low-water mark is
+      -- where it shows.
+      local lo, hi = series[1].v44, series[1].v44
+      for _, s in ipairs(series) do
+        if s.v44 < lo then lo = s.v44 end
+        if s.v44 > hi then hi = s.v44 end
+      end
+      log(("# +0x044 over the jump: min %d  max %d  (table says %d)")
+            :format(lo, hi, expect_44 or 0))
+
+      --[[ THE REAL TEST, and the reason the earlier refutation was wrong.
+
+        player+0x44 reads -1 at REST, which is not the table value, and that
+        is what the first run compared. But during a jump it reaches -8 --
+        exactly Demitri's entry. So the table is not the idle value; it
+        appears when the character jumps.
+
+        One character hitting its own value proves little: these are small
+        numbers over a small range. Run this across characters with
+        $CHAR_TABLES_CHAR and the coincidence story dies quickly -- Q-Bee is
+        the case that settles it, since her entry is 0 while every other
+        character's is negative.
+      ]]
+      if expect_44 and lo == expect_44 then
+        log("# +0x044 REACHES the table value during the jump.")
+        log("# Sweep other characters before believing it -- Q-Bee (0) decides.")
+      elseif expect_44 then
+        log(("# +0x044 never reaches the table value %d during the jump.")
+              :format(expect_44))
+      end
 
       -- REPORTED, NOT ASSERTED -- the shape is the finding, and any of these
       -- outcomes is worth knowing.

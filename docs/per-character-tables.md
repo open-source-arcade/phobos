@@ -85,7 +85,7 @@ an earlier pass read `0x6000E000` there and judged it nonsense. It is a
 **word**, and the top half is the bank. The community label was right; the
 disproof was the bug.
 
-### `0x03D664` -> **NOT** `player + 0x44` `[REFUTED]`
+### `0x03D664` -> `player + 0x44` `[REOPENED]` -- the refutation was premature
 
 The store site `0x03D64A` is:
 
@@ -99,10 +99,25 @@ two instructions earlier. The annotations around `0x03B27A` and `0x05214C`
 describe A4 as holding a *graphics RAM bank allocation*, so this table feeds
 some other structure entirely.
 
-Refuted by measurement, not by re-reading: for Demitri the table says `-8` and
-`player+0x44` reads `-1`. The probe asked "is the table the source of the RAM
-field" before asking what the field means, and that is the only reason this was
-caught rather than becoming a documented fact.
+**That comparison was made at the wrong moment.** `player+0x44` reads `-1` at
+REST, which is not the table value -- but over a jump it ranges `-1..-8`, and
+**`-8` is exactly Demitri's entry**. The table is not the idle value; it
+appears when the character jumps. So the refutation, which compared a standing
+character against a table, was premature.
+
+Measured alongside it: ground Y `40`, peak Y `116`, jump height `76`, and Y
+reverses at the apex -- so the instrument is sound and the reading is real.
+
+**Still not proven.** One character reaching its own value is weak: these are
+small numbers over a small range, and `-8` could be arrived at by accident.
+Several characters each reaching THEIR OWN different value could not be.
+`$CHAR_TABLES_CHAR` runs the same probe against any savestate, and **Q-Bee
+decides it** -- her entry is `0` while every other character's is negative.
+
+The A4-vs-A6 objection also stands unresolved: the store at `0x03D64A` writes
+to `A4 + 0x44`, and A4 is not obviously the player base. Both can be true --
+the value could reach the player struct by another path -- but that is a
+question to answer, not to wave through because the number matched.
 
 **The values are still real** -- `-8 -8 -5 -5 -7 -6 -9 -6 -9 -4 -8 0 -5 -7 -9
 -7 -8 -8 -5 -5`, per character, all negative but Q-Bee. What they configure is
