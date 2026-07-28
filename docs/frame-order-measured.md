@@ -22,7 +22,7 @@ The rate says more than the label does.
 
 | routine | per frame | at speed 6 | reading |
 |---|---|---|---|
-| `DrawFrame_Rendering` | **1.00** | 1.00 | the frame marker |
+| `DrawFrame_Rendering` | **1.00** | 1.00 | the frame marker -- but it **renders nothing**: it is the vblank gate plus a duplicate pad reader `[CORRECTED]` |
 | `Get_CPS2_Inputs` | **1.00** | 0.81 | once per DRAWN frame |
 | `determine_if_frameskip` | **1.00** | 0.81 | tracks `Get_CPS2_Inputs` exactly |
 | `Walking_InputCheck` | 1.90 | 1.90 | **once per player** |
@@ -30,9 +30,9 @@ The rate says more than the label does.
 | `Animate_Frame` `0x027F70` | 1.99 | 1.99 | once per player |
 | `INPUT_623+P_Check` | 2.00 | 2.00 | polled, twice |
 | `LoadAnimationById` | 2.07 | 2.04 | roughly per player |
-| `SetPlayerAnimation` | 2.75 | 2.72 | more than once per player `[OPEN]` |
+| `SetPlayerAnimation` | 2.75 | 2.72 | shared tail of `LoadAnimationById` (fallthrough) and `ReduceAnimationTimer` (branch) `[RESOLVED]` |
 | `INPUT_236+P_Check` | 2.99 | 2.99 | polled, three times |
-| `check_frameskip` | 3.00 | 3.00 | exactly three |
+| `check_frameskip` | 3.00 | 3.00 | **NOT frameskip** -- a per-object on-screen cull; all 29 call sites are stage-object handlers `[CORRECTED]` |
 | `?_LoadSpriteData` | **10.00** | 8.08 | per drawn object -- an exact integer once pinned |
 | `ReduceAnimationTimer` | 10.19 | 9.55 | per active entity |
 | `Attack_Did_Hit_Opponent_Hurtbox` | **0.07** | 0.07 | 18 in 240 -- an EVENT |
@@ -62,10 +62,25 @@ started mid-match.
 
 ---
 
-## `Attack_Did_Hit_Opponent_Hurtbox` is a real event `[MEASURED]`
+## `Attack_Did_Hit_Opponent_Hurtbox` is NOT an event `[CORRECTED]`
 
-**0.07 firings per frame, 18 in 240.** It fires when a hit actually connects,
-not every frame.
+**I got this wrong.** I measured 0.07 firings per frame -- 18 in 240 -- and
+concluded it fires when a hit connects. A disassembly pass showed what it
+actually is: a **pure AABB overlap primitive**, called per candidate test.
+
+The rate was low because few overlap tests ran in that capture, not because
+few hits landed. "Rare" and "meaningful" are not the same thing, and I
+inferred the second from the first because the label said `Did_Hit`.
+
+The real hit event is the **fall-through at `0x018128`**, or the flag at
+`0xFF3470`. Anything anchored on `0x019172` is counting comparisons.
+
+The reasoning error is worth keeping: I had just finished establishing that
+the move handlers are polled rather than evented, and then treated a low rate
+as proof of the opposite property in a different routine -- without checking
+what the routine does.
+
+## What the rates originally suggested `[SUPERSEDED]`
 
 That matters because the move handlers are the opposite. Measured separately
 at **0.51 firings per handler per tick** over 55,200 ticks, they are polled --

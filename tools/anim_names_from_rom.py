@@ -1043,6 +1043,124 @@ return AnimIndex
     return 0
 
 
+
+CANDIDATES_OUT = (Path(__file__).resolve().parent.parent
+                  / "scripts" / "state" / "anim-candidates.lua")
+
+
+def cmd_write_candidates(ann: dict[int, dict]) -> int:
+    """Every anim_table-shaped run in the ROM, owned or not.
+
+    Only sixteen characters have a table this project can name -- fifteen
+    annotated plus Gallon, found by structure. The ROM contains many more
+    runs with the same shape, and some of them are content nobody has looked
+    at: Dark Gallon and Oboro have CHAR_IDs and graphics-bank rows but no
+    annotated table, and PalMod lists Anita and Phobos as unused units.
+
+    So this reports what the structure says exists rather than what the labels
+    happen to cover. A candidate is a run of 16-bit offsets whose entries
+    resolve to frame records pointing at 0x0002-headed sprite-list blocks --
+    the same test that found Gallon.
+
+    NOTHING HERE IS NAMED. Proximity to an annotated character is recorded as
+    a hint and nothing more; the ~110-entry runs that recur near every
+    character are a different structure (0x114366 is annotated `Hurt`), and
+    guessing owners from adjacency is exactly how a plausible wrong answer
+    gets into a table people then trust.
+    """
+    dumpf, u8f, u16f, u32f = _rom()
+    img = dumpf(0, 0x400000)
+
+    def score(tab: int) -> int:
+        try:
+            first = u16f(img, 0, tab)
+        except IndexError:
+            return 0
+        if first == 0 or first % 2 or first > 0x2000 or first < 16:
+            return 0
+        n = 0
+        for i in range(first // 2):
+            w = u16f(img, 0, tab + i * 2)
+            if w == 0 or w < first:
+                break
+            anim = tab + w
+            if anim + 8 >= 0x400000:
+                break
+            lst = u32f(img, 0, anim + 4)
+            if not (0x1000 < lst <= 0x3FFFFF) or u16f(img, 0, lst) != 0x0002:
+                break
+            n += 1
+        return n
+
+    owned = {}
+    for a, v in ann.items():
+        m = CHAR_TABLE.match(v.get("label", ""))
+        if m:
+            owned[true_addr(a)] = m.group(1)
+    owned[0x13B494] = "GA"          # found by structure, see cmd_write_index
+
+    found, a = [], 0x100000
+    while a < 0x300000:
+        n = score(a)
+        if n >= 20:
+            found.append((a, n))
+            a += 0x40
+        else:
+            a += 2
+
+    rows = []
+    for addr, n in found:
+        who = owned.get(addr)
+        nearest, dist = None, None
+        for oa, oc in owned.items():
+            d = abs(oa - addr)
+            if dist is None or d < dist:
+                nearest, dist = oc, d
+        rows.append(f'  {{ addr = 0x{addr:06X}, entries = {n}, '
+                    f'owner = {chr(34) + who + chr(34) if who else "nil"}, '
+                    f'nearest = "{nearest}", distance = 0x{dist:X} }},')
+
+    unowned = sum(1 for a, _ in found if a not in owned)
+    CANDIDATES_OUT.write_text(f'''--[[
+  Every anim_table-shaped run in the ROM. DO NOT HAND-EDIT.
+  Regenerate with: tools/anim_names_from_rom.py --write-candidates
+
+  A candidate is a run of 16-bit offsets whose entries resolve to frame
+  records pointing at 0x0002-headed sprite-list blocks -- the same structural
+  test that found Gallon, who has no annotation at all.
+
+  {len(found)} runs, of which {unowned} have no owner. Some of those are other
+  structures: the ~110-entry runs recurring near every character are a
+  different kind (0x114366 is annotated `Hurt`). Others may be content nobody
+  has looked at -- Dark Gallon and Oboro have CHAR_IDs and graphics-bank rows
+  but no annotated table, and PalMod lists Anita and Phobos as unused units.
+
+  `nearest` and `distance` are HINTS ONLY. Adjacency is not ownership, and
+  guessing owners from it is how a plausible wrong answer gets into a table
+  people then trust. Browse them and see.
+]]
+
+local AnimCandidates = {{}}
+
+AnimCandidates.RUNS = {{
+{chr(10).join(rows)}
+}}
+
+function AnimCandidates.unowned()
+  local out = {{}}
+  for _, r in ipairs(AnimCandidates.RUNS) do
+    if not r.owner then out[#out + 1] = r end
+  end
+  return out
+end
+
+return AnimCandidates
+''')
+    print(f"wrote {CANDIDATES_OUT}")
+    print(f"  {len(found)} runs, {unowned} with no owner")
+    return 0
+
+
 def read_ptrs(path: Path) -> dict[int, int]:
     """anim_ptr -> count, from an ndjson capture. Tolerant of nesting."""
     out: dict[int, int] = {}
@@ -1217,6 +1335,8 @@ def main() -> int:
                    help="regenerate scripts/state/anim-names.lua from ROM")
     g.add_argument("--write-inputs", action="store_true",
                    help="regenerate scripts/state/input-checks.lua")
+    g.add_argument("--write-candidates", action="store_true",
+                   help="regenerate scripts/state/anim-candidates.lua (all runs)")
     g.add_argument("--write-index", action="store_true",
                    help="regenerate scripts/state/anim-index.lua (animation ids)")
     g.add_argument("--write-banks", action="store_true",
@@ -1255,6 +1375,8 @@ def main() -> int:
         return cmd_write(n, chars)
     if a.write_inputs:
         return cmd_write_inputs(ann)
+    if a.write_candidates:
+        return cmd_write_candidates(ann)
     if a.write_index:
         return cmd_write_index(ann)
     if a.write_banks:

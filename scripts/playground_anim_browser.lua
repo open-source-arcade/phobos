@@ -38,6 +38,8 @@ local RomAnim       = require 'scripts.dev.rom-anim'
 local SpriteExplorer = require 'scripts.dev.sprite-explorer'
 local JsonFile      = require 'scripts.utilities.json'
 local Evidence      = require 'scripts.state.evidence'
+local Candidates    = require 'scripts.state.anim-candidates'
+local MemoryMap     = require 'scripts.state.memory-map'
 
 local TAGS_PATH = "scripts/anim-tags.json"
 
@@ -51,6 +53,23 @@ local CATEGORIES = {
 local CHARS = {}
 for ch in pairs(AnimIndex.BY_CHAR) do CHARS[#CHARS + 1] = ch end
 table.sort(CHARS)
+
+--[[ UNOWNED TABLES -- the cutting-room floor, browsable.
+
+  Sixteen characters have a table this project can name. The ROM contains 93
+  anim_table-shaped runs, so 79 belong to nothing named. Some are other
+  structures -- the ~110-entry runs recurring near every character are a
+  different kind, and 0x114366 is annotated `Hurt`. Others may be content
+  nobody has looked at: Dark Gallon and Oboro have CHAR_IDs and graphics-bank
+  rows but no annotated table, and PalMod lists Anita and Phobos as unused.
+
+  The most interesting are the ISOLATED ones -- 0x2776CA and the 0x2836C0
+  cluster sit 0x2E000 to 0x3B000 past Jedah, far from any known character.
+  Adjacency is not ownership, so nothing here is named; they are simply made
+  reachable so they can be looked at.
+]]
+local UNOWNED = Candidates.unowned()
+table.sort(UNOWNED, function(a, b) return a.addr < b.addr end)
 
 -- CHAR_ID per code, so the tile page can be looked up. Derived from the
 -- gfx-bank table's own names rather than hardcoded a second time.
@@ -95,6 +114,22 @@ tags.by_index = tags.by_index or {}
 local reader = RomAnim.live_reader()
 
 local function current()
+  if ui.raw then
+    -- Browsing an unowned run. There is no character, so no CHAR_ID and no
+    -- page of its own: fall back to whichever page the live player is using,
+    -- and say so, rather than refusing to draw anything at all.
+    local r = UNOWNED[ui.ri]
+    if not r then return "?", nil, nil end
+    local addr = RomAnim.length(reader, r.addr) and nil
+    -- The run holds OFFSETS; resolve the selected index the same way
+    -- AnimIndex does, from the table's own base.
+    local ok, off = pcall(reader.u16, r.addr + ui.index * 2)
+    addr = (ok and off and off > 0) and (r.addr + off) or nil
+    local page
+    local okb, bank = pcall(memory.readword, MemoryMap.P1_BASE + 0x18)
+    if okb then page = SpriteExplorer.page_from_struct(bank) end
+    return ("raw 0x%06X"):format(r.addr), addr, page
+  end
   local ch = CHARS[ui.ci]
   local addr = AnimIndex.addr_for(ch, ui.index)
   local id = CHAR_ID_BY_CODE[ch]
@@ -130,6 +165,24 @@ imgui.register(function()
   local ch, addr, page = current()
 
   -- ---- selectors ----
+  local changed0
+  changed0, ui.raw = imgui.Checkbox("raw / unowned tables", ui.raw or false)
+  if ui.raw then
+    if imgui.Button and imgui.Button("< run") then
+      ui.ri = ((ui.ri or 1) - 2) % #UNOWNED + 1; ui.index, ui.frame = 0, 1
+    end
+    imgui.SameLine()
+    if imgui.Button and imgui.Button("run >") then
+      ui.ri = ((ui.ri or 1)) % #UNOWNED + 1; ui.index, ui.frame = 0, 1
+    end
+    local r = UNOWNED[ui.ri or 1]
+    imgui.SameLine()
+    if r then
+      imgui.TextColored(255, 200, 87, 255,
+        ("run %d/%d  0x%06X  %d entries  nearest %s (0x%X away)")
+          :format(ui.ri or 1, #UNOWNED, r.addr, r.entries, r.nearest, r.distance))
+    end
+  end
   if imgui.Button and imgui.Button("< char") then
     ui.ci = ((ui.ci - 2) % #CHARS) + 1; ui.frame = 1
   end
@@ -141,7 +194,8 @@ imgui.register(function()
   imgui.TextColored(220, 220, 220, 255,
     ("%s   page %s"):format(ch, page and ("0x%05X"):format(page) or "?"))
 
-  local count = (AnimIndex.BY_CHAR[ch] or {}).count or 0
+  local count = ui.raw and ((UNOWNED[ui.ri or 1] or {}).entries or 0)
+                       or ((AnimIndex.BY_CHAR[ch] or {}).count or 0)
   if imgui.Button and imgui.Button("< anim") then
     ui.index = (ui.index - 1) % count; ui.frame = 1
   end
@@ -219,6 +273,54 @@ imgui.register(function()
       if i == ui.frame then strip[#strip] = "[" .. strip[#strip] .. "]" end
     end
     imgui.TextColored(220, 220, 220, 255, "frames: " .. table.concat(strip))
+
+    --[[ THE RECTANGLES, resolved only when they can honestly be resolved.
+
+      A box id becomes a rectangle through a table the PLAYER STRUCT points
+      at: player+0x8C for attack, +0x80/0x84/0x88 vulnerability, +0x90
+      pushbox, with box = table + (id << shift) and the box itself four
+      signed words (centre x, centre y, radius x, radius y).
+
+      Those pointers are live per-character state. Resolving a BROWSED
+      character's id through the LIVE character's table would produce a
+      confident, wrong rectangle -- so it only resolves when the two match,
+      and says which character the tables belong to either way.
+
+      Boxes are CENTRE + RADII, so the drawn extent is twice the radius.
+      Reading a radius as a width is an easy and silent mistake.
+    ]]
+    local live_id = nil
+    local okc, cid = pcall(memory.readbyte, MemoryMap.P1_BASE + 0x382)
+    if okc then live_id = cid end
+    local browsing_id = CHAR_ID_BY_CODE[ch]
+    if not ui.raw and live_id and browsing_id and live_id == browsing_id then
+      local CHAIN = {
+        { name = "attack",   off = 0x8C, id = f.attack_id, shift = 5 },
+        { name = "vuln 1",   off = 0x80, id = f.vuln_id,   shift = 3 },
+        { name = "vuln 2",   off = 0x84, id = f.vuln_id,   shift = 3 },
+        { name = "vuln 3",   off = 0x88, id = f.vuln_id,   shift = 3 },
+        { name = "pushbox",  off = 0x90, id = f.vuln_id,   shift = 3 },
+      }
+      for _, c in ipairs(CHAIN) do
+        local okt, tbl = pcall(memory.readdword, MemoryMap.P1_BASE + c.off)
+        if okt and tbl and tbl ~= 0 and (c.id or 0) > 0 then
+          local box = tbl + c.id * (2 ^ c.shift)
+          local vals = {}
+          for k = 0, 3 do
+            local okv, v = pcall(memory.readwordsigned, box + k * 2)
+            vals[k + 1] = okv and v or 0
+          end
+          imgui.TextColored(255, 200, 87, 255,
+            ("  %-8s id %-3d @0x%06X  centre %d,%d  radii %d,%d  -> %dx%d px")
+              :format(c.name, c.id, box, vals[1], vals[2], vals[3], vals[4],
+                      vals[3] * 2, vals[4] * 2))
+        end
+      end
+    else
+      imgui.TextColored(150, 155, 160, 255,
+        ("  rectangles need the LIVE character to match (live 0x%02X, browsing %s)")
+          :format(live_id or 0, browsing_id and ("0x%02X"):format(browsing_id) or "raw"))
+    end
   end
 
   --[[ WHY IT DID NOT DRAW, when it does not.
