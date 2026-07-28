@@ -302,26 +302,38 @@ end
   drawn are absent rather than zero -- a missing piece is a fact, not an
   offset of (0,0).
 ]]
-function SpriteExplorer.positions(tiles, page, objects)
+function SpriteExplorer.positions(tiles, page, objects, anchor)
   if not (tiles and page and objects) then return nil end
+  anchor = anchor or 1
   local by_tile = {}
   for _, o in ipairs(objects) do
     if o.tile and not by_tile[o.tile] then by_tile[o.tile] = o end
   end
 
-  local out, minx, miny = {}, nil, nil
-  for i, t in ipairs(tiles) do
-    local o = by_tile[page + t]
+  -- ANCHOR ON A FIXED PIECE, not on the minimum of whatever was visible.
+  --
+  -- Offsets used to be relative to the min x/y across the pieces observed on
+  -- that tick. Within one tick that is fine -- they all share a camera -- but
+  -- different ticks see different subsets, so each tick produced offsets
+  -- against a DIFFERENT origin. Merging those across visits scattered pieces
+  -- that had each been measured correctly.
+  --
+  -- Anchoring on the same piece every time makes offsets comparable across
+  -- ticks. If the anchor is not on screen, nothing is recorded: a partial
+  -- observation against an unknown origin is worse than none, because it
+  -- still looks like data.
+  local a = by_tile[page + (tiles[anchor] or -1)]
+  if not (a and a.x and a.y) then return nil end
+
+  local out = {}
+  for i, tl in ipairs(tiles) do
+    local o = by_tile[page + tl]
     if o and o.x and o.y then
-      out[i] = { x = o.x, y = o.y, flip = o.flip, bx = o.bx, by = o.by }
-      if not minx or o.x < minx then minx = o.x end
-      if not miny or o.y < miny then miny = o.y end
+      out[i] = { x = o.x, y = o.y, flip = o.flip, bx = o.bx, by = o.by,
+                 dx = o.x - a.x, dy = o.y - a.y }
     end
   end
-  if minx then
-    for _, q in pairs(out) do q.dx, q.dy = q.x - minx, q.y - miny end
-  end
-  return out, minx, miny
+  return out, a.x, a.y
 end
 
 --[[ Which tile sits at (dx, dy) within a bx x by block.
@@ -405,7 +417,11 @@ function SpriteExplorer.composite(frame, page, pal, pos)
   -- Content bounds first, so the canvas can grow to fit before anything is
   -- drawn into it. Cache key includes the canvas, since a later, larger frame
   -- invalidates every earlier composite's placement.
-  local maxx, maxy, placed, total = 0, 0, 0, 0
+  -- Anchor-relative offsets can be NEGATIVE -- a piece may sit left of or
+  -- above the anchor. Measure the extent both ways and shift, rather than
+  -- clipping everything that lands at a negative index (which silently drops
+  -- exactly the limbs that reach up and back).
+  local minx, miny, maxx, maxy, placed, total = nil, nil, nil, nil, 0, 0
   for i = 1, #tiles do
     total = total + 1
     local q = pos[i]
@@ -413,10 +429,14 @@ function SpriteExplorer.composite(frame, page, pal, pos)
       placed = placed + 1
       local w, h = SpriteExplorer.dims(sizes[i])
       w, h = w or 1, h or 1
-      if q.dx + w * 16 > maxx then maxx = q.dx + w * 16 end
-      if q.dy + h * 16 > maxy then maxy = q.dy + h * 16 end
+      if not minx or q.dx < minx then minx = q.dx end
+      if not miny or q.dy < miny then miny = q.dy end
+      if not maxx or q.dx + w * 16 > maxx then maxx = q.dx + w * 16 end
+      if not maxy or q.dy + h * 16 > maxy then maxy = q.dy + h * 16 end
     end
   end
+  local shiftx, shifty = -(minx or 0), -(miny or 0)
+  maxx, maxy = (maxx or 0) + shiftx, (maxy or 0) + shifty
   if placed == 0 or maxx <= 0 or maxy <= 0 or maxx > 512 or maxy > 512 then
     return nil, nil, nil, placed, total
   end
@@ -424,8 +444,8 @@ function SpriteExplorer.composite(frame, page, pal, pos)
   if maxy > SpriteExplorer.canvas_h then SpriteExplorer.canvas_h = maxy end
 
   local W, H = SpriteExplorer.canvas_w, SpriteExplorer.canvas_h
-  local ox = math.floor((W - maxx) / 2)   -- centred
-  local oy = H - maxy                      -- feet on the floor
+  local ox = math.floor((W - maxx) / 2) + shiftx   -- centred, plus the shift
+  local oy = H - maxy + shifty             -- feet on the floor, plus the shift
 
   local key = ("%d:%d:%d:%d:%d"):format(frame.list or 0, pal or 0, W, H, placed)
   local hit = composite_cache[key]

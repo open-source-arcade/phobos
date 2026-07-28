@@ -277,20 +277,37 @@ H.test("sprite explorer: no matching object means no page read", function()
   H.assert.eq(SE.page_from_objects(nil, {}), nil)
 end)
 
-H.test("sprite explorer: piece offsets are relative to the frame, not the screen", function()
+H.test("sprite explorer: offsets are relative to a FIXED anchor piece", function()
   local objs = {
     { tile = 0x336D2, x = 140, y = 90 },
     { tile = 0x3371F, x = 156, y = 122 },
   }
-  local pos, minx, miny = SE.positions({ 0x36D2, 0x371F }, 0x30000, objs)
-  H.assert.eq(minx, 140) H.assert.eq(miny, 90)
+  local pos, ax, ay = SE.positions({ 0x36D2, 0x371F }, 0x30000, objs)
+  H.assert.eq(ax, 140) H.assert.eq(ay, 90, "anchor is piece 1, not the minimum")
   H.assert.eq(pos[1].dx, 0)  H.assert.eq(pos[1].dy, 0)
-  H.assert.eq(pos[2].dx, 16) H.assert.eq(pos[2].dy, 32,
-    "offsets comparable across frames and screen positions")
+  H.assert.eq(pos[2].dx, 16) H.assert.eq(pos[2].dy, 32)
+end)
+
+H.test("sprite explorer: a tick without the anchor records nothing", function()
+  -- Piece 1 off screen. Offsets against an unknown origin look like data and
+  -- would scatter the composite when merged with correctly-anchored ticks.
+  local objs = { { tile = 0x3371F, x = 156, y = 122 } }
+  H.assert.eq(SE.positions({ 0x36D2, 0x371F }, 0x30000, objs), nil,
+    "no anchor means no observation, rather than a differently-based one")
+end)
+
+H.test("sprite explorer: offsets left of or above the anchor stay negative", function()
+  local objs = {
+    { tile = 0x336D2, x = 140, y = 90 },
+    { tile = 0x3371F, x = 108, y = 58 },
+  }
+  local pos = SE.positions({ 0x36D2, 0x371F }, 0x30000, objs)
+  H.assert.eq(pos[2].dx, -32, "a piece can sit left of the anchor")
+  H.assert.eq(pos[2].dy, -32, "and above it -- clamping would lose the arm")
 end)
 
 H.test("sprite explorer: an undrawn piece has no position rather than (0,0)", function()
-  local objs = { { tile = 0x336D2, x = 140, y = 90 } }
+  local objs = { { tile = 0x336D2, x = 140, y = 90 } }   -- anchor present
   local pos = SE.positions({ 0x36D2, 0x371F }, 0x30000, objs)
   H.assert.eq(pos[1] ~= nil, true, "the drawn piece is recorded")
   H.assert.eq(pos[2], nil,
@@ -362,9 +379,13 @@ H.test("sprite explorer: the canvas only grows, so the image stops resizing", fu
   tilegfx = { tile = function() return string.rep("\0", 11 + 16 * 16 * 4) end }
   SE.canvas_w, SE.canvas_h = 0, 0
 
+  -- Two pieces: with anchoring, a lone piece IS the anchor and always sits at
+  -- (0,0), so extent can only come from a second piece's offset.
   local function comp(dx, dy, list)
-    local f = { list = list, tiles = { 0x100 }, sizes = { 0x00 } }
-    local _, w, h = SE.composite(f, 0x30000, 0, { [1] = { dx = dx, dy = dy } })
+    local f = { list = list, tiles = { 0x100, 0x200 }, sizes = { 0x00, 0x00 } }
+    local _, w, h = SE.composite(f, 0x30000, 0,
+                                 { [1] = { dx = 0, dy = 0 },
+                                   [2] = { dx = dx, dy = dy } })
     return w, h
   end
   local w1, h1 = comp(0, 0, 1)        -- 16x16 of content
