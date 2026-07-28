@@ -63,6 +63,7 @@ local specs = {
   "sprite_map_spec",
   "sprite_explorer_spec",
   "anim_observations_spec",
+  "anim_tagger_spec",
 }
 
 for _, s in ipairs(specs) do

@@ -36,6 +36,41 @@ local AnimNames     = require 'scripts.state.anim-names'
 local Obs           = require 'scripts.dev.anim-observations'
 local JsonFile      = require 'scripts.utilities.json'
 local InputChecks   = require 'scripts.state.input-checks'
+local Tagger        = require 'scripts.dev.anim-tagger'
+local Breakpoints   = require 'scripts.core.breakpoints'
+
+--[[ THE TAGGER. The game names the move; we check the label against it.
+
+  breakpoint-catalog.lua has per-move code addresses (DE_ChaosFlare_Attempt,
+  DE_BatSpin_Attempt, ...). When one fires the game has said which move is
+  being attempted, BY NAME, so whatever animation block goes live next is that
+  move. Agreement with the block's own label is confirmation from two
+  independent annotation efforts; disagreement means one of them is wrong and
+  is recorded rather than dropped.
+
+  Only code addresses are armed. Four of Demitri's catalog entries are
+  animation DATA mislabelled "handler" (DE_idle, DE_walk_forward, ...), and an
+  exec hook there fires never -- which is indistinguishable from the move
+  never happening. Tagger.armable() drops them and reports what it dropped, so
+  a silent zero is never mistaken for a negative result.
+]]
+local TAG_CHAR = os.getenv("ANIM_CHAR_PREFIX") or "DE"
+local tagger = { fired = nil, age = 99, count = 0, armed = 0, dropped = 0 }
+
+do
+  local candidates = {}
+  for _, kind in ipairs({ "attempt", "handler" }) do
+    for _, e in ipairs(Breakpoints.find({ char = TAG_CHAR, kind = kind })) do
+      candidates[#candidates + 1] = e
+    end
+  end
+  local armable, dropped = Tagger.armable(candidates, AnimNames.BLOCKS)
+  tagger.dropped = #dropped
+  tagger.armed = Breakpoints.arm(armable, function(entry)
+    tagger.fired, tagger.age = entry.name, 0
+    tagger.count = tagger.count + 1
+  end)
+end
 
 --[[ Which motion the GAME recognised, rather than which buttons were held.
 
@@ -69,7 +104,8 @@ local FLUSH_EVERY = 600          -- ticks; ~10s of drawn play, cheap enough
 local store = Obs.merge(Obs.new(), JsonFile.read_object_from_json_file(OBS_PATH))
 local since_flush = 0
 
-local ui = { frozen = false, show_p2 = false, seen = {}, triggers = {}, break_on = nil }
+local ui = { frozen = false, show_p2 = false, seen = {}, triggers = {},
+             break_on = nil, tags = {}, disagreements = {} }
 local state = { player = "P1", ptr = 0, prev_ptr = nil, screen = {} }
 
 -- objtap is the whole point of the cross-check; without it the panel can
@@ -99,6 +135,11 @@ local function snapshot()
   local snap = Obs.summary(store)
   snap.triggers = ui.triggers
   snap.motion_hooks_fired = trigger.fired
+  -- Handler-tagged evidence is the strong kind: the game named the move.
+  snap.tags = ui.tags
+  snap.tag_disagreements = ui.disagreements
+  snap.tag_hooks = { armed = tagger.armed, dropped = tagger.dropped,
+                     fired = tagger.count }
   return snap
 end
 
@@ -143,6 +184,7 @@ local function sample(data)
   state.frame = block and block.seq[index] or nil
 
   trigger.age = trigger.age + 1
+  tagger.age = tagger.age + 1
 
   -- BREAK ON MOVE. Freezing the moment a chosen move goes live is the only
   -- way to inspect a 4-frame startup: by the time you see it and reach for
@@ -155,6 +197,22 @@ local function sample(data)
     ui.broke_on = ("%s  (motion: %s)"):format(
       block.label,
       (trigger.motion and trigger.age <= TRIGGER_WINDOW) and trigger.motion or "none seen")
+  end
+
+  -- The game named a move, then a block went live: check the label against
+  -- it. A disagreement is the interesting case and is kept.
+  if entered and block and tagger.fired then
+    local v = Tagger.verdict(tagger.fired, block.label, tagger.age)
+    if v then
+      ui.tags[block.label] = ui.tags[block.label] or {}
+      local slot = ui.tags[block.label]
+      slot[tagger.fired] = (slot[tagger.fired] or 0) + 1
+      if not v.agree then
+        ui.disagreements[#ui.disagreements + 1] =
+          ("%s went live after %s"):format(block.label, tagger.fired)
+      end
+      state.tag = v
+    end
   end
 
   -- Attribute the recognised motion to the animation it triggered.
@@ -245,6 +303,18 @@ imgui.register(function()
   imgui.TextColored(150, 155, 160, 255,
     ("motion hooks fired: %d   last: %s"):format(
       trigger.fired, state.trigger or "-"))
+  imgui.TextColored(150, 155, 160, 255,
+    ("move handlers: %d armed (%d data, dropped)   fired: %d")
+      :format(tagger.armed, tagger.dropped, tagger.count))
+  if state.tag then
+    local ok = state.tag.agree
+    imgui.TextColored(ok and 143 or 255, ok and 227 or 107, ok and 136 or 107, 255,
+      ("%s  %s  %s"):format(state.tag.handler, ok and "==" or "=/=", state.tag.label))
+  end
+  if #ui.disagreements > 0 then
+    imgui.TextColored(255, 200, 87, 255,
+      ("%d label disagreement(s) recorded"):format(#ui.disagreements))
+  end
 
   if imgui.Button and imgui.Button("save now") then
     ui.last_write = JsonFile.write_object_to_json_file(snapshot(), OBS_PATH)
