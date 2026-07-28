@@ -142,6 +142,35 @@ def _cache_path(start: int, end: int) -> Path:
     return CACHE / f"{start:06X}-{end:06X}.json"
 
 
+# The whole decrypted program image, dumped once and then seeked into.
+IMAGE = CACHE / "program-image.bin"
+IMAGE_LO, IMAGE_HI = 0x000000, 0x400000
+
+
+def _ensure_image(quiet: bool = True) -> bool:
+    """Materialise the flat image, once. True if it is usable.
+
+    Every dump() call was a separate analyzeHeadless invocation -- measured at
+    6.2s each on this machine, dominated by JVM startup rather than by the
+    read. But bulk byte reads are ALL this module does, and a dump is a pure
+    function of the image, so the image can be fetched once and every later
+    read becomes a file seek.
+
+    Kept as a cache rather than a checked-in artifact: it is 4MB and derived,
+    and a stale copy would be far worse than a slow one. Delete it to force a
+    re-fetch.
+    """
+    if IMAGE.exists() and IMAGE.stat().st_size >= IMAGE_HI - IMAGE_LO:
+        return True
+    try:
+        data = _dump_via_ghidra(IMAGE_LO, IMAGE_HI, quiet=quiet)
+    except GhidraNotFound:
+        return False        # caller falls back to per-range dumps
+    CACHE.mkdir(parents=True, exist_ok=True)
+    IMAGE.write_bytes(bytes(data))
+    return True
+
+
 def dump(start: int, end: int, refresh: bool = False,
          quiet: bool = True) -> list[int]:
     """Bytes in [start, end). Cached; a dump is a pure function of the image."""
@@ -151,10 +180,25 @@ def dump(start: int, end: int, refresh: bool = False,
     if cached.exists() and not refresh:
         return json.loads(cached.read_text())["bytes"]
 
+    # Seek into the flat image when we have one. Falls through to a per-range
+    # Ghidra call if it cannot be built, so a machine without a working
+    # project degrades to the old behaviour rather than failing outright.
+    if not refresh and IMAGE_LO <= start and end <= IMAGE_HI and _ensure_image(quiet):
+        with IMAGE.open("rb") as fh:
+            fh.seek(start - IMAGE_LO)
+            b = fh.read(end - start)
+        if len(b) == end - start:
+            return list(b)
+
+    return _dump_via_ghidra(start, end, quiet=quiet, cache_to=cached)
+
+
+def _dump_via_ghidra(start: int, end: int, quiet: bool = True,
+                     cache_to: Path | None = None) -> list[int]:
     home = find_ghidra_home()
     loc, name = find_project()
     CACHE.mkdir(parents=True, exist_ok=True)
-    out = cached.with_suffix(".raw.json")
+    out = CACHE / f"{start:06X}-{end:06X}.raw.json"
 
     cmd = [
         str(home / "support" / "analyzeHeadless"), str(loc), name,
@@ -171,7 +215,8 @@ def dump(start: int, end: int, refresh: bool = False,
             f"  ghidra : {home}\n  project: {loc} / {name}\n"
             f"  stderr : {proc.stderr[-600:]}")
     data = json.loads(out.read_text())
-    cached.write_text(json.dumps(data))
+    if cache_to is not None:
+        cache_to.write_text(json.dumps(data))
     out.unlink(missing_ok=True)
     return data["bytes"]
 
