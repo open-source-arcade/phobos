@@ -66,6 +66,23 @@ do
     local c = code[e.name]
     if c then CHAR_ID_BY_CODE[c] = id end
   end
+
+  --[[ HZ has an anim_table but no CHAR_ID of its own.
+
+    Hyper Zabel is a boss variant: the annotations give it HZ_anim_table, but
+    the graphics-bank table is indexed by CHAR_ID and has no Hyper Zabel
+    entry. Left unmapped it resolves to NO PAGE, and the browser then refuses
+    to draw every one of its animations -- which looks exactly like the data
+    being broken rather than a missing row in a lookup.
+
+    Falls back to Zabel's page. That is an ASSUMPTION, not a measurement: a
+    variant almost certainly draws from the same tile page as the character
+    it is a variant of, but nothing here has confirmed it. If HZ renders as
+    another character's sprites, this is the line that is wrong.
+  ]]
+  if not CHAR_ID_BY_CODE["HZ"] and CHAR_ID_BY_CODE["ZA"] then
+    CHAR_ID_BY_CODE["HZ"] = CHAR_ID_BY_CODE["ZA"]
+  end
 end
 
 local ui = {
