@@ -836,6 +836,136 @@ return GfxBanks
     return 0
 
 
+
+INDEX_OUT = (Path(__file__).resolve().parent.parent
+             / "scripts" / "state" / "anim-index.lua")
+
+
+def anim_table_for(tab: int):
+    """Every animation address a character's anim_table points at.
+
+    The table is 16-bit offsets FROM ITS OWN BASE, not pointers -- and it is
+    self-terminating: it runs until its own data begins. Growing it while
+    every offset seen so far still points past the end of the table finds the
+    boundary without needing a sentinel.
+
+    Bounding it by the FIRST offset instead of the running MINIMUM gave
+    nonsense for five characters (Aulbath 331 entries, Sasquatch 257) because
+    entry 0 is not always the lowest. With the minimum, all fifteen land in
+    48-64.
+    """
+    dump, _u8, _u16, _u32 = _rom()
+    b = dump(tab, tab + 0x800)
+    ws = [((b[i * 2] << 8) | b[i * 2 + 1]) for i in range(0x400)]
+    n, lo = 0, None
+    for i, w in enumerate(ws):
+        cand = w if (lo is None or w < lo) else lo
+        if w == 0 or cand <= (i + 1) * 2:
+            break
+        lo, n = cand, i + 1
+    return [tab + w for w in ws[:n]]
+
+
+def cmd_write_index(ann: dict[int, dict]) -> int:
+    """Emit scripts/state/anim-index.lua -- every character's animation ids.
+
+    THE ROSETTA STONE. The animation index is stable across the roster:
+    Demitri's index 0 is DE_idle and Bishamon's index 0 is BI_idle; index 2
+    is walk_forward for both. Two independent annotation efforts agreeing on
+    the same indices is what makes the id transferable, so a name learned on
+    one character applies to the same index on all fifteen.
+
+    That matters because only Demitri and Bishamon are annotated. Everyone
+    else has an anim_table and almost no labels -- but their indices are the
+    same indices.
+
+    NOT a complete animation list. Demitri has 111 named blocks and only 49
+    table entries, so this covers the states reached by index (movement,
+    stances) and not the attacks, which hang off a separate Attacks table.
+    Stated here rather than left to be discovered as a gap.
+    """
+    tables = sorted(
+        (a, m.group(1))
+        for a, v in ann.items()
+        if (m := CHAR_TABLE.match(v.get("label", "")))
+    )
+    if not tables:
+        print("no <XX>_anim_table annotations found", file=sys.stderr)
+        return 2
+
+    # Names known for an index, from whichever characters are annotated.
+    names: dict[int, dict[str, str]] = {}
+    per_char = []
+    for tab, ch in tables:
+        addrs = anim_table_for(tab)
+        per_char.append((ch, tab, addrs))
+        for i, a in enumerate(addrs):
+            lbl = ann.get(a, {}).get("label")
+            if lbl:
+                names.setdefault(i, {})[ch] = lbl
+
+    rows = []
+    for ch, tab, addrs in per_char:
+        entries = ", ".join(f"0x{a:06X}" for a in addrs)
+        rows.append(f'  ["{ch}"] = {{ table_addr = 0x{tab:06X}, '
+                    f'count = {len(addrs)},\n    addrs = {{ {entries} }} }},')
+
+    # An index is only NAMED here if more than one character agrees on it --
+    # a single annotation is that character's label, not evidence about the id.
+    agreed = []
+    for i in sorted(names):
+        if len(names[i]) >= 2:
+            shown = "; ".join(f"{c}={l}" for c, l in sorted(names[i].items()))
+            agreed.append(f'  [{i}] = "{shown}",')
+
+    INDEX_OUT.write_text(f'''--[[
+  Animation index -> address, per character. DO NOT HAND-EDIT.
+  Regenerate with: tools/anim_names_from_rom.py --write-index
+
+  Each character's <XX>_anim_table is a run of 16-bit offsets FROM ITS OWN
+  BASE. It is self-terminating: the table ends where its own data begins.
+
+  THE INDEX IS STABLE ACROSS CHARACTERS. Demitri's index 0 is DE_idle and
+  Bishamon's is BI_idle; index 2 is walk_forward for both. Two independent
+  annotation efforts agreeing on the same indices is what makes a name
+  learned on one character apply to the same index on all fifteen -- which
+  matters because only Demitri and Bishamon are meaningfully annotated.
+
+  NOT a complete animation list. Demitri has 111 named blocks against 49
+  table entries, so this covers states reached BY INDEX -- movement, stances
+  -- and not attacks, which hang off a separate Attacks table.
+
+  AGREED_NAMES lists only indices where at least TWO characters carry a
+  label. One character's label is that character's label; two agreeing is
+  evidence about the index itself.
+]]
+
+local AnimIndex = {{}}
+
+AnimIndex.BY_CHAR = {{
+{chr(10).join(rows)}
+}}
+
+AnimIndex.AGREED_NAMES = {{
+{chr(10).join(agreed) if agreed else "  -- none yet"}
+}}
+
+function AnimIndex.addr_for(char, index)
+  local c = AnimIndex.BY_CHAR[char]
+  return c and c.addrs[index + 1] or nil
+end
+
+return AnimIndex
+''')
+    print(f"wrote {INDEX_OUT}")
+    print(f"  {len(per_char)} characters, "
+          f"{sum(len(a) for _, _, a in per_char)} indexed animations")
+    print(f"  {len(agreed)} index(es) named by two or more characters:")
+    for line in agreed[:8]:
+        print("   " + line.strip().rstrip(","))
+    return 0
+
+
 def read_ptrs(path: Path) -> dict[int, int]:
     """anim_ptr -> count, from an ndjson capture. Tolerant of nesting."""
     out: dict[int, int] = {}
@@ -1010,6 +1140,8 @@ def main() -> int:
                    help="regenerate scripts/state/anim-names.lua from ROM")
     g.add_argument("--write-inputs", action="store_true",
                    help="regenerate scripts/state/input-checks.lua")
+    g.add_argument("--write-index", action="store_true",
+                   help="regenerate scripts/state/anim-index.lua (animation ids)")
     g.add_argument("--write-banks", action="store_true",
                    help="regenerate scripts/state/gfx-banks.lua (per-character page)")
     g.add_argument("--export", action="store_true",
@@ -1046,6 +1178,8 @@ def main() -> int:
         return cmd_write(n, chars)
     if a.write_inputs:
         return cmd_write_inputs(ann)
+    if a.write_index:
+        return cmd_write_index(ann)
     if a.write_banks:
         return cmd_write_banks()
     if a.export:

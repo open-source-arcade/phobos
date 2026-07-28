@@ -25,6 +25,47 @@ method -- it generalises, and every table below came out of it.
 Two table forms appear: PC-relative (`MOVE.W (PC,D0.W,disp)`) and absolute
 (`MOVEA.L #addr` then index), so both are worth matching.
 
+## The `anim_table` is an index, and the index is shared `[ROM]`
+
+Each character's `<XX>_anim_table` is a run of **16-bit offsets from its own
+base**, not pointers. It is self-terminating -- the table ends where its own
+data begins -- so growing it while every offset still points past the end
+finds the boundary with no sentinel.
+
+```
+DE_anim_table 0x12C2FE
+  [0] +0x0064 -> 0x12C362  DE_idle
+  [2] +0x02AC -> 0x12C5AA  DE_walk_forward
+  [4] +0x03D0 -> 0x12C6CE  DE_walk_backward
+  [9] +0x0524 -> 0x12C822  DE_crouch
+```
+
+**THE INDEX IS STABLE ACROSS THE ROSTER `[MEASURED]`.** Demitri's index 0 is
+`DE_idle`; Bishamon's index 0 is `BI_idle`. Index 2 is `walk_forward` for
+both. Two independent annotation efforts agreeing on the same indices is what
+makes a name learned on one character apply to the same index on all fifteen.
+
+That matters because only Demitri and Bishamon are meaningfully annotated --
+everyone else has a table and almost no labels, **but the same indices**. All
+fifteen tables decode: 48-64 entries each.
+
+`scripts/state/anim-index.lua` carries every character's addresses by index.
+`AGREED_NAMES` deliberately lists only indices where **two or more** characters
+carry a label: one character's label is that character's label, two agreeing is
+evidence about the id.
+
+**Bounding the table by the FIRST offset was wrong** and gave nonsense for five
+characters (Aulbath 331 entries, Sasquatch 257) because entry 0 is not always
+the lowest. The running minimum fixes it.
+
+`[OPEN]` **Not a complete animation list.** Demitri has 111 named blocks
+against 49 table entries, so this covers states reached by index -- movement,
+stances -- and not attacks, which hang off a separate `Attacks` table. That
+table is the obvious next target.
+
+`[OPEN]` **The idle animation has more sprite slots than the explorer shows.**
+Reported from play, not yet investigated.
+
 ## Player-struct fields that track motion `[MEASURED]`
 
 From `investigate_position_fields.lua`, which drives still/jump/walk and
