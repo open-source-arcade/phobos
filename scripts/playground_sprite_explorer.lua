@@ -314,6 +314,17 @@ local function sample(data)
                                         tile = state.frame.tiles[i] }
           end
         end
+
+        -- The composite draws from the ACCUMULATED record, not this tick's
+        -- observations. A piece can be absent from any single tick -- occluded,
+        -- not yet spawned, or simply not matched -- and rebuilding from the
+        -- current tick alone threw away everything already learned about this
+        -- frame. Merged, the sprite fills in as you revisit the animation.
+        local merged = {}
+        for k, q in pairs(rec.pieces) do
+          merged[tonumber(k)] = { dx = q.dx, dy = q.dy }
+        end
+        state.merged_positions = merged
       end
     end
   end
@@ -405,17 +416,21 @@ imgui.register(function()
   -- The assembled sprite, from OBSERVED offsets. Above the table because it
   -- is the answer and the table is the working.
   if SpriteExplorer.can_draw_tiles() and state.frame and state.page and state.positions then
-    local img, w, h = SpriteExplorer.composite(state.frame, state.page,
-                                               state.pal, state.positions)
+    local img, w, h, placed, total = SpriteExplorer.composite(
+      state.frame, state.page, state.pal,
+      state.merged_positions or state.positions)
     if img then
-      imgui.TextColored(143, 227, 136, 255,
-        ("composite %dx%d from %d observed piece position(s)")
-          :format(w, h, (function() local n = 0
-            for _ in pairs(state.positions) do n = n + 1 end return n end)()))
+      local complete = (placed or 0) >= (total or 0)
+      imgui.TextColored(complete and 143 or 255, complete and 227 or 200,
+                        complete and 136 or 87, 255,
+        ("composite %dx%d   %d/%d pieces placed%s")
+          :format(w, h, placed or 0, total or 0,
+                  complete and "" or "  (keep playing to fill in)"))
       pcall(imgui.Image, img, w * 2, h * 2)
     else
       imgui.TextColored(150, 155, 160, 255,
-        "composite: not enough observed positions yet")
+        ("composite: %d/%d pieces placed - not enough yet")
+          :format(placed or 0, total or 0))
     end
   end
 

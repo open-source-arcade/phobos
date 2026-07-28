@@ -350,30 +350,50 @@ local function tile_pixels(tile, pal)
   return s
 end
 
+--[[ Canvas high-water, so the image itself stops resizing.
+
+  Every frame has different bounds, so an image sized to its own content
+  changes size as the animation plays and shoves the panel around -- the same
+  problem the table had. The canvas is instead the biggest extent seen so
+  far, and the sprite is anchored BOTTOM-CENTRE within it, which is where a
+  fighting-game character actually lives: feet on the floor, body centred.
+  Growing only, so it settles and then holds.
+]]
+SpriteExplorer.canvas_w = 0
+SpriteExplorer.canvas_h = 0
+
 function SpriteExplorer.composite(frame, page, pal, pos)
   if not (SpriteExplorer.can_draw_tiles() and frame and page and pos) then return nil end
   local tiles, sizes = frame.tiles or {}, frame.sizes or {}
 
-  local key = ("%d:%d"):format(frame.list or 0, pal or 0)
-  local hit = composite_cache[key]
-  if hit then return hit.img, hit.w, hit.h end
-
-  -- Bounds from the observed offsets plus each piece's own size.
-  local maxx, maxy = 0, 0
-  local any = false
-  for i in pairs(pos) do
-    local w, h = SpriteExplorer.dims(sizes[i])
-    w, h = w or 1, h or 1
+  -- Content bounds first, so the canvas can grow to fit before anything is
+  -- drawn into it. Cache key includes the canvas, since a later, larger frame
+  -- invalidates every earlier composite's placement.
+  local maxx, maxy, placed, total = 0, 0, 0, 0
+  for i = 1, #tiles do
+    total = total + 1
     local q = pos[i]
-    if q.dx then
-      any = true
+    if q and q.dx then
+      placed = placed + 1
+      local w, h = SpriteExplorer.dims(sizes[i])
+      w, h = w or 1, h or 1
       if q.dx + w * 16 > maxx then maxx = q.dx + w * 16 end
       if q.dy + h * 16 > maxy then maxy = q.dy + h * 16 end
     end
   end
-  if not any or maxx <= 0 or maxy <= 0 or maxx > 512 or maxy > 512 then return nil end
+  if placed == 0 or maxx <= 0 or maxy <= 0 or maxx > 512 or maxy > 512 then
+    return nil, nil, nil, placed, total
+  end
+  if maxx > SpriteExplorer.canvas_w then SpriteExplorer.canvas_w = maxx end
+  if maxy > SpriteExplorer.canvas_h then SpriteExplorer.canvas_h = maxy end
 
-  local W, H = maxx, maxy
+  local W, H = SpriteExplorer.canvas_w, SpriteExplorer.canvas_h
+  local ox = math.floor((W - maxx) / 2)   -- centred
+  local oy = H - maxy                      -- feet on the floor
+
+  local key = ("%d:%d:%d:%d:%d"):format(frame.list or 0, pal or 0, W, H, placed)
+  local hit = composite_cache[key]
+  if hit then return hit.img, hit.w, hit.h, placed, total end
   -- Start from the same faint grid the empty slots use, so transparent areas
   -- read as structure and the sprite's extent is visible even where nothing
   -- is drawn. Sprite pixels are blitted over it.
@@ -386,8 +406,9 @@ function SpriteExplorer.composite(frame, page, pal, pos)
     end
   end
 
-  for i, q in pairs(pos) do
-    if q.dx then
+  for i = 1, #tiles do
+    local q = pos[i]
+    if q and q.dx then
       local w, h = SpriteExplorer.dims(sizes[i])
       w, h = w or 1, h or 1
       for row = 0, h - 1 do
@@ -396,12 +417,12 @@ function SpriteExplorer.composite(frame, page, pal, pos)
           if s then
             local base = 11
             for y = 0, 15 do
-              local ty = q.dy + row * 16 + y
+              local ty = oy + q.dy + row * 16 + y
               if ty >= 0 and ty < H then
-                local dst = ty * W + q.dx + col * 16
+                local dst = ty * W + ox + q.dx + col * 16
                 local src = base + y * 16 * 4
                 for x = 0, 15 do
-                  local tx = q.dx + col * 16 + x
+                  local tx = ox + q.dx + col * 16 + x
                   if tx >= 0 and tx < W then
                     local o = src + x * 4
                     local a = s:byte(o + 1)
@@ -432,7 +453,7 @@ function SpriteExplorer.composite(frame, page, pal, pos)
   for _ in pairs(composite_cache) do n = n + 1 end
   if n > COMPOSITE_MAX then composite_cache = {} end
   composite_cache[key] = { img = img, w = W, h = H }
-  return img, W, H
+  return img, W, H, placed, total
 end
 
 --[[ Which palette bank this frame's pieces are drawn with.

@@ -329,3 +329,50 @@ H.test("sprite explorer: the table is sized to the biggest frame, and never shri
   H.assert.eq(after_small, 9, "never shrinks, or the panel would oscillate")
   H.assert.eq(lines, 9, "a 2-piece frame still draws 9 rows, padded")
 end)
+
+--[[ Composite completeness and a still canvas.
+
+  The failures that matter: rebuilding from one tick's observations throws
+  away everything already learned about a frame, and sizing the image to its
+  own content makes it resize as the animation plays -- the same jitter the
+  table had, moved into the picture.
+]]
+H.test("sprite explorer: composite reports placed vs total, not just what it drew", function()
+  local real_imgui, real_tilegfx = imgui, tilegfx
+  imgui = { Image = function() end, SameLine = function() end,
+            Text = function() end, TextColored = function() end }
+  tilegfx = { tile = function() return string.rep("\0", 11 + 16 * 16 * 4) end }
+  SE.canvas_w, SE.canvas_h = 0, 0
+
+  local frame = { list = 7, tiles = { 0x100, 0x200, 0x300 },
+                  sizes = { 0x00, 0x00, 0x00 } }
+  -- Only two of the three pieces have been observed.
+  local _, _, _, placed, total = SE.composite(frame, 0x30000, 0,
+                                              { [1] = { dx = 0, dy = 0 },
+                                                [3] = { dx = 32, dy = 0 } })
+  imgui, tilegfx = real_imgui, real_tilegfx
+  H.assert.eq(total, 3, "counts every piece the ROM says exists")
+  H.assert.eq(placed, 2, "and says how many were actually placed")
+end)
+
+H.test("sprite explorer: the canvas only grows, so the image stops resizing", function()
+  local real_imgui, real_tilegfx = imgui, tilegfx
+  imgui = { Image = function() end, SameLine = function() end,
+            Text = function() end, TextColored = function() end }
+  tilegfx = { tile = function() return string.rep("\0", 11 + 16 * 16 * 4) end }
+  SE.canvas_w, SE.canvas_h = 0, 0
+
+  local function comp(dx, dy, list)
+    local f = { list = list, tiles = { 0x100 }, sizes = { 0x00 } }
+    local _, w, h = SE.composite(f, 0x30000, 0, { [1] = { dx = dx, dy = dy } })
+    return w, h
+  end
+  local w1, h1 = comp(0, 0, 1)        -- 16x16 of content
+  local w2, h2 = comp(48, 64, 2)      -- much larger extent
+  local w3, h3 = comp(0, 0, 3)        -- small again: must NOT shrink
+  imgui, tilegfx = real_imgui, real_tilegfx
+
+  H.assert.eq(w2 > w1, true, "grows to fit a larger frame")
+  H.assert.eq(w3, w2, "a later small frame keeps the canvas, or the image jumps")
+  H.assert.eq(h3, h2)
+end)
