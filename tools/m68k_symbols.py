@@ -1,0 +1,425 @@
+#!/usr/bin/env python3
+"""Symbol/knowledge sources for the m68k->English translator.
+
+WHY THIS IS A SEPARATE MODULE
+    Translating an instruction is easy; knowing what its operands MEAN is the
+    entire product. That knowledge already exists in this project, in three
+    places with three different address conventions, and getting any of them
+    wrong yields confident garbage rather than an error:
+
+      1. scripts/state/memory-map.lua  -- the authoritative RAM map. Player
+         fields are OFFSETS from P1_BASE/P2_BASE; other tables are absolute.
+      2. annotations/vsavj.json        -- 16,453 Ghidra annotations, keyed by
+         a 6-char uppercase hex string with NO 0x prefix, and at a GHIDRA
+         address which is SHIFTED from the hardware address in two of three
+         regions (see ghidra_rom.SHIFTS).
+      3. the RE wiki                   -- prose tables, lowest priority.
+
+    This module owns the merge and the address-space conversions so the
+    translator never has to think about them.
+
+WHAT IT DELIBERATELY DOES NOT DO
+    It does not guess. A lookup that finds nothing returns None, and the
+    caller must render "unknown" rather than inventing a plausible name.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+# ---------------------------------------------------------------------------
+# Evidence levels. These MIRROR scripts/state/evidence.lua exactly -- same
+# integers, same spellings, same ordering. They are duplicated here (rather
+# than parsed) only because this is Python and that is Lua; if evidence.lua
+# changes, change this.
+# ---------------------------------------------------------------------------
+REFUTED, TENTATIVE, OBSERVED, MEASURED, ROM = 0, 1, 2, 3, 4
+EV_NAMES = {0: "REFUTED", 1: "TENTATIVE", 2: "OBSERVED", 3: "MEASURED", 4: "ROM"}
+
+
+# ---------------------------------------------------------------------------
+# Path resolution. Same rule as ghidra_rom.py and lemalta: resolve by content,
+# never hardcode a path between checkouts -- they have been renamed and
+# regrouped more than once and every hardcoded path broke.
+# ---------------------------------------------------------------------------
+_ROOTS = [Path.home() / "dev" / "anita", Path.home() / "dev", Path.home()]
+
+
+def _find(relative: str, env: str | None = None) -> Path | None:
+    if env and os.environ.get(env):
+        p = Path(os.environ[env])
+        if p.exists():
+            return p
+    here = Path(__file__).resolve().parent.parent
+    local = here / relative
+    if local.exists():
+        return local
+    for root in _ROOTS:
+        if not root.is_dir():
+            continue
+        for cand in root.glob(f"*/{relative}"):
+            if cand.exists():
+                return cand
+    return None
+
+
+def memory_map_path() -> Path | None:
+    return _find("scripts/state/memory-map.lua", "VSAV_MEMORY_MAP")
+
+
+def annotations_path() -> Path | None:
+    return _find("annotations/vsavj.json", "VSAV_ANNOTATIONS")
+
+
+def image_path(view: str = "true") -> Path | None:
+    """view: 'true' (decrypted opcodes, hardware addrs) or 'data' (raw reads).
+
+    BELOW 0x100000 THESE ARE DIFFERENT BYTES and picking the wrong one is the
+    single most expensive mistake available here: CPS2 decryption applies to
+    instruction fetches only, so 1,044,428 of the first 1,048,576 bytes differ.
+    Disassemble 'true'; read data tables from 'data'.
+    """
+    name = {"true": "program-image-true.bin", "data": "program-image-data.bin"}[view]
+    return _find(f".ghidra-cache/{name}", f"VSAV_IMAGE_{view.upper()}")
+
+
+# ---------------------------------------------------------------------------
+# Ghidra <-> hardware address conversion.
+#
+# Copied from tools/ghidra_rom.py, which measured it three ways. The Ghidra
+# program image drifts from the real ROM in three regions, and the ANNOTATIONS
+# are keyed by the Ghidra address -- so looking a label up by a hardware
+# address silently finds nothing for two thirds of the ROM.
+# ---------------------------------------------------------------------------
+SHIFTS = ((0x000000, 0x15C000, 0x00), (0x15C000, 0x1CBE00, 0x1C),
+          (0x1CBE00, 0x400000, 0xF4))
+
+
+def ghidra_addr(true: int) -> int:
+    """A hardware address -> the Ghidra address the annotations use."""
+    for lo, hi, s in SHIFTS:
+        if lo + s <= true < hi + s:
+            return true - s
+    return true
+
+
+def true_addr(gaddr: int) -> int:
+    """A Ghidra/annotation address -> where it actually lives on hardware."""
+    for lo, hi, s in SHIFTS:
+        if lo <= gaddr < hi:
+            return gaddr + s
+    return gaddr
+
+
+# ---------------------------------------------------------------------------
+# memory-map.lua
+# ---------------------------------------------------------------------------
+_TABLE_RE = re.compile(r"^MemoryMap\.(\w+)\s*=\s*\{", re.M)
+_ENTRY_RE = re.compile(r"^\s*(\w+)\s*=\s*(0x[0-9A-Fa-f]+)\s*,?\s*(?:--\s*(.*))?$")
+
+
+@dataclass
+class Field:
+    name: str
+    value: int
+    comment: str = ""
+    table: str = ""
+
+
+class MemoryMap:
+    """The authoritative RAM map, parsed out of the Lua module.
+
+    Parsed rather than re-typed on purpose: a hand-copied char_id table in
+    this project once had two characters inverted, and a whole run armed one
+    character's breakpoints while driving the other's inputs.
+    """
+
+    # Tables whose values are OFFSETS from a player base, not absolute.
+    OFFSET_TABLES = {"Player"}
+    # Tables whose values are offsets from SYSTEM_BASE.
+    SYSTEM_OFFSET_TABLES = {"Match"}
+    # Entries that are values, not addresses, and must never be resolved.
+    NOT_ADDRESSES = {("CharSelect", "RANDOM_SLOT")}
+
+    # Per-table confidence. `Unconfirmed` is not merely lower-ranked, it is
+    # actively dangerous to prefer: it holds PROJECTILE_TRIGGER_FLAG =
+    # 0xFF8782, which is P1_BASE + Player.CHAR_ID. memory-map.lua says that
+    # collision is "certainly a coincidental overlap ... not actually
+    # CHAR_ID. Kept unconfirmed rather than aliased to CHAR_ID to avoid
+    # asserting the wrong meaning." A resolver that takes the first hit
+    # renders SetPlayerGraphicsBank as reading a projectile flag. It does not.
+    TABLE_EVIDENCE = {"Unconfirmed": TENTATIVE}
+    DEFAULT_TABLE_EVIDENCE = MEASURED
+
+    def __init__(self, path: Path):
+        self.path = path
+        text = path.read_text()
+        self.tables: dict[str, dict[str, Field]] = {}
+        self.P1_BASE = self._scalar(text, "P1_BASE", 0xFF8400)
+        self.P2_BASE = self._scalar(text, "P2_BASE", 0xFF8800)
+        self.SYSTEM_BASE = self._scalar(text, "SYSTEM_BASE", 0xFF8000)
+        # PLAYER_STRIDE is an EXPRESSION in the Lua (P2_BASE - P1_BASE), not a
+        # literal, so it cannot be regexed -- compute it the same way.
+        self.STRIDE = self.P2_BASE - self.P1_BASE
+        self._parse_tables(text)
+        self._build_indexes()
+
+    @staticmethod
+    def _scalar(text: str, name: str, default: int) -> int:
+        m = re.search(rf"MemoryMap\.{name}\s*=\s*(0x[0-9A-Fa-f]+)", text)
+        return int(m.group(1), 16) if m else default
+
+    def _parse_tables(self, text: str) -> None:
+        lines = text.splitlines()
+        starts = {}
+        for m in _TABLE_RE.finditer(text):
+            starts[text[: m.start()].count("\n")] = m.group(1)
+        current = None
+        for i, line in enumerate(lines):
+            if i in starts:
+                current = starts[i]
+                self.tables.setdefault(current, {})
+                continue
+            if current is None:
+                continue
+            if line.strip().startswith("}"):
+                current = None
+                continue
+            em = _ENTRY_RE.match(line)
+            if em:
+                name, val, comment = em.group(1), em.group(2), (em.group(3) or "")
+                self.tables[current][name] = Field(
+                    name=name, value=int(val, 16), comment=comment.strip(),
+                    table=current)
+
+    def table_evidence(self, table: str) -> int:
+        return self.TABLE_EVIDENCE.get(table, self.DEFAULT_TABLE_EVIDENCE)
+
+    def _build_indexes(self) -> None:
+        # offset -> [Field], for player-struct field resolution
+        self.player_fields: dict[int, list[Field]] = {}
+        for f in self.tables.get("Player", {}).values():
+            self.player_fields.setdefault(f.value, []).append(f)
+        # absolute address -> [Field]. A LIST, not a single entry: several
+        # addresses carry more than one name and the collisions are meaningful.
+        self.absolute: dict[int, list[Field]] = {}
+        for tname, tbl in self.tables.items():
+            if tname in self.OFFSET_TABLES:
+                continue
+            for f in tbl.values():
+                if (tname, f.name) in self.NOT_ADDRESSES:
+                    continue
+                key = (self.SYSTEM_BASE + f.value
+                       if tname in self.SYSTEM_OFFSET_TABLES else f.value)
+                self.absolute.setdefault(key, []).append(f)
+
+    # -- lookups ------------------------------------------------------------
+    def player_field(self, offset: int) -> Field | None:
+        got = self.player_fields.get(offset)
+        return got[0] if got else None
+
+    def names_at(self, addr: int) -> list[tuple[str, int, str, str]]:
+        """Every name this address has: [(name, evidence, why, comment)].
+
+        Sorted strongest first. Returning ALL of them is the point -- an
+        address with two competing names is a fact about the knowledge base,
+        and picking one silently is how the wrong meaning gets asserted.
+        """
+        out: list[tuple[str, int, str, str]] = []
+        for f in self.absolute.get(addr, []):
+            ev = self.table_evidence(f.table)
+            out.append((f.name, ev, f"memory-map.lua {f.table}.{f.name}", f.comment))
+        for who, base in (("P1", self.P1_BASE), ("P2", self.P2_BASE)):
+            if base <= addr < base + self.STRIDE:
+                for pf in self.player_fields.get(addr - base, []):
+                    out.append((
+                        f"{who}.{pf.name}", self.table_evidence("Player"),
+                        f"memory-map.lua Player.{pf.name} "
+                        f"(+0x{pf.value:X} from {who}_BASE)", pf.comment))
+        out.sort(key=lambda t: -t[1])
+        return out
+
+    def resolve_absolute(self, addr: int):
+        """An absolute RAM address -> (name, evidence, why, comment, aliases)."""
+        names = self.names_at(addr)
+        if names:
+            name, ev, why, comment = names[0]
+            aliases = [{"name": n, "evidence": EV_NAMES[e], "why": w}
+                       for n, e, w, _ in names[1:]]
+            return (name, ev, why, comment, aliases)
+        for who, base in (("P1", self.P1_BASE), ("P2", self.P2_BASE)):
+            if base <= addr < base + self.STRIDE:
+                return (f"{who}+0x{addr - base:03X}", TENTATIVE,
+                        f"inside the {who} struct, offset not named in "
+                        f"memory-map.lua", "", [])
+        return None
+
+
+# ---------------------------------------------------------------------------
+# annotations/vsavj.json
+# ---------------------------------------------------------------------------
+class Annotations:
+    """16,453 Ghidra annotations, keyed by GHIDRA address.
+
+    Two facts that bite:
+      * keys are "%06X" with no 0x prefix -- 0x14E8A must be looked up as
+        "014E8A"; neither "14E8A" nor "00014E8A" exists.
+      * `size` is the Ghidra DATA-item length, not a function extent. Every
+        code label is size 1, including known functions. There is no call
+        graph and no function end here.
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.raw: dict[str, dict] = json.loads(path.read_text())
+        self.by_g: dict[int, dict] = {int(k, 16): v for k, v in self.raw.items()}
+        self.sorted_g = sorted(self.by_g)
+
+    def at(self, hw_addr: int) -> dict | None:
+        """Annotation for a HARDWARE address (converted internally)."""
+        return self.by_g.get(ghidra_addr(hw_addr))
+
+    def label(self, hw_addr: int) -> str | None:
+        a = self.at(hw_addr)
+        lab = (a or {}).get("label") or ""
+        return lab or None
+
+    def comment(self, hw_addr: int) -> str | None:
+        a = self.at(hw_addr)
+        c = (a or {}).get("comment") or ""
+        return c or None
+
+    def next_label_after(self, hw_addr: int, limit: int = 0x800) -> int | None:
+        """Hardware address of the next NAMED annotation, for extent guessing.
+
+        Needed because the JSON carries no function extent -- see class doc.
+        """
+        g = ghidra_addr(hw_addr)
+        import bisect
+        i = bisect.bisect_right(self.sorted_g, g)
+        while i < len(self.sorted_g):
+            cand = self.sorted_g[i]
+            if cand - g > limit:
+                return None
+            if (self.by_g[cand].get("label") or ""):
+                return true_addr(cand)
+            i += 1
+        return None
+
+
+# ---------------------------------------------------------------------------
+# The merged view the translator actually talks to.
+# ---------------------------------------------------------------------------
+@dataclass
+class Resolved:
+    """A named thing, with how confident we are and WHY.
+
+    `why` is mandatory in spirit: an unexplained name is exactly the kind of
+    laundered guess this project's evidence model exists to prevent.
+    """
+    name: str
+    evidence: int
+    why: str
+    kind: str = ""          # 'ram' | 'rom' | 'field'
+    comment: str = ""
+    aliases: list = field(default_factory=list)
+
+    def to_json(self) -> dict:
+        d = {"name": self.name, "evidence": EV_NAMES[self.evidence],
+             "evidence_level": self.evidence, "why": self.why, "kind": self.kind}
+        if self.comment:
+            d["comment"] = self.comment
+        if self.aliases:
+            d["competing_names"] = self.aliases
+        return d
+
+
+class SymbolDB:
+    def __init__(self, mmap: MemoryMap | None, anno: Annotations | None):
+        self.mmap = mmap
+        self.anno = anno
+
+    @classmethod
+    def load(cls) -> "SymbolDB":
+        mp, ap = memory_map_path(), annotations_path()
+        return cls(MemoryMap(mp) if mp else None,
+                   Annotations(ap) if ap else None)
+
+    def sources(self) -> dict:
+        return {
+            "memory_map": str(self.mmap.path) if self.mmap else None,
+            "annotations": str(self.anno.path) if self.anno else None,
+            "annotation_count": len(self.anno.by_g) if self.anno else 0,
+        }
+
+    def address(self, addr: int) -> Resolved | None:
+        """Resolve any absolute address -- RAM or ROM."""
+        # RAM first: memory-map.lua is authoritative there, and it resolves P1
+        # fields that carry no Ghidra annotation at all.
+        if addr >= 0xFF0000 and self.mmap:
+            got = self.mmap.resolve_absolute(addr)
+            if got:
+                name, ev, why, comment, aliases = got
+                if not comment and self.anno:
+                    comment = self.anno.comment(addr) or ""
+                # A Ghidra label for the same RAM address is corroboration,
+                # not competition -- record it, and let agreement raise
+                # confidence the way evidence.lua's observe() would.
+                if self.anno:
+                    glab = self.anno.label(addr)
+                    if glab and glab.lower() not in name.lower():
+                        aliases = aliases + [{
+                            "name": glab, "evidence": EV_NAMES[MEASURED],
+                            "why": f"Ghidra annotation at {ghidra_addr(addr):06X}"}]
+                return Resolved(name, ev, why, "ram", comment, aliases)
+        if self.anno:
+            lab = self.anno.label(addr)
+            com = self.anno.comment(addr) or ""
+            if lab:
+                kind = "ram" if addr >= 0xFF0000 else "rom"
+                shifted = ghidra_addr(addr) != addr
+                why = f"Ghidra annotation at {ghidra_addr(addr):06X}"
+                if shifted:
+                    why += f" (hardware 0x{addr:06X}, shift-corrected)"
+                ev = MEASURED
+                # `wiki_*` labels were scraped from the Mizuumi wiki page and
+                # have NOT been verified against this ROM revision -- see the
+                # docstring of tools/annotations_xref.py. They are worth
+                # showing, but they must not carry the same weight as a name
+                # this project confirmed live.
+                if lab.startswith("wiki_"):
+                    ev = TENTATIVE
+                    why += "; scraped from the Mizuumi wiki, unverified " \
+                           "against this ROM revision"
+                return Resolved(lab, ev, why, kind, com)
+            if com:
+                return Resolved("", TENTATIVE,
+                                f"Ghidra comment only at {ghidra_addr(addr):06X}",
+                                "rom", com)
+        return self.region(addr)
+
+    # CPS2 address regions, from the wiki's CPS2 Memory Map table. Coarse on
+    # purpose: naming the REGION is defensible, naming an individual port is
+    # not, because the exact port assignments were not verified here. A
+    # region-level answer beats rendering 0x804122 as a bare number, and it
+    # beats inventing "IN1".
+    REGIONS = (
+        (0x000000, 0x400000, "program ROM"),
+        (0x400000, 0x800000, "CPS2 object/video RAM region"),
+        (0x800000, 0x900000, "CPS2 I/O and control-register region"),
+        (0x900000, 0xA00000, "CPS2 palette/graphics register region"),
+        (0xFF0000, 0x1000000, "main work RAM"),
+    )
+
+    def region(self, addr: int) -> Resolved | None:
+        for lo, hi, what in self.REGIONS:
+            if lo <= addr < hi:
+                return Resolved(
+                    "", TENTATIVE,
+                    f"no symbol; address falls in the {what} "
+                    f"(0x{lo:06X}-0x{hi - 1:06X}) per the wiki CPS2 memory map",
+                    "region", f"unnamed location in the {what}")
+        return None
