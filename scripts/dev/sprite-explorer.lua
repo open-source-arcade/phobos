@@ -165,6 +165,10 @@ SpriteExplorer.CORROBORATION = 0.75
 SpriteExplorer.MAX_DRAW_H = 176
 SpriteExplorer.MAX_DRAW_W = 240
 
+-- Canvas sizes are rounded up to this, so small frame-to-frame differences
+-- in extent do not resize the box while real changes of scale still do.
+SpriteExplorer.QUANTUM = 32
+
 -- Display size for a composite of w x h, never exceeding the box above.
 function SpriteExplorer.draw_size(w, h)
   if not (w and h) or w <= 0 or h <= 0 then return 0, 0 end
@@ -509,17 +513,24 @@ function SpriteExplorer.composite(frame, page, pal, pos)
   if placed == 0 or maxx <= 0 or maxy <= 0 or maxx > 512 or maxy > 512 then
     return nil, nil, nil, placed, total
   end
-  -- Only a COMPLETE frame may grow the canvas. A partial one's extent is
-  -- whatever happened to be observed, so letting it size the canvas leaves
-  -- every later sprite floating in a box built from missing data -- observed
-  -- as 128x224 for a character whose sprites are about 80x144.
-  if placed >= total then
-    if maxx > SpriteExplorer.canvas_w then SpriteExplorer.canvas_w = maxx end
-    if maxy > SpriteExplorer.canvas_h then SpriteExplorer.canvas_h = maxy end
-  end
-  -- ...but never render smaller than the content, or it would be clipped.
-  local W = math.max(SpriteExplorer.canvas_w, maxx)
-  local H = math.max(SpriteExplorer.canvas_h, maxy)
+  --[[ The canvas FOLLOWS THE CONTENT, quantised.
+
+    An all-time high-water was the wrong idea. One large animation -- or one
+    frame recorded before the offsets were trustworthy -- permanently
+    enlarged the box, and every later sprite was then drawn correct but tiny
+    inside it, with draw_size shrinking the whole mostly-empty canvas to fit.
+    A jumping LP with a real extent of 96x128 was sitting in 160x224.
+
+    So the canvas is the content plus a small margin, rounded UP to a
+    multiple of QUANTUM. Quantising is what keeps it steady: a few pixels of
+    change between frames does not resize the box, only a real change of
+    scale does. That gives stability without letting one outlier set the
+    size forever.
+  ]]
+  local Q = SpriteExplorer.QUANTUM
+  local W = math.ceil((maxx + 8) / Q) * Q
+  local H = math.ceil((maxy + 8) / Q) * Q
+  SpriteExplorer.canvas_w, SpriteExplorer.canvas_h = W, H
 
   local ox = math.floor((W - maxx) / 2) + shiftx   -- centred, plus the shift
   local oy = H - maxy + shifty             -- feet on the floor, plus the shift

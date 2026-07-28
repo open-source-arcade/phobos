@@ -397,15 +397,12 @@ H.test("sprite explorer: composite reports placed vs total, not just what it dre
   H.assert.eq(placed, 2, "and says how many were actually placed")
 end)
 
-H.test("sprite explorer: the canvas only grows, so the image stops resizing", function()
+H.test("sprite explorer: the canvas follows the content, quantised", function()
   local real_imgui, real_tilegfx = imgui, tilegfx
   imgui = { Image = function() end, SameLine = function() end,
             Text = function() end, TextColored = function() end }
   tilegfx = { tile = function() return string.rep("\0", 11 + 16 * 16 * 4) end }
-  SE.canvas_w, SE.canvas_h = 0, 0
 
-  -- Two pieces: with anchoring, a lone piece IS the anchor and always sits at
-  -- (0,0), so extent can only come from a second piece's offset.
   local function comp(dx, dy, list)
     local f = { list = list, tiles = { 0x100, 0x200 }, sizes = { 0x00, 0x00 } }
     local _, w, h = SE.composite(f, 0x30000, 0,
@@ -413,24 +410,21 @@ H.test("sprite explorer: the canvas only grows, so the image stops resizing", fu
                                    [2] = { dx = dx, dy = dy } })
     return w, h
   end
-  local w1, h1 = comp(0, 0, 1)        -- 16x16 of content
-  local w2, h2 = comp(48, 64, 2)      -- much larger extent
-  local w3, h3 = comp(0, 0, 3)        -- small again: must NOT shrink
+
+  local w1, h1 = comp(0, 0, 1)      -- content 16x16
+  local w2, h2 = comp(64, 96, 2)    -- content 80x112
+  local w3, h3 = comp(0, 0, 3)      -- small again
   imgui, tilegfx = real_imgui, real_tilegfx
 
-  H.assert.eq(w2 > w1, true, "grows to fit a larger frame")
-  H.assert.eq(w3, w2, "a later small frame keeps the canvas, or the image jumps")
-  H.assert.eq(h3, h2)
+  H.assert.eq(w1 % SE.QUANTUM, 0, "quantised, so tiny differences do not resize it")
+  H.assert.eq(h2 % SE.QUANTUM, 0)
+  H.assert.eq(w2 > w1, true, "grows for a genuinely larger sprite")
+  H.assert.eq(w3, w1,
+    "and comes back down: one big animation must not shrink every later "
+    .. "sprite inside a permanently oversized box")
+  H.assert.eq(w2 >= 80 and h2 >= 112, true, "never smaller than the content")
 end)
 
---[[ The CPS2 sub-tile layout.
-
-  The failure that matters: assuming a bx x by block uses consecutive tiles.
-  It does not -- rows step by SIXTEEN and the column wraps inside the low
-  nibble (cps_obj.cpp:519, the "pgear fix"). Single tiles look fine either
-  way, which is what made this survive: the bug only shows on multi-tile
-  pieces, as a scrambled sprite whose parts are individually correct.
-]]
 H.test("sprite explorer: sub-tiles step by 16 per row, wrapping the low nibble", function()
   -- n = 0x336D0, low nibble 0
   H.assert.eq(SE.tile_at(0x336D0, 0, 0), 0x336D0)
@@ -464,32 +458,33 @@ H.test("sprite explorer: flip mirrors placement, not just pixels", function()
   H.assert.eq(ex, 2) H.assert.eq(ey, 1)
 end)
 
-H.test("sprite explorer: a partial frame must not grow the canvas", function()
+H.test("sprite explorer: a partial frame cannot poison the next frame's box", function()
+  -- Previously the canvas was an all-time high-water, so one incomplete
+  -- frame with a stray offset permanently enlarged it and every later sprite
+  -- was drawn correct but tiny inside it. Sizing from content removes the
+  -- mechanism entirely -- this pins that it stays removed.
   local real_imgui, real_tilegfx = imgui, tilegfx
   imgui = { Image = function() end, SameLine = function() end,
             Text = function() end, TextColored = function() end }
   tilegfx = { tile = function() return string.rep("\0", 11 + 16 * 16 * 4) end }
-  SE.canvas_w, SE.canvas_h = 0, 0
 
-  -- A COMPLETE small frame sets the canvas.
   local small = { list = 1, tiles = { 0x100, 0x200 }, sizes = { 0x00, 0x00 } }
   local _, w0 = SE.composite(small, 0x30000, 0,
                              { [1] = { dx = 0, dy = 0 }, [2] = { dx = 16, dy = 0 } })
 
-  -- A PARTIAL frame with a wild extent must not enlarge it: its extent is
-  -- whatever happened to be observed, not the sprite's real size.
+  -- A partial frame with a wild extent.
   local partial = { list = 2, tiles = { 0x100, 0x200, 0x300 },
                     sizes = { 0x00, 0x00, 0x00 } }
   SE.composite(partial, 0x30000, 0,
                { [1] = { dx = 0, dy = 0 }, [3] = { dx = 200, dy = 200 } })
-  H.assert.eq(SE.canvas_w, w0,
-    "an incomplete frame's extent must not become every later sprite's box")
 
-  -- A complete larger frame may.
-  local big = { list = 3, tiles = { 0x100, 0x200 }, sizes = { 0x00, 0x00 } }
-  SE.composite(big, 0x30000, 0, { [1] = { dx = 0, dy = 0 }, [2] = { dx = 64, dy = 0 } })
+  -- The next well-formed frame is unaffected.
+  local again = { list = 3, tiles = { 0x100, 0x200 }, sizes = { 0x00, 0x00 } }
+  local _, w1 = SE.composite(again, 0x30000, 0,
+                             { [1] = { dx = 0, dy = 0 }, [2] = { dx = 16, dy = 0 } })
   imgui, tilegfx = real_imgui, real_tilegfx
-  H.assert.eq(SE.canvas_w > w0, true, "a complete frame still grows it")
+  H.assert.eq(w1, w0,
+    "an outlier frame no longer sets the size for everything after it")
 end)
 
 H.test("sprite explorer: the composite is scaled to fit, never larger than its box", function()
