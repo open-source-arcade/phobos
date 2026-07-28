@@ -296,3 +296,36 @@ H.test("sprite explorer: an undrawn piece has no position rather than (0,0)", fu
   H.assert.eq(pos[2], nil,
     "a missing piece must not enter the arrangement dataset as an origin offset")
 end)
+
+H.test("sprite explorer: the table is sized to the biggest frame, and never shrinks", function()
+  local real_imgui, real_tilegfx = imgui, tilegfx
+  local lines = 0
+  imgui = {
+    Text = function() lines = lines + 1 end,
+    TextColored = function() lines = lines + 1 end,
+    Separator = function() end, SameLine = function() end, Image = function() end,
+  }
+  tilegfx = nil
+
+  local function frame_of(n)
+    local tiles, sizes = {}, {}
+    for i = 1, n do tiles[i], sizes[i] = 0x3000 + i, 0x00 end
+    return { block = { label = "x", frames = 1 },
+             frame = { list = 1, tiles = tiles, sizes = sizes }, screen = {} }
+  end
+
+  SE.high_water = 0
+  SE.draw_pieces(frame_of(4))
+  local four = SE.high_water
+  SE.draw_pieces(frame_of(9))
+  local nine = SE.high_water
+  lines = 0
+  SE.draw_pieces(frame_of(2))          -- a small frame must not shrink it
+  local after_small = SE.high_water
+  imgui, tilegfx = real_imgui, real_tilegfx
+
+  H.assert.eq(four, 4, "sized to what has actually been seen, not a fixed 16")
+  H.assert.eq(nine, 9, "grows to the biggest frame")
+  H.assert.eq(after_small, 9, "never shrinks, or the panel would oscillate")
+  H.assert.eq(lines, 9, "a 2-piece frame still draws 9 rows, padded")
+end)

@@ -145,6 +145,10 @@ SpriteExplorer.SCALE = 2                 -- 16x16 is unreadably small at 1:1
 ]]
 SpriteExplorer.MAX_TILES_PER_PIECE = 4
 
+-- Biggest piece count seen this session; the table is sized to it. Grows
+-- only, so the panel settles rather than oscillating. ROWS is the ceiling.
+SpriteExplorer.high_water = 0
+
 -- True when the emulator is new enough to draw tiles at all. Older builds
 -- have neither binding, and the panel must degrade to the numeric list
 -- rather than render nothing.
@@ -164,21 +168,33 @@ end
   a pixel. gd alpha is 0-127 and INVERTED (0 opaque, 127 transparent), so 100
   is faint. Cached because it never changes and a panel redraws at 60fps.
 ]]
+local TRANSPARENT_PX = string.char(127, 0, 0, 0)
+local DOT_PX         = string.char(100, 90, 90, 105)
+
+--[[ The backdrop pattern, shared by the empty slots and the composite.
+
+  One function so the two cannot drift apart: an empty slot in the piece
+  table and the empty space inside an assembled sprite are the same idea, and
+  should read the same. It also gives the composite a 16x16 grid, which is
+  genuinely useful rather than decorative -- you can see which tile cell each
+  part of the sprite came from, and where a piece's bounding box ends.
+
+  Faint dotted CELL EDGES, transparent interior. Coordinates are absolute, so
+  the grid lines up across a whole composite instead of restarting per piece.
+]]
+local function grid_pixel(x, y)
+  local ex, ey = x % 16, y % 16
+  local edge = (ex == 0 or ey == 0 or ex == 15 or ey == 15)
+  if edge and (x + y) % 4 == 0 then return DOT_PX end
+  return TRANSPARENT_PX
+end
+
 local placeholder_gd = nil
 function SpriteExplorer.placeholder()
   if placeholder_gd then return placeholder_gd end
   local b = { string.char(0xFF, 0xFE, 0, 16, 0, 16, 1, 0, 0, 0, 0) }
-  -- A faint dotted cell: dim at the edges, empty inside, so a run of empty
-  -- slots reads as structure rather than as sprite data.
   for y = 0, 15 do
-    for x = 0, 15 do
-      local edge = (x == 0 or y == 0 or x == 15 or y == 15)
-      if edge and (x + y) % 4 == 0 then
-        b[#b + 1] = string.char(100, 90, 90, 105)
-      else
-        b[#b + 1] = string.char(127, 0, 0, 0)   -- fully transparent
-      end
-    end
+    for x = 0, 15 do b[#b + 1] = grid_pixel(x, y) end
   end
   placeholder_gd = table.concat(b)
   return placeholder_gd
@@ -327,8 +343,6 @@ end
 local composite_cache = {}
 local COMPOSITE_MAX = 240        -- entries; a character has a few hundred blocks
 
-local TRANSPARENT = string.char(127, 0, 0, 0)
-
 -- Pull the 16x16 pixel payload out of a tile's GD string (header is 11 bytes).
 local function tile_pixels(tile, pal)
   local ok, s = pcall(tilegfx.tile, tile, pal or 0)
@@ -360,8 +374,17 @@ function SpriteExplorer.composite(frame, page, pal, pos)
   if not any or maxx <= 0 or maxy <= 0 or maxx > 512 or maxy > 512 then return nil end
 
   local W, H = maxx, maxy
+  -- Start from the same faint grid the empty slots use, so transparent areas
+  -- read as structure and the sprite's extent is visible even where nothing
+  -- is drawn. Sprite pixels are blitted over it.
   local px = {}
-  for i = 1, W * H do px[i] = TRANSPARENT end
+  local i = 1
+  for y = 0, H - 1 do
+    for x = 0, W - 1 do
+      px[i] = grid_pixel(x, y)
+      i = i + 1
+    end
+  end
 
   for i, q in pairs(pos) do
     if q.dx then
@@ -548,7 +571,20 @@ function SpriteExplorer.draw_pieces(state)
   end)
 
   imgui.Separator()
-  local shown = math.min(#rows, SpriteExplorer.ROWS)
+
+  --[[ The table is as tall as the BIGGEST frame seen so far, and no taller.
+
+    A fixed 16 rows wasted space on a character whose frames never exceed 11,
+    and sizing to the current frame made the table grow and shrink every time
+    the animation advanced. A high-water mark does neither: it settles within
+    a second of play at the real maximum and then stops moving. It only ever
+    grows, so the layout below can never be pulled upward.
+  ]]
+  if #rows > SpriteExplorer.high_water then
+    SpriteExplorer.high_water = math.min(#rows, SpriteExplorer.ROWS)
+  end
+  local shown = math.min(#rows, SpriteExplorer.high_water)
+
   for i = 1, shown do
     local row = rows[i]
     local w, h = SpriteExplorer.dims(row.size)
@@ -567,6 +603,13 @@ function SpriteExplorer.draw_pieces(state)
   end
   if #rows > shown then
     text(DIM, ("  ... and %d more piece(s)"):format(#rows - shown))
+  end
+  -- Pad to the high-water mark with rows of the SAME height, so a frame with
+  -- fewer pieces does not shorten the panel. Blank text lines were the old
+  -- pad and they are ~13px against a ~32px image row, which is why the panel
+  -- still changed size after the first fix.
+  for _ = shown + 1, SpriteExplorer.high_water do
+    SpriteExplorer.draw_empty_row()
   end
 end
 
