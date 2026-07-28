@@ -298,7 +298,12 @@ local function sample(data)
     -- instead of parsed blind.
     if page and state.block then
       local pos = SpriteExplorer.positions(state.frame.tiles, page, state.objects)
-      state.positions, state.page = pos, page
+      -- Hold the last good values. positions() returns nil on any tick where
+      -- the anchor piece is not on screen, and overwriting with nil made the
+      -- panel alternate between drawing and not drawing -- read as flicker,
+      -- at the frameskip cadence because skipped ticks never update either.
+      state.positions = pos or state.positions
+      state.page = page or state.page
       if pos then
         local key = ("0x%06X"):format(state.frame.list or 0)
         local rec = ui.layout[key]
@@ -419,6 +424,17 @@ imgui.register(function()
     local img, w, h, placed, total = SpriteExplorer.composite(
       state.frame, state.page, state.pal,
       state.merged_positions or state.positions)
+    if img then
+      state.last_composite = { img = img, w = w, h = h,
+                               placed = placed, total = total }
+    elseif state.last_composite then
+      -- A frame we have not accumulated yet must not blank the panel. Showing
+      -- the previous assembled sprite, labelled as held, is steadier and more
+      -- honest than flashing an empty box once per animation frame.
+      local L = state.last_composite
+      img, w, h, placed, total = L.img, L.w, L.h, L.placed, L.total
+      imgui.TextColored(150, 155, 160, 255, "(held - this frame not assembled yet)")
+    end
     if img then
       local complete = (placed or 0) >= (total or 0)
       imgui.TextColored(complete and 143 or 255, complete and 227 or 200,
