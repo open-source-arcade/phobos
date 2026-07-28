@@ -467,6 +467,9 @@ imgui.register(function()
   -- The piece table goes LAST. Its height follows the current frame's piece
   -- count, so anything drawn after it gets shoved around as the animation
   -- advances. At the bottom, it can only move the panel's own bottom edge.
+  -- Hand the table the SAME offsets the composite used, so the numbers on a
+  -- row explain the picture above rather than a different measurement.
+  state.positions = state.merged_positions or state.positions
   SpriteExplorer.draw_pieces(state)
 
   if imgui.Button and imgui.Button("save now") then

@@ -780,12 +780,18 @@ function SpriteExplorer.draw_pieces(state)
     -- become "piece 5 is wrong".
     text(SpriteExplorer.piece_colour(row.index), ("  %2d"):format(row.index))
     imgui.SameLine()
+    -- The OFFSETS, on screen. The composite can look wrong in a dozen ways
+    -- and they are indistinguishable by eye; the numbers say which. An
+    -- offset far larger than the sprite, or one of the wrong sign, is
+    -- obvious here and invisible in the picture.
+    local q = state.positions and state.positions[row.index]
     text(row.drawn and GREEN or RED,
-         ("0x%04X %-4s %-9s%s"):format(
+         ("0x%04X %-4s %-9s%s %s"):format(
             row.tile,
             w and ("%dx%d"):format(w, h) or "?x?",
             row.resolved and ("0x%05X"):format(row.resolved) or "-",
-            over and " +" or "  "))
+            over and "+" or " ",
+            (q and q.dx) and ("@%+d,%+d"):format(q.dx, q.dy) or "@?"))
     if row.resolved and SpriteExplorer.can_draw_tiles() then
       imgui.SameLine()
       SpriteExplorer.draw_piece(row.resolved, row.size, state.pal)
