@@ -54,21 +54,34 @@ local CHARS = {}
 for ch in pairs(AnimIndex.BY_CHAR) do CHARS[#CHARS + 1] = ch end
 table.sort(CHARS)
 
---[[ UNOWNED TABLES -- the cutting-room floor, browsable.
+--[[ RAW RUNS -- mostly ordinary character data, and now labelled as such.
 
-  Sixteen characters have a table this project can name. The ROM contains 93
-  anim_table-shaped runs, so 79 belong to nothing named. Some are other
-  structures -- the ~110-entry runs recurring near every character are a
-  different kind, and 0x114366 is annotated `Hurt`. Others may be content
-  nobody has looked at: Dark Gallon and Oboro have CHAR_IDs and graphics-bank
-  rows but no annotated table, and PalMod lists Anita and Phobos as unused.
+  The ROM holds 93 anim_table-shaped runs, of which 79 are not a main
+  anim_table. This used to call those "unowned" and present them as the
+  cutting-room floor. That was wrong, and misleadingly so: a reader went
+  hunting for cut content in Bulleta's hurt animations.
 
-  The most interesting are the ISOLATED ones -- 0x2776CA and the 0x2836C0
-  cluster sit 0x2E000 to 0x3B000 past Jedah, far from any known character.
-  Adjacency is not ownership, so nothing here is named; they are simply made
-  reachable so they can be looked at.
+  The character data tables settle it. 0xBCE7A and its four siblings --
+  Attacks, Hurt, Throw, Projectile -- state which character owns each table,
+  so ownership is read, not inferred from adjacency:
+
+    45  are the exact base of some character's secondary table
+    29  sit inside one character's table data
+     5  belong to no character at all
+
+  They are spread across all sixteen characters, so a raw browse can surface a
+  sprite from any of them. Only the last five are a real lead, and they are
+  what orphans() returns -- 0x2776CA, 0x27775A, and the 0x2836C0 cluster, all
+  well past Jedah.
+
+  Dark Gallon and Oboro still have CHAR_IDs and graphics-bank rows but no
+  annotated table, and PalMod lists Anita and Phobos as unused units, so
+  unattributed content is still plausible -- there is just far less of it here
+  than the old count implied.
 ]]
 local UNOWNED = Candidates.unowned()
+-- Counted once: it is a property of the generated table, not of the frame.
+local ORPHANS = #Candidates.orphans()
 table.sort(UNOWNED, function(a, b) return a.addr < b.addr end)
 
 -- CHAR_ID per code, so the tile page can be looked up. Derived from the
@@ -139,29 +152,39 @@ local function current()
     addr = (ok and off and off > 0) and (r.addr + off) or nil
     --[[ THE PAGE FOR A RAW RUN, which is not the live player's.
 
-      This used the LIVE player's bank, which works only by coincidence:
+      This used the LIVE player's bank, which was right only by coincidence:
       browsing Bulleta's Hurt table while Demitri is live renders correctly
-      because they happen to share page 0x30000. A run belonging to any
-      0x00000 or 0x20000 character renders with the wrong tiles entirely --
-      and most of the 79 runs belong to SOME character, since 53 of them sit
-      within 0x8000 of one.
+      because they share page 0x30000. Two thirds of these runs belong to
+      characters on a different page, and a wrong page draws real art from
+      the wrong 64K -- a plausible sprite, not an obvious failure.
 
-      So the default is the NEAREST character's page, which is right whenever
-      the run really is theirs, and it is steppable because adjacency is a
-      hint rather than ownership.
+      The owner is now a FACT rather than a guess. The character data tables
+      at 0xBCE7A and its siblings say which character each run belongs to, so
+      `table_char` (an exact table base) and `inside_char` (inside that
+      character's data) beat proximity outright. `nearest` remains only as a
+      last resort for the five runs that belong to nobody.
     ]]
     local page
+    local code = r.table_char or r.inside_char or r.nearest
     if ui.page_override then
       page = ui.page_override
     else
-      local id = CHAR_ID_BY_CODE[r.nearest]
+      local id = CHAR_ID_BY_CODE[code]
       page = id and GfxBanks.page_for(id) or nil
       if not page then
         local okb, bank = pcall(memory.readword, MemoryMap.P1_BASE + 0x18)
         if okb then page = SpriteExplorer.page_from_struct(bank) end
       end
     end
-    return ("raw 0x%06X"):format(r.addr), addr, page
+    local what
+    if r.table_char then
+      what = ("%s %s"):format(r.table_char, r.table_kind)
+    elseif r.inside_char then
+      what = ("in %s %s"):format(r.inside_char, r.inside_kind)
+    else
+      what = "unattributed"
+    end
+    return ("raw 0x%06X (%s)"):format(r.addr, what), addr, page
   end
   local ch = CHARS[ui.ci]
   local addr = AnimIndex.addr_for(ch, ui.index)
@@ -233,18 +256,29 @@ imgui.register(function()
         Reading that as cut content sends you looking for ghosts in a
         labelled table, so the label is shown when there is one.
       ]]
-      if r.label and r.label ~= "" then
+      --[[ Three tiers, and they are now about OWNERSHIP rather than labels.
+
+        The old tiers keyed off the Ghidra annotation and the distance to the
+        nearest character, both of which are weaker than what the character
+        data tables state outright. Distance in particular said nothing: the
+        five genuinely unattributed runs are found by having no owner, not by
+        being far from one.
+      ]]
+      if r.table_char then
         imgui.TextColored(143, 227, 136, 255,
-          ("run %d/%d  0x%06X  %d entries  -- `%s`, near %s (a known table)")
-            :format(ui.ri or 1, #UNOWNED, r.addr, r.entries, r.label, r.nearest))
-      elseif r.distance > 0x8000 then
-        imgui.TextColored(255, 200, 87, 255,
-          ("run %d/%d  0x%06X  %d entries  -- UNLABELLED, 0x%X from %s: a real lead")
-            :format(ui.ri or 1, #UNOWNED, r.addr, r.entries, r.distance, r.nearest))
-      else
+          ("run %d/%d  0x%06X  %d entries  -- %s's %s table (owned)")
+            :format(ui.ri or 1, #UNOWNED, r.addr, r.entries,
+                    r.table_char, r.table_kind))
+      elseif r.inside_char then
         imgui.TextColored(150, 155, 160, 255,
-          ("run %d/%d  0x%06X  %d entries  -- unlabelled, near %s (0x%X)")
-            :format(ui.ri or 1, #UNOWNED, r.addr, r.entries, r.nearest, r.distance))
+          ("run %d/%d  0x%06X  %d entries  -- inside %s's %s data")
+            :format(ui.ri or 1, #UNOWNED, r.addr, r.entries,
+                    r.inside_char, r.inside_kind))
+      else
+        imgui.TextColored(255, 200, 87, 255,
+          ("run %d/%d  0x%06X  %d entries  -- NO OWNER: one of only %d real leads")
+            :format(ui.ri or 1, #UNOWNED, r.addr, r.entries,
+                    ORPHANS))
       end
     end
   end

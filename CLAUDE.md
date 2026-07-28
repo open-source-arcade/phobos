@@ -93,6 +93,35 @@ plus the command that produced it.
 which is exactly the failure that doc exists to prevent. Audit your own writeup
 against what you actually found before calling it done.
 
+### Findings about the GAME go in the wiki, and amend what is stale there
+
+`~/dev/anita/vsav-knowledge` is the community reverse-engineering wiki —
+`vsav-wiki-clean/Vampire_Savior_Reverse_Engineering.md` is the main page. Docs
+in *this* repo are for how our tooling works; anything true about **Vampire
+Savior itself** — an address, a data structure, a RAM field, a corrected
+assumption — belongs in the wiki as well, in the same change that found it.
+
+**Amending what is already there is half the job, not a bonus.** The wiki
+carried `0xbce7a | ? animations` for years; it is the master animation-table
+pointer array, and we could name it because all sixteen of its entries matched
+tables we had derived from the other direction. Look for the entry your finding
+*corrects or completes* before adding a new one — an unnamed table you can now
+name, a field documented without the sign convention that makes it usable.
+
+**Check every address against the ROM before publishing it, not after.** Five
+of the sixteen rows in that table were wrong on the first pass because they
+were transcribed from notes rather than read from the image. Wrong addresses in
+a shared wiki are worse than no addresses: they cost someone else a debugging
+session, and they carry our name.
+
+Two mechanical traps to respect when quoting addresses (both documented on the
+page now): the program ROMs are byte-swapped per 16-bit word, and below
+`0x100000` opcode and data views are different bytes entirely.
+
+The wiki has a **public remote** (`open-source-arcade/vsav-knowledge`). Commit
+freely; **do not push without asking** — publishing to a shared repo is the
+user's call, not ours.
+
 ## A probe should either use existing tooling or become some
 
 Before writing a one-off probe, look at `tools/` and `scripts/dev/` — the thing

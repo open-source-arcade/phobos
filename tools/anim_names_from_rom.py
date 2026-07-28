@@ -1048,6 +1048,83 @@ CANDIDATES_OUT = (Path(__file__).resolve().parent.parent
                   / "scripts" / "state" / "anim-candidates.lua")
 
 
+# --- the character data tables, which live BELOW 0x100000 -------------------
+
+CHAR_TABLE_KINDS = {
+    0xBCE7A: "main", 0xBCEFA: "Attacks", 0xBCF7A: "Hurt",
+    0xBCFFA: "Throw", 0xBD07A: "Projectile",
+}
+
+ROM_ZIP = Path.home() / "dev/anita/fbneo-rr/roms/vsavj.zip"
+ROM_PARTS = ["vm3j.03d", "vm3j.04d", "vm3j.05a", "vm3j.06b",
+             "vm3j.07b", "vm3j.08a", "vm3j.09b", "vm3j.10b"]
+DATA_IMAGE = Path(__file__).resolve().parent.parent / ".ghidra-cache" / "program-image-data.bin"
+
+
+def data_image() -> bytes:
+    """The ROM as DATA reads see it -- which is not the disassembler's view.
+
+    Two corrections, both of which produce confident garbage if skipped:
+
+      1. The program ROMs are stored BYTE-SWAPPED within each 16-bit word.
+         The pointer table at 0xBCE7A reads `11 00 2C 2C` where the address
+         is 0x112C2C.
+      2. Below 0x100000, CPS2 decryption applies to instruction fetches only;
+         data reads see the raw ROM. 1,044,428 of 1,048,576 bytes differ, so
+         the decrypted image -- the one every other function here uses -- is
+         the WRONG image for these tables.
+
+    Above 0x100000 the two views agree, which is why the animation data
+    itself can be read either way and only these tables need this.
+    """
+    if DATA_IMAGE.exists():
+        return DATA_IMAGE.read_bytes()
+    import zipfile, array
+    with zipfile.ZipFile(ROM_ZIP) as z:
+        raw = b"".join(z.read(n) for n in ROM_PARTS)
+    a = array.array("H")
+    a.frombytes(raw)
+    a.byteswap()
+    DATA_IMAGE.parent.mkdir(parents=True, exist_ok=True)
+    DATA_IMAGE.write_bytes(a.tobytes())
+    return a.tobytes()
+
+
+def char_table_owners(roster: list[str]) -> dict[int, tuple[str, str]]:
+    """table base -> (character code, which kind of table it is).
+
+    The five tables sit on a 0x80 stride and are each 32 longwords indexed by
+    character ID -- the second sixteen repeat the first for the alternate
+    roster. This is what turns "unowned" into a real answer: a run that is the
+    exact base of BU's Hurt table is Bulleta's, not a candidate for cut
+    content.
+    """
+    img = data_image()
+    out: dict[int, tuple[str, str]] = {}
+    for base, kind in CHAR_TABLE_KINDS.items():
+        for i, code in enumerate(roster):
+            off = base + i * 4
+            p = int.from_bytes(img[off:off + 4], "big")
+            if 0x100000 <= p <= 0x3FFFFF:
+                out.setdefault(p, (code, kind))
+    return out
+
+
+def roster_from_main_table(owned: dict[int, str]) -> list[str]:
+    """Character order, read from the ROM rather than assumed.
+
+    Hand-written roster lists are how Lei-Lei and Jedah got the wrong tile
+    page: Hyper Zabel is ID 0xB, not a seventeenth slot after Jedah, so a
+    select-screen or PalMod ordering runs off by one from 0xB onward.
+    """
+    img = data_image()
+    out = []
+    for i in range(16):
+        p = int.from_bytes(img[0xBCE7A + i * 4:0xBCE7A + i * 4 + 4], "big")
+        out.append(owned.get(p))
+    return out
+
+
 def cmd_write_candidates(ann: dict[int, dict]) -> int:
     """Every anim_table-shaped run in the ROM, owned or not.
 
@@ -1108,9 +1185,30 @@ def cmd_write_candidates(ann: dict[int, dict]) -> int:
         else:
             a += 2
 
+    # THE REAL OWNERS, from the character data tables rather than adjacency.
+    # 0xBCE7A and its four siblings say outright which character each table
+    # belongs to and what kind it is. Before this, a run was "unowned" unless
+    # it was a main anim_table, which described most of the roster's Attacks,
+    # Hurt, Throw and Projectile data as unclaimed content.
+    roster = roster_from_main_table(owned)
+    table_owner = char_table_owners(roster)
+    # Sorted table bases, so a run that is not a base itself can still be
+    # placed INSIDE the data of the table that precedes it. Being 0x48 into
+    # Gallon's Attacks table is ownership too -- just not base-address
+    # ownership, which is the only kind an exact match can see.
+    bases = sorted(table_owner)
+    span_end = max(bases)
+
+    def containing(a: int):
+        if a > span_end:
+            return None
+        i = bisect.bisect_right(bases, a) - 1
+        return table_owner[bases[i]] if i >= 0 else None
+
     rows = []
     for addr, n in found:
         who = owned.get(addr)
+        tbl = table_owner.get(addr)
         nearest, dist = None, None
         for oa, oc in owned.items():
             d = abs(oa - addr)
@@ -1121,12 +1219,25 @@ def cmd_write_candidates(ann: dict[int, dict]) -> int:
         # table. Calling those unowned implies content nobody has claimed,
         # which sent a reader looking for cut material in a labelled table.
         lbl = ann.get(ghidra_addr(addr), {}).get("label", "")
+        inside = containing(addr) if not tbl else None
+        tc = f'"{tbl[0]}"' if tbl and tbl[0] else "nil"
+        tk = f'"{tbl[1]}"' if tbl else "nil"
+        ic = f'"{inside[0]}"' if inside and inside[0] else "nil"
+        ik = f'"{inside[1]}"' if inside else "nil"
         rows.append(f'  {{ addr = 0x{addr:06X}, entries = {n}, '
                     f'owner = {chr(34) + who + chr(34) if who else "nil"}, '
+                    f'table_char = {tc}, table_kind = {tk}, '
+                    f'inside_char = {ic}, inside_kind = {ik}, '
                     f'label = "{lbl}", '
                     f'nearest = "{nearest}", distance = 0x{dist:X} }},')
 
     unowned = sum(1 for a, _ in found if a not in owned)
+    attributed = sum(1 for a, _ in found
+                     if a not in owned and a in table_owner)
+    inside_n = sum(1 for a, _ in found
+                   if a not in owned and a not in table_owner
+                   and containing(a))
+    orphan = unowned - attributed - inside_n
     CANDIDATES_OUT.write_text(f'''--[[
   Every anim_table-shaped run in the ROM. DO NOT HAND-EDIT.
   Regenerate with: tools/anim_names_from_rom.py --write-candidates
@@ -1135,22 +1246,27 @@ def cmd_write_candidates(ann: dict[int, dict]) -> int:
   records pointing at 0x0002-headed sprite-list blocks -- the same structural
   test that found Gallon, who has no annotation at all.
 
-  {len(found)} runs, of which {unowned} have no owner. Some of those are other
-  structures: the ~110-entry runs recurring near every character are a
-  different kind (0x114366 is annotated `Hurt`). Others may be content nobody
-  has looked at -- Dark Gallon and Oboro have CHAR_IDs and graphics-bank rows
-  but no annotated table, and PalMod lists Anita and Phobos as unused units.
+  {len(found)} runs. {unowned} are not a main anim_table -- but that is a
+  statement about which table they are, NOT about whether anyone owns them.
 
-  `label` is the annotation AT that address, when there is one. Most runs
-  without an OWNER are not orphans: a character has several tables and only
-  the main one is called <XX>_anim_table. 0x114366 is annotated `Hurt` and is
-  Bulleta's hurt animations -- real, owned, and merely not the table this
-  index tracks.
+  {attributed} of those resolve to a character's OWN secondary table, read
+  from the character data tables at 0xBCE7A and its four siblings (Attacks
+  0xBCEFA, Hurt 0xBCF7A, Throw 0xBCFFA, Projectile 0xBD07A). Those tables say
+  outright which character each belongs to, so `table_char` and `table_kind`
+  are facts, not inferences -- 0x114366 is Bulleta's Hurt table, full stop.
 
-  So "unowned" here means "not a main anim_table", NOT "unclaimed content".
-  The genuinely interesting runs are the ones with no label AND no character
-  nearby -- 0x2776CA and the 0x2836C0 cluster, which sit 0x2E000 to 0x3B000
-  past Jedah.
+  A further {inside_n} are not a table BASE but sit inside one character's
+  table data (`inside_char` / `inside_kind`) -- still that character's, just
+  reached partway in.
+
+  That leaves {orphan} runs attributed to no character at all, and only those
+  are candidates for content nobody has looked at. They sit well past Jedah:
+  0x2776CA, 0x27775A, and the 0x2836C0 cluster.
+
+  Why this matters: reading "unowned" as "unclaimed" sent a reader hunting for
+  cut content in the ordinary hurt animations of half the roster. The runs are
+  spread across all sixteen characters, so a sprite from any of them can turn
+  up in a raw browse -- it is not one character's quirk.
 
   `nearest` and `distance` are HINTS ONLY. Adjacency is not ownership.
 ]]
@@ -1160,6 +1276,21 @@ local AnimCandidates = {{}}
 AnimCandidates.RUNS = {{
 {chr(10).join(rows)}
 }}
+
+--[[ Runs attributed to no character at all -- the actual leads.
+
+  Distinct from unowned(), which merely means "not a main anim_table" and
+  includes most of the roster's ordinary secondary animation data.
+]]
+function AnimCandidates.orphans()
+  local out = {{}}
+  for _, r in ipairs(AnimCandidates.RUNS) do
+    if not r.owner and not r.table_char and not r.inside_char then
+      out[#out + 1] = r
+    end
+  end
+  return out
+end
 
 function AnimCandidates.unowned()
   local out = {{}}
