@@ -39,6 +39,30 @@ local InputChecks   = require 'scripts.state.input-checks'
 local Tagger        = require 'scripts.dev.anim-tagger'
 local Breakpoints   = require 'scripts.core.breakpoints'
 local Evidence      = require 'scripts.state.evidence'
+-- The move table directly rather than through charMoves: its lookup helpers
+-- are file-locals, and the animation database is Demitri-only today anyway.
+-- Widening this means picking the table by CHAR_ID, not a new mechanism.
+local MoveIds       = require 'scripts.state.char-moves.demitri'
+
+--[[ THE MOVE ID -- the causal signal the polled handlers could never be.
+
+  The game writes the special it is performing to player + 0x106 (0xFF8506
+  for P1), and scripts/state/char-moves/*.lua already decodes those values to
+  names: 0x00 Ground Chaos Flare, 0x04 Demon Cradle, 0x0C Bat Spin.
+
+  This is what the breakpoint tagging was reaching for and missed. Those
+  handlers fire every frame for every move -- measured at 0.51 fires per
+  handler per tick -- so "the last one before the animation changed" is just
+  poll order. A write to +0x106 is an EVENT: it happens when a move actually
+  starts, and it names which.
+
+  So when the id changes and an animation block goes live shortly after, the
+  game has told us the move's name and we can check the Ghidra label against
+  it. Agreement is confirmation from two independent sources; disagreement
+  means one of them is wrong and is worth more than a silent pass.
+]]
+local MOVE_ID_OFF = 0x106
+local move_id = { value = nil, name = nil, age = 99 }
 
 --[[ THE TAGGER. The game names the move; we check the label against it.
 
@@ -141,7 +165,8 @@ local since_flush = 0
 local ui = { frozen = false, show_p2 = false, seen = {}, triggers = {},
              break_on = nil, tags = {}, disagreements = {},
              also_pause = false, catchup = 0, layout = {},
-             focus = nil, offset_conflicts = 0 }
+             focus = nil, offset_conflicts = 0,
+             move_tags = {}, move_disagreements = {} }
 
 --[[ THE HANDLERS ARE POLLED, NOT EVENTS -- measured, not assumed.
 
@@ -194,6 +219,9 @@ local function snapshot()
   snap.motion_hooks_fired = trigger.fired
   -- Handler-tagged evidence is the strong kind: the game named the move.
   snap.tags = ui.tags
+  -- The strong evidence, kept apart from the polled-handler noise.
+  snap.move_id_tags = ui.move_tags
+  snap.move_id_disagreements = ui.move_disagreements
   snap.tag_disagreements = ui.disagreements
   snap.tag_hooks = { armed = tagger.armed, dropped = tagger.dropped,
                      fired = tagger.count }
@@ -268,6 +296,17 @@ local function sample(data)
 
   trigger.age = trigger.age + 1
   tagger.age = tagger.age + 1
+  move_id.age = move_id.age + 1
+
+  -- A CHANGE is the event; the value merely being set is not.
+  local ok_id, id = pcall(memory.readbyte, base + MOVE_ID_OFF)
+  if ok_id and id ~= move_id.value then
+    move_id.value, move_id.age = id, 0
+    move_id.name = nil
+    for _, m in ipairs(MoveIds or {}) do
+      if m.value == id then move_id.name = m.name break end
+    end
+  end
 
   -- BREAK ON MOVE. Freezing the moment a chosen move goes live is the only
   -- way to inspect a 4-frame startup: by the time you see it and reach for
@@ -291,8 +330,24 @@ local function sample(data)
     ui.pause_when_caught_up = ui.also_pause or false
   end
 
-  -- The game named a move, then a block went live: check the label against
-  -- it. A disagreement is the interesting case and is kept.
+  -- The MOVE ID is the trustworthy witness; the polled handlers are not.
+  if entered and block and move_id.name then
+    local v = Tagger.verdict(move_id.name, block.label, move_id.age)
+    if v then
+      state.move_verdict = v
+      ui.move_tags[block.label] = ui.move_tags[block.label] or {}
+      local slot = ui.move_tags[block.label]
+      slot[move_id.name] = (slot[move_id.name] or 0) + 1
+      if v.agree then
+        block.ev = Evidence.observe(block.ev or Evidence.new())
+      else
+        ui.move_disagreements[#ui.move_disagreements + 1] =
+          ("%s went live while the game said %s"):format(block.label, move_id.name)
+      end
+    end
+  end
+
+  -- The polled handlers, kept for their counts only. See HANDLERS_ARE_POLLED.
   if entered and block and tagger.fired then
     local v = Tagger.verdict(tagger.fired, block.label, tagger.age)
     if v and not HANDLERS_ARE_POLLED then
@@ -484,6 +539,16 @@ imgui.register(function()
   imgui.TextColored(150, 155, 160, 255,
     ("move handlers: %d armed (%d data, dropped)   fired: %d")
       :format(tagger.armed, tagger.dropped, tagger.count))
+  if state.move_verdict then
+    local v = state.move_verdict
+    imgui.TextColored(v.agree and 143 or 255, v.agree and 227 or 107,
+                      v.agree and 136 or 107, 255,
+      ("game says %s  %s  %s"):format(v.handler, v.agree and "==" or "=/=", v.label))
+  end
+  if #ui.move_disagreements > 0 then
+    imgui.TextColored(255, 200, 87, 255,
+      ("%d move-id disagreement(s)"):format(#ui.move_disagreements))
+  end
   if HANDLERS_ARE_POLLED then
     imgui.TextColored(255, 200, 87, 255,
       "handlers/motions are POLLED every frame - fire counts only, not events")

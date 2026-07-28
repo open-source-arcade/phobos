@@ -644,6 +644,112 @@ def cmd_arrange(path: Path) -> int:
     return 0
 
 
+
+EXPORT_OUT = (Path(__file__).resolve().parent.parent
+              / "docs" / "vsav-animations.json")
+
+
+def cmd_export(n: Namer, chars: list[str] | None, out: Path) -> int:
+    """Every animation frame, structured, with how well each claim is known.
+
+    The chain is decoded end to end, so this can be produced without playing
+    the game: pointer -> 24-byte frame record -> sprite-list block -> piece
+    descriptors AND the +0x06 arrangement. Each frame carries the tiles it
+    draws, their sizes, and where each piece sits.
+
+    EVERY ROW SAYS HOW WELL IT IS KNOWN, which is the point. Structure is
+    [ROM] -- decoded from the program image, not in doubt. Labels are
+    [TENTATIVE] -- a human's Ghidra annotations, and nothing has tested that
+    the block called "5HP" is standing heavy punch. Exporting both at the
+    same confidence would launder the second into the first, and this project
+    has already been burned by exactly that.
+
+    Tile numbers are PAGE-LESS: the on-screen tile is page + tile, where the
+    page is per-character and lives in the object table, not in this data.
+    Stated in the file rather than assumed by whoever reads it.
+    """
+    blocks, lists = frame_sprite_lists(n, chars)
+    if not blocks:
+        print("no named blocks to export", file=sys.stderr)
+        return 2
+    pieces = piece_table(lists)
+    counts = {sl: len(ps) for sl, ps in pieces.items()}
+    arrange = arrangement_table(lists, counts)
+    prior = existing_evidence()
+
+    out_chars: dict[str, dict] = {}
+    frames_total = 0
+    for addr, size, label in blocks:
+        ch = n.char_of(addr)
+        ev = prior.get(label, {})
+        seq = []
+        for sl in lists.get(addr, []):
+            ps = pieces.get(sl, [])
+            ar = arrange.get(sl, [])
+            seq.append({
+                "sprite_list": f"0x{sl:06X}",
+                "pieces": [
+                    {
+                        "tile": f"0x{tile:04X}",
+                        "w": (sz & 0x0F) + 1,
+                        "h": ((sz >> 4) & 0x0F) + 1,
+                        "x": ar[i][0] if i < len(ar) else None,
+                        "y": ar[i][1] if i < len(ar) else None,
+                    }
+                    for i, (tile, sz) in enumerate(ps)
+                ],
+            })
+            frames_total += 1
+        out_chars.setdefault(ch, {"animations": []})["animations"].append({
+            "label": label,
+            "addr": f"0x{addr:06X}",
+            "frames": size // FRAME,
+            "label_confidence": "MEASURED" if ev.get("confirmed") else "TENTATIVE",
+            "sightings": ev.get("sightings", 0),
+            "conflicts": ev.get("conflicts", 0),
+            "seq": seq,
+        })
+
+    doc = {
+        "game": "Vampire Savior (CPS2, vsavj)",
+        "generated_by": "tools/anim_names_from_rom.py --export",
+        "confidence": {
+            "structure": "ROM -- addresses, tiles, sizes and arrangement are "
+                         "decoded from the program image",
+            "labels": "TENTATIVE unless label_confidence says otherwise -- "
+                      "these are a human's Ghidra annotations and have not "
+                      "been tested against the game",
+        },
+        "notes": {
+            "frame_record": "24 bytes; the live cursor is 0xFF841C (P1) / "
+                            "0xFF8C1C (P2), advancing +0x18 per displayed frame",
+            "tiles": "PAGE-LESS. On-screen tile = page + tile, where page = "
+                     "(object-table w1 & 0x6000) << 3 and is per-character.",
+            "size": "w and h are in 16x16 tiles, decoded from "
+                    "((h-1) << 4) | (w-1)",
+            "arrangement": "x and y are signed pixels from the +0x06 table. "
+                           "Unflipped: screen = origin + (x, y). Flipped: "
+                           "screen_x = origin_x - x - w*16. Verified 48/48 "
+                           "against live capture.",
+            "sub_tiles": "A w x h piece does NOT use consecutive tiles: rows "
+                         "step by 16 and the column wraps in the low nibble "
+                         "(cps_obj.cpp, the pgear fix).",
+        },
+        "characters": out_chars,
+    }
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(doc, indent=2))
+    named = sum(len(c["animations"]) for c in out_chars.values())
+    print(f"wrote {out}")
+    print(f"  {named} animations, {frames_total} frames, "
+          f"{len(out_chars)} character(s)")
+    tent = sum(1 for c in out_chars.values() for a in c["animations"]
+               if a["label_confidence"] == "TENTATIVE")
+    print(f"  {tent}/{named} labels are TENTATIVE -- annotations, not yet "
+          f"tested against the game")
+    return 0
+
+
 def read_ptrs(path: Path) -> dict[int, int]:
     """anim_ptr -> count, from an ndjson capture. Tolerant of nesting."""
     out: dict[int, int] = {}
@@ -818,6 +924,8 @@ def main() -> int:
                    help="regenerate scripts/state/anim-names.lua from ROM")
     g.add_argument("--write-inputs", action="store_true",
                    help="regenerate scripts/state/input-checks.lua")
+    g.add_argument("--export", action="store_true",
+                   help="write docs/vsav-animations.json: every frame, structured")
     g.add_argument("--arrange", type=Path, metavar="OBS.json",
                    help="correlate observed piece offsets against the +0x06 data")
     g.add_argument("--confirm", type=Path, metavar="OBS.json",
@@ -850,6 +958,9 @@ def main() -> int:
         return cmd_write(n, chars)
     if a.write_inputs:
         return cmd_write_inputs(ann)
+    if a.export:
+        chars = [c.strip().upper() for c in a.only.split(",")] if a.only else None
+        return cmd_export(n, chars, EXPORT_OUT)
     if a.arrange:
         return cmd_arrange(a.arrange)
     if a.confirm:
