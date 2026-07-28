@@ -1116,8 +1116,14 @@ def cmd_write_candidates(ann: dict[int, dict]) -> int:
             d = abs(oa - addr)
             if dist is None or d < dist:
                 nearest, dist = oc, d
+        # The annotation AT the address, if any. Most "unowned" runs are not
+        # orphans at all -- 0x114366 is annotated `Hurt` and is Bulleta's hurt
+        # table. Calling those unowned implies content nobody has claimed,
+        # which sent a reader looking for cut material in a labelled table.
+        lbl = ann.get(ghidra_addr(addr), {}).get("label", "")
         rows.append(f'  {{ addr = 0x{addr:06X}, entries = {n}, '
                     f'owner = {chr(34) + who + chr(34) if who else "nil"}, '
+                    f'label = "{lbl}", '
                     f'nearest = "{nearest}", distance = 0x{dist:X} }},')
 
     unowned = sum(1 for a, _ in found if a not in owned)
@@ -1135,9 +1141,18 @@ def cmd_write_candidates(ann: dict[int, dict]) -> int:
   has looked at -- Dark Gallon and Oboro have CHAR_IDs and graphics-bank rows
   but no annotated table, and PalMod lists Anita and Phobos as unused units.
 
-  `nearest` and `distance` are HINTS ONLY. Adjacency is not ownership, and
-  guessing owners from it is how a plausible wrong answer gets into a table
-  people then trust. Browse them and see.
+  `label` is the annotation AT that address, when there is one. Most runs
+  without an OWNER are not orphans: a character has several tables and only
+  the main one is called <XX>_anim_table. 0x114366 is annotated `Hurt` and is
+  Bulleta's hurt animations -- real, owned, and merely not the table this
+  index tracks.
+
+  So "unowned" here means "not a main anim_table", NOT "unclaimed content".
+  The genuinely interesting runs are the ones with no label AND no character
+  nearby -- 0x2776CA and the 0x2836C0 cluster, which sit 0x2E000 to 0x3B000
+  past Jedah.
+
+  `nearest` and `distance` are HINTS ONLY. Adjacency is not ownership.
 ]]
 
 local AnimCandidates = {{}}

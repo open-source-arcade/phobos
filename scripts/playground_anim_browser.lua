@@ -104,9 +104,21 @@ do
   end
 end
 
+--[[ PALETTE. Everything drew with bank 0, which is not any character's.
+
+  pal is the 5-bit object palette bank (w3 & 0x1F). It is clean per character
+  within a match -- Demitri 0x0A, Morrigan 0x10 -- but it is not a stable
+  global id, so it cannot be looked up from the character. Hardcoding 0 meant
+  every sprite rendered in whatever bank 0 happens to hold.
+
+  Default 1 rather than 0, and steppable, because the right bank is something
+  you recognise on sight and cannot compute. When the browsed character is the
+  LIVE one, `use live` reads the bank actually in use off the objects on
+  screen, which is the only way to get it exactly right.
+]]
 local ui = {
   ci = 1, index = 0, frame = 1,
-  name = "", cat = 1, status = "",
+  name = "", cat = 1, status = "", pal = 1, pal_live = false,
 }
 local tags = JsonFile.read_object_from_json_file(TAGS_PATH) or { by_index = {} }
 tags.by_index = tags.by_index or {}
@@ -178,9 +190,27 @@ imgui.register(function()
     local r = UNOWNED[ui.ri or 1]
     imgui.SameLine()
     if r then
-      imgui.TextColored(255, 200, 87, 255,
-        ("run %d/%d  0x%06X  %d entries  nearest %s (0x%X away)")
-          :format(ui.ri or 1, #UNOWNED, r.addr, r.entries, r.nearest, r.distance))
+      --[[ "Unowned" means NOT A MAIN anim_table -- not unclaimed content.
+
+        A character has several tables and only the main one is called
+        <XX>_anim_table. 0x114366 is annotated `Hurt` and holds Bulleta's hurt
+        animations: real, owned, and simply not the table the index tracks.
+        Reading that as cut content sends you looking for ghosts in a
+        labelled table, so the label is shown when there is one.
+      ]]
+      if r.label and r.label ~= "" then
+        imgui.TextColored(143, 227, 136, 255,
+          ("run %d/%d  0x%06X  %d entries  -- `%s`, near %s (a known table)")
+            :format(ui.ri or 1, #UNOWNED, r.addr, r.entries, r.label, r.nearest))
+      elseif r.distance > 0x8000 then
+        imgui.TextColored(255, 200, 87, 255,
+          ("run %d/%d  0x%06X  %d entries  -- UNLABELLED, 0x%X from %s: a real lead")
+            :format(ui.ri or 1, #UNOWNED, r.addr, r.entries, r.distance, r.nearest))
+      else
+        imgui.TextColored(150, 155, 160, 255,
+          ("run %d/%d  0x%06X  %d entries  -- unlabelled, near %s (0x%X)")
+            :format(ui.ri or 1, #UNOWNED, r.addr, r.entries, r.nearest, r.distance))
+      end
     end
   end
   if imgui.Button and imgui.Button("< char") then
@@ -254,6 +284,30 @@ imgui.register(function()
     where that box is. Drawing an unresolved id as a guessed rectangle would
     be worse than not drawing it.
   ]]
+  -- ---- palette ----
+  if imgui.Button and imgui.Button("< pal") then ui.pal = (ui.pal - 1) % 32 end
+  imgui.SameLine()
+  if imgui.Button and imgui.Button("pal >") then ui.pal = (ui.pal + 1) % 32 end
+  imgui.SameLine()
+  local pc
+  pc, ui.pal_live = imgui.Checkbox("use live", ui.pal_live or false)
+  imgui.SameLine()
+  imgui.TextColored(220, 220, 220, 255, ("palette %d (0x%02X)"):format(ui.pal, ui.pal))
+
+  if ui.pal_live and page then
+    -- Read the bank off the objects actually on screen for this frame's
+    -- tiles. Only correct when the browsed character is the live one; the
+    -- resolver returns nil rather than guessing when nothing matches.
+    local objs = {}
+    if objtap and objtap.count then
+      for i = 0, (objtap.count() or 0) - 1 do
+        local o = objtap.get(i); if o then objs[#objs + 1] = o end
+      end
+    end
+    local live_pal = SpriteExplorer.pal_for(f.tiles, page, objs)
+    if live_pal then ui.pal = live_pal end
+  end
+
   local changed
   changed, ui.show_boxes = imgui.Checkbox("hitbox data", ui.show_boxes or false)
   if ui.show_boxes then
@@ -365,7 +419,7 @@ imgui.register(function()
         "no arrangement for this frame -- +0x06 missing or out of range")
     else
       local img, w, h, placed, total =
-        SpriteExplorer.composite(f, page, ui.pal or 0, pos)
+        SpriteExplorer.composite(f, page, ui.pal or 1, pos)
       if img then
         local dw, dh = SpriteExplorer.draw_size(w, h)
         imgui.TextColored(143, 227, 136, 255,
