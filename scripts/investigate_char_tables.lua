@@ -19,10 +19,19 @@
   the values turn out to mean. If they DISAGREE, everything downstream is
   built on a misread and the meaning question is moot.
 
-  QUESTION 2 -- what does +0x44 do? RAM, so it can be poked. Write a
-  distinctive value, then watch Y position and the animation across a jump.
-  A vertical quantity should change how high or how fast the character rises;
-  something unrelated will not move at all.
+  QUESTION 2 -- what does +0x44 do? AMENDED after the field scan.
+
+  The first version poked it. That was the wrong experiment:
+  investigate_position_fields.lua measured +0x044 moving by 15 during a jump
+  and 0 while standing, which means the GAME WRITES IT. Forcing a value the
+  game overwrites every tick tests almost nothing, and a null result would
+  have said more about the poke than the field.
+
+  A field the game writes is an OUTPUT, so the question is what it is an
+  output OF. This records +0x044 and Y together through a jump and reports
+  the relationship: whether it leads Y, tracks it, or is unrelated. A
+  velocity leads position and reverses sign at the apex; a copy tracks it
+  exactly; something unrelated does neither.
 
   0x0BE1FA cannot be poked -- it is ROM -- so this only reports what each
   character reads. Testing it needs a hook at one of its six call sites,
@@ -53,7 +62,7 @@ local TABLE_44 = {
 }
 
 local run = Dev.begin{
-  title = "verify the per-character tables feed the player struct, and poke +0x44",
+  title = "verify the per-character tables feed the player struct, and watch +0x44 over a jump",
   log = "investigate_char_tables.log",
   marker = "CHAR_TABLES_DONE",
   savestate = "../dev-scripts/savestates/vsavj_p1_demitri.fs",
@@ -97,20 +106,22 @@ local page = GfxBanks.page_for(char_id)
 log(("# derived tile page: 0x%05X"):format(page or 0))
 
 -- ---------------------------------------------------------------------
--- QUESTION 2: poke +0x44 and see whether a jump changes.
+-- QUESTION 2: what is +0x44 an output OF?
 --
--- Two jumps: one untouched, one with +0x44 forced to a large negative. A
--- vertical quantity should make the second jump measurably different. The
--- control jump is the point -- without it, "the character jumped" proves
--- nothing, since characters jump anyway.
+-- One jump, recorded per tick. The character jumping at all is the control:
+-- without it nothing below means anything, which is the check the poking
+-- version lacked. Y is HEIGHT ABOVE GROUND here -- up is larger -- so the
+-- peak is the maximum. Reading that backwards is what made the first attempt
+-- look like a dead instrument.
 -- ---------------------------------------------------------------------
-local POKE = -24
 local PHASES = {
-  { name = "settle_a", ticks = 40, keys = {}, poke = nil },
-  { name = "jump_a",   ticks = 90, keys = { "P1 Up" }, poke = nil },
-  { name = "settle_b", ticks = 40, keys = {}, poke = POKE },
-  { name = "jump_b",   ticks = 90, keys = { "P1 Up" }, poke = POKE },
+  { name = "settle", ticks = 40, keys = {} },
+  { name = "jump",   ticks = 90, keys = { "P1 Up" } },
 }
+
+-- Per-tick series through the jump, so the SHAPE is visible rather than just
+-- a summary. A summary cannot distinguish "leads Y" from "tracks Y".
+local series = {}
 
 local frameskip = require 'scripts.core.frameskip-service'
 if frameskip.registerStart then frameskip.registerStart() end
@@ -122,10 +133,6 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
   if done then return end
   local ph = PHASES[pi]
   if not ph then return end
-
-  -- Held every tick: the game rewrites this field, so a single write would
-  -- be overwritten before the jump it is meant to affect.
-  if ph.poke then pcall(memory.writeword, P1 + T44_OFF, ph.poke % 0x10000) end
 
   local set = {}
   for _, k in ipairs(ph.keys) do set[key(k)] = true end
@@ -144,11 +151,14 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
     about the game.
   ]]
   local y = s16(memory.readword(P1 + Y_OFF))
-  if ph.name:find("jump") then
-    local p = peak[ph.name]
-    if not p or y > p then peak[ph.name] = y end
-  elseif ph.name:find("settle") then
-    peak[ph.name .. "_ground"] = y
+  local v44 = s16(memory.readword(P1 + T44_OFF))
+  if ph.name == "jump" then
+    local p = peak.jump
+    if not p or y > p then peak.jump = y end
+    series[#series + 1] = { y = y, v44 = v44 }
+  elseif ph.name == "settle" then
+    peak.ground = y
+    peak.ground44 = v44
   end
 
   run.frame = run.frame + 1
@@ -157,34 +167,55 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
 
   if not PHASES[pi] then
     done = true
-    local ga = peak.settle_a_ground or 0
-    local gb = peak.settle_b_ground or 0
-    local ha = (peak.jump_a or ga) - ga
-    local hb = (peak.jump_b or gb) - gb
-    log(("# jump A (untouched)  ground %d  peak %d  height %d")
-          :format(ga, peak.jump_a or ga, ha))
-    log(("# jump B (+0x44 = %d) ground %d  peak %d  height %d")
-          :format(POKE, gb, peak.jump_b or gb, hb))
-    log(("# difference: %d"):format(hb - ha))
-    run.streams:emit("char_tables.result", {
-      char_id = char_id, bank = live_bank, t44 = live_44,
-      poke = POKE, height_a = ha, height_b = hb, delta = hb - ha,
-    })
+    local ground = peak.ground or 0
+    local height = (peak.jump or ground) - ground
+    log(("# ground Y %d   peak Y %d   jump height %d")
+          :format(ground, peak.jump or ground, height))
+    log(("# +0x044 on the ground: %d"):format(peak.ground44 or 0))
 
-    -- REPORTED, NOT ASSERTED. "The height changed" would be a finding about
-    -- +0x44; "it did not" is equally informative and equally worth seeing.
-    -- Failing the run on either would turn an open question into a verdict.
-    if ha == 0 then
-      log("# INCONCLUSIVE: the CONTROL jump measured zero height, so the")
-      log("# character did not jump or the read is wrong. Says nothing about")
-      log("# +0x44 either way. Expect about 76 for Demitri.")
-    elseif ha == hb then
-      log("# +0x44 poke changed NOTHING about jump height -- it is not that,")
-      log("# or it is overwritten faster than this poke can hold it.")
-    else
-      log("# +0x44 poke CHANGED jump height. Vertical hypothesis survives;")
-      log("# it does not yet say the field IS jump height.")
+    -- The control first. Without a real jump nothing below means anything,
+    -- and this is the check the earlier version lacked.
+    Dev.check(run, height > 10,
+              ("the character actually jumped (height %d)"):format(height))
+
+    if height > 10 and #series > 4 then
+      -- Does +0x044 change when Y does? Correlate the per-tick DELTAS: a
+      -- velocity moves when position moves, a constant does not, and
+      -- something unrelated moves at different times.
+      local both, y_only, v_only, apex_flip = 0, 0, 0, false
+      local prev = series[1]
+      local last_dy = 0
+      for i = 2, #series do
+        local dy = series[i].y - prev.y
+        local dv = series[i].v44 - prev.v44
+        if dy ~= 0 and dv ~= 0 then both = both + 1
+        elseif dy ~= 0 then y_only = y_only + 1
+        elseif dv ~= 0 then v_only = v_only + 1 end
+        if last_dy > 0 and dy < 0 then apex_flip = true end
+        if dy ~= 0 then last_dy = dy end
+        prev = series[i]
+      end
+      log(("# ticks where BOTH moved: %d   only Y: %d   only +0x044: %d")
+            :format(both, y_only, v_only))
+      log(("# Y reversed direction at the apex: %s"):format(tostring(apex_flip)))
+      log(("# +0x044 range over the jump: %d..%d")
+            :format(series[1].v44, series[#series].v44))
+
+      -- REPORTED, NOT ASSERTED -- the shape is the finding, and any of these
+      -- outcomes is worth knowing.
+      if both > 0 and y_only == 0 and v_only == 0 then
+        log("# +0x044 moves EXACTLY when Y does -- derived from, or driving, it.")
+      elseif both == 0 then
+        log("# +0x044 never moves on the same tick as Y -- unrelated to height.")
+      else
+        log("# +0x044 and Y move partly together -- neither a copy nor unrelated.")
+      end
+      run.streams:emit("char_tables.jump", {
+        char_id = char_id, height = height, ground = ground,
+        both = both, y_only = y_only, v_only = v_only, series = series,
+      })
     end
+
     Dev.finish(run)
   end
 end)
