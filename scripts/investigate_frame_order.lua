@@ -10,8 +10,16 @@
   and is meant to be read ALONGSIDE the static walkthrough, not instead of
   it: where the two disagree, that disagreement is the finding.
 
-  METHOD. Hook a set of known addresses with memory.registerexec, stamp each
-  firing with a sequence number, and cut the record at each frame boundary.
+  METHOD. Hook a set of known addresses with memory.registerexec and cut the
+  record at each frame boundary -- which is DrawFrame_Rendering, the only
+  routine measured at exactly 1.00 firings per frame.
+
+  The first version cut on the frameskip service tick instead, and produced a
+  sequence ending with Get_CPS2_Inputs: input read at the END of a frame,
+  which is not credible. The tick and the game's frame do not begin at the
+  same instant, so the sequence came out ROTATED -- the first routines of the
+  next frame recorded as the last of this one. A plausible-looking order that
+  was off by a rotation is exactly the kind of result worth distrusting.
   Then report the MODAL sequence -- the order seen most often -- rather than
   one frame's, because a single frame can be atypical (a hit landing, a round
   starting) and would read as the general case.
@@ -70,6 +78,9 @@ local log, KEYS = run.log, run.keys
 local function key(n) return (KEYS and KEYS[n]) or n end
 
 local names, armed = {}, 0
+-- Declared BEFORE the hooks: the frame-boundary closure increments it, and a
+-- local declared later would leave those closures binding a nil global.
+local frames = 0
 local this_frame = {}          -- ordered list of names fired since the last tick
 local counts = {}              -- name -> total firings
 local sequences = {}           -- "a>b>c" -> how many frames had exactly that
@@ -80,6 +91,14 @@ for _, w in ipairs(WATCH) do
   counts[name] = 0
   local ok = pcall(memory.registerexec, addr, function()
     counts[name] = (counts[name] or 0) + 1
+    -- The frame boundary. Measured at exactly 1.00 firings per frame, so it
+    -- is the one routine that can define where a frame starts.
+    if name == "DrawFrame_Rendering" and #this_frame > 0 then
+      local sig = table.concat(this_frame, " > ")
+      sequences[sig] = (sequences[sig] or 0) + 1
+      frames = frames + 1
+      this_frame = {}
+    end
     -- Only the FIRST firing of each routine per frame goes in the sequence.
     -- Polled routines fire many times and would otherwise drown the order.
     for _, n in ipairs(this_frame) do if n == name then return end end
@@ -98,20 +117,12 @@ local PHASES = {
 local frameskip = require 'scripts.core.frameskip-service'
 if frameskip.registerStart then frameskip.registerStart() end
 
-local pi, pframe, done, frames = 1, 0, false, 0
+local pi, pframe, done = 1, 0, false
 
 frameskip.get_current_frame_frameskip_data():subscribe(function()
   if done then return end
   local ph = PHASES[pi]
   if not ph then return end
-
-  -- Close off the frame that just ended, BEFORE driving the next one.
-  if #this_frame > 0 then
-    local sig = table.concat(this_frame, " > ")
-    sequences[sig] = (sequences[sig] or 0) + 1
-    frames = frames + 1
-    this_frame = {}
-  end
 
   local set = {}
   for _, k in ipairs(ph.keys) do set[key(k)] = true end
