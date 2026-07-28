@@ -150,6 +150,63 @@ def frame_sprite_lists(n: Namer, chars: list[str] | None = None):
     return blocks, lists
 
 
+def arrangement_table(lists: dict[int, list[int]], counts: dict[int, int]):
+    """{sprite_list_addr: [(x, y), ...]} -- WHERE each piece sits.
+
+    The sprite-list block's +0x06 longword is a pointer to an arrangement
+    table: 4 bytes per piece in piece order, signed 16-bit X then signed
+    16-bit Y. This was the last undecoded field in the chain.
+
+    Verified against live capture, not guessed: 48/48 pieces on both axes
+    across five frames of Demitri's 8jLP, comparing predicted positions to
+    what cps_obj_tap reported the hardware was actually handed.
+
+        unflipped:  screen   = origin + (x, y)
+        flipped:    screen_x = origin_x - x - width_px
+                    screen_y = origin_y + y
+
+    The flip form is not a sign flip alone: mirroring a block puts its RIGHT
+    edge where its left edge was, so the piece's own width comes off too.
+    That is why a plain negation matched only 3 of 13 while this matches all
+    of them.
+    """
+    dump, _u8, u16, u32 = _rom()
+    blocks = sorted({sl for fr in lists.values() for sl in fr if sl})
+    if not blocks:
+        return {}
+    blo, bhi = blocks[0], blocks[-1] + 0x200
+    bb = dump(blo, bhi)
+
+    ptrs = {}
+    for sl in blocks:
+        try:
+            ptrs[sl] = u32(bb, blo, sl + 0x06)
+        except IndexError:
+            ptrs[sl] = 0
+    live = sorted({p for p in ptrs.values() if p})
+    if not live:
+        return {}
+    alo, ahi = live[0], live[-1] + 0x200
+    ab = dump(alo, ahi)
+
+    def s16(base, addr):
+        v = u16(ab, base, addr)
+        return v - 65536 if v > 32767 else v
+
+    out: dict[int, list[tuple[int, int]]] = {}
+    for sl in blocks:
+        ptr, n = ptrs.get(sl, 0), counts.get(sl, 0)
+        if not ptr or not n:
+            out[sl] = []
+            continue
+        try:
+            out[sl] = [(s16(alo, ptr + i * 4), s16(alo, ptr + i * 4 + 2))
+                       for i in range(n)]
+        except IndexError:
+            out[sl] = []      # ran off the dump; empty, not guessed
+    return out
+
+
 def piece_table(lists: dict[int, list[int]]):
     """{sprite_list_addr: [(tile, size_byte), ...]}, one entry per piece.
 
@@ -177,7 +234,7 @@ def piece_table(lists: dict[int, list[int]]):
     return out
 
 
-def render_lua(n: Namer, blocks, lists, pieces, prior=None) -> str:
+def render_lua(n: Namer, blocks, lists, pieces, prior=None, arrange=None) -> str:
     prior = prior or {}
     rows = []
     for addr, size, label in blocks:
@@ -190,8 +247,11 @@ def render_lua(n: Namer, blocks, lists, pieces, prior=None) -> str:
             # would mean converting by hand at every comparison.
             tiles = ", ".join(f"0x{t:04X}" for t, _ in ps)
             sizes = ", ".join(f"0x{s:02X}" for _, s in ps)
+            ar = (arrange or {}).get(sl, [])
+            at = ", ".join(f"{{{x},{y}}}" for x, y in ar)
             fr.append(f"      {{ list = 0x{sl:06X}, "
-                      f"tiles = {{ {tiles} }}, sizes = {{ {sizes} }} }},")
+                      f"tiles = {{ {tiles} }}, sizes = {{ {sizes} }}, "
+                      f"at = {{ {at} }} }},")
         ev = prior.get(label, {})
         rows.append(
             f'  {{ addr = 0x{addr:06X}, frames = {frames}, '
@@ -300,16 +360,20 @@ def cmd_write(n: Namer, chars: list[str] | None) -> int:
         print("no named blocks to write", file=sys.stderr)
         return 2
     pieces = piece_table(lists)
+    counts = {sl: len(ps) for sl, ps in pieces.items()}
+    arrange = arrangement_table(lists, counts)
     prior = existing_evidence()
     kept = sum(1 for e in prior.values()
                if e["confirmed"] or e["sightings"] or e["conflicts"])
     LUA_OUT.parent.mkdir(parents=True, exist_ok=True)
-    LUA_OUT.write_text(render_lua(n, blocks, lists, pieces, prior))
+    LUA_OUT.write_text(render_lua(n, blocks, lists, pieces, prior, arrange))
     empty = sum(1 for sl, ps in pieces.items() if not ps)
     print(f"wrote {LUA_OUT}")
     if kept:
         print(f"  carried forward evidence on {kept} label(s) -- a rebuild "
               f"must not reset what play established")
+    placed = sum(1 for v in arrange.values() if v)
+    print(f"  arrangement decoded for {placed}/{len(arrange)} sprite-list block(s)")
     print(f"  {len(blocks)} animations, "
           f"{sum(s // FRAME for _, s, _ in blocks)} frames, "
           f"{len(pieces)} distinct sprite-list blocks")

@@ -414,8 +414,26 @@ function SpriteExplorer.positions(tiles, page, objects, anchor)
   -- ticks. If the anchor is not on screen, nothing is recorded: a partial
   -- observation against an unknown origin is worse than none, because it
   -- still looks like data.
-  local a = by_tile[page + (tiles[anchor] or -1)]
-  if not (a and a.x and a.y) then return nil end
+  --[[ ANCHOR ON THE FIRST PIECE PRESENT, and say which it was.
+
+    Anchoring rigidly on piece 1 loses a whole frame whenever piece 1 is not
+    drawn. Measured: in a 56-tick capture of 8jLP, frame 4 (18 pieces)
+    recorded NOTHING across all four of its ticks for exactly this reason,
+    while frames whose piece 1 was present gave byte-identical offsets on
+    every tick.
+
+    So the anchor is the lowest-indexed piece actually on screen, and the
+    index used is returned. Offsets are only comparable BETWEEN observations
+    that share an anchor, so the caller must key its records by it -- rebasing
+    two differently-anchored sets is possible but needs both anchors visible
+    in one tick, which is a later problem than simply not losing the frame.
+  ]]
+  local a, anchor_used = nil, nil
+  for i = anchor, #tiles do
+    local o = by_tile[page + tiles[i]]
+    if o and o.x and o.y then a, anchor_used = o, i break end
+  end
+  if not a then return nil end
 
   --[[ MATCHES MUST PROVE THEY BELONG TO THIS SPRITE.
 
@@ -477,7 +495,7 @@ function SpriteExplorer.positions(tiles, page, objects, anchor)
       end
     end
   end
-  return out, a.x, a.y, seen, rejected
+  return out, a.x, a.y, seen, rejected, anchor_used
 end
 
 --[[ Which tile sits at (dx, dy) within a bx x by block.

@@ -311,7 +311,8 @@ local function sample(data)
     -- fill in quickly and nothing else competes for attention.
     local focused = (ui.focus == nil) or (state.block and state.block.label == ui.focus)
     if page and state.block and focused then
-      local pos = SpriteExplorer.positions(state.frame.tiles, page, state.objects)
+      local pos, _ax, _ay, _seen, _rej, anchor_used =
+        SpriteExplorer.positions(state.frame.tiles, page, state.objects)
       -- Hold the last good values. positions() returns nil on any tick where
       -- the anchor piece is not on screen, and overwriting with nil made the
       -- panel alternate between drawing and not drawing -- read as flicker,
@@ -324,7 +325,10 @@ local function sample(data)
         -- taken facing right places pieces on the wrong side of the anchor.
         local facing = 0
         for _, q in pairs(pos) do facing = q.flip or 0 break end
-        local key = ("0x%06X:f%d"):format(state.frame.list or 0, facing)
+        -- Keyed by anchor too: offsets from different anchors are in
+        -- different frames of reference and must never be merged.
+        local key = ("0x%06X:f%d:a%d"):format(state.frame.list or 0, facing,
+                                              anchor_used or 1)
         local rec = ui.layout[key]
         if not rec then
           rec = { label = state.block.label, frame = index, pieces = {} }

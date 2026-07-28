@@ -547,3 +547,26 @@ H.test("sprite explorer: objects without a palette are not rejected for it", fun
   local pos = SE.positions({ 0x4F82, 0x4F77 }, 0x30000, objs)
   H.assert.eq(pos[2] ~= nil, true, "missing palette is unknown, not wrong")
 end)
+
+H.test("sprite explorer: anchors on the first piece present, not rigidly on piece 1", function()
+  -- Measured: a frame whose piece 1 was never drawn recorded nothing at all
+  -- across every tick it was live, losing the frame entirely.
+  -- Four pieces, three present: enough to corroborate the frame, with the
+  -- FIRST one absent so the anchor has to fall through.
+  local objs = {
+    { tile = 0x34F7B, x = 200, y = 100, pal = 0x0A },   -- piece 2
+    { tile = 0x34F7E, x = 216, y = 116, pal = 0x0A },   -- piece 3
+    { tile = 0x34F80, x = 232, y = 116, pal = 0x0A },   -- piece 4
+  }
+  local pos, ax, ay, _, _, anchor = SE.positions(
+    { 0x4F77, 0x4F7B, 0x4F7E, 0x4F80 }, 0x30000, objs)
+  H.assert.eq(anchor, 2, "fell through to the first piece actually on screen")
+  H.assert.eq(ax, 200) H.assert.eq(ay, 100)
+  H.assert.eq(pos[2].dx, 0, "the anchor is its own origin")
+  H.assert.eq(pos[3].dx, 16)
+  H.assert.eq(pos[1], nil, "the absent piece is still absent, not invented")
+end)
+
+H.test("sprite explorer: no piece present at all still yields nothing", function()
+  H.assert.eq(SE.positions({ 0x4F77 }, 0x30000, { { tile = 0x99999, x = 1, y = 1 } }), nil)
+end)
