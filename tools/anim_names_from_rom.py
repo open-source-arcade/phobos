@@ -438,6 +438,102 @@ def cmd_confirm(path: Path, apply: bool) -> int:
     return 0
 
 
+
+def cmd_arrange(path: Path) -> int:
+    """Attack the undecoded +0x06 arrangement pointer with known answers.
+
+    The sprite-list block says WHICH tiles and how big, but not where each
+    piece sits. That layout is behind its +0x06 longword (~0x2Fxxxx), the
+    last undecoded field in the chain.
+
+    The explorer records where the pieces ACTUALLY sat, observed from
+    cps_obj_tap. So this is not a blind parse: for every block we have the
+    answer the format must produce, and a candidate encoding can be checked
+    rather than guessed. That is the whole point of collecting them.
+
+    Reports what it finds and does not write anything -- an arrangement
+    format asserted from a handful of frames would be exactly the kind of
+    plausible-but-wrong conclusion this codebase keeps having to undo.
+    """
+    try:
+        obs = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"cannot read observations: {e}", file=sys.stderr)
+        return 2
+    layout = obs.get("layout") or {}
+    if not layout:
+        print(f"{path}: no `layout` section. Run the sprite explorer and play "
+              f"for a while -- offsets are recorded only on DRAWN ticks where "
+              f"the page resolved.")
+        return 1
+
+    dump, u8, _u16, u32 = _rom()
+    print(f"{path}: {len(layout)} sprite-list block(s) with observed offsets\n")
+
+    # The +0x06 targets have to be read per block; bulk-dump their span once.
+    lists = sorted(int(k, 16) for k in layout)
+    lo, hi = lists[0], lists[-1] + 0x200
+    b = dump(lo, hi)
+
+    rows, targets = [], []
+    for key in sorted(layout):
+        sl = int(key, 16)
+        rec = layout[key]
+        try:
+            ptr = u32(b, lo, sl + 0x06)
+            count = u8(b, lo, sl + 0x05)
+        except IndexError:
+            continue
+        pieces = rec.get("pieces") or {}
+        rows.append((sl, ptr, count, len(pieces), rec.get("label", "?")))
+        if ptr:
+            targets.append(ptr)
+
+    print(f"{'sprite-list':<13}{'+0x06 target':<14}{'pieces':>7}{'observed':>10}  label")
+    for sl, ptr, count, seen, label in rows[:25]:
+        print(f"0x{sl:06X}     0x{ptr:06X}      {count:>5}{seen:>10}  {label}")
+    if len(rows) > 25:
+        print(f"  ... and {len(rows) - 25} more")
+
+    if not targets:
+        print("\nNo +0x06 targets read. Nothing to correlate.")
+        return 1
+
+    tlo, thi = min(targets), max(targets) + 0x100
+    print(f"\n+0x06 targets span 0x{tlo:06X}..0x{thi:06X} "
+          f"({len(set(targets))} distinct over {len(targets)} blocks)")
+
+    # The first, cheapest question: are the observed offsets present in the
+    # target bytes at all? If a piece sits at dx=16,dy=32 and neither 16 nor
+    # 32 appears near the target, the arrangement is not a plain offset list
+    # and a byte-hunt is the wrong approach.
+    tb = dump(tlo, thi)
+    hits = miss = 0
+    for sl, ptr, count, seen, label in rows:
+        if not ptr:
+            continue
+        rec = layout[f"0x{sl:06X}"]
+        window = [tb[i] for i in range(ptr - tlo, min(ptr - tlo + 0x40, len(tb)))]
+        for _, q in (rec.get("pieces") or {}).items():
+            dx, dy = q.get("dx"), q.get("dy")
+            if dx is None:
+                continue
+            # Offsets are frame-relative and small; look for them as bytes,
+            # signed or unsigned, which is what a compact layout table would use.
+            found = any(v in window for v in (dx, dy, dx & 0xFF, dy & 0xFF))
+            hits += 1 if found else 0
+            miss += 0 if found else 1
+    total = hits + miss
+    if total:
+        print(f"\noffsets appearing as raw bytes within 0x40 of the target: "
+              f"{hits}/{total} ({100.0 * hits / total:.1f}%)")
+        print("A high rate means the arrangement is likely a plain per-piece")
+        print("offset list and the next step is finding its stride. A low rate")
+        print("means it is encoded (packed, delta, or indexed) and byte-hunting")
+        print("will not find it -- which is worth knowing before spending a day.")
+    return 0
+
+
 def read_ptrs(path: Path) -> dict[int, int]:
     """anim_ptr -> count, from an ndjson capture. Tolerant of nesting."""
     out: dict[int, int] = {}
@@ -612,6 +708,8 @@ def main() -> int:
                    help="regenerate scripts/state/anim-names.lua from ROM")
     g.add_argument("--write-inputs", action="store_true",
                    help="regenerate scripts/state/input-checks.lua")
+    g.add_argument("--arrange", type=Path, metavar="OBS.json",
+                   help="correlate observed piece offsets against the +0x06 data")
     g.add_argument("--confirm", type=Path, metavar="OBS.json",
                    help="fold live observations into the confirmed flags")
     ap.add_argument("--only", help="restrict --write to these chars, e.g. DE,BI")
@@ -642,6 +740,8 @@ def main() -> int:
         return cmd_write(n, chars)
     if a.write_inputs:
         return cmd_write_inputs(ann)
+    if a.arrange:
+        return cmd_arrange(a.arrange)
     if a.confirm:
         return cmd_confirm(a.confirm, a.apply)
     print(f"annotations: {path}  ({len(ann)} entries)\n")

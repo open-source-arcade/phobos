@@ -298,6 +298,7 @@ local function sample(data)
     -- instead of parsed blind.
     if page and state.block then
       local pos = SpriteExplorer.positions(state.frame.tiles, page, state.objects)
+      state.positions, state.page = pos, page
       if pos then
         local key = ("0x%06X"):format(state.frame.list or 0)
         local rec = ui.layout[key]
@@ -399,6 +400,23 @@ imgui.register(function()
   if #ui.disagreements > 0 then
     imgui.TextColored(255, 200, 87, 255,
       ("%d label disagreement(s) recorded"):format(#ui.disagreements))
+  end
+
+  -- The assembled sprite, from OBSERVED offsets. Above the table because it
+  -- is the answer and the table is the working.
+  if SpriteExplorer.can_draw_tiles() and state.frame and state.page and state.positions then
+    local img, w, h = SpriteExplorer.composite(state.frame, state.page,
+                                               state.pal, state.positions)
+    if img then
+      imgui.TextColored(143, 227, 136, 255,
+        ("composite %dx%d from %d observed piece position(s)")
+          :format(w, h, (function() local n = 0
+            for _ in pairs(state.positions) do n = n + 1 end return n end)()))
+      pcall(imgui.Image, img, w * 2, h * 2)
+    else
+      imgui.TextColored(150, 155, 160, 255,
+        "composite: not enough observed positions yet")
+    end
   end
 
   -- The piece table goes LAST. Its height follows the current frame's piece

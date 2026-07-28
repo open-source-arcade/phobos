@@ -306,6 +306,112 @@ function SpriteExplorer.positions(tiles, page, objects)
   return out, minx, miny
 end
 
+--[[ ONE COMPOSITED SPRITE, assembled in Lua.
+
+  The panel could only ever list pieces because imgui.Image draws at the
+  cursor and the binding has no SetCursorPos -- there is no way to place a
+  tile at an arbitrary offset. So the compositing happens BEFORE the draw
+  call: tiles are decoded, blitted into one pixel buffer at their observed
+  offsets, and handed over as a single image.
+
+  The offsets come from positions() -- what the hardware was actually told,
+  not a guess. That is what makes this honest: it is a picture of what was
+  drawn, assembled from measurements, and it will stop working the moment the
+  measurements stop arriving rather than quietly showing a wrong layout.
+
+  CACHED per (sprite-list block, palette). A composite is a few tens of
+  thousands of pixels of Lua string work, far too slow at 60fps, but it only
+  changes when the animation frame does -- so it is built once per frame and
+  reused. The cache is bounded because a character has a few hundred blocks.
+]]
+local composite_cache = {}
+local COMPOSITE_MAX = 240        -- entries; a character has a few hundred blocks
+
+local TRANSPARENT = string.char(127, 0, 0, 0)
+
+-- Pull the 16x16 pixel payload out of a tile's GD string (header is 11 bytes).
+local function tile_pixels(tile, pal)
+  local ok, s = pcall(tilegfx.tile, tile, pal or 0)
+  if not ok or not s or #s < 11 + 16 * 16 * 4 then return nil end
+  return s
+end
+
+function SpriteExplorer.composite(frame, page, pal, pos)
+  if not (SpriteExplorer.can_draw_tiles() and frame and page and pos) then return nil end
+  local tiles, sizes = frame.tiles or {}, frame.sizes or {}
+
+  local key = ("%d:%d"):format(frame.list or 0, pal or 0)
+  local hit = composite_cache[key]
+  if hit then return hit.img, hit.w, hit.h end
+
+  -- Bounds from the observed offsets plus each piece's own size.
+  local maxx, maxy = 0, 0
+  local any = false
+  for i in pairs(pos) do
+    local w, h = SpriteExplorer.dims(sizes[i])
+    w, h = w or 1, h or 1
+    local q = pos[i]
+    if q.dx then
+      any = true
+      if q.dx + w * 16 > maxx then maxx = q.dx + w * 16 end
+      if q.dy + h * 16 > maxy then maxy = q.dy + h * 16 end
+    end
+  end
+  if not any or maxx <= 0 or maxy <= 0 or maxx > 512 or maxy > 512 then return nil end
+
+  local W, H = maxx, maxy
+  local px = {}
+  for i = 1, W * H do px[i] = TRANSPARENT end
+
+  for i, q in pairs(pos) do
+    if q.dx then
+      local w, h = SpriteExplorer.dims(sizes[i])
+      w, h = w or 1, h or 1
+      for row = 0, h - 1 do
+        for col = 0, w - 1 do
+          local s = tile_pixels(page + tiles[i] + row * w + col, pal)
+          if s then
+            local base = 11
+            for y = 0, 15 do
+              local ty = q.dy + row * 16 + y
+              if ty >= 0 and ty < H then
+                local dst = ty * W + q.dx + col * 16
+                local src = base + y * 16 * 4
+                for x = 0, 15 do
+                  local tx = q.dx + col * 16 + x
+                  if tx >= 0 and tx < W then
+                    local o = src + x * 4
+                    local a = s:byte(o + 1)
+                    -- Skip transparent source pixels so pieces layer instead
+                    -- of punching holes in whatever is already there.
+                    if a and a < 127 then
+                      px[dst + x + 1] = s:sub(o + 1, o + 4)
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  local img = table.concat({
+    string.char(0xFF, 0xFE,
+                math.floor(W / 256), W % 256,
+                math.floor(H / 256), H % 256,
+                1, 0, 0, 0, 0),
+    table.concat(px),
+  })
+
+  local n = 0
+  for _ in pairs(composite_cache) do n = n + 1 end
+  if n > COMPOSITE_MAX then composite_cache = {} end
+  composite_cache[key] = { img = img, w = W, h = H }
+  return img, W, H
+end
+
 --[[ Which palette bank this frame's pieces are drawn with.
 
   pal is the 5-bit object palette bank (w3 & 0x1F, confirmed 100% in the
