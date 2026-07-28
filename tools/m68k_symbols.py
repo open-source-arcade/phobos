@@ -35,16 +35,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ghidra_rom as _gr  # noqa: E402
 
 # ---------------------------------------------------------------------------
-# Evidence levels. These MIRROR scripts/state/evidence.lua exactly -- same
-# integers, same spellings, same ordering. They are duplicated here (rather
-# than parsed) only because this is Python and that is Lua; if evidence.lua
-# changes, change this.
-# ---------------------------------------------------------------------------
-REFUTED, TENTATIVE, OBSERVED, MEASURED, ROM = 0, 1, 2, 3, 4
-EV_NAMES = {0: "REFUTED", 1: "TENTATIVE", 2: "OBSERVED", 3: "MEASURED", 4: "ROM"}
-
-
-# ---------------------------------------------------------------------------
 # Path resolution. Same rule as ghidra_rom.py and lemalta: resolve by content,
 # never hardcode a path between checkouts -- they have been renamed and
 # regrouped more than once and every hardcoded path broke.
@@ -68,6 +58,46 @@ def _find(relative: str, env: str | None = None) -> Path | None:
             if cand.exists():
                 return cand
     return None
+
+
+def evidence_path() -> Path | None:
+    return _find("scripts/state/evidence.lua", "VSAV_EVIDENCE")
+
+
+# ---------------------------------------------------------------------------
+# Evidence levels. PARSED from scripts/state/evidence.lua rather than
+# hand-mirrored -- this used to be a hardcoded copy ("if evidence.lua changes,
+# change this"), which is exactly the kind of duplicate-source-of-truth this
+# project is trying to stop accumulating. evidence.lua's own enum is 5 lines
+# of `Evidence.NAME = int`, the same shape MemoryMap._scalar already parses,
+# so there is no real cost to reading it instead of retyping it.
+#
+# Falls back to the literal values if evidence.lua can't be found (a partial
+# checkout without phobos's full tree) rather than hard-failing the whole
+# translator over 5 integer constants.
+# ---------------------------------------------------------------------------
+_EVIDENCE_ENTRY_RE = re.compile(r"^\s*Evidence\.([A-Z_]+)\s*=\s*(\d+)\s*$", re.M)
+_EVIDENCE_FALLBACK = {"REFUTED": 0, "TENTATIVE": 1, "OBSERVED": 2, "MEASURED": 3, "ROM": 4}
+
+
+def _parse_evidence_enum() -> dict[str, int]:
+    p = evidence_path()
+    if not p:
+        return dict(_EVIDENCE_FALLBACK)
+    text = p.read_text()
+    found = {name: int(val) for name, val in _EVIDENCE_ENTRY_RE.findall(text)}
+    # Sanity check rather than trust: an evidence.lua that parses to something
+    # unrecognisable (a rewrite, a renamed constant) should fall back loudly
+    # rather than hand the translator a wrong or incomplete enum.
+    if set(found) != set(_EVIDENCE_FALLBACK):
+        return dict(_EVIDENCE_FALLBACK)
+    return found
+
+
+_EV = _parse_evidence_enum()
+REFUTED, TENTATIVE, OBSERVED = _EV["REFUTED"], _EV["TENTATIVE"], _EV["OBSERVED"]
+MEASURED, ROM = _EV["MEASURED"], _EV["ROM"]
+EV_NAMES = {v: k for k, v in _EV.items()}
 
 
 def memory_map_path() -> Path | None:
@@ -131,6 +161,13 @@ class Field:
     value: int
     comment: str = ""
     table: str = ""
+    # The literal hex text as WRITTEN in memory-map.lua ("0x0120", "0x00",
+    # "0x3B4" -- digit width is not consistent across the file). Consumers
+    # that need to reproduce the source text exactly (gen_memory_map.py's
+    # JSON mirror) must use this, not reformat `value` -- an int has already
+    # lost the original width/leading zeros, and reformatting it can silently
+    # change what a byte-for-byte mirror is supposed to preserve.
+    raw: str = ""
 
 
 class MemoryMap:
@@ -197,7 +234,7 @@ class MemoryMap:
                 name, val, comment = em.group(1), em.group(2), (em.group(3) or "")
                 self.tables[current][name] = Field(
                     name=name, value=int(val, 16), comment=comment.strip(),
-                    table=current)
+                    table=current, raw=val)
 
     def table_evidence(self, table: str) -> int:
         return self.TABLE_EVIDENCE.get(table, self.DEFAULT_TABLE_EVIDENCE)
