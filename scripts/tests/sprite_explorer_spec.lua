@@ -570,3 +570,31 @@ end)
 H.test("sprite explorer: no piece present at all still yields nothing", function()
   H.assert.eq(SE.positions({ 0x4F77 }, 0x30000, { { tile = 0x99999, x = 1, y = 1 } }), nil)
 end)
+
+H.test("sprite explorer: ROM arrangement needs no observation at all", function()
+  local frame = { list = 1, tiles = { 0x100, 0x200, 0x300 },
+                  sizes = { 0x00, 0x33, 0x01 },           -- 1x1, 4x4, 2x1
+                  at = { {-33,-107}, {-33,-91}, {-1,-107} } }
+  local pos = SE.rom_positions(frame, 0)
+  H.assert.eq(pos[1].dx, 0)  H.assert.eq(pos[1].dy, 0, "first piece is the origin")
+  H.assert.eq(pos[2].dx, 0)  H.assert.eq(pos[2].dy, 16)
+  H.assert.eq(pos[3].dx, 32) H.assert.eq(pos[3].dy, 0)
+end)
+
+H.test("sprite explorer: flipping takes the piece's width off, not just its sign", function()
+  -- Measured: plain negation matched 3 of 13 pieces; width-aware matched all.
+  local frame = { list = 1, tiles = { 0x100, 0x200 },
+                  sizes = { 0x00, 0x33 },                 -- widths 16, 64
+                  at = { {-33,-107}, {-33,-91} } }
+  local pos = SE.rom_positions(frame, 1)
+  -- piece1: -(-33+16) = 17 ; piece2: -(-33+64) = -31 ; rebased: 0, -48
+  H.assert.eq(pos[1].dx, 0)
+  H.assert.eq(pos[2].dx, -48,
+    "a wider piece mirrors further -- its right edge lands where its left was")
+  H.assert.eq(pos[2].dy, 16, "Y is unaffected by an X flip")
+end)
+
+H.test("sprite explorer: a frame with no arrangement falls back rather than erroring", function()
+  H.assert.eq(SE.rom_positions({ tiles = { 1 }, sizes = { 0 }, at = {} }, 0), nil)
+  H.assert.eq(SE.rom_positions(nil, 0), nil)
+end)

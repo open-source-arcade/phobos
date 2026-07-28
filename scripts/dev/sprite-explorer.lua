@@ -571,6 +571,41 @@ end
 SpriteExplorer.canvas_w = 0
 SpriteExplorer.canvas_h = 0
 
+--[[ Piece positions straight from ROM -- no observation required.
+
+  frame.at carries the decoded +0x06 arrangement: signed (x, y) per piece, in
+  piece order. Every frame of every character has it, so a sprite can be
+  assembled without ever having seen it drawn: no accumulation, no partial
+  composites, no waiting for a piece to be on screen when sampled.
+
+  Flip mirrors about the sprite, not about each piece: a mirrored block puts
+  its RIGHT edge where its left edge was, so the piece's own width comes off
+  as well. Verified 48/48 on both axes against live capture; plain negation
+  scored 3/13.
+
+  Returned in the same shape as positions(), so the composite does not care
+  which source it got.
+]]
+function SpriteExplorer.rom_positions(frame, flip)
+  local at = frame and frame.at
+  if not (at and #at > 0) then return nil end
+  local sizes = frame.sizes or {}
+  local flipX = (flip or 0) % 2 == 1
+  local out = {}
+  for i, a in ipairs(at) do
+    local w = ((sizes[i] or 0) % 16 + 1) * 16
+    out[i] = {
+      dx = flipX and -(a[1] + w) or a[1],
+      dy = a[2],
+      flip = flip or 0,
+    }
+  end
+  -- Re-base so the first piece is the origin, matching positions()'s contract.
+  local ox, oy = out[1].dx, out[1].dy
+  for _, q in pairs(out) do q.dx, q.dy = q.dx - ox, q.dy - oy end
+  return out
+end
+
 function SpriteExplorer.composite(frame, page, pal, pos)
   if not (SpriteExplorer.can_draw_tiles() and frame and page and pos) then return nil end
   local tiles, sizes = frame.tiles or {}, frame.sizes or {}

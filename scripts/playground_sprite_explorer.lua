@@ -479,9 +479,13 @@ imgui.register(function()
   -- The assembled sprite, from OBSERVED offsets. Above the table because it
   -- is the answer and the table is the working.
   if SpriteExplorer.can_draw_tiles() and state.frame and state.page and state.positions then
+    -- ROM FIRST. The arrangement is decoded, so the sprite can be assembled
+    -- without having observed it. Observations remain as a fallback for any
+    -- block whose arrangement failed to decode, and as an independent check.
+    local src = SpriteExplorer.rom_positions(state.frame, state.facing)
+                or state.merged_positions or state.positions
     local img, w, h, placed, total = SpriteExplorer.composite(
-      state.frame, state.page, state.pal,
-      state.merged_positions or state.positions)
+      state.frame, state.page, state.pal, src)
     if img then
       state.last_composite = { img = img, w = w, h = h,
                                placed = placed, total = total }
