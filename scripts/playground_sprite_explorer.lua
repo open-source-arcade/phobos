@@ -103,6 +103,38 @@ end
 local OBS_PATH  = "scripts/anim-observations.json"
 local FLUSH_EVERY = 600          -- ticks; ~10s of drawn play, cheap enough
 
+--[[ SPRITE WORK RUNS AT NORMAL SPEED.
+
+  The game skips drawing on a schedule set by the speed byte at 0xFF8116
+  (frameskip.lua decodes it: skip = bit (counter % 32) of PATTERNS[speed % 16],
+  and speed 0 is the all-zero pattern -- never skip). Every complication in
+  this panel about stale objects, held comparisons and catch-up windows
+  exists only because a skipped tick has nothing freshly drawn to compare
+  against.
+
+  Now that the arrangement is read from ROM, none of that is needed to DRAW.
+  It is still needed to CHECK, and the honest way to check is to stop
+  skipping: at speed 0 every tick is drawn, so what is on screen always
+  corresponds to the current frame and no compensation is required at all.
+
+  The previous value is restored on exit, so this does not quietly leave the
+  game in a state the user did not choose.
+]]
+local SPEED_ADDR = MemoryMap.SYSTEM_BASE + 0x116
+local saved_speed = nil
+
+local function force_normal_speed()
+  local ok, v = pcall(memory.readbyte, SPEED_ADDR)
+  if not ok then return end
+  if saved_speed == nil then saved_speed = v end
+  if v ~= 0 then pcall(memory.writebyte, SPEED_ADDR, 0) end
+end
+
+local function restore_speed()
+  if saved_speed ~= nil then pcall(memory.writebyte, SPEED_ADDR, saved_speed) end
+end
+if emu and emu.registerexit then pcall(emu.registerexit, restore_speed) end
+
 local store = Obs.merge(Obs.new(), JsonFile.read_object_from_json_file(OBS_PATH))
 local since_flush = 0
 
@@ -184,6 +216,11 @@ end
   the same tick-vs-frame trap documented in docs/frameskip-and-hitboxes.md.
 ]]
 local function sample(data)
+  -- Held every tick rather than set once: the game rewrites the speed byte
+  -- on round start, character select and menu transitions, so a one-shot
+  -- write silently lapses exactly when a new match begins.
+  if ui.normal_speed ~= false then force_normal_speed() end
+
   if ui.frozen then
     -- Frozen holds the POINTER, not the picture: the screen is still catching
     -- up to the frame we stopped on. Refresh only the object list.
@@ -395,6 +432,11 @@ imgui.register(function()
   changed, ui.show_p2 = imgui.Checkbox("P2", ui.show_p2)
   imgui.SameLine()
   changed, ui.also_pause = imgui.Checkbox("also pause", ui.also_pause)
+  imgui.SameLine()
+  local was = ui.normal_speed ~= false
+  local now
+  now, ui.normal_speed = imgui.Checkbox("normal speed", was)
+  if was and ui.normal_speed == false then restore_speed() end
   if ui.also_pause and imgui.Button and imgui.Button("resume") then
     ui.frozen = false
     if emu and emu.unpause then pcall(emu.unpause) end

@@ -219,7 +219,11 @@ def piece_table(lists: dict[int, list[int]]):
     targets = sorted({sl for fr in lists.values() for sl in fr if sl})
     if not targets:
         return {}
-    lo, hi = targets[0], targets[-1] + 0x200
+    # Tail margin covers the last block's own descriptor run rather than a
+    # guessed constant: 0x0A header + the documented 32-piece maximum at 4
+    # bytes each, doubled. (The two blocks that come back empty are NOT
+    # truncated -- they declare zero pieces; see cmd_write.)
+    lo, hi = targets[0], targets[-1] + 0x0A + 32 * 4 * 2
     b = dump(lo, hi)
 
     out: dict[int, list[tuple[int, int]]] = {}
@@ -378,8 +382,12 @@ def cmd_write(n: Namer, chars: list[str] | None) -> int:
           f"{sum(s // FRAME for _, s, _ in blocks)} frames, "
           f"{len(pieces)} distinct sprite-list blocks")
     if empty:
-        print(f"  {empty} sprite-list block(s) yielded no pieces "
-              f"(read past the dump) -- recorded empty, not guessed")
+        # NOT a truncation. These blocks declare a piece count of zero at
+        # +0x05 -- frames that genuinely draw nothing. Reporting them as a
+        # read failure blamed the tool for a fact about the ROM, and sent me
+        # looking for a dump-window bug that did not exist.
+        print(f"  {empty} sprite-list block(s) declare ZERO pieces at +0x05 "
+              f"-- frames that draw nothing, not a read failure")
     return 0
 
 
