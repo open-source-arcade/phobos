@@ -85,6 +85,7 @@ end
   motion, so the fired-count is shown in the panel to tell those apart.
 ]]
 local TRIGGER_WINDOW = 8      -- ticks a recognised motion stays attributable
+local CATCHUP_TICKS  = 4      -- ticks the screen may keep updating after a break
 local trigger = { motion = nil, age = 99, fired = 0 }
 
 for _, e in ipairs(InputChecks.ENTRIES) do
@@ -105,7 +106,29 @@ local store = Obs.merge(Obs.new(), JsonFile.read_object_from_json_file(OBS_PATH)
 local since_flush = 0
 
 local ui = { frozen = false, show_p2 = false, seen = {}, triggers = {},
-             break_on = nil, tags = {}, disagreements = {} }
+             break_on = nil, tags = {}, disagreements = {},
+             also_pause = false, catchup = 0 }
+
+--[[ THE HANDLERS ARE POLLED, NOT EVENTS -- measured, not assumed.
+
+  A live run reported 77402 move-handler fires over 3124 drawn ticks with 21
+  handlers armed: ~1.2 fires per handler per tick. The motion checks are the
+  same shape (212910 over 48 hooks). So these addresses are evaluated EVERY
+  FRAME for EVERY move -- they are "did the player just input this?" tests,
+  not "this move started" events.
+
+  That invalidates the original attribution. "The last handler to fire before
+  the animation changed" is just whichever ran last in poll order, which is
+  why DE_Taunt_Attempt was recorded disagreeing with DE_walk_forward and why
+  the motion readout showed a meaningless "44".
+
+  Kept armed because the FIRE COUNTS are still worth seeing (they are what
+  revealed this), but the verdicts are no longer recorded as evidence. The
+  real causal signal is the move-id byte the game writes at +0x106, which
+  scripts/state/char-moves/*.lua already decodes -- that is the fix, and it is
+  not wired up yet.
+]]
+local HANDLERS_ARE_POLLED = true
 local state = { player = "P1", ptr = 0, prev_ptr = nil, screen = {} }
 
 -- objtap is the whole point of the cross-check; without it the panel can
@@ -157,7 +180,22 @@ end
   the same tick-vs-frame trap documented in docs/frameskip-and-hitboxes.md.
 ]]
 local function sample(data)
-  if ui.frozen then return end
+  if ui.frozen then
+    -- Frozen holds the POINTER, not the picture: the screen is still catching
+    -- up to the frame we stopped on. Refresh only the object list.
+    if ui.catchup > 0 and not (data and data.last_frame_was_skipped) then
+      ui.catchup = ui.catchup - 1
+      local objs = objects()
+      state.objects, state.screen = objs, SpriteExplorer.screen_tiles(objs)
+      state.stale = false
+      if state.frame and state.frame.tiles then
+        local page = SpriteExplorer.resolve_page(state.frame.tiles, state.screen)
+        state.pal = SpriteExplorer.pal_for(state.frame.tiles, page, objs) or state.pal
+      end
+    end
+    return
+  end
+  ui.catchup = 0
   local base = ui.show_p2 and MemoryMap.P2_BASE or MemoryMap.P1_BASE
   local ok, ptr = pcall(memory.readdword, base + 0x1C)
   if not ok then return end
@@ -194,16 +232,21 @@ local function sample(data)
   local entered = block and (not prev_block or prev_block.label ~= block.label)
   if entered and ui.break_on and block.label == ui.break_on then
     ui.frozen = true
-    ui.broke_on = ("%s  (motion: %s)"):format(
-      block.label,
-      (trigger.motion and trigger.age <= TRIGGER_WINDOW) and trigger.motion or "none seen")
+    -- The drawn image lags the logic state, so at the instant a move starts
+    -- the screen still shows the PREVIOUS animation -- which is why breaking
+    -- used to freeze on "page UNRESOLVED" with no sprite to look at. Hold the
+    -- frame but keep refreshing the screen for a few ticks so the pixels
+    -- catch up to the frame we stopped on.
+    ui.catchup = CATCHUP_TICKS
+    ui.broke_on = block.label
+    if ui.also_pause and emu and emu.pause then pcall(emu.pause) end
   end
 
   -- The game named a move, then a block went live: check the label against
   -- it. A disagreement is the interesting case and is kept.
   if entered and block and tagger.fired then
     local v = Tagger.verdict(tagger.fired, block.label, tagger.age)
-    if v then
+    if v and not HANDLERS_ARE_POLLED then
       ui.tags[block.label] = ui.tags[block.label] or {}
       local slot = ui.tags[block.label]
       slot[tagger.fired] = (slot[tagger.fired] or 0) + 1
@@ -211,8 +254,8 @@ local function sample(data)
         ui.disagreements[#ui.disagreements + 1] =
           ("%s went live after %s"):format(block.label, tagger.fired)
       end
-      state.tag = v
     end
+    state.tag = (not HANDLERS_ARE_POLLED) and v or nil
   end
 
   -- Attribute the recognised motion to the animation it triggered.
@@ -263,6 +306,12 @@ imgui.register(function()
   changed, ui.frozen = imgui.Checkbox("freeze", ui.frozen)
   imgui.SameLine()
   changed, ui.show_p2 = imgui.Checkbox("P2", ui.show_p2)
+  imgui.SameLine()
+  changed, ui.also_pause = imgui.Checkbox("also pause", ui.also_pause)
+  if ui.also_pause and imgui.Button and imgui.Button("resume") then
+    ui.frozen = false
+    if emu and emu.unpause then pcall(emu.unpause) end
+  end
 
   if not tap_ok then
     imgui.TextColored(255, 107, 107, 255,
@@ -306,6 +355,10 @@ imgui.register(function()
   imgui.TextColored(150, 155, 160, 255,
     ("move handlers: %d armed (%d data, dropped)   fired: %d")
       :format(tagger.armed, tagger.dropped, tagger.count))
+  if HANDLERS_ARE_POLLED then
+    imgui.TextColored(255, 200, 87, 255,
+      "handlers/motions are POLLED every frame - fire counts only, not events")
+  end
   if state.tag then
     local ok = state.tag.agree
     imgui.TextColored(ok and 143 or 255, ok and 227 or 107, ok and 136 or 107, 255,
