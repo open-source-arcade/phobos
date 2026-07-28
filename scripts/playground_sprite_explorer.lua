@@ -107,7 +107,7 @@ local since_flush = 0
 
 local ui = { frozen = false, show_p2 = false, seen = {}, triggers = {},
              break_on = nil, tags = {}, disagreements = {},
-             also_pause = false, catchup = 0 }
+             also_pause = false, catchup = 0, layout = {} }
 
 --[[ THE HANDLERS ARE POLLED, NOT EVENTS -- measured, not assumed.
 
@@ -163,6 +163,8 @@ local function snapshot()
   snap.tag_disagreements = ui.disagreements
   snap.tag_hooks = { armed = tagger.armed, dropped = tagger.dropped,
                      fired = tagger.count }
+  -- Observed piece offsets per sprite-list block: the +0x06 decode dataset.
+  snap.layout = ui.layout
   return snap
 end
 
@@ -278,11 +280,41 @@ local function sample(data)
 
   local verified = false
   if state.frame and state.frame.tiles then
-    local page, hits = SpriteExplorer.resolve_page(state.frame.tiles, state.screen)
-    verified = page ~= nil and hits > 0
-    -- Read the palette bank off the objects this frame's own tiles claim, so
-    -- the sprite is drawn in the colours it is actually wearing.
+    -- Prefer the page READ from the object word; fall back to scoring it.
+    local page = SpriteExplorer.page_from_objects(state.frame.tiles, state.objects)
+    local hits
+    if not page then
+      page, hits = SpriteExplorer.resolve_page(state.frame.tiles, state.screen)
+    else
+      _, hits = SpriteExplorer.resolve_page(state.frame.tiles, state.screen)
+    end
+    verified = page ~= nil and (hits or 0) > 0
     state.pal = SpriteExplorer.pal_for(state.frame.tiles, page, state.objects) or state.pal
+
+    -- ARRANGEMENT DATA. Where each piece actually sat, keyed by the frame's
+    -- sprite-list block. This is the ground truth for decoding the +0x06
+    -- pointer: the ROM says which tiles, the hardware was told where, and
+    -- this records the answer so the format can be matched against it later
+    -- instead of parsed blind.
+    if page and state.block then
+      local pos = SpriteExplorer.positions(state.frame.tiles, page, state.objects)
+      if pos then
+        local key = ("0x%06X"):format(state.frame.list or 0)
+        local rec = ui.layout[key]
+        if not rec then
+          rec = { label = state.block.label, frame = index, pieces = {} }
+          ui.layout[key] = rec
+        end
+        for i, q in pairs(pos) do
+          -- First observation wins: offsets are frame-relative and should be
+          -- identical every time, so a later differing one is a finding.
+          if rec.pieces[tostring(i)] == nil then
+            rec.pieces[tostring(i)] = { dx = q.dx, dy = q.dy,
+                                        tile = state.frame.tiles[i] }
+          end
+        end
+      end
+    end
   end
 
   Obs.record(store, block and block.label or nil, index, pad, verified, ptr)

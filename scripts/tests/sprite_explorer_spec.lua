@@ -252,3 +252,47 @@ H.test("sprite explorer: pieces are sorted by tile, keeping their draw index", f
     "ascending by tile, so a given tile keeps its line as the sprite moves")
   H.assert.eq(order[1].idx, 2, "0x36D2 was piece 2 -- draw order is kept in the label")
 end)
+
+--[[ Page read from w1, and observed piece positions.
+
+  positions() is the ground truth for decoding the +0x06 arrangement pointer:
+  the ROM says which tiles and how big, the hardware was told WHERE, and
+  objtap reports it. The failure that matters is treating an undrawn piece as
+  sitting at the origin -- that would put a fabricated (0,0) into the very
+  dataset meant to reveal the real format.
+]]
+H.test("sprite explorer: the page is read from w1 when an object matches", function()
+  -- w1 = 0x608D -> (0x608D & 0x6000) << 3 = 0x30000
+  local objs = { { tile = 0x3371F, w1 = 0x608D } }
+  H.assert.eq(SE.page_from_objects({ 0x371F }, objs), 0x30000,
+    "read from the object word, not scored against the screen")
+  -- w1 = 0x008C -> page 0
+  H.assert.eq(SE.page_from_objects({ 0x36C7 }, { { tile = 0x36C7, w1 = 0x008C } }), 0,
+    "page 0 is a real answer, not a falsy miss")
+end)
+
+H.test("sprite explorer: no matching object means no page read", function()
+  H.assert.eq(SE.page_from_objects({ 0x371F }, { { tile = 0x01234, w1 = 0x008C } }), nil,
+    "falls back to scoring rather than inventing a page")
+  H.assert.eq(SE.page_from_objects(nil, {}), nil)
+end)
+
+H.test("sprite explorer: piece offsets are relative to the frame, not the screen", function()
+  local objs = {
+    { tile = 0x336D2, x = 140, y = 90 },
+    { tile = 0x3371F, x = 156, y = 122 },
+  }
+  local pos, minx, miny = SE.positions({ 0x36D2, 0x371F }, 0x30000, objs)
+  H.assert.eq(minx, 140) H.assert.eq(miny, 90)
+  H.assert.eq(pos[1].dx, 0)  H.assert.eq(pos[1].dy, 0)
+  H.assert.eq(pos[2].dx, 16) H.assert.eq(pos[2].dy, 32,
+    "offsets comparable across frames and screen positions")
+end)
+
+H.test("sprite explorer: an undrawn piece has no position rather than (0,0)", function()
+  local objs = { { tile = 0x336D2, x = 140, y = 90 } }
+  local pos = SE.positions({ 0x36D2, 0x371F }, 0x30000, objs)
+  H.assert.eq(pos[1] ~= nil, true, "the drawn piece is recorded")
+  H.assert.eq(pos[2], nil,
+    "a missing piece must not enter the arrangement dataset as an origin offset")
+end)

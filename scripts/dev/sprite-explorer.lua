@@ -242,6 +242,70 @@ function SpriteExplorer.draw_empty_row()
   end
 end
 
+--[[ The tile page, READ rather than inferred.
+
+  resolve_page() scores all four candidates against what is on screen, which
+  is what you must do with no access to the object table. But objtap exposes
+  the raw object words, and the page is two bits of w1 -- cps_obj.cpp:476
+  does `n |= (ps[1] & 0x6000) << 3`.
+
+  So when a matching object is present the page can simply be read. Scoring
+  stays as the fallback: it is needed when nothing on screen matches, which
+  is exactly when a read would be impossible anyway.
+]]
+function SpriteExplorer.page_from_objects(tiles, objects)
+  if not (tiles and objects) then return nil end
+  local want = {}
+  for _, t in ipairs(tiles) do want[t] = true end
+  for _, o in ipairs(objects) do
+    if o.tile and o.w1 then
+      -- w1 & 0x6000, then << 3, in Lua 5.1 arithmetic.
+      local page = (o.w1 % 0x8000 - o.w1 % 0x2000) * 8
+      if want[o.tile - page] then return page end
+    end
+  end
+  return nil
+end
+
+--[[ Where each piece actually SITS, taken from what was drawn.
+
+  THE POINT. The sprite-list block gives each piece a tile and a size but not
+  a position -- that arrangement is behind the undecoded +0x06 pointer. The
+  hardware was handed positions though, and objtap reports them, so the
+  layout can be OBSERVED even while it cannot be read from ROM.
+
+  Two uses. It lets the panel show a real composite instead of a list. And it
+  is the ground truth for decoding +0x06 at all: collect (frame, piece, dx,
+  dy) across many frames and the arrangement format becomes fill-in-the-blank
+  against known answers rather than a blind parse.
+
+  Offsets are relative to the frame's own top-left, not the screen, so they
+  are comparable across frames and screen positions. Pieces that were not
+  drawn are absent rather than zero -- a missing piece is a fact, not an
+  offset of (0,0).
+]]
+function SpriteExplorer.positions(tiles, page, objects)
+  if not (tiles and page and objects) then return nil end
+  local by_tile = {}
+  for _, o in ipairs(objects) do
+    if o.tile and not by_tile[o.tile] then by_tile[o.tile] = o end
+  end
+
+  local out, minx, miny = {}, nil, nil
+  for i, t in ipairs(tiles) do
+    local o = by_tile[page + t]
+    if o and o.x and o.y then
+      out[i] = { x = o.x, y = o.y, flip = o.flip, bx = o.bx, by = o.by }
+      if not minx or o.x < minx then minx = o.x end
+      if not miny or o.y < miny then miny = o.y end
+    end
+  end
+  if minx then
+    for _, q in pairs(out) do q.dx, q.dy = q.x - minx, q.y - miny end
+  end
+  return out, minx, miny
+end
+
 --[[ Which palette bank this frame's pieces are drawn with.
 
   pal is the 5-bit object palette bank (w3 & 0x1F, confirmed 100% in the
