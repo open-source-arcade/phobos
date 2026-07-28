@@ -239,6 +239,36 @@ function SpriteExplorer.forget()
   SpriteExplorer.high_water = 0
 end
 
+--[[ A piece's size in tiles -- from the OBJECT if we have it, else the ROM.
+
+  The ROM size byte says how big the descriptor claims to be; objtap's bx/by
+  say how big the object the hardware actually drew was. They should agree,
+  and when they do it does not matter which is used. When they do NOT, the
+  object is the authority: it is what produced the pixels on screen and the
+  offsets we measured against.
+
+  Using the ROM byte unconditionally meant a disagreement laid the tiles out
+  in the wrong SHAPE -- a 2x2 rendered as a 4x1 strip puts every tile in the
+  wrong place while all of them are present, which reads as "the pieces are
+  all there, just in the wrong order".
+]]
+function SpriteExplorer.piece_dims(size_byte, obj)
+  if obj and obj.bx and obj.by and obj.bx > 0 and obj.by > 0 then
+    return obj.bx, obj.by
+  end
+  local w, h = SpriteExplorer.dims(size_byte)
+  return w or 1, h or 1
+end
+
+-- True when the ROM descriptor and the drawn object disagree about size.
+-- Worth surfacing rather than silently preferring one: a persistent
+-- disagreement means the descriptor is being read wrongly.
+function SpriteExplorer.size_disagrees(size_byte, obj)
+  if not (obj and obj.bx and obj.by) then return false end
+  local w, h = SpriteExplorer.dims(size_byte)
+  return (w or 1) ~= obj.bx or (h or 1) ~= obj.by
+end
+
 function SpriteExplorer.piece_colour(i)
   local h = PIECE_HUES[((i - 1) % #PIECE_HUES) + 1]
   return { h[1], h[2], h[3], 255 }
@@ -540,8 +570,7 @@ function SpriteExplorer.composite(frame, page, pal, pos)
     local q = pos[i]
     if q and q.dx then
       placed = placed + 1
-      local w, h = SpriteExplorer.dims(sizes[i])
-      w, h = w or 1, h or 1
+      local w, h = SpriteExplorer.piece_dims(sizes[i], q)
       if not minx or q.dx < minx then minx = q.dx end
       if not miny or q.dy < miny then miny = q.dy end
       if not maxx or q.dx + w * 16 > maxx then maxx = q.dx + w * 16 end
@@ -596,8 +625,8 @@ function SpriteExplorer.composite(frame, page, pal, pos)
   for i = 1, #tiles do
     local q = pos[i]
     if q and q.dx then
-      local bw, bh = SpriteExplorer.dims(sizes[i])
-      bw, bh = (bw or 1) * 16, (bh or 1) * 16
+      local bw, bh = SpriteExplorer.piece_dims(sizes[i], q)
+      bw, bh = bw * 16, bh * 16
       local c = SpriteExplorer.piece_colour(i)
       local pxs = string.char(60, c[1], c[2], c[3])   -- gd alpha 60: visible, not loud
       for yy = 0, bh - 1 do
@@ -616,8 +645,7 @@ function SpriteExplorer.composite(frame, page, pal, pos)
   for i = 1, #tiles do
     local q = pos[i]
     if q and q.dx then
-      local w, h = SpriteExplorer.dims(sizes[i])
-      w, h = w or 1, h or 1
+      local w, h = SpriteExplorer.piece_dims(sizes[i], q)
       local flip = q.flip or 0
       for row = 0, h - 1 do
         for col = 0, w - 1 do
