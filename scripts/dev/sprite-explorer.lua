@@ -207,6 +207,28 @@ local DOT_PX         = string.char(100, 90, 90, 105)
   Faint dotted CELL EDGES, transparent interior. Coordinates are absolute, so
   the grid lines up across a whole composite instead of restarting per piece.
 ]]
+--[[ A distinct colour per piece index, so the composite can be READ.
+
+  Without labels the assembled sprite is just pixels, and "the arm is in the
+  wrong place" cannot be turned into "piece 5 is in the wrong place" -- which
+  is the only form that leads anywhere. Each piece gets a border in its own
+  colour in the composite, and the same colour on its row in the table, so
+  the two views can be matched by eye.
+
+  Twelve hues, walked in a wide step so adjacent indices are far apart in
+  colour: neighbouring pieces are exactly the ones that need telling apart.
+]]
+local PIECE_HUES = {
+  { 255, 96, 96 }, { 96, 200, 255 }, { 255, 210, 96 }, { 150, 255, 130 },
+  { 220, 130, 255 }, { 255, 160, 80 }, { 120, 255, 220 }, { 255, 120, 190 },
+  { 190, 190, 255 }, { 200, 255, 90 }, { 255, 255, 150 }, { 140, 220, 160 },
+}
+
+function SpriteExplorer.piece_colour(i)
+  local h = PIECE_HUES[((i - 1) % #PIECE_HUES) + 1]
+  return { h[1], h[2], h[3], 255 }
+end
+
 local function grid_pixel(x, y)
   local ex, ey = x % 16, y % 16
   local edge = (ex == 0 or ey == 0 or ex == 15 or ey == 15)
@@ -517,6 +539,29 @@ function SpriteExplorer.composite(frame, page, pal, pos)
     end
   end
 
+  -- Piece borders, drawn first so sprite pixels sit on top of them and only
+  -- the outline shows. Without this the composite cannot be cross-referenced
+  -- with the table at all.
+  for i = 1, #tiles do
+    local q = pos[i]
+    if q and q.dx then
+      local bw, bh = SpriteExplorer.dims(sizes[i])
+      bw, bh = (bw or 1) * 16, (bh or 1) * 16
+      local c = SpriteExplorer.piece_colour(i)
+      local pxs = string.char(60, c[1], c[2], c[3])   -- gd alpha 60: visible, not loud
+      for yy = 0, bh - 1 do
+        for xx = 0, bw - 1 do
+          if xx == 0 or yy == 0 or xx == bw - 1 or yy == bh - 1 then
+            local ty, tx = oy + q.dy + yy, ox + q.dx + xx
+            if ty >= 0 and ty < H and tx >= 0 and tx < W then
+              px[ty * W + tx + 1] = pxs
+            end
+          end
+        end
+      end
+    end
+  end
+
   for i = 1, #tiles do
     local q = pos[i]
     if q and q.dx then
@@ -730,9 +775,13 @@ function SpriteExplorer.draw_pieces(state)
     local row = rows[i]
     local w, h = SpriteExplorer.dims(row.size)
     local over = (w and h) and (w * h > SpriteExplorer.MAX_TILES_PER_PIECE)
+    -- Index in the piece's own colour, matching its border in the composite;
+    -- the rest in match-status colour. That is what lets "the arm is wrong"
+    -- become "piece 5 is wrong".
+    text(SpriteExplorer.piece_colour(row.index), ("  %2d"):format(row.index))
+    imgui.SameLine()
     text(row.drawn and GREEN or RED,
-         ("  %2d 0x%04X %-4s %-9s%s"):format(
-            row.index,
+         ("0x%04X %-4s %-9s%s"):format(
             row.tile,
             w and ("%dx%d"):format(w, h) or "?x?",
             row.resolved and ("0x%05X"):format(row.resolved) or "-",

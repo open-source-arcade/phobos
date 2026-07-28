@@ -242,10 +242,15 @@ H.test("sprite explorer: pieces are sorted by tile, keeping their draw index", f
   }
   imgui, tilegfx = real_imgui, real_tilegfx
 
+  -- A row is now TWO calls: the index in its own piece colour, then the
+  -- rest. Pair them up in emission order.
   local order = {}
-  for _, s in ipairs(labels) do
-    local idx, tile = s:match("^%s*(%d+)%s+0x(%x+)")
-    if idx then order[#order+1] = { idx = tonumber(idx), tile = tonumber(tile, 16) } end
+  for i = 1, #labels - 1 do
+    local idx = labels[i]:match("^%s*(%d+)%s*$")
+    local tile = idx and labels[i + 1]:match("^0x(%x+)")
+    if idx and tile then
+      order[#order+1] = { idx = tonumber(idx), tile = tonumber(tile, 16) }
+    end
   end
   H.assert.eq(#order, 3, "one row per piece")
   H.assert.eq(order[1].tile < order[2].tile and order[2].tile < order[3].tile, true,
@@ -361,7 +366,10 @@ H.test("sprite explorer: the table is sized to the biggest frame, and never shri
   H.assert.eq(four, 4, "sized to what has actually been seen, not a fixed 16")
   H.assert.eq(nine, 9, "grows to the biggest frame")
   H.assert.eq(after_small, 9, "never shrinks, or the panel would oscillate")
-  H.assert.eq(lines, 9, "a 2-piece frame still draws 9 rows, padded")
+  -- Two draw calls per real row (coloured index + detail), one per padded
+  -- row. Two real pieces inside a nine-row table: 2*2 + 7 = 11.
+  H.assert.eq(lines, 2 * 2 + 7,
+    "a 2-piece frame still fills the nine-row table, padded")
 end)
 
 --[[ Composite completeness and a still canvas.
