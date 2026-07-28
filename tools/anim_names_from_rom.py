@@ -177,7 +177,8 @@ def piece_table(lists: dict[int, list[int]]):
     return out
 
 
-def render_lua(n: Namer, blocks, lists, pieces) -> str:
+def render_lua(n: Namer, blocks, lists, pieces, prior=None) -> str:
+    prior = prior or {}
     rows = []
     for addr, size, label in blocks:
         frames = size // FRAME
@@ -191,10 +192,13 @@ def render_lua(n: Namer, blocks, lists, pieces) -> str:
             sizes = ", ".join(f"0x{s:02X}" for _, s in ps)
             fr.append(f"      {{ list = 0x{sl:06X}, "
                       f"tiles = {{ {tiles} }}, sizes = {{ {sizes} }} }},")
+        ev = prior.get(label, {})
         rows.append(
             f'  {{ addr = 0x{addr:06X}, frames = {frames}, '
             f'label = "{label}", char = "{n.char_of(addr)}",\n'
-            f'    confirmed = false,\n'
+            f'    confirmed = {"true" if ev.get("confirmed") else "false"}'
+            f', sightings = {ev.get("sightings", 0)}'
+            f', conflicts = {ev.get("conflicts", 0)},\n'
             f'    seq = {{\n' + "\n".join(fr) + "\n    } },")
     body = "\n".join(rows)
     total = sum(s // FRAME for _, s, _ in blocks)
@@ -262,16 +266,50 @@ return AnimNames
 '''
 
 
+
+EVIDENCE_RE = re.compile(
+    r'label = "(?P<label>[^"]+)", char = "[^"]*",\s*\n\s*'
+    r'confirmed = (?P<confirmed>true|false)'
+    r'(?:, sightings = (?P<sightings>\d+))?'
+    r'(?:, conflicts = (?P<conflicts>\d+))?')
+
+
+def existing_evidence() -> dict[str, dict]:
+    """What the current anim-names.lua already claims, per label.
+
+    --write rebuilds the whole file from ROM. Without reading the old one
+    first, every confirmation earned by play would be silently reset -- the
+    tool everyone is told to re-run would be the thing that destroys the data.
+    Structure comes from ROM; CONFIDENCE comes from here.
+    """
+    if not LUA_OUT.exists():
+        return {}
+    out: dict[str, dict] = {}
+    for m in EVIDENCE_RE.finditer(LUA_OUT.read_text()):
+        out[m.group("label")] = {
+            "confirmed": m.group("confirmed") == "true",
+            "sightings": int(m.group("sightings") or 0),
+            "conflicts": int(m.group("conflicts") or 0),
+        }
+    return out
+
+
 def cmd_write(n: Namer, chars: list[str] | None) -> int:
     blocks, lists = frame_sprite_lists(n, chars)
     if not blocks:
         print("no named blocks to write", file=sys.stderr)
         return 2
     pieces = piece_table(lists)
+    prior = existing_evidence()
+    kept = sum(1 for e in prior.values()
+               if e["confirmed"] or e["sightings"] or e["conflicts"])
     LUA_OUT.parent.mkdir(parents=True, exist_ok=True)
-    LUA_OUT.write_text(render_lua(n, blocks, lists, pieces))
+    LUA_OUT.write_text(render_lua(n, blocks, lists, pieces, prior))
     empty = sum(1 for sl, ps in pieces.items() if not ps)
     print(f"wrote {LUA_OUT}")
+    if kept:
+        print(f"  carried forward evidence on {kept} label(s) -- a rebuild "
+              f"must not reset what play established")
     print(f"  {len(blocks)} animations, "
           f"{sum(s // FRAME for _, s, _ in blocks)} frames, "
           f"{len(pieces)} distinct sprite-list blocks")
