@@ -305,7 +305,12 @@ local function sample(data)
       state.positions = pos or state.positions
       state.page = page or state.page
       if pos then
-        local key = ("0x%06X"):format(state.frame.list or 0)
+        -- Keyed by FACING as well as block. A flipped sprite's offsets are
+        -- mirrored, so merging observations taken while facing left with ones
+        -- taken facing right places pieces on the wrong side of the anchor.
+        local facing = 0
+        for _, q in pairs(pos) do facing = q.flip or 0 break end
+        local key = ("0x%06X:f%d"):format(state.frame.list or 0, facing)
         local rec = ui.layout[key]
         if not rec then
           rec = { label = state.block.label, frame = index, pieces = {} }

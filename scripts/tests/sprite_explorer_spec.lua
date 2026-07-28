@@ -307,11 +307,28 @@ H.test("sprite explorer: offsets left of or above the anchor stay negative", fun
 end)
 
 H.test("sprite explorer: an undrawn piece has no position rather than (0,0)", function()
-  local objs = { { tile = 0x336D2, x = 140, y = 90 } }   -- anchor present
-  local pos = SE.positions({ 0x36D2, 0x371F }, 0x30000, objs)
-  H.assert.eq(pos[1] ~= nil, true, "the drawn piece is recorded")
-  H.assert.eq(pos[2], nil,
+  -- Four pieces, three present: enough to corroborate that the screen really
+  -- is showing this frame, with one piece genuinely absent.
+  local objs = {
+    { tile = 0x336D2, x = 140, y = 90 },   -- anchor
+    { tile = 0x336D3, x = 156, y = 90 },
+    { tile = 0x336D4, x = 172, y = 90 },
+  }
+  local pos = SE.positions({ 0x36D2, 0x36D3, 0x36D4, 0x371F }, 0x30000, objs)
+  H.assert.eq(pos[1] ~= nil, true, "the drawn pieces are recorded")
+  H.assert.eq(pos[4], nil,
     "a missing piece must not enter the arrangement dataset as an origin offset")
+end)
+
+H.test("sprite explorer: a barely-matching frame is refused entirely", function()
+  -- One of six present. The screen is showing a DIFFERENT frame and this tile
+  -- merely happens to be shared, so its position belongs to that other frame.
+  -- Recording it is how strays got into the composite.
+  local tiles = { 0x36D2, 0x36D3, 0x36D4, 0x36D5, 0x36D6, 0x36D7 }
+  local objs = { { tile = 0x336D2, x = 140, y = 90 } }   -- anchor present!
+  local pos, _, _, seen = SE.positions(tiles, 0x30000, objs)
+  H.assert.eq(pos, nil, "an uncorroborated frame yields nothing, anchor or not")
+  H.assert.eq(seen, 1, "and reports how little matched, so it can be shown")
 end)
 
 H.test("sprite explorer: the table is sized to the biggest frame, and never shrinks", function()

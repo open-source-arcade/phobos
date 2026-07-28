@@ -149,6 +149,11 @@ SpriteExplorer.MAX_TILES_PER_PIECE = 4
 -- only, so the panel settles rather than oscillating. ROWS is the ceiling.
 SpriteExplorer.high_water = 0
 
+-- Fraction of a frame's pieces that must be on screen before its observed
+-- positions are trusted. Below this the screen is almost certainly showing a
+-- different frame, and the matches are coincidences of shared tile numbers.
+SpriteExplorer.CORROBORATION = 0.75
+
 -- True when the emulator is new enough to draw tiles at all. Older builds
 -- have neither binding, and the panel must degrade to the numeric list
 -- rather than render nothing.
@@ -325,6 +330,28 @@ function SpriteExplorer.positions(tiles, page, objects, anchor)
   local a = by_tile[page + (tiles[anchor] or -1)]
   if not (a and a.x and a.y) then return nil end
 
+  --[[ REQUIRE CORROBORATION BEFORE BELIEVING ANY POSITION.
+
+    A tile number is matched against whatever objtap reported, but the screen
+    lags the logic state -- so on a transition the objects on screen belong to
+    the PREVIOUS animation frame. A tile shared between the two frames then
+    matches, and its position gets recorded as if it belonged to this frame.
+    That is how a handful of pieces ended up scattered while the body
+    assembled correctly: they were measured accurately, on the wrong frame.
+
+    Observed live as "1/6 pieces on screen" while the composite still claimed
+    6/6 placed. So a position is only trusted when MOST of the frame's pieces
+    are present: if the screen really is showing this frame, nearly all of
+    them should be.
+  ]]
+  local seen = 0
+  for _, tl in ipairs(tiles) do
+    if by_tile[page + tl] then seen = seen + 1 end
+  end
+  if #tiles > 1 and seen < math.ceil(#tiles * SpriteExplorer.CORROBORATION) then
+    return nil, nil, nil, seen
+  end
+
   local out = {}
   for i, tl in ipairs(tiles) do
     local o = by_tile[page + tl]
@@ -333,7 +360,7 @@ function SpriteExplorer.positions(tiles, page, objects, anchor)
                  dx = o.x - a.x, dy = o.y - a.y }
     end
   end
-  return out, a.x, a.y
+  return out, a.x, a.y, seen
 end
 
 --[[ Which tile sits at (dx, dy) within a bx x by block.
