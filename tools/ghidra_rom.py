@@ -146,6 +146,58 @@ def _cache_path(start: int, end: int) -> Path:
 IMAGE = CACHE / "program-image.bin"
 IMAGE_LO, IMAGE_HI = 0x000000, 0x400000
 
+#[[ THE GHIDRA IMAGE IS SHIFTED, AND THE HARDWARE IS THE ARBITER.
+#
+# The Ghidra program image is a hand-assembled artifact whose addresses drift
+# from the real ROM in three regions. Measured by locating Ghidra byte
+# signatures inside an mbdcps2 decryption of vsavj, and confirmed against LIVE
+# reads through the emulator:
+#
+#     0x000000..0x15C000   +0
+#     0x15C000..0x1CBE00   +0x1C   (28)
+#     0x1CBE00..0x400000   +0xF4   (244)
+#
+# The second boundary was first put at 0x1E0000 from a 16KB scan, which was
+# too coarse: Aulbath's table at 0x1D8D8E sits below it and needs +0xF4, and
+# with the wrong boundary his character decoded to ZERO animations. Re-scanned
+# at 0x200 resolution.
+#
+# So an annotation that says AN_anim_table is at 0x18AF7A means 0x18AF96 on
+# the hardware. Demitri sits in the +0 region, which is why everything built
+# on him worked and Anakaris did not -- his animation walk was reading 28
+# bytes off, producing data that decoded as garbage.
+#
+# The +0xF4 figure was independently reported by a radare2 investigation
+# comparing mbdcps2 against Ghidra; this measured it a second way and agrees.
+TRUE_IMAGE = CACHE / "program-image-true.bin"
+SHIFTS = ((0x000000, 0x15C000, 0x00), (0x15C000, 0x1CBE00, 0x1C),
+          (0x1CBE00, 0x400000, 0xF4))
+
+
+def ghidra_addr(true: int) -> int:
+    """Inverse of true_addr: a hardware address back to its Ghidra one.
+
+    Needed because the ANNOTATIONS are keyed by Ghidra address. Looking a
+    label up by a corrected address finds nothing, which silently emptied the
+    cross-character name agreement.
+    """
+    for lo, hi, s in SHIFTS:
+        if lo + s <= true < hi + s:
+            return true - s
+    return true
+
+
+def true_addr(ghidra_addr: int) -> int:
+    """Where a Ghidra/annotation address actually lives on the hardware."""
+    for lo, hi, s in SHIFTS:
+        if lo <= ghidra_addr < hi:
+            return ghidra_addr + s
+    return ghidra_addr
+
+
+def has_true_image() -> bool:
+    return TRUE_IMAGE.exists() and TRUE_IMAGE.stat().st_size >= IMAGE_HI
+
 
 def _ensure_image(quiet: bool = True) -> bool:
     """Materialise the flat image, once. True if it is usable.
@@ -183,6 +235,16 @@ def dump(start: int, end: int, refresh: bool = False,
     # Seek into the flat image when we have one. Falls through to a per-range
     # Ghidra call if it cannot be built, so a machine without a working
     # project degrades to the old behaviour rather than failing outright.
+    # Prefer the TRUE image when present: it matches the hardware everywhere,
+    # including the regions where Ghidra's drifts. Addresses passed here are
+    # hardware addresses; run annotation addresses through true_addr() first.
+    if not refresh and IMAGE_LO <= start and end <= IMAGE_HI and has_true_image():
+        with TRUE_IMAGE.open("rb") as fh:
+            fh.seek(start - IMAGE_LO)
+            b = fh.read(end - start)
+        if len(b) == end - start:
+            return list(b)
+
     if not refresh and IMAGE_LO <= start and end <= IMAGE_HI and _ensure_image(quiet):
         with IMAGE.open("rb") as fh:
             fh.seek(start - IMAGE_LO)

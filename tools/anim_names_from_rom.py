@@ -53,6 +53,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from annotations_xref import find_annotations, load_annotations  # noqa: E402
+from ghidra_rom import true_addr, ghidra_addr  # noqa: E402
 
 FRAME = 0x18  # 24-byte animation frame record; see the header
 
@@ -915,8 +916,13 @@ def cmd_write_index(ann: dict[int, dict]) -> int:
     stances) and not the attacks, which hang off a separate Attacks table.
     Stated here rather than left to be discovered as a gap.
     """
+    # Annotation addresses are GHIDRA addresses, and the Ghidra image drifts
+    # from the hardware in two regions (see ghidra_rom.SHIFTS). Correcting
+    # them here is why twelve of the fifteen characters decode at all: their
+    # tables sit in the shifted regions, and the uncorrected addresses pointed
+    # 28 or 244 bytes short of the real thing.
     tables = sorted(
-        (a, m.group(1))
+        (true_addr(a), m.group(1))
         for a, v in ann.items()
         if (m := CHAR_TABLE.match(v.get("label", "")))
     )
@@ -931,7 +937,8 @@ def cmd_write_index(ann: dict[int, dict]) -> int:
         addrs = anim_table_for(tab)
         per_char.append((ch, tab, addrs))
         for i, a in enumerate(addrs):
-            lbl = ann.get(a, {}).get("label")
+            # Labels are keyed by GHIDRA address; `a` is a hardware address.
+            lbl = ann.get(ghidra_addr(a), {}).get("label")
             if lbl:
                 names.setdefault(i, {})[ch] = lbl
 

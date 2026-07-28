@@ -167,6 +167,41 @@ index; HZ stops at 28 and JE at 38, which is where their tables actually end.
 
 ---
 
+## The Ghidra image is SHIFTED, and the hardware is the arbiter `[MEASURED]`
+
+The single most consequential finding, and it invalidated addresses this
+document previously stated as fact.
+
+`memory.readbyte` at the Ghidra address of Demitri's animation data returns
+exactly what the image holds. At Anakaris's, it does not. The Ghidra program
+image is a hand-assembled artifact whose addresses drift from the real ROM in
+three regions:
+
+| Ghidra range | shift | characters affected |
+|---|---|---|
+| `0x000000..0x15C000` | `+0` | Bulleta, Demitri, Victor |
+| `0x15C000..0x1CBE00` | `+0x1C` (28) | Zabel, Hyper Zabel, Morrigan, Anakaris, Felicia, Bishamon |
+| `0x1CBE00..0x400000` | `+0xF4` (244) | Aulbath, Sasquatch, Q-Bee, Lei-Lei, Lilith, Jedah |
+
+So `AN_anim_table` annotated at `0x18AF7A` is at **`0x18AF96`** on the
+hardware. Demitri sits in the `+0` region, which is precisely why everything
+built on him worked while twelve other characters read 28 or 244 bytes short
+and decoded as garbage.
+
+**Measured three independent ways.** Live reads through the emulator, byte
+signatures located inside an mbdcps2 decryption of `vsavj`, and a radare2
+investigation that reported the `+0xF4` figure separately.
+
+**mbdcps2's image is correct where Ghidra's is not.** It matches live at every
+probed address, including below `0x100000` where CPS2 encrypts opcodes. It is
+now the image `ghidra_rom.dump()` reads, and `true_addr()` / `ghidra_addr()`
+convert between the two address spaces -- annotations stay keyed by Ghidra
+address, everything else uses hardware addresses.
+
+The `0x1CBE00` boundary was first placed at `0x1E0000` from a 16KB scan. Too
+coarse: Aulbath's table sits below it, and the wrong boundary decoded his
+character to **zero** animations.
+
 ## Corrections to previously documented claims
 
 Each of these was written down as fact and was wrong. They are listed because
