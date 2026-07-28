@@ -128,7 +128,9 @@ local function sample(data)
   local drawn = not (data and data.last_frame_was_skipped)
   state.stale = not drawn
   if drawn then
-    state.screen = SpriteExplorer.screen_tiles(objects())
+    local objs = objects()
+    state.objects = objs
+    state.screen = SpriteExplorer.screen_tiles(objs)
     ui.drawn_ticks = (ui.drawn_ticks or 0) + 1
   else
     ui.skipped_ticks = (ui.skipped_ticks or 0) + 1
@@ -177,6 +179,9 @@ local function sample(data)
   if state.frame and state.frame.tiles then
     local page, hits = SpriteExplorer.resolve_page(state.frame.tiles, state.screen)
     verified = page ~= nil and hits > 0
+    -- Read the palette bank off the objects this frame's own tiles claim, so
+    -- the sprite is drawn in the colours it is actually wearing.
+    state.pal = SpriteExplorer.pal_for(state.frame.tiles, page, state.objects) or state.pal
   end
 
   Obs.record(store, block and block.label or nil, index, pad, verified, ptr)

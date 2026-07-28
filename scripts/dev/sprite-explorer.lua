@@ -109,6 +109,84 @@ end
 SpriteExplorer.ROWS = 16          -- piece rows; the rest fold into "+N more"
 SpriteExplorer.HEADER_LINES = 7
 
+--[[ SPRITES, ANNOTATED -- rather than numbers with the sprite somewhere else.
+
+  tilegfx.tile(n, pal) returns a decoded gfx-ROM tile as a GD string and
+  imgui.Image draws it, so each piece is shown as the pixels it actually is,
+  with its tile number and match status as the annotation.
+
+  WHY THIS IS A LIST OF PIECES AND NOT ONE COMPOSITED SPRITE. A piece
+  descriptor carries the tile number and the size in 16x16 tiles, but NOT
+  where the piece sits relative to the others. That arrangement lives behind
+  the sprite-list block's +0x06 pointer (~0x2Fxxxx), the last undecoded field
+  in the chain. So each piece is drawn correctly on its own and listed in
+  order, rather than assembled into a plausible-looking composite from a
+  layout nobody has decoded. A wrong composite would be harder to spot than
+  an honest list.
+
+  A piece of w x h tiles does occupy consecutive tile numbers, so its own
+  grid is drawable; only the between-piece offsets are missing.
+]]
+SpriteExplorer.SCALE = 2                 -- 16x16 is unreadably small at 1:1
+SpriteExplorer.MAX_TILES_PER_PIECE = 8   -- keeps one piece to one row
+
+-- True when the emulator is new enough to draw tiles at all. Older builds
+-- have neither binding, and the panel must degrade to the numeric list
+-- rather than render nothing.
+function SpriteExplorer.can_draw_tiles()
+  return tilegfx ~= nil and tilegfx.tile ~= nil and imgui.Image ~= nil
+end
+
+-- Draws one piece as its own w x h grid. Returns true if anything was drawn.
+function SpriteExplorer.draw_piece(tile, size, pal)
+  if not SpriteExplorer.can_draw_tiles() then return false end
+  local w, h = SpriteExplorer.dims(size)
+  w, h = w or 1, h or 1
+  local px = 16 * SpriteExplorer.SCALE
+  local drew, budget = false, SpriteExplorer.MAX_TILES_PER_PIECE
+  for row = 0, h - 1 do
+    for col = 0, w - 1 do
+      if budget <= 0 then break end
+      -- CPS2 lays a block's tiles out consecutively, across then down.
+      local ok, s = pcall(tilegfx.tile, tile + row * w + col, pal or 0)
+      if ok and s then
+        if drew then imgui.SameLine() end
+        pcall(imgui.Image, s, px, px)
+        drew, budget = true, budget - 1
+      end
+    end
+  end
+  return drew
+end
+
+--[[ Which palette bank this frame's pieces are drawn with.
+
+  pal is the 5-bit object palette bank (w3 & 0x1F, confirmed 100% in the
+  objtap work). It is clean per character WITHIN a match but is not a stable
+  global character id, so it has to be read from what is on screen rather
+  than stored in the database -- the same tiles rendered in a different match
+  can legitimately carry a different bank.
+
+  Takes the bank of the objects whose tiles this frame actually claims, so a
+  background object sharing the screen cannot contribute. Returns nil when
+  nothing matched, and the caller then draws with bank 0 rather than
+  pretending to know -- a wrong palette is obvious on screen, which is the
+  right failure mode here.
+]]
+function SpriteExplorer.pal_for(tiles, page, objects)
+  if not (tiles and page and objects) then return nil end
+  local want = {}
+  for _, t in ipairs(tiles) do want[page + t] = true end
+  local votes, best, best_n = {}, nil, 0
+  for _, o in ipairs(objects) do
+    if o.tile and want[o.tile] and o.pal then
+      votes[o.pal] = (votes[o.pal] or 0) + 1
+      if votes[o.pal] > best_n then best, best_n = o.pal, votes[o.pal] end
+    end
+  end
+  return best
+end
+
 local function text(colour, s) imgui.TextColored(colour[1], colour[2], colour[3], colour[4], s) end
 
 local function blanks(n)
@@ -195,8 +273,17 @@ function SpriteExplorer.draw(state)
     if i == shown and #rows > SpriteExplorer.ROWS then
       text(DIM, ("  ... and %d more piece(s)"):format(#rows - shown + 1))
     else
+      -- The sprite first, the data as its label. Drawing needs the RESOLVED
+      -- (page + tile) number, since that is what indexes the decoded gfx ROM
+      -- -- the stored 16-bit number alone lands in the wrong 64K page.
+      local drew = false
+      if row.resolved then
+        drew = SpriteExplorer.draw_piece(row.resolved, row.size, state.pal)
+        if drew then imgui.SameLine() end
+      end
       text(row.drawn and GREEN or RED,
-           ("  0x%04X  %s  %s"):format(
+           ("%s0x%04X  %s  %s"):format(
+              drew and " " or "  ",
               row.tile,
               w and ("%dx%d"):format(w, h) or "?x?",
               row.resolved and ("-> 0x%05X"):format(row.resolved) or "-"))

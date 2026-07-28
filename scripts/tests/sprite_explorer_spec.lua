@@ -130,3 +130,43 @@ H.test("sprite explorer: every state path draws the same height", function()
                            stale = true }, EXPECT,
     "the skipped-tick notice does not add a line")
 end)
+
+--[[ Palette bank resolution.
+
+  The failure that matters: taking the bank off whatever object happens to be
+  on screen. Stage and background objects are always present, so a resolver
+  that did not restrict itself to the tiles THIS frame claims would happily
+  paint the character in the scenery's colours and look deliberate doing it.
+]]
+H.test("sprite explorer: palette bank comes from this frame's own tiles", function()
+  local objs = {
+    { tile = 0x336D2, pal = 0x0A },   -- ours
+    { tile = 0x3371F, pal = 0x0A },   -- ours
+    { tile = 0x01234, pal = 0x1F },   -- background, must not vote
+  }
+  H.assert.eq(SE.pal_for({ 0x36D2, 0x371F }, 0x30000, objs), 0x0A,
+    "the bank of the pieces this frame claims, not the loudest on screen")
+end)
+
+H.test("sprite explorer: no matching object yields no palette, not a guess", function()
+  H.assert.eq(SE.pal_for({ 0x36D2 }, 0x30000, { { tile = 0x01234, pal = 0x1F } }), nil,
+    "refuses rather than borrowing the background's bank")
+  H.assert.eq(SE.pal_for(nil, 0x30000, {}), nil)
+  H.assert.eq(SE.pal_for({ 0x36D2 }, nil, {}), nil, "no page means no lookup")
+end)
+
+H.test("sprite explorer: the majority bank wins when objects disagree", function()
+  local objs = {
+    { tile = 0x336D2, pal = 0x0A }, { tile = 0x3371F, pal = 0x0A },
+    { tile = 0x336D2, pal = 0x10 },
+  }
+  H.assert.eq(SE.pal_for({ 0x36D2, 0x371F }, 0x30000, objs), 0x0A)
+end)
+
+H.test("sprite explorer: degrades to the numeric list without the tilegfx binding", function()
+  -- The plain test runner has no tilegfx/imgui.Image, which is also what an
+  -- older emulator build looks like. It must not render nothing.
+  H.assert.eq(SE.can_draw_tiles(), false, "absent bindings are detected, not assumed")
+  H.assert.eq(SE.draw_piece(0x336D2, 0x00, 0x0A), false,
+    "draw_piece reports it drew nothing so the caller can fall back")
+end)
