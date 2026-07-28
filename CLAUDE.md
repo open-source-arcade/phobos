@@ -397,8 +397,31 @@ table below `0x100000`.** The tables at `0xBCE7A`/`0xBCEFA`/`0xBCF7A`/
 
 There is also a THIRD image-space gotcha, unrelated to either: the Ghidra
 image is *shifted* against the hardware above `0x15C000` -- `+0x00` below
-`0x15C000`, `+0x1C` to `0x1CBE00`, `+0xF4` beyond. Pass Ghidra addresses
-through `ghidra_rom.true_addr()`. Twelve characters' animation data read
-28 or 244 bytes short before this was found, and a subagent's report of
-`+0xF4` was dismissed because the three addresses spot-checked against it
-all happened to fall in agreeing regions.
+`0x15C000`, `+0x1C` to `0x1CBE00`, `+0xF4` beyond. Twelve characters'
+animation data read 28 or 244 bytes short before this was found, and a
+subagent's report of `+0xF4` was dismissed because the three addresses
+spot-checked against it all happened to fall in agreeing regions.
+
+**The annotations are keyed by Ghidra address, but that is a one-time fact
+to fix, not a standing dependency.** `fbneo-rr/annotations/vsavj.json`
+(16,453 entries) is Ghidra-keyed, so a naive lookup by a real address finds
+nothing across two-thirds of the ROM. `ghidra_rom.true_addr()`/
+`ghidra_addr()` exist to correct that -- but calling them on every lookup,
+forever, would wrongly make Ghidra a permanent runtime dependency of every
+future tool. It was only ever the tool the *original* annotation effort
+happened to use.
+
+`tools/rewrite_annotations_hw.py` rewrites the whole file through
+`true_addr()` **once**: every consumer after that reads hardware addresses
+directly, no shift logic, no Ghidra involved. Verified on the real file
+before trusting it, not assumed: 0 collisions (the shift is injective per
+range), 0 round-trip mismatches on all 16,453 keys, and -- the check that
+actually matters -- 0 of the 599 entries whose label/comment *text*
+contains a hex-looking number fall inside a shifted range, so no prose goes
+stale either. 4,416 of 16,453 entries actually move; `AN_anim_table` is one
+of them, Ghidra `0x18AF7A` -> hardware `0x18AF96`.
+
+Output is a sibling file, `vsavj-hw.json`, next to the source. `annotations/`
+is gitignored in `fbneo-rr` (generated, large, regenerable -- same as
+`vsavj.json` itself), so this stays local and is regenerated with
+`tools/rewrite_annotations_hw.py`, not committed.
