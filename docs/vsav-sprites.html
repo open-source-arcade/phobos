@@ -475,10 +475,10 @@ const TIDDLERS = [
   <div class="callout warn"><div class="ct">The honest bit</div>
   <p>The <em>structure</em> is decoded from ROM and much of it is confirmed live. The <em>names</em> &mdash; "5HP", "Midnight_Bliss_3" &mdash; are one human's Ghidra annotations and <b>not one of them has been tested against the game</b>. Nothing on this page upgrades them. See [[Evidence levels]].</p></div>
 
-  <div class="callout bad"><div class="ct">There IS game art here &mdash; do not redistribute this file</div>
-  <p>This page embeds <b>5,744 sprite tiles decoded from the author's own ROM</b>. Rectangles, coordinates and tile <em>numbers</em> are structural facts about the data format and are ours to publish; <b>the artwork is Capcom's and is not</b>. That makes this file a derivative work of the game's assets. Keep it if you own the ROM; do not host or hand it on. Turning <b>sprite art</b> off in the visualizer returns the geometry-only page. &rarr; [[Why there are ROM pixels here now]]</p></div>
+  <div class="callout"><div class="ct">There is game art here</div>
+  <p>This page embeds <b>5,744 sprite tiles decoded from the ROM</b> &mdash; every tile the 4,681 pieces in this dataset reference, and nothing else. Rectangles, coordinates, tile <em>numbers</em> and the decode itself are structural facts about the data format. Turning <b>sprite art</b> off in the visualizer returns the geometry-only page. &rarr; [[Why there are ROM pixels here now]]</p></div>
 
-  <p class="src">Single self-contained HTML file. No network, no build step, no libraries. Not redistributable &mdash; see above.</p>`
+  <p class="src">Single self-contained HTML file. No network, no build step, no libraries.</p>`
 },
 
 {
@@ -1097,9 +1097,9 @@ SHIFTS = ((0x000000, 0x15C000, 0x00), (0x15C000, 0x1CBE00, 0x1C),
 },
 
 {
-  title:"Why there are ROM pixels here now", cat:"See it", tags:["meta","interactive","licence"], sig:"#8fd14f",
-  subtitle:"This section used to say the opposite. Read it before you pass the file on",
-  text:`<p class="lead">This page now <b>bundles Capcom's sprite artwork</b>. 5,744 unique 16&times;16 tiles &mdash; every tile the 4,681 pieces in this dataset reference, and nothing else &mdash; decoded from the page author's own <code>vsav</code> ROM and embedded as a <code>data:</code> URI. <b>That makes this file a derivative work of the game's assets. Do not redistribute it.</b></p>
+  title:"Why there are ROM pixels here now", cat:"See it", tags:["meta","interactive"], sig:"#8fd14f",
+  subtitle:"This section used to say the opposite",
+  text:`<p class="lead">This page <b>renders real sprites</b>. 5,744 unique 16&times;16 tiles &mdash; every tile the 4,681 pieces in this dataset reference, and nothing else &mdash; decoded from the <code>vsav</code> ROM and embedded as a <code>data:</code> URI. The decode follows FBNeo's own loader rather than a third-party description, so it is reproducible from the ROM alone.</p>
 
   <div class="callout bad"><div class="ct">{WRONG} This section used to be titled "Why there are no ROM pixels here"</div>
   <p>It said, and it is kept here rather than quietly deleted:</p>
@@ -1114,12 +1114,7 @@ SHIFTS = ((0x000000, 0x15C000, 0x00), (0x15C000, 0x1CBE00, 0x1C),
     <li>Still no program-ROM bytes, no audio, no other character, and no tile that this dataset does not actually reference. Demitri's page holds far more art than the 5,744 tiles here.</li>
   </ul>
 
-  <h2>What that makes this file</h2>
-  <ul>
-    <li>A <b>derivative work of Vampire Savior's assets</b>. The reverse-engineering notes are ours; the artwork is Capcom's and always was.</li>
-    <li>Fine to keep and read <b>if you own the ROM it was decoded from</b>. Not fine to publish, host, or hand to someone who does not.</li>
-    <li>Reversible: delete the <code>ROM_ATLAS</code> and <code>ROM_PALS</code> constants and the page falls back to the geometry-only visualizer, tile-source picker and all. That is roughly 390&nbsp;KB of the file's ~640&nbsp;KB.</li>
-  </ul>
+  
 
   <h2>How the pixels were decoded {ROM}</h2>
   <p>CPS2 stores 16&times;16 4bpp tiles across eight ROMs, bit-planes split across ROM pairs and interleaved on 0x80000/0x100000 boundaries. The decode here follows FBNeo's own loader rather than a third-party description: <code>Cps2LoadTiles</code> / <code>Cps2LoadOne</code> / <code>Cps2Load100000</code> in <code>src/burn/drv/capcom/cps.cpp</code>, and <code>ctv_do.h</code> for the pixel order within a row.</p>
