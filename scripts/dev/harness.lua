@@ -145,10 +145,47 @@ function Harness.begin(opts)
     return nil
   end
 
+  --[[ EVERY HARNESS RUNS AT NORMAL SPEED unless it opts out.
+
+    The game skips drawing on a schedule set by the speed byte at 0xFF8116
+    (frameskip.lua: skip = bit (counter % 32) of PATTERNS[speed % 16]; speed 0
+    is the all-zero pattern, never skip). A measurement taken while frames are
+    being skipped is measuring a different thing from one taken at full speed,
+    and nothing in the log would say so.
+
+    That is not hypothetical here. The frame-order probe reported
+    Get_CPS2_Inputs firing 0.81 times per DRAWN frame -- less than once, which
+    nothing explained -- and it ran without pinning the speed. Rates counted
+    per drawn frame are meaningless if drawn frames are a varying subset of
+    ticks.
+
+    Held once at start and re-asserted by callers that care; the game rewrites
+    this byte on round start and menu transitions. Pass normal_speed = false
+    to opt out, and the log says which applied so a reader never has to guess
+    which regime a number came from.
+  ]]
+  local SPEED_ADDR = MemoryMap.SYSTEM_BASE + 0x116
+  local prior_speed = nil
+  if opts.normal_speed ~= false then
+    local okr, v = pcall(memory.readbyte, SPEED_ADDR)
+    if okr then
+      prior_speed = v
+      if v ~= 0 then pcall(memory.writebyte, SPEED_ADDR, 0) end
+      log(("# speed: forced to 0 (was %d) -- every tick is drawn"):format(v))
+    else
+      log("# speed: could not read 0xFF8116; frameskip regime UNKNOWN")
+    end
+  else
+    local okr, v = pcall(memory.readbyte, SPEED_ADDR)
+    log(("# speed: NOT pinned (currently %s) -- rates may reflect frameskip")
+          :format(okr and tostring(v) or "?"))
+  end
+
   log("# preconditions ok")
   local run = {
     log = log, marker = marker, keys = keys,
     frame = 0, passed = 0, failed = 0,
+    speed_addr = SPEED_ADDR, prior_speed = prior_speed,
   }
 
   -- Optional structured observation channel (scripts/dev/streams.lua):
@@ -185,6 +222,11 @@ function Harness.check(run, condition, description)
 end
 
 function Harness.finish(run)
+  -- Put the speed back. A harness that leaves the game in a state nobody
+  -- chose is a harness that quietly changes the next run's results.
+  if run.prior_speed ~= nil and run.speed_addr then
+    pcall(memory.writebyte, run.speed_addr, run.prior_speed)
+  end
   if run.streams then
     run.log(string.format("# streams: %d record(s) emitted", run.streams.emitted))
     run.streams:close()

@@ -8,6 +8,14 @@ Where the two disagree, that disagreement is the finding. Source:
 `scripts/investigate_frame_order.lua`, 240 frames, Demitri vs Morrigan,
 120 idle then 120 holding LP.
 
+> **The rates below were taken WITHOUT pinning the game speed**, so frames may
+> have been skipped during the capture. Rates counted per DRAWN frame are only
+> meaningful if drawn frames are every tick. `Dev.begin` now forces speed 0 for
+> every harness, so a re-run will be clean -- and the `Get_CPS2_Inputs` anomaly
+> below is the first thing to re-check, because frameskip is a candidate
+> explanation for it. Treat the ordering as sound and the absolute rates as
+> provisional.
+
 ---
 
 ## Firing rates `[MEASURED]`
@@ -83,8 +91,11 @@ last is obviously wrong. A less obvious rotation would have been believed.
 
 - `[OPEN]` **Why do `Get_CPS2_Inputs` and `determine_if_frameskip` fire only
   0.81 times per frame?** They track each other exactly (194 firings each in
-  240 frames), so they are on the same path. Fewer than one read per frame,
-  with frameskip off, is unexplained.
+  240 frames), so they are on the same path. But this capture did NOT pin the
+  speed byte, so frameskip is a live candidate: if the frame counter advanced
+  on ticks the game did not draw, a per-drawn-frame routine would come out
+  below 1.0 for purely arithmetic reasons. Re-run with the speed pinned before
+  treating this as a property of the game.
 - `[OPEN]` `SetPlayerAnimation` at 2.72/frame is not a clean multiple of the
   two players. Either it is called more than once for one player, or something
   other than a player uses it.
