@@ -1,0 +1,218 @@
+--[[
+  PLAYGROUND: browse and TAG every animation in the game.
+
+      lemalta --lua playground_anim_browser training
+
+  This is not a monitor. The sprite explorer shows what the game is doing
+  right now, which means you can only study an animation by performing it --
+  and you cannot perform another character's at all.
+
+  Everything needed to render an animation is now decoded, so this browses
+  instead: pick a character, pick an animation index, step the frames. The
+  game does not have to be in that state, or even have that character on
+  screen. Q-Bee's index 7 is one click away while Demitri stands idle.
+
+  WHAT MAKES THAT POSSIBLE
+    anim-index.lua   every character's animation addresses, by index. The
+                     index is stable across the roster, so a name learned on
+                     Demitri applies to the same index on all fifteen.
+    gfx-banks.lua    every character's tile page, from the CHAR_ID table --
+                     so tiles resolve without the character being drawn.
+    rom-anim.lua     walks frames out of the mapped program ROM at runtime,
+                     so no per-character database has to be generated first.
+
+  TAGGING. The point of browsing is to name things. A tag is (character,
+  index) -> name + category, written to scripts/anim-tags.json. Tags are
+  recorded against the INDEX, so tagging Demitri's 4 as "walk backward"
+  proposes it for every character -- which is the leverage, and also the
+  risk, so a tag records who it was observed on and stays TENTATIVE until
+  seen on a second character.
+
+  CONTROLS: character/index/frame steppers, and a name field with category
+  buttons. Nothing here drives the game or writes to its memory.
+]]
+
+local AnimIndex     = require 'scripts.state.anim-index'
+local GfxBanks      = require 'scripts.state.gfx-banks'
+local RomAnim       = require 'scripts.dev.rom-anim'
+local SpriteExplorer = require 'scripts.dev.sprite-explorer'
+local JsonFile      = require 'scripts.utilities.json'
+local Evidence      = require 'scripts.state.evidence'
+
+local TAGS_PATH = "scripts/anim-tags.json"
+
+-- Categories from vsav-knowledge's own sprite vocabulary, so tags land in a
+-- shape that catalog already understands rather than inventing a parallel one.
+local CATEGORIES = {
+  "idle", "walk", "crouch", "jump", "guard", "attack", "throw",
+  "special", "hit_stun", "ko", "effect", "unknown",
+}
+
+local CHARS = {}
+for ch in pairs(AnimIndex.BY_CHAR) do CHARS[#CHARS + 1] = ch end
+table.sort(CHARS)
+
+-- CHAR_ID per code, so the tile page can be looked up. Derived from the
+-- gfx-bank table's own names rather than hardcoded a second time.
+local CHAR_ID_BY_CODE = {}
+do
+  local code = {
+    Bulleta = "BU", Demitri = "DE", Gallon = "GA", Victor = "VI",
+    Zabel = "ZA", Morrigan = "MO", Anakaris = "AN", Felicia = "FE",
+    Bishamon = "BI", Aulbath = "AU", Sasquatch = "SA", ["Q-Bee"] = "QB",
+    ["Lei-Lei"] = "LE", Lilith = "LI", Jedah = "JE",
+  }
+  for id, e in pairs(GfxBanks.BY_CHAR_ID) do
+    local c = code[e.name]
+    if c then CHAR_ID_BY_CODE[c] = id end
+  end
+end
+
+local ui = {
+  ci = 1, index = 0, frame = 1,
+  name = "", cat = 1, status = "",
+}
+local tags = JsonFile.read_object_from_json_file(TAGS_PATH) or { by_index = {} }
+tags.by_index = tags.by_index or {}
+
+local reader = RomAnim.live_reader()
+
+local function current()
+  local ch = CHARS[ui.ci]
+  local addr = AnimIndex.addr_for(ch, ui.index)
+  local id = CHAR_ID_BY_CODE[ch]
+  local page = id and GfxBanks.page_for(id) or nil
+  return ch, addr, page
+end
+
+local function tag_key(ch, index) return ("%s:%d"):format(ch, index) end
+
+local function save_tag(ch, index, name, cat)
+  local k = tostring(index)
+  local e = tags.by_index[k]
+  if not e then
+    e = { name = name, category = cat, seen_on = {}, ev = Evidence.new() }
+    tags.by_index[k] = e
+  end
+  -- A tag is proposed for the INDEX, but recorded against the character it
+  -- was actually seen on. Observing the same index on a second character is
+  -- what promotes it -- one sighting is that character's label, not the id's.
+  local already = false
+  for _, c in ipairs(e.seen_on) do if c == ch then already = true end end
+  if not already then
+    e.seen_on[#e.seen_on + 1] = ch
+    e.ev = Evidence.observe(e.ev or Evidence.new())
+  end
+  if name ~= "" then e.name = name end
+  e.category = cat
+  local ok = JsonFile.write_object_to_json_file(tags, TAGS_PATH)
+  ui.status = ok and ("saved " .. tag_key(ch, index)) or "SAVE FAILED"
+end
+
+imgui.register(function()
+  local ch, addr, page = current()
+
+  -- ---- selectors ----
+  if imgui.Button and imgui.Button("< char") then
+    ui.ci = ((ui.ci - 2) % #CHARS) + 1; ui.frame = 1
+  end
+  imgui.SameLine()
+  if imgui.Button and imgui.Button("char >") then
+    ui.ci = (ui.ci % #CHARS) + 1; ui.frame = 1
+  end
+  imgui.SameLine()
+  imgui.TextColored(220, 220, 220, 255,
+    ("%s   page %s"):format(ch, page and ("0x%05X"):format(page) or "?"))
+
+  local count = (AnimIndex.BY_CHAR[ch] or {}).count or 0
+  if imgui.Button and imgui.Button("< anim") then
+    ui.index = (ui.index - 1) % count; ui.frame = 1
+  end
+  imgui.SameLine()
+  if imgui.Button and imgui.Button("anim >") then
+    ui.index = (ui.index + 1) % count; ui.frame = 1
+  end
+  imgui.SameLine()
+  imgui.TextColored(220, 220, 220, 255,
+    ("index %d / %d    addr %s"):format(ui.index, count - 1,
+      addr and ("0x%06X"):format(addr) or "-"))
+
+  if not addr then
+    imgui.TextColored(255, 107, 107, 255, "no animation at this index")
+    return
+  end
+
+  local len, capped = RomAnim.length(reader, addr)
+  if ui.frame > math.max(len, 1) then ui.frame = 1 end
+  if imgui.Button and imgui.Button("< frame") then
+    ui.frame = ((ui.frame - 2) % math.max(len, 1)) + 1
+  end
+  imgui.SameLine()
+  if imgui.Button and imgui.Button("frame >") then
+    ui.frame = (ui.frame % math.max(len, 1)) + 1
+  end
+  imgui.SameLine()
+  imgui.TextColored(220, 220, 220, 255,
+    ("frame %d / %d%s"):format(ui.frame, len, capped and " (capped)" or ""))
+
+  -- ---- the sprite ----
+  local f = RomAnim.frame(reader, addr, ui.frame)
+  if not f then
+    imgui.TextColored(255, 107, 107, 255,
+      "frame did not decode -- the index may not be an animation")
+    return
+  end
+  if f.empty then
+    imgui.TextColored(150, 155, 160, 255, "this frame draws nothing (0 pieces)")
+  end
+
+  imgui.TextColored(150, 155, 160, 255,
+    ("sprite-list 0x%06X   %d piece(s)"):format(f.list or 0, #f.tiles))
+
+  if page and #f.tiles > 0 then
+    local pos = SpriteExplorer.rom_positions(f, 0)
+    if pos then
+      local img, w, h, placed, total =
+        SpriteExplorer.composite(f, page, ui.pal or 0, pos)
+      if img then
+        local dw, dh = SpriteExplorer.draw_size(w, h)
+        imgui.TextColored(143, 227, 136, 255,
+          ("composite %dx%d   %d/%d pieces  [ROM]"):format(w, h, placed, total))
+        pcall(imgui.Image, img, dw, dh)
+      end
+    end
+  end
+
+  -- ---- tagging ----
+  imgui.Separator()
+  local existing = tags.by_index[tostring(ui.index)]
+  if existing then
+    local lvl = existing.ev and existing.ev.level or Evidence.TENTATIVE
+    local c = Evidence.colour(lvl)
+    imgui.TextColored(c[1], c[2], c[3], c[4],
+      ("index %d: %s [%s]  %s  seen on %s"):format(
+        ui.index, existing.name or "?", existing.category or "?",
+        Evidence.name(lvl), table.concat(existing.seen_on or {}, ",")))
+  else
+    imgui.TextColored(150, 155, 160, 255,
+      ("index %d is untagged"):format(ui.index))
+  end
+
+  if imgui.InputText then
+    local changed
+    changed, ui.name = imgui.InputText("name", ui.name or "", 64)
+  end
+  for i, cat in ipairs(CATEGORIES) do
+    if imgui.Button and imgui.Button(cat) then
+      ui.cat = i
+      save_tag(ch, ui.index, ui.name or "", cat)
+    end
+    if i % 4 ~= 0 and i < #CATEGORIES then imgui.SameLine() end
+  end
+  if ui.status ~= "" then
+    imgui.TextColored(150, 155, 160, 255, ui.status)
+  end
+end)
+
+print(("[anim-browser] %d characters, tags at %s"):format(#CHARS, TAGS_PATH))
+require('scripts.app').run()

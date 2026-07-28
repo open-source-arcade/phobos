@@ -65,6 +65,7 @@ local specs = {
   "anim_observations_spec",
   "anim_tagger_spec",
   "evidence_spec",
+  "rom_anim_spec",
 }
 
 for _, s in ipairs(specs) do

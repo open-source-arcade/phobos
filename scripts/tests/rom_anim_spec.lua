@@ -1,0 +1,125 @@
+--[[
+  Spec for scripts/dev/rom-anim.lua.
+
+  The failure that matters: assembling a frame from a bad pointer. A frame
+  built out of whatever happened to be at a wrong address looks like data and
+  draws like garbage, and "a wrong frame" is far harder to notice than "no
+  frame". Every guard here exists to make the bad case visibly absent rather
+  than quietly present.
+
+  Built from real bytes: the values are Demitri's 8jLP frame 1, verified
+  48/48 against live capture.
+]]
+
+local H = require("harness")
+local R = require("scripts.dev.rom-anim")
+
+-- A fake ROM: address -> byte. Anything unmapped reads as an error, which is
+-- what an out-of-range pointer should look like.
+local function reader(mem)
+  local function u8(a)
+    local v = mem[a]
+    if v == nil then error("unmapped " .. a) end
+    return v
+  end
+  return {
+    u8 = u8,
+    u16 = function(a) return u8(a) * 256 + u8(a + 1) end,
+    u32 = function(a) return u8(a) * 0x1000000 + u8(a+1) * 0x10000
+                           + u8(a+2) * 256 + u8(a+3) end,
+  }
+end
+
+local function put(mem, addr, bytes)
+  for i, v in ipairs(bytes) do mem[addr + i - 1] = v end
+end
+
+-- One animation at 0x12DB8A whose frame 1 points at a sprite-list at
+-- 0x1380E4, five pieces, arrangement at 0x301626.
+local function demitri_8jlp()
+  local mem = {}
+  put(mem, 0x12DB8A, {0x07,0x00,0x00,0x00, 0x00,0x13,0x80,0xE4})  -- +0x04 -> list
+  put(mem, 0x1380E4, {0x00,0x02,0x00,0x0C,0x00,0x05, 0x00,0x30,0x16,0x26})
+  -- five 4-byte descriptors at +0x0A
+  put(mem, 0x1380E4 + 0x0A, {
+    0x4F,0x82,0x00,0x00,  0x4F,0x77,0x33,0x00,  0x4F,0x7E,0x01,0x00,
+    0x4F,0x80,0x01,0x00,  0x4F,0x7B,0x30,0x00,
+  })
+  -- arrangement: signed (x, y) per piece
+  put(mem, 0x301626, {
+    0xFF,0xDF,0xFF,0x95,  0xFF,0xDF,0xFF,0xA5,  0xFF,0xFF,0xFF,0x95,
+    0xFF,0xFF,0xFF,0xE5,  0x00,0x1F,0xFF,0x95,
+  })
+  return mem
+end
+
+H.test("rom anim: walks a real frame out of ROM bytes", function()
+  local f = R.frame(reader(demitri_8jlp()), 0x12DB8A, 1)
+  H.assert.eq(f ~= nil, true)
+  H.assert.eq(f.list, 0x1380E4, "followed +0x04 to the sprite-list block")
+  H.assert.eq(f.count, 5, "piece count from +0x05")
+  H.assert.eq(f.tiles[1], 0x4F82)
+  H.assert.eq(f.sizes[2], 0x33, "4x4 piece")
+  H.assert.eq(f.at[1][1], -33, "arrangement X, signed")
+  H.assert.eq(f.at[1][2], -107, "arrangement Y, signed")
+  H.assert.eq(f.at[5][1], 31, "positive X survives the sign decode")
+end)
+
+H.test("rom anim: a sprite-list pointer outside the ROM yields no frame", function()
+  local mem = demitri_8jlp()
+  put(mem, 0x12DB8A + 0x04, {0x00,0xFF,0x00,0x00})   -- 0xFF0000, past the ROM
+  H.assert.eq(R.frame(reader(mem), 0x12DB8A, 1), nil,
+    "a frame built from a bad pointer is worse than no frame")
+end)
+
+H.test("rom anim: a null sprite-list yields no frame", function()
+  local mem = demitri_8jlp()
+  put(mem, 0x12DB8A + 0x04, {0,0,0,0})
+  H.assert.eq(R.frame(reader(mem), 0x12DB8A, 1), nil)
+end)
+
+H.test("rom anim: a zero piece count is a real frame that draws nothing", function()
+  local mem = demitri_8jlp()
+  mem[0x1380E4 + 0x05] = 0
+  local f = R.frame(reader(mem), 0x12DB8A, 1)
+  H.assert.eq(f ~= nil, true, "not an error -- two Demitri blocks genuinely do this")
+  H.assert.eq(f.empty, true)
+  H.assert.eq(#f.tiles, 0)
+end)
+
+H.test("rom anim: an absurd piece count is refused, not trusted", function()
+  local mem = demitri_8jlp()
+  mem[0x1380E4 + 0x05] = 200        -- past the documented 32 maximum
+  local f = R.frame(reader(mem), 0x12DB8A, 1)
+  H.assert.eq(f.empty, true, "reading 200 descriptors would invent a sprite")
+end)
+
+H.test("rom anim: a missing arrangement still yields tiles", function()
+  local mem = demitri_8jlp()
+  put(mem, 0x1380E4 + 0x06, {0,0,0,0})   -- no arrangement pointer
+  local f = R.frame(reader(mem), 0x12DB8A, 1)
+  H.assert.eq(#f.tiles, 5, "the pieces are still known")
+  H.assert.eq(f.at[1], nil, "their positions are simply absent")
+end)
+
+H.test("rom anim: length walks until the records stop looking like records", function()
+  local mem = demitri_8jlp()
+  -- a second frame, then garbage
+  put(mem, 0x12DB8A + 0x18 + 0x04, {0x00,0x13,0x80,0xE4})
+  put(mem, 0x12DB8A + 0x30 + 0x04, {0x00,0x00,0x00,0x00})
+  local n, capped = R.length(reader(mem), 0x12DB8A)
+  H.assert.eq(n, 2, "two frames before the terminator")
+  H.assert.eq(capped, false)
+end)
+
+H.test("rom anim: an endless walk is capped and SAYS it was capped", function()
+  local mem = {}
+  -- every record points at a valid-looking list, forever
+  for i = 0, R.MAX_FRAMES do
+    put(mem, 0x100000 + i * 0x18 + 0x04, {0x00,0x13,0x80,0xE4})
+  end
+  local n, capped = R.length(reader(mem), 0x100000)
+  H.assert.eq(n, R.MAX_FRAMES)
+  H.assert.eq(capped, true,
+    "a bad start address must not silently report a plausible length")
+end)
