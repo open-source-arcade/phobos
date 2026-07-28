@@ -467,10 +467,18 @@ function SpriteExplorer.composite(frame, page, pal, pos)
   if placed == 0 or maxx <= 0 or maxy <= 0 or maxx > 512 or maxy > 512 then
     return nil, nil, nil, placed, total
   end
-  if maxx > SpriteExplorer.canvas_w then SpriteExplorer.canvas_w = maxx end
-  if maxy > SpriteExplorer.canvas_h then SpriteExplorer.canvas_h = maxy end
+  -- Only a COMPLETE frame may grow the canvas. A partial one's extent is
+  -- whatever happened to be observed, so letting it size the canvas leaves
+  -- every later sprite floating in a box built from missing data -- observed
+  -- as 128x224 for a character whose sprites are about 80x144.
+  if placed >= total then
+    if maxx > SpriteExplorer.canvas_w then SpriteExplorer.canvas_w = maxx end
+    if maxy > SpriteExplorer.canvas_h then SpriteExplorer.canvas_h = maxy end
+  end
+  -- ...but never render smaller than the content, or it would be clipped.
+  local W = math.max(SpriteExplorer.canvas_w, maxx)
+  local H = math.max(SpriteExplorer.canvas_h, maxy)
 
-  local W, H = SpriteExplorer.canvas_w, SpriteExplorer.canvas_h
   local ox = math.floor((W - maxx) / 2) + shiftx   -- centred, plus the shift
   local oy = H - maxy + shifty             -- feet on the floor, plus the shift
 
@@ -670,7 +678,11 @@ function SpriteExplorer.draw_pieces(state)
   if not (state.block and state.frame) then return end
   local frame = state.frame
   local tiles, sizes = frame.tiles or {}, frame.sizes or {}
-  local page = SpriteExplorer.resolve_page(tiles, state.screen or {})
+  -- Prefer the page the sampler already established. Re-resolving here
+  -- against a screen showing a different frame yields nil, and every row
+  -- then loses its thumbnail for no reason -- the table went blank exactly
+  -- when the header said "display lag", which is when it is most wanted.
+  local page = state.page or SpriteExplorer.resolve_page(tiles, state.screen or {})
   local rows = SpriteExplorer.compare(tiles, sizes, page, state.screen or {})
 
   for i, r in ipairs(rows) do r.index = i end

@@ -455,3 +455,31 @@ H.test("sprite explorer: flip mirrors placement, not just pixels", function()
   ex, ey = SE.flip_cell(0, 0, bx, by, 3)          -- both
   H.assert.eq(ex, 2) H.assert.eq(ey, 1)
 end)
+
+H.test("sprite explorer: a partial frame must not grow the canvas", function()
+  local real_imgui, real_tilegfx = imgui, tilegfx
+  imgui = { Image = function() end, SameLine = function() end,
+            Text = function() end, TextColored = function() end }
+  tilegfx = { tile = function() return string.rep("\0", 11 + 16 * 16 * 4) end }
+  SE.canvas_w, SE.canvas_h = 0, 0
+
+  -- A COMPLETE small frame sets the canvas.
+  local small = { list = 1, tiles = { 0x100, 0x200 }, sizes = { 0x00, 0x00 } }
+  local _, w0 = SE.composite(small, 0x30000, 0,
+                             { [1] = { dx = 0, dy = 0 }, [2] = { dx = 16, dy = 0 } })
+
+  -- A PARTIAL frame with a wild extent must not enlarge it: its extent is
+  -- whatever happened to be observed, not the sprite's real size.
+  local partial = { list = 2, tiles = { 0x100, 0x200, 0x300 },
+                    sizes = { 0x00, 0x00, 0x00 } }
+  SE.composite(partial, 0x30000, 0,
+               { [1] = { dx = 0, dy = 0 }, [3] = { dx = 200, dy = 200 } })
+  H.assert.eq(SE.canvas_w, w0,
+    "an incomplete frame's extent must not become every later sprite's box")
+
+  -- A complete larger frame may.
+  local big = { list = 3, tiles = { 0x100, 0x200 }, sizes = { 0x00, 0x00 } }
+  SE.composite(big, 0x30000, 0, { [1] = { dx = 0, dy = 0 }, [2] = { dx = 64, dy = 0 } })
+  imgui, tilegfx = real_imgui, real_tilegfx
+  H.assert.eq(SE.canvas_w > w0, true, "a complete frame still grows it")
+end)

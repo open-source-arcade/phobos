@@ -187,6 +187,10 @@ local function sample(data)
     -- up to the frame we stopped on. Refresh only the object list.
     if ui.catchup > 0 and not (data and data.last_frame_was_skipped) then
       ui.catchup = ui.catchup - 1
+      if ui.catchup == 0 and ui.pause_when_caught_up then
+        ui.pause_when_caught_up = false
+        if emu and emu.pause then pcall(emu.pause) end
+      end
       local objs = objects()
       state.objects, state.screen = objs, SpriteExplorer.screen_tiles(objs)
       state.stale = false
@@ -241,7 +245,11 @@ local function sample(data)
     -- catch up to the frame we stopped on.
     ui.catchup = CATCHUP_TICKS
     ui.broke_on = block.label
-    if ui.also_pause and emu and emu.pause then pcall(emu.pause) end
+    -- Pause AFTER the catch-up, not now. Pausing stops the very ticks the
+    -- screen needs to catch up to this frame, so pausing immediately freezes
+    -- on "page UNRESOLVED / screen shows the PREVIOUS frame" every time --
+    -- the two features cancelled each other out.
+    ui.pause_when_caught_up = ui.also_pause or false
   end
 
   -- The game named a move, then a block went live: check the label against
