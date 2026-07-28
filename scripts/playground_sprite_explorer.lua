@@ -316,6 +316,11 @@ imgui.register(function()
       ("%d label disagreement(s) recorded"):format(#ui.disagreements))
   end
 
+  -- The piece table goes LAST. Its height follows the current frame's piece
+  -- count, so anything drawn after it gets shoved around as the animation
+  -- advances. At the bottom, it can only move the panel's own bottom edge.
+  SpriteExplorer.draw_pieces(state)
+
   if imgui.Button and imgui.Button("save now") then
     ui.last_write = JsonFile.write_object_to_json_file(snapshot(), OBS_PATH)
       and "saved" or "SAVE FAILED"

@@ -220,6 +220,28 @@ function SpriteExplorer.draw_piece(tile, size, pal)
   return drawn_any
 end
 
+--[[ An empty row of the SAME HEIGHT as a real one.
+
+  Padding used to be blank text lines. A text line is about 13px and an image
+  row about 32, so a frame with three pieces and a frame with eleven produced
+  panels of very different heights -- and everything below the panel moved
+  every time the animation advanced. Fixed row COUNT is not enough; the rows
+  have to be the same size.
+]]
+function SpriteExplorer.draw_empty_row()
+  if not SpriteExplorer.can_draw_tiles() then
+    imgui.Text(" ")
+    return
+  end
+  local px = 16 * SpriteExplorer.SCALE
+  local ph = SpriteExplorer.placeholder()
+  imgui.Text("                            ")   -- matches the label column width
+  for i = 1, SpriteExplorer.MAX_TILES_PER_PIECE do
+    imgui.SameLine()
+    pcall(imgui.Image, ph, px, px)
+  end
+end
+
 --[[ Which palette bank this frame's pieces are drawn with.
 
   pal is the 5-bit object palette bank (w3 & 0x1F, confirmed 100% in the
@@ -273,7 +295,7 @@ function SpriteExplorer.draw(state)
     line(RED, "UNNAMED - this pointer is in no annotated block")
     line(DIM, "an unnamed gap, or a character the annotations do not cover")
     line(DIM, "Demitri is the one with 111 named moves")
-    blanks(SpriteExplorer.HEADER_LINES - used + SpriteExplorer.ROWS)
+    blanks(SpriteExplorer.HEADER_LINES - used)
     return
   end
 
@@ -286,7 +308,7 @@ function SpriteExplorer.draw(state)
   local frame = state.frame
   if not frame then
     line(RED, "no sprite-list recorded for this frame")
-    blanks(SpriteExplorer.HEADER_LINES - used + SpriteExplorer.ROWS)
+    blanks(SpriteExplorer.HEADER_LINES - used)
     return
   end
 
@@ -322,39 +344,60 @@ function SpriteExplorer.draw(state)
     end
   end
 
-  imgui.Separator()
+  blanks(SpriteExplorer.HEADER_LINES - used)
+end
 
+
+
+--[[ The piece table -- drawn LAST, on purpose.
+
+  Its height depends on how many pieces the current frame has, and that
+  changes as the animation advances. Anything drawn AFTER it therefore gets
+  shoved up and down 60 times a second, which made the rest of the panel
+  unreadable. Putting it at the bottom means its size can only move the
+  panel's own bottom edge, so the controls and counters above it stay still.
+
+  SORTED BY TILE NUMBER, not by piece index. Draw order is what the game
+  uses, but it is not stable between frames -- the same tile can be piece 2
+  in one frame and piece 7 in the next, so the row it lives on jumps. Sorting
+  by tile keeps a given tile on roughly the same line from frame to frame,
+  which is what makes a moving sprite legible. The original index is kept in
+  the label so draw order is not lost.
+]]
+function SpriteExplorer.draw_pieces(state)
+  if not (state.block and state.frame) then return end
+  local frame = state.frame
+  local tiles, sizes = frame.tiles or {}, frame.sizes or {}
+  local page = SpriteExplorer.resolve_page(tiles, state.screen or {})
   local rows = SpriteExplorer.compare(tiles, sizes, page, state.screen or {})
+
+  for i, r in ipairs(rows) do r.index = i end
+  table.sort(rows, function(a, b)
+    if a.tile ~= b.tile then return a.tile < b.tile end
+    return a.index < b.index
+  end)
+
+  imgui.Separator()
   local shown = math.min(#rows, SpriteExplorer.ROWS)
   for i = 1, shown do
     local row = rows[i]
     local w, h = SpriteExplorer.dims(row.size)
-    -- The last visible row doubles as the overflow notice, so a 32-piece
-    -- frame still occupies exactly ROWS lines.
-    if i == shown and #rows > SpriteExplorer.ROWS then
-      text(DIM, ("  ... and %d more piece(s)"):format(#rows - shown + 1))
-    else
-      -- LABEL FIRST, at a fixed width. Drawn before the images so the left
-      -- column stays put: with images first, the text landed at a different x
-      -- on every row and every frame, which is what made the table vibrate.
-      -- The width is padded rather than natural so a 1x1 and a 12x1 piece
-      -- still line up.
-      local over = (w and h) and (w * h > SpriteExplorer.MAX_TILES_PER_PIECE)
-      text(row.drawn and GREEN or RED,
-           ("  0x%04X %-4s %-11s%s"):format(
-              row.tile,
-              w and ("%dx%d"):format(w, h) or "?x?",
-              row.resolved and ("0x%05X"):format(row.resolved) or "-",
-              over and " +" or "  "))
-      -- Drawing needs the RESOLVED (page + tile) number: the stored 16-bit
-      -- number alone indexes the wrong 64K page of the decoded gfx ROM.
-      if row.resolved and SpriteExplorer.can_draw_tiles() then
-        imgui.SameLine()
-        SpriteExplorer.draw_piece(row.resolved, row.size, state.pal)
-      end
+    local over = (w and h) and (w * h > SpriteExplorer.MAX_TILES_PER_PIECE)
+    text(row.drawn and GREEN or RED,
+         ("  %2d 0x%04X %-4s %-9s%s"):format(
+            row.index,
+            row.tile,
+            w and ("%dx%d"):format(w, h) or "?x?",
+            row.resolved and ("0x%05X"):format(row.resolved) or "-",
+            over and " +" or "  "))
+    if row.resolved and SpriteExplorer.can_draw_tiles() then
+      imgui.SameLine()
+      SpriteExplorer.draw_piece(row.resolved, row.size, state.pal)
     end
   end
-  blanks(SpriteExplorer.HEADER_LINES - used + SpriteExplorer.ROWS - shown)
+  if #rows > shown then
+    text(DIM, ("  ... and %d more piece(s)"):format(#rows - shown))
+  end
 end
 
 return SpriteExplorer

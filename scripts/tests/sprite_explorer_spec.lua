@@ -98,7 +98,7 @@ local function count_lines(state)
   return n
 end
 
-local EXPECT = SE.HEADER_LINES + SE.ROWS
+local EXPECT = SE.HEADER_LINES
 
 local function frame(n)
   local tiles, sizes = {}, {}
@@ -106,7 +106,9 @@ local function frame(n)
   return { list = 0x134B0A, tiles = tiles, sizes = sizes }
 end
 
-H.test("sprite explorer: panel height is constant across piece counts", function()
+-- draw() is the HEADER now; the piece table is draw_pieces(), drawn last so
+-- its variable height cannot move anything below it.
+H.test("sprite explorer: header height is constant across piece counts", function()
   local block = { label = "DE_idle", frames = 12, confirmed = false }
   for _, n in ipairs{ 1, 5, 16, 32 } do
     H.assert.eq(count_lines{ player = "P1", ptr = 0x12C362, block = block,
@@ -218,4 +220,35 @@ H.test("sprite explorer: a piece still reports whether any REAL tile was drawn",
   imgui, tilegfx = real_imgui, real_tilegfx
   H.assert.eq(drew, false,
     "placeholders alone are not a drawn sprite, so the caller can still fall back")
+end)
+
+H.test("sprite explorer: pieces are sorted by tile, keeping their draw index", function()
+  local real_imgui, real_tilegfx = imgui, tilegfx
+  local labels = {}
+  imgui = {
+    Text = function() end,
+    TextColored = function(_,_,_,_, s) labels[#labels+1] = s end,
+    Separator = function() end, SameLine = function() end,
+    Image = function() end,
+  }
+  tilegfx = nil   -- numeric fallback; we only care about ordering here
+
+  SE.draw_pieces{
+    block = { label = "DE_idle", frames = 12 },
+    frame = { list = 0x134B0A,
+              tiles = { 0x3799, 0x36D2, 0x3794 },      -- deliberately unsorted
+              sizes = { 0x00, 0x00, 0x00 } },
+    screen = {},
+  }
+  imgui, tilegfx = real_imgui, real_tilegfx
+
+  local order = {}
+  for _, s in ipairs(labels) do
+    local idx, tile = s:match("^%s*(%d+)%s+0x(%x+)")
+    if idx then order[#order+1] = { idx = tonumber(idx), tile = tonumber(tile, 16) } end
+  end
+  H.assert.eq(#order, 3, "one row per piece")
+  H.assert.eq(order[1].tile < order[2].tile and order[2].tile < order[3].tile, true,
+    "ascending by tile, so a given tile keeps its line as the sprite moves")
+  H.assert.eq(order[1].idx, 2, "0x36D2 was piece 2 -- draw order is kept in the label")
 end)
