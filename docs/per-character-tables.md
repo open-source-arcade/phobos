@@ -50,7 +50,11 @@ Two table forms appear: PC-relative (`MOVE.W (PC,D0.W,disp)`) and absolute
 | 0x12 | Phobos | `0x0000` | `0x00000` | -5 | 8 |
 | 0x13 | (slot 19) | `0x2000` | `0x10000` | -5 | 8 |
 
-### Graphics bank -> tile page `[MEASURED]`
+### Graphics bank -> tile page `[MEASURED]` -- confirmed live
+
+`investigate_char_tables.lua` read `player+0x18` in a live match as `0x6000`
+for Demitri, exactly matching the table. Confirmed, not merely decoded.
+
 
 `SetPlayerGraphicsBank` (`0x0282B8`), table at **`0x0282D4`**, stored to
 **`player + 0x18`**. The tile page is `(bank & 0x6000) << 3`, one of
@@ -66,14 +70,33 @@ an earlier pass read `0x6000E000` there and judged it nonsense. It is a
 **word**, and the top half is the bank. The community label was right; the
 disproof was the bug.
 
-### `0x03D664` -> `player + 0x44` `[HYPOTHESIS]`
+### `0x03D664` -> **NOT** `player + 0x44` `[REFUTED]`
 
-Small negative words, `-8` to `-4`, with one `0` (Q-Bee). Every value is
-negative except that outlier, which is the shape of a **vertical offset or an
-upward velocity** -- screen Y grows downward, so "up" is negative. Q-Bee at `0`
-is suggestive given she is the character who hovers rather than jumps.
+The store site `0x03D64A` is:
 
-Not verified. The store site is `0x03D64A`.
+```
+39 7B 00 12 00 44   MOVE.W (d8,PC,D0.W),(d16,A4)
+```
+
+I read the `00 44` displacement as `player + 0x44`. **It is `A4 + 0x44`, and
+A4 is not the player base** -- `A6` is, which is where `CHAR_ID` is read from
+two instructions earlier. The annotations around `0x03B27A` and `0x05214C`
+describe A4 as holding a *graphics RAM bank allocation*, so this table feeds
+some other structure entirely.
+
+Refuted by measurement, not by re-reading: for Demitri the table says `-8` and
+`player+0x44` reads `-1`. The probe asked "is the table the source of the RAM
+field" before asking what the field means, and that is the only reason this was
+caught rather than becoming a documented fact.
+
+**The values are still real** -- `-8 -8 -5 -5 -7 -6 -9 -6 -9 -4 -8 0 -5 -7 -9
+-7 -8 -8 -5 -5`, per character, all negative but Q-Bee. What they configure is
+open again. Finding out means identifying what A4 points at, at that call site.
+
+**The vertical-offset story was fitted to the numbers, not derived.** All
+negative "must mean up", Q-Bee's zero "must mean hovering" -- both plausible,
+neither evidence. Worth remembering that the reading survived being written
+down and only died on contact with the machine.
 
 ### `0x0BE1FA`, six call sites `[HYPOTHESIS]`
 
@@ -101,8 +124,14 @@ suggest the meaning before any code is read.
 
 ## Open
 
-- The two `[HYPOTHESIS]` tables need a live check: change the value, watch what
-  changes.
+- **What does A4 point at** at `0x03D64A`? That is what the `0x03D664` table
+  actually configures. The annotations suggest a graphics RAM bank structure.
+- `0x0BE1FA` is still untested. It is ROM, so it cannot be poked; testing it
+  needs a hook at one of its six call sites.
+- **A working Y measurement.** `investigate_char_tables.lua` read
+  `player+0x014` for jump height and got a constant `40` across an untouched
+  jump -- the control never moved, so that experiment measured nothing. Any
+  future position work needs an offset that demonstrably changes first.
 - The scan covered `0x000000-0x060000` only. Higher code was not searched.
 - Absolute-form lookups (`MOVEA.L #addr`) were spotted but not enumerated;
   `0x0BE1FA` is the one that recurs.

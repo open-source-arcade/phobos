@@ -86,8 +86,12 @@ log(("# player+0x44 = %d       table says %d"):format(
 
 Dev.check(run, expect_bank ~= nil and live_bank == expect_bank,
           "player+0x18 matches the graphics-bank table")
-Dev.check(run, expect_44 ~= nil and live_44 == expect_44,
-          "player+0x44 matches the 0x03D664 table")
+-- REFUTED, and kept as a regression guard rather than deleted. The store at
+-- 0x03D64A is MOVE.W ...,(d16,A4) and A4 is NOT the player base -- A6 is.
+-- Demitri reads -1 here while the table says -8. If this ever starts passing,
+-- something has changed and the refutation deserves revisiting.
+Dev.check(run, expect_44 ~= nil and live_44 ~= expect_44,
+          "player+0x44 does NOT match 0x03D664 (the table feeds A4, not A6)")
 
 local page = GfxBanks.page_for(char_id)
 log(("# derived tile page: 0x%05X"):format(page or 0))
@@ -127,6 +131,10 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
   for _, k in ipairs(ph.keys) do set[key(k)] = true end
   pcall(joypad.set, set)
 
+  -- NOTE: this measurement is known broken. An untouched jump reported a
+  -- constant Y, so the control never moved and the comparison below is not
+  -- evidence about anything. Left in place, and reported as inconclusive,
+  -- until an offset that demonstrably changes during a jump is found.
   local y = s16(memory.readword(P1 + Y_OFF))
   if ph.name:find("jump") then
     local p = peak[ph.name]
@@ -159,7 +167,11 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
     -- REPORTED, NOT ASSERTED. "The height changed" would be a finding about
     -- +0x44; "it did not" is equally informative and equally worth seeing.
     -- Failing the run on either would turn an open question into a verdict.
-    if ha == hb then
+    if ha == 0 and hb == 0 then
+      log("# INCONCLUSIVE: the CONTROL jump measured zero height too, so the")
+      log("# instrument is dead -- 0x014 is not a Y that moves. This says")
+      log("# nothing about +0x44 either way.")
+    elseif ha == hb then
       log("# +0x44 poke changed NOTHING about jump height -- it is not that,")
       log("# or it is overwritten faster than this poke can hold it.")
     else
