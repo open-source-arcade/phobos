@@ -483,7 +483,11 @@ imgui.register(function()
     -- without having observed it. Observations remain as a fallback for any
     -- block whose arrangement failed to decode, and as an independent check.
     local src = SpriteExplorer.rom_positions(state.frame, state.facing)
-                or state.merged_positions or state.positions
+    state.source = src and "ROM" or "observed"
+    src = src or state.merged_positions or state.positions
+    -- The table must show the SAME offsets the picture was drawn from, or its
+    -- numbers explain a different measurement from the image above them.
+    state.shown_positions = src
     local img, w, h, placed, total = SpriteExplorer.composite(
       state.frame, state.page, state.pal, src)
     if img then
@@ -501,8 +505,8 @@ imgui.register(function()
       local complete = (placed or 0) >= (total or 0)
       imgui.TextColored(complete and 143 or 255, complete and 227 or 200,
                         complete and 136 or 87, 255,
-        ("composite %dx%d   %d/%d pieces placed%s")
-          :format(w, h, placed or 0, total or 0,
+        ("composite %dx%d   %d/%d pieces placed  [%s]%s")
+          :format(w, h, placed or 0, total or 0, state.source or "?",
                   complete and "" or "  (keep playing to fill in)"))
       local dw, dh = SpriteExplorer.draw_size(w, h)
       pcall(imgui.Image, img, dw, dh)
@@ -518,7 +522,6 @@ imgui.register(function()
   -- advances. At the bottom, it can only move the panel's own bottom edge.
   -- Hand the table the SAME offsets the composite used, so the numbers on a
   -- row explain the picture above rather than a different measurement.
-  state.positions = state.merged_positions or state.positions
   SpriteExplorer.draw_pieces(state)
 
   if imgui.Button and imgui.Button("save now") then

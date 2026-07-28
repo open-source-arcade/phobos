@@ -916,7 +916,10 @@ function SpriteExplorer.draw_pieces(state)
     -- and they are indistinguishable by eye; the numbers say which. An
     -- offset far larger than the sprite, or one of the wrong sign, is
     -- obvious here and invisible in the picture.
-    local q = state.positions and state.positions[row.index]
+    -- Prefer the offsets the composite actually used; fall back to whatever
+    -- was observed so the column is never blank.
+    local from = state.shown_positions or state.positions
+    local q = from and from[row.index]
     text(row.drawn and GREEN or RED,
          ("0x%04X %-4s %-9s%s %s"):format(
             row.tile,
