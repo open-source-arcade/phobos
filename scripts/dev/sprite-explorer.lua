@@ -222,11 +222,22 @@ local DOT_PX         = string.char(100, 90, 90, 105)
   Twelve hues, walked in a wide step so adjacent indices are far apart in
   colour: neighbouring pieces are exactly the ones that need telling apart.
 ]]
+local composite_cache = {}
+
 local PIECE_HUES = {
   { 255, 96, 96 }, { 96, 200, 255 }, { 255, 210, 96 }, { 150, 255, 130 },
   { 220, 130, 255 }, { 255, 160, 80 }, { 120, 255, 220 }, { 255, 120, 190 },
   { 190, 190, 255 }, { 200, 255, 90 }, { 255, 255, 150 }, { 140, 220, 160 },
 }
+
+-- Drop every cached composite and the canvas size. Needed by the panel's
+-- "clear data" button: stale images keyed by block would otherwise survive a
+-- wipe and be drawn from offsets that no longer exist.
+function SpriteExplorer.forget()
+  composite_cache = {}
+  SpriteExplorer.canvas_w, SpriteExplorer.canvas_h = 0, 0
+  SpriteExplorer.high_water = 0
+end
 
 function SpriteExplorer.piece_colour(i)
   local h = PIECE_HUES[((i - 1) % #PIECE_HUES) + 1]
@@ -376,6 +387,29 @@ function SpriteExplorer.positions(tiles, page, objects, anchor)
   local a = by_tile[page + (tiles[anchor] or -1)]
   if not (a and a.x and a.y) then return nil end
 
+  --[[ MATCHES MUST PROVE THEY BELONG TO THIS SPRITE.
+
+    Matching on tile number alone binds to whatever object happens to carry
+    that number -- another animation frame, the other player, scenery. It
+    passed the corroboration check spuriously: the panel reported "5/5 pieces
+    on screen" for a jumping punch while the character was plainly STANDING,
+    and the recorded offsets then differed between two runs of the same
+    frame. Frame-relative offsets must be identical every time, so differing
+    ones are proof the matches were not measurements of the same thing.
+
+    Two cheap tests, both from data objtap already gives:
+
+      * same palette bank as the anchor. pal is clean per character within a
+        match (confirmed 100% in the objtap work), so a piece wearing a
+        different bank is not part of this character's sprite.
+      * within a plausible sprite box of the anchor. A limb 200px away is
+        not a limb.
+
+    Rejected matches are dropped rather than recorded, and counted so the
+    caller can say how many failed rather than silently reporting fewer.
+  ]]
+  local MAX_DX, MAX_DY = 160, 200
+
   --[[ REQUIRE CORROBORATION BEFORE BELIEVING ANY POSITION.
 
     A tile number is matched against whatever objtap reported, but the screen
@@ -398,15 +432,22 @@ function SpriteExplorer.positions(tiles, page, objects, anchor)
     return nil, nil, nil, seen
   end
 
-  local out = {}
+  local out, rejected = {}, 0
   for i, tl in ipairs(tiles) do
     local o = by_tile[page + tl]
     if o and o.x and o.y then
-      out[i] = { x = o.x, y = o.y, flip = o.flip, bx = o.bx, by = o.by,
-                 dx = o.x - a.x, dy = o.y - a.y }
+      local dx, dy = o.x - a.x, o.y - a.y
+      local same_bank = (o.pal == nil or a.pal == nil or o.pal == a.pal)
+      local near = math.abs(dx) <= MAX_DX and math.abs(dy) <= MAX_DY
+      if same_bank and near then
+        out[i] = { x = o.x, y = o.y, flip = o.flip, bx = o.bx, by = o.by,
+                   dx = dx, dy = dy }
+      else
+        rejected = rejected + 1
+      end
     end
   end
-  return out, a.x, a.y, seen
+  return out, a.x, a.y, seen, rejected
 end
 
 --[[ Which tile sits at (dx, dy) within a bx x by block.
@@ -461,7 +502,6 @@ end
   changes when the animation frame does -- so it is built once per frame and
   reused. The cache is bounded because a character has a few hundred blocks.
 ]]
-local composite_cache = {}
 local COMPOSITE_MAX = 240        -- entries; a character has a few hundred blocks
 
 -- Pull the 16x16 pixel payload out of a tile's GD string (header is 11 bytes).

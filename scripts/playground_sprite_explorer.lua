@@ -38,6 +38,7 @@ local JsonFile      = require 'scripts.utilities.json'
 local InputChecks   = require 'scripts.state.input-checks'
 local Tagger        = require 'scripts.dev.anim-tagger'
 local Breakpoints   = require 'scripts.core.breakpoints'
+local Evidence      = require 'scripts.state.evidence'
 
 --[[ THE TAGGER. The game names the move; we check the label against it.
 
@@ -107,7 +108,8 @@ local since_flush = 0
 
 local ui = { frozen = false, show_p2 = false, seen = {}, triggers = {},
              break_on = nil, tags = {}, disagreements = {},
-             also_pause = false, catchup = 0, layout = {} }
+             also_pause = false, catchup = 0, layout = {},
+             focus = nil, offset_conflicts = 0 }
 
 --[[ THE HANDLERS ARE POLLED, NOT EVENTS -- measured, not assumed.
 
@@ -304,7 +306,11 @@ local function sample(data)
     -- pointer: the ROM says which tiles, the hardware was told where, and
     -- this records the answer so the format can be matched against it later
     -- instead of parsed blind.
-    if page and state.block then
+    -- FOCUS. Accumulating every animation at once mixes a session's worth of
+    -- half-seen frames. Locking to one move means the offsets for THAT move
+    -- fill in quickly and nothing else competes for attention.
+    local focused = (ui.focus == nil) or (state.block and state.block.label == ui.focus)
+    if page and state.block and focused then
       local pos = SpriteExplorer.positions(state.frame.tiles, page, state.objects)
       -- Hold the last good values. positions() returns nil on any tick where
       -- the anchor piece is not on screen, and overwriting with nil made the
@@ -325,11 +331,26 @@ local function sample(data)
           ui.layout[key] = rec
         end
         for i, q in pairs(pos) do
-          -- First observation wins: offsets are frame-relative and should be
-          -- identical every time, so a later differing one is a finding.
-          if rec.pieces[tostring(i)] == nil then
-            rec.pieces[tostring(i)] = { dx = q.dx, dy = q.dy, flip = q.flip,
-                                        tile = state.frame.tiles[i] }
+          local k = tostring(i)
+          local was = rec.pieces[k]
+          if was == nil then
+            rec.pieces[k] = { dx = q.dx, dy = q.dy, flip = q.flip,
+                              tile = state.frame.tiles[i],
+                              ev = Evidence.observe(Evidence.new()) }
+          elseif was.dx == q.dx and was.dy == q.dy then
+            -- Agreement is what promotes OBSERVED to MEASURED.
+            was.ev = Evidence.observe(was.ev)
+          else
+            -- DISAGREEMENT. A frame-relative offset is identical every time
+            -- by definition, so a differing one means the piece was matched
+            -- to the wrong object. First-observation-wins hid exactly this,
+            -- and it is what made the same frame report different offsets
+            -- across two runs. Count it and keep the stronger claim.
+            was.ev = Evidence.observe(was.ev, false)
+            ui.offset_conflicts = ui.offset_conflicts + 1
+            if (was.ev.level or 0) <= Evidence.OBSERVED then
+              was.dx, was.dy, was.flip = q.dx, q.dy, q.flip
+            end
           end
         end
 
@@ -429,6 +450,26 @@ imgui.register(function()
   if #ui.disagreements > 0 then
     imgui.TextColored(255, 200, 87, 255,
       ("%d label disagreement(s) recorded"):format(#ui.disagreements))
+  end
+
+  -- FOCUS + CLEAR. Both exist because accumulated data goes stale the moment
+  -- the rules for collecting it change, and because studying one move is far
+  -- more productive than sampling everything at once.
+  imgui.TextColored(220, 220, 220, 255,
+    ("focus: %s   offset conflicts: %d"):format(ui.focus or "(all moves)",
+                                                ui.offset_conflicts))
+  if imgui.Button and imgui.Button("clear data") then
+    store = Obs.merge(Obs.new(), nil)
+    ui.layout, ui.seen, ui.tags = {}, {}, {}
+    ui.disagreements, ui.offset_conflicts = {}, 0
+    state.merged_positions, state.last_composite = nil, nil
+    SpriteExplorer.forget()
+    ui.last_write = JsonFile.write_object_to_json_file(snapshot(), OBS_PATH)
+      and "cleared" or "CLEAR FAILED"
+  end
+  if state.block and imgui.Button
+     and imgui.Button(ui.focus and "unfocus" or ("focus " .. state.block.label)) then
+    ui.focus = ui.focus and nil or state.block.label
   end
 
   -- The assembled sprite, from OBSERVED offsets. Above the table because it

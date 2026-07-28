@@ -501,3 +501,49 @@ H.test("sprite explorer: the composite is scaled to fit, never larger than its b
   H.assert.eq(select(1, SE.draw_size(0, 0)), 0, "a zero canvas is not divided by")
   H.assert.eq(select(1, SE.draw_size(nil, nil)), 0)
 end)
+
+--[[ Matches must prove they belong to this sprite.
+
+  The failure that matters: binding a piece to any object carrying its tile
+  number. Observed live -- the panel reported "5/5 pieces on screen" for a
+  jumping punch while the character was standing, and two runs of the SAME
+  frame produced different offsets. Frame-relative offsets are identical
+  every time by definition, so differing ones prove the matches were not
+  measurements of the same thing.
+]]
+H.test("sprite explorer: a match in a different palette bank is rejected", function()
+  local objs = {
+    { tile = 0x34F82, x = 100, y = 100, pal = 0x0A },   -- anchor
+    { tile = 0x34F77, x = 116, y = 116, pal = 0x0A },   -- ours
+    { tile = 0x34F7E, x = 120, y = 120, pal = 0x1F },   -- someone else's
+  }
+  local pos, _, _, _, rejected = SE.positions(
+    { 0x4F82, 0x4F77, 0x4F7E }, 0x30000, objs)
+  H.assert.eq(pos[2] ~= nil, true, "same bank is kept")
+  H.assert.eq(pos[3], nil, "a different bank is not this character's sprite")
+  H.assert.eq(rejected, 1, "and the rejection is counted, not hidden")
+end)
+
+H.test("sprite explorer: a match far from the anchor is rejected", function()
+  local objs = {
+    { tile = 0x34F82, x = 100, y = 100, pal = 0x0A },
+    { tile = 0x34F77, x = 116, y = 116, pal = 0x0A },
+    { tile = 0x34F7E, x = 700, y = 100, pal = 0x0A },   -- across the screen
+  }
+  local pos, _, _, _, rejected = SE.positions(
+    { 0x4F82, 0x4F77, 0x4F7E }, 0x30000, objs)
+  H.assert.eq(pos[2] ~= nil, true)
+  H.assert.eq(pos[3], nil, "a limb 600px away is not a limb")
+  H.assert.eq(rejected, 1)
+end)
+
+H.test("sprite explorer: objects without a palette are not rejected for it", function()
+  -- objtap always reports pal, but a fake or an older build might not, and
+  -- absent data must not be read as disagreement.
+  local objs = {
+    { tile = 0x34F82, x = 100, y = 100 },
+    { tile = 0x34F77, x = 116, y = 116 },
+  }
+  local pos = SE.positions({ 0x4F82, 0x4F77 }, 0x30000, objs)
+  H.assert.eq(pos[2] ~= nil, true, "missing palette is unknown, not wrong")
+end)
