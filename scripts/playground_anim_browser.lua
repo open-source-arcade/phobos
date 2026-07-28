@@ -137,9 +137,30 @@ local function current()
     -- AnimIndex does, from the table's own base.
     local ok, off = pcall(reader.u16, r.addr + ui.index * 2)
     addr = (ok and off and off > 0) and (r.addr + off) or nil
+    --[[ THE PAGE FOR A RAW RUN, which is not the live player's.
+
+      This used the LIVE player's bank, which works only by coincidence:
+      browsing Bulleta's Hurt table while Demitri is live renders correctly
+      because they happen to share page 0x30000. A run belonging to any
+      0x00000 or 0x20000 character renders with the wrong tiles entirely --
+      and most of the 79 runs belong to SOME character, since 53 of them sit
+      within 0x8000 of one.
+
+      So the default is the NEAREST character's page, which is right whenever
+      the run really is theirs, and it is steppable because adjacency is a
+      hint rather than ownership.
+    ]]
     local page
-    local okb, bank = pcall(memory.readword, MemoryMap.P1_BASE + 0x18)
-    if okb then page = SpriteExplorer.page_from_struct(bank) end
+    if ui.page_override then
+      page = ui.page_override
+    else
+      local id = CHAR_ID_BY_CODE[r.nearest]
+      page = id and GfxBanks.page_for(id) or nil
+      if not page then
+        local okb, bank = pcall(memory.readword, MemoryMap.P1_BASE + 0x18)
+        if okb then page = SpriteExplorer.page_from_struct(bank) end
+      end
+    end
     return ("raw 0x%06X"):format(r.addr), addr, page
   end
   local ch = CHARS[ui.ci]
@@ -187,6 +208,20 @@ imgui.register(function()
     if imgui.Button and imgui.Button("run >") then
       ui.ri = ((ui.ri or 1)) % #UNOWNED + 1; ui.index, ui.frame = 0, 1
     end
+    -- Page stepper, since the nearest character is only a guess at ownership.
+    if imgui.Button and imgui.Button("page >") then
+      local order = { [0] = 0x10000, [0x10000] = 0x20000,
+                      [0x20000] = 0x30000, [0x30000] = false }
+      local cur = ui.page_override
+      if cur == nil then ui.page_override = 0
+      else ui.page_override = order[cur] end
+      if ui.page_override == false then ui.page_override = nil end
+    end
+    imgui.SameLine()
+    imgui.TextColored(150, 155, 160, 255,
+      ui.page_override and ("page forced 0x%05X"):format(ui.page_override)
+                        or "page from nearest char")
+
     local r = UNOWNED[ui.ri or 1]
     imgui.SameLine()
     if r then
