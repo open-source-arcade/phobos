@@ -750,6 +750,92 @@ def cmd_export(n: Namer, chars: list[str] | None, out: Path) -> int:
     return 0
 
 
+
+BANKS_OUT = (Path(__file__).resolve().parent.parent
+             / "scripts" / "state" / "gfx-banks.lua")
+
+# SetPlayerGraphicsBank's table: MOVE.W (PC,D0.W,$12) with the extension word
+# at 0x0282C2, so base = 0x0282C2 + 0x12.
+BANK_TABLE = 0x0282D4
+BANK_COUNT = 20     # 19 PalMod units plus the slot after Phobos
+
+CHAR_NAMES = {
+    0x00: "Bulleta", 0x01: "Demitri", 0x02: "Gallon", 0x03: "Victor",
+    0x04: "Zabel", 0x05: "Morrigan", 0x06: "Anakaris", 0x07: "Felicia",
+    0x08: "Bishamon", 0x09: "Aulbath", 0x0A: "Sasquatch", 0x0B: "Q-Bee",
+    0x0C: "Lei-Lei", 0x0D: "Lilith", 0x0E: "Jedah", 0x0F: "Dark Gallon",
+    0x10: "Oboro Bishamon", 0x11: "Anita", 0x12: "Phobos",
+}
+
+
+def cmd_write_banks() -> int:
+    """Emit scripts/state/gfx-banks.lua -- every character's tile page.
+
+    Read from the table SetPlayerGraphicsBank indexes by CHAR_ID, so this is
+    the game's own answer rather than an inference from what was on screen.
+    Two independent confirmations: Demitri (1) gives 0x30000 and Morrigan (5)
+    gives 0x00000, both matching live captures.
+
+    Worth committing because it unblocks every character at once. Until now
+    the page had to be inferred per session from tiles that happened to be
+    drawn, which needed the character to be playing and could be defeated by
+    a single coincidental collision.
+    """
+    dump, _u8, u16, _u32 = _rom()
+    b = dump(BANK_TABLE, BANK_TABLE + BANK_COUNT * 2)
+    rows = []
+    for i in range(BANK_COUNT):
+        w = u16(b, BANK_TABLE, BANK_TABLE + i * 2)
+        page = (w & 0x6000) << 3
+        name = CHAR_NAMES.get(i, "?")
+        rows.append(f'  [0x{i:02X}] = {{ bank = 0x{w:04X}, page = 0x{page:05X}, '
+                    f'name = "{name}" }},')
+    BANKS_OUT.write_text(f'''--[[
+  Per-character tile page, decoded from ROM. DO NOT HAND-EDIT.
+  Regenerate with: tools/anim_names_from_rom.py --write-banks
+
+  SetPlayerGraphicsBank (0x0282B8) is four instructions:
+
+      MOVEQ  #0,D0
+      MOVE.B (A6+$0382),D0             D0 = CHAR_ID
+      ADD.W  D0,D0                     x2, word table
+      MOVE.W (PC,D0.W,$12),(A6+$0018)  table 0x{BANK_TABLE:06X} -> player+0x18
+
+  The page is (bank & 0x6000) << 3 -- one of 0x00000/0x10000/0x20000/0x30000.
+  An on-screen tile is page + the 16-bit tile number stored in a piece
+  descriptor, which is why those numbers are meaningless on their own.
+
+  Confirmed at both ends against live capture: Demitri (CHAR_ID 1) renders in
+  0x30000 and Morrigan (5) in 0x00000.
+
+  Note memory-map.lua's GFX_BANK: player+0x18 holds this same word at
+  runtime, so it can be read live instead of looked up here. This table is
+  what lets a character's page be known WITHOUT them being on screen.
+]]
+
+local GfxBanks = {{}}
+
+GfxBanks.BY_CHAR_ID = {{
+{chr(10).join(rows)}
+}}
+
+function GfxBanks.page_for(char_id)
+  local e = GfxBanks.BY_CHAR_ID[char_id]
+  return e and e.page or nil
+end
+
+return GfxBanks
+''')
+    print(f"wrote {BANKS_OUT}")
+    pages = {}
+    for i in range(BANK_COUNT):
+        w = u16(b, BANK_TABLE, BANK_TABLE + i * 2)
+        pages.setdefault((w & 0x6000) << 3, []).append(CHAR_NAMES.get(i, "?"))
+    for pg in sorted(pages):
+        print(f"  page 0x{pg:05X}: {', '.join(pages[pg])}")
+    return 0
+
+
 def read_ptrs(path: Path) -> dict[int, int]:
     """anim_ptr -> count, from an ndjson capture. Tolerant of nesting."""
     out: dict[int, int] = {}
@@ -924,6 +1010,8 @@ def main() -> int:
                    help="regenerate scripts/state/anim-names.lua from ROM")
     g.add_argument("--write-inputs", action="store_true",
                    help="regenerate scripts/state/input-checks.lua")
+    g.add_argument("--write-banks", action="store_true",
+                   help="regenerate scripts/state/gfx-banks.lua (per-character page)")
     g.add_argument("--export", action="store_true",
                    help="write docs/vsav-animations.json: every frame, structured")
     g.add_argument("--arrange", type=Path, metavar="OBS.json",
@@ -958,6 +1046,8 @@ def main() -> int:
         return cmd_write(n, chars)
     if a.write_inputs:
         return cmd_write_inputs(ann)
+    if a.write_banks:
+        return cmd_write_banks()
     if a.export:
         chars = [c.strip().upper() for c in a.only.split(",")] if a.only else None
         return cmd_export(n, chars, EXPORT_OUT)
