@@ -76,3 +76,57 @@ H.test("sprite explorer: screen_tiles ignores objects with no tile", function()
   H.assert.eq(s[0x336D2], 2, "counted twice")
   H.assert.eq(s[nil], nil)
 end)
+
+--[[ The panel must not change height with its contents.
+
+  Piece counts run 1..32 and the diagnostic lines come and go with the state,
+  so a panel that draws only what it has jitters every tick -- unreadable
+  exactly while the game is moving. The binding has no BeginChild or Dummy, so
+  the guarantee has to come from a fixed line budget. These pin it.
+]]
+local function count_lines(state)
+  local real, n = imgui, 0
+  imgui = {
+    Text = function() n = n + 1 end,
+    TextColored = function() n = n + 1 end,
+    Separator = function() end,
+    SameLine = function() end,
+  }
+  local ok, err = pcall(SE.draw, state)
+  imgui = real
+  if not ok then error(err) end
+  return n
+end
+
+local EXPECT = SE.HEADER_LINES + SE.ROWS
+
+local function frame(n)
+  local tiles, sizes = {}, {}
+  for i = 1, n do tiles[i], sizes[i] = 0x3000 + i, 0x00 end
+  return { list = 0x134B0A, tiles = tiles, sizes = sizes }
+end
+
+H.test("sprite explorer: panel height is constant across piece counts", function()
+  local block = { label = "DE_idle", frames = 12, confirmed = false }
+  for _, n in ipairs{ 1, 5, 16, 32 } do
+    H.assert.eq(count_lines{ player = "P1", ptr = 0x12C362, block = block,
+                             index = 1, frame = frame(n), screen = {} },
+                EXPECT, ("a %d-piece frame still draws %d lines"):format(n, EXPECT))
+  end
+end)
+
+H.test("sprite explorer: every state path draws the same height", function()
+  local block = { label = "DE_idle", frames = 12, confirmed = true }
+  -- unnamed pointer
+  H.assert.eq(count_lines{ player = "P1", ptr = 0x999999, screen = {} }, EXPECT,
+    "the UNNAMED path pads to the same height")
+  -- named, but no sprite-list for this frame
+  H.assert.eq(count_lines{ player = "P1", ptr = 0x12C362, block = block,
+                           index = 1, screen = {} }, EXPECT,
+    "a frame with no sprite-list pads too")
+  -- skipped tick, and a resolved page
+  H.assert.eq(count_lines{ player = "P1", ptr = 0x12C362, block = block, index = 1,
+                           frame = frame(4), screen = { [0x33001] = 1 },
+                           stale = true }, EXPECT,
+    "the skipped-tick notice does not add a line")
+end)

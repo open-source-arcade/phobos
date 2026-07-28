@@ -95,7 +95,25 @@ function SpriteExplorer.dims(size)
   return (size % 16) + 1, (math.floor(size / 16) % 16) + 1
 end
 
+--[[ A FIXED LINE BUDGET.
+
+  Piece counts run from 1 to 32 across frames, and the diagnostic lines come
+  and go with the state, so a panel that draws only what it has changes height
+  every tick. The result jitters under the "page" line and is unreadable while
+  the game is moving -- which is precisely when you are watching it.
+
+  The binding has no BeginChild, Dummy or SetCursorPos, so a scrolling region
+  is not available. Instead every path through draw() emits exactly
+  HEADER_LINES + ROWS lines, padding with blanks. Constant height, no jitter.
+]]
+SpriteExplorer.ROWS = 16          -- piece rows; the rest fold into "+N more"
+SpriteExplorer.HEADER_LINES = 7
+
 local function text(colour, s) imgui.TextColored(colour[1], colour[2], colour[3], colour[4], s) end
+
+local function blanks(n)
+  for _ = 1, math.max(0, n) do imgui.Text(" ") end
+end
 
 --[[ state = {
        player, char, ptr, prev_ptr,
@@ -106,77 +124,85 @@ local function text(colour, s) imgui.TextColored(colour[1], colour[2], colour[3]
      } ]]
 function SpriteExplorer.draw(state)
   local changed = state.ptr ~= state.prev_ptr
+  local used = 0                       -- header lines emitted, for the pad
+  local function line(colour, s) text(colour, s); used = used + 1 end
 
-  text(WHITE, ("%s   ptr "):format(state.player or "P1"))
-  imgui.SameLine()
-  text(changed and HOT or DIM, ("0x%06X"):format(state.ptr or 0))
+  line(WHITE, ("%s   ptr 0x%06X%s"):format(
+    state.player or "P1", state.ptr or 0, changed and "  *" or ""))
 
   if not state.block then
-    text(RED, "UNNAMED — this pointer is in no annotated block")
-    text(DIM, "Either an unnamed gap, or a character the annotations")
-    text(DIM, "do not cover. Demitri is the one with 111 named moves.")
+    line(RED, "UNNAMED - this pointer is in no annotated block")
+    line(DIM, "an unnamed gap, or a character the annotations do not cover")
+    line(DIM, "Demitri is the one with 111 named moves")
+    blanks(SpriteExplorer.HEADER_LINES - used + SpriteExplorer.ROWS)
     return
   end
 
-  text(GREEN, state.block.label)
-  imgui.SameLine()
-  text(WHITE, ("  frame %d/%d"):format(state.index or 0, state.block.frames))
-
-  text(state.block.confirmed and GREEN or DIM,
+  line(GREEN, ("%s   frame %d/%d"):format(
+    state.block.label, state.index or 0, state.block.frames))
+  line(state.block.confirmed and GREEN or DIM,
        state.block.confirmed and "confirmed by input"
                              or "label UNCONFIRMED (Ghidra annotation, untested)")
 
   local frame = state.frame
   if not frame then
-    text(RED, "no sprite-list recorded for this frame")
+    line(RED, "no sprite-list recorded for this frame")
+    blanks(SpriteExplorer.HEADER_LINES - used + SpriteExplorer.ROWS)
     return
   end
 
   local tiles, sizes = frame.tiles or {}, frame.sizes or {}
   local page, hits, total = SpriteExplorer.resolve_page(tiles, state.screen or {})
 
-  text(WHITE, ("sprite-list 0x%06X   pieces %d"):format(frame.list or 0, #tiles))
+  line(WHITE, ("sprite-list 0x%06X   pieces %d"):format(frame.list or 0, #tiles))
 
   -- A skipped tick has nothing freshly drawn to compare against. Saying so is
-  -- the difference between "the database is wrong" and "there is no evidence
-  -- this tick" -- which is exactly the distinction that makes a wall of red
-  -- misleading rather than informative.
-  if state.stale then
-    text(HOT, "tick SKIPPED - comparison held from the last drawn frame")
-  end
+  -- the difference between "the database is wrong" and "no evidence this
+  -- tick" -- the distinction that makes a wall of red misleading.
+  line(state.stale and HOT or DIM,
+       state.stale and "tick SKIPPED - comparison held from last drawn frame" or " ")
 
   if page then
-    text(GREEN, ("page 0x%05X   %d/%d pieces on screen"):format(page, hits, total))
+    line(GREEN, ("page 0x%05X   %d/%d pieces on screen"):format(page, hits, total))
+    line(DIM, " ")
   else
-    text(RED, ("page UNRESOLVED   best %d/%d"):format(hits, total))
+    line(RED, ("page UNRESOLVED   best %d/%d"):format(hits, total))
     -- Before blaming the database, check the obvious alternative: the screen
     -- may be showing the PREVIOUS animation frame. The drawn image lags the
-    -- logic state (the same delay cps2-hitboxes compensates for with its
-    -- delay buffer), so at a transition the live pointer has already moved on
-    -- while the pixels have not. That is a timing fact, not a mismatch, and
-    -- calling it out is the difference between a diagnosis and a wall of red.
+    -- logic state (the delay cps2-hitboxes compensates for with its delay
+    -- buffer), so at a transition the pointer has moved on and the pixels
+    -- have not. A timing fact, not a mismatch.
     local lag = state.prev_frame and state.prev_frame.tiles
-    if lag then
-      local lp, lh = SpriteExplorer.resolve_page(lag, state.screen or {})
-      if lp and lh > hits then
-        text(HOT, ("screen matches the PREVIOUS frame (%d/%d on page 0x%05X)")
-                    :format(lh, #lag, lp))
-        text(DIM, "display lag, not a database error — the pointer moved first.")
-      end
+    local lp, lh = nil, 0
+    if lag then lp, lh = SpriteExplorer.resolve_page(lag, state.screen or {}) end
+    if lp and lh > hits then
+      line(HOT, ("screen shows the PREVIOUS frame (%d/%d) - display lag")
+                  :format(lh, #lag))
+    else
+      line(DIM, "0 hits can also mean this player is simply not drawing")
     end
-    text(DIM, "0 hits can also mean this player simply is not drawing;")
-    text(DIM, "a tie means two pages score alike — neither is trusted.")
   end
 
   imgui.Separator()
-  for _, row in ipairs(SpriteExplorer.compare(tiles, sizes, page, state.screen or {})) do
+
+  local rows = SpriteExplorer.compare(tiles, sizes, page, state.screen or {})
+  local shown = math.min(#rows, SpriteExplorer.ROWS)
+  for i = 1, shown do
+    local row = rows[i]
     local w, h = SpriteExplorer.dims(row.size)
-    text(row.drawn and GREEN or RED,
-         ("  0x%04X  %s  %s"):format(
-            row.tile,
-            w and ("%dx%d"):format(w, h) or "?x?",
-            row.resolved and ("-> 0x%05X"):format(row.resolved) or "-"))
+    -- The last visible row doubles as the overflow notice, so a 32-piece
+    -- frame still occupies exactly ROWS lines.
+    if i == shown and #rows > SpriteExplorer.ROWS then
+      text(DIM, ("  ... and %d more piece(s)"):format(#rows - shown + 1))
+    else
+      text(row.drawn and GREEN or RED,
+           ("  0x%04X  %s  %s"):format(
+              row.tile,
+              w and ("%dx%d"):format(w, h) or "?x?",
+              row.resolved and ("-> 0x%05X"):format(row.resolved) or "-"))
+    end
   end
+  blanks(SpriteExplorer.HEADER_LINES - used + SpriteExplorer.ROWS - shown)
 end
 
 return SpriteExplorer
