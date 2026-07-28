@@ -170,3 +170,52 @@ H.test("sprite explorer: degrades to the numeric list without the tilegfx bindin
   H.assert.eq(SE.draw_piece(0x336D2, 0x00, 0x0A), false,
     "draw_piece reports it drew nothing so the caller can fall back")
 end)
+
+--[[ Placeholders keep the grid still.
+
+  The failure that matters: rows that reflow. Piece shapes change every
+  animation frame, so a row that draws only as many slots as it has tiles
+  makes the whole table shift horizontally 60 times a second -- which is what
+  it did, and why it was unreadable while the game moved.
+]]
+H.test("sprite explorer: the placeholder is a well-formed 16x16 GD string", function()
+  local s = SE.placeholder()
+  H.assert.eq(#s, 11 + 16 * 16 * 4, "eleven-byte header plus four bytes a pixel")
+  H.assert.eq(s:byte(1), 0xFF, "GD magic")
+  H.assert.eq(s:byte(2), 0xFE, "truecolour")
+  H.assert.eq(s:byte(3) * 256 + s:byte(4), 16, "width, big-endian")
+  H.assert.eq(s:byte(5) * 256 + s:byte(6), 16, "height, big-endian")
+  H.assert.eq(s:byte(7) ~= 0, true, "non-zero marker required for truecolour")
+  H.assert.eq(SE.placeholder(), s, "cached; a panel redraws at 60fps")
+end)
+
+H.test("sprite explorer: every piece occupies the same number of slots", function()
+  -- Stub the bindings the real panel would have, counting images drawn.
+  local real_imgui, real_tilegfx = imgui, tilegfx
+  local drawn = 0
+  imgui = { Image = function() drawn = drawn + 1 end, SameLine = function() end }
+  tilegfx = { tile = function() return "x" end }
+
+  local counts = {}
+  for _, size in ipairs{ 0x00, 0x01, 0x42, 0x33 } do   -- 1x1, 2x1, 3x5, 4x4
+    drawn = 0
+    SE.draw_piece(0x33000, size, 0x0A)
+    counts[#counts + 1] = drawn
+  end
+  imgui, tilegfx = real_imgui, real_tilegfx
+
+  for _, n in ipairs(counts) do
+    H.assert.eq(n, SE.MAX_TILES_PER_PIECE,
+      "a 1x1 and a 3x5 piece must take the same room, or rows shift")
+  end
+end)
+
+H.test("sprite explorer: a piece still reports whether any REAL tile was drawn", function()
+  local real_imgui, real_tilegfx = imgui, tilegfx
+  imgui = { Image = function() end, SameLine = function() end }
+  tilegfx = { tile = function() return nil end }   -- no tile available
+  local drew = SE.draw_piece(0x33000, 0x00, 0)
+  imgui, tilegfx = real_imgui, real_tilegfx
+  H.assert.eq(drew, false,
+    "placeholders alone are not a drawn sprite, so the caller can still fall back")
+end)

@@ -128,7 +128,22 @@ SpriteExplorer.HEADER_LINES = 7
   grid is drawable; only the between-piece offsets are missing.
 ]]
 SpriteExplorer.SCALE = 2                 -- 16x16 is unreadably small at 1:1
-SpriteExplorer.MAX_TILES_PER_PIECE = 8   -- keeps one piece to one row
+
+--[[ Why the tile cap is low, and why the LABEL comes first.
+
+  The first version drew images then the label. Every row began with a
+  different number of images, so the text column landed at a different x on
+  every row -- and, because piece counts and sizes change as the animation
+  advances, at a different x every FRAME. The table looked like it was
+  vibrating.
+
+  Two fixes, both about giving the eye something that stays put: the label is
+  drawn first at a fixed width so the left column is a stable ruler, and the
+  tile cap is low so row widths stay within a narrow band instead of ranging
+  from one tile to twelve. A piece wider than the cap says so in its label
+  rather than growing the row.
+]]
+SpriteExplorer.MAX_TILES_PER_PIECE = 4
 
 -- True when the emulator is new enough to draw tiles at all. Older builds
 -- have neither binding, and the panel must degrade to the numeric list
@@ -137,26 +152,72 @@ function SpriteExplorer.can_draw_tiles()
   return tilegfx ~= nil and tilegfx.tile ~= nil and imgui.Image ~= nil
 end
 
--- Draws one piece as its own w x h grid. Returns true if anything was drawn.
+--[[ A placeholder tile, so every row occupies the same slots.
+
+  Rows with fewer tiles than the cap used to be short, which let the grid
+  reflow horizontally as pieces changed. Filling the gap with a visible-but-
+  quiet slot keeps every row the same width and height, so only the CONTENT
+  changes between frames, not the layout.
+
+  Built here as a GD string rather than asking the emulator for one: it is a
+  fixed 16x16 image, and the format is eleven bytes of header plus four bytes
+  a pixel. gd alpha is 0-127 and INVERTED (0 opaque, 127 transparent), so 100
+  is faint. Cached because it never changes and a panel redraws at 60fps.
+]]
+local placeholder_gd = nil
+function SpriteExplorer.placeholder()
+  if placeholder_gd then return placeholder_gd end
+  local b = { string.char(0xFF, 0xFE, 0, 16, 0, 16, 1, 0, 0, 0, 0) }
+  -- A faint dotted cell: dim at the edges, empty inside, so a run of empty
+  -- slots reads as structure rather than as sprite data.
+  for y = 0, 15 do
+    for x = 0, 15 do
+      local edge = (x == 0 or y == 0 or x == 15 or y == 15)
+      if edge and (x + y) % 4 == 0 then
+        b[#b + 1] = string.char(100, 90, 90, 105)
+      else
+        b[#b + 1] = string.char(127, 0, 0, 0)   -- fully transparent
+      end
+    end
+  end
+  placeholder_gd = table.concat(b)
+  return placeholder_gd
+end
+
+--[[ Draws one piece, always occupying MAX_TILES_PER_PIECE slots.
+
+  Returns true if any real tile was drawn. Padding with placeholders rather
+  than stopping early is what keeps the table still: a 1x1 piece and a 3x4
+  piece take the same room, so the rows below do not shift when the animation
+  advances to a frame with differently-shaped pieces.
+]]
 function SpriteExplorer.draw_piece(tile, size, pal)
   if not SpriteExplorer.can_draw_tiles() then return false end
   local w, h = SpriteExplorer.dims(size)
   w, h = w or 1, h or 1
   local px = 16 * SpriteExplorer.SCALE
-  local drew, budget = false, SpriteExplorer.MAX_TILES_PER_PIECE
-  for row = 0, h - 1 do
-    for col = 0, w - 1 do
-      if budget <= 0 then break end
-      -- CPS2 lays a block's tiles out consecutively, across then down.
-      local ok, s = pcall(tilegfx.tile, tile + row * w + col, pal or 0)
-      if ok and s then
-        if drew then imgui.SameLine() end
-        pcall(imgui.Image, s, px, px)
-        drew, budget = true, budget - 1
-      end
+  local cap = SpriteExplorer.MAX_TILES_PER_PIECE
+  local drawn_any, slots = false, 0
+
+  for i = 0, w * h - 1 do
+    if slots >= cap then break end
+    -- CPS2 lays a block's tiles out consecutively, across then down.
+    local ok, s = pcall(tilegfx.tile, tile + i, pal or 0)
+    if ok and s then
+      if slots > 0 then imgui.SameLine() end
+      pcall(imgui.Image, s, px, px)
+      drawn_any, slots = true, slots + 1
     end
   end
-  return drew
+
+  -- Fill the rest of the row so its width is constant.
+  local ph = SpriteExplorer.placeholder()
+  while slots < cap do
+    if slots > 0 then imgui.SameLine() end
+    pcall(imgui.Image, ph, px, px)
+    slots = slots + 1
+  end
+  return drawn_any
 end
 
 --[[ Which palette bank this frame's pieces are drawn with.
@@ -273,20 +334,24 @@ function SpriteExplorer.draw(state)
     if i == shown and #rows > SpriteExplorer.ROWS then
       text(DIM, ("  ... and %d more piece(s)"):format(#rows - shown + 1))
     else
-      -- The sprite first, the data as its label. Drawing needs the RESOLVED
-      -- (page + tile) number, since that is what indexes the decoded gfx ROM
-      -- -- the stored 16-bit number alone lands in the wrong 64K page.
-      local drew = false
-      if row.resolved then
-        drew = SpriteExplorer.draw_piece(row.resolved, row.size, state.pal)
-        if drew then imgui.SameLine() end
-      end
+      -- LABEL FIRST, at a fixed width. Drawn before the images so the left
+      -- column stays put: with images first, the text landed at a different x
+      -- on every row and every frame, which is what made the table vibrate.
+      -- The width is padded rather than natural so a 1x1 and a 12x1 piece
+      -- still line up.
+      local over = (w and h) and (w * h > SpriteExplorer.MAX_TILES_PER_PIECE)
       text(row.drawn and GREEN or RED,
-           ("%s0x%04X  %s  %s"):format(
-              drew and " " or "  ",
+           ("  0x%04X %-4s %-11s%s"):format(
               row.tile,
               w and ("%dx%d"):format(w, h) or "?x?",
-              row.resolved and ("-> 0x%05X"):format(row.resolved) or "-"))
+              row.resolved and ("0x%05X"):format(row.resolved) or "-",
+              over and " +" or "  "))
+      -- Drawing needs the RESOLVED (page + tile) number: the stored 16-bit
+      -- number alone indexes the wrong 64K page of the decoded gfx ROM.
+      if row.resolved and SpriteExplorer.can_draw_tiles() then
+        imgui.SameLine()
+        SpriteExplorer.draw_piece(row.resolved, row.size, state.pal)
+      end
     end
   end
   blanks(SpriteExplorer.HEADER_LINES - used + SpriteExplorer.ROWS - shown)
