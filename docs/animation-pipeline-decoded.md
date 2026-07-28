@@ -138,8 +138,27 @@ independent annotation efforts agreeing on the same indices is what makes a
 name learned on one character apply to that index on all fifteen -- which
 matters, because only Demitri and Bishamon are meaningfully annotated.
 
-Committed as `scripts/state/anim-index.lua`. All fifteen tables decode,
-48-64 entries each.
+Committed as `scripts/state/anim-index.lua`. Sixteen characters, 828 indexed
+animations.
+
+**Gallon has no `GA_anim_table` annotation** and was therefore simply absent
+from the index. Found by structure instead: scanning the gap between Demitri's
+table and Victor's for a run of 16-bit offsets whose entries resolve to frame
+records pointing at `0x0002`-headed blocks yields **exactly one** candidate,
+`0x13B494` with 56 entries -- squarely in the profile of the annotated tables.
+It carries the label `GA_Projectile_Anim_Start`, which reads like a marker
+dropped at the start of a region rather than a description of the table.
+Marked INFERRED, not asserted.
+
+`[OPEN]` **Dark Gallon (`0x12`) and Oboro Bishamon (`0x18`) are still missing.**
+They have `CHAR_ID`s and graphics-bank entries but no annotated table, and the
+region past Jedah offers several candidates (`0x2837EC` 55 entries, `0x283750`
+35, `0x2776CA` 26) with nothing yet distinguishing which belongs to whom. Not
+guessed.
+
+`[OPEN]` **Hyper Zabel has no `CHAR_ID` of its own**, so it has no
+graphics-bank row; the browser falls back to Zabel's page. An assumption a
+variant shares its base character's tile page -- plausible, unconfirmed.
 
 `[OPEN]` **Not a complete animation list.** Demitri has 111 named blocks
 against 49 table entries. This covers states reached by index -- movement,

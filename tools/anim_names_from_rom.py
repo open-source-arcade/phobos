@@ -758,14 +758,31 @@ BANKS_OUT = (Path(__file__).resolve().parent.parent
 # SetPlayerGraphicsBank's table: MOVE.W (PC,D0.W,$12) with the extension word
 # at 0x0282C2, so base = 0x0282C2 + 0x12.
 BANK_TABLE = 0x0282D4
-BANK_COUNT = 20     # 19 PalMod units plus the slot after Phobos
+BANK_COUNT = 0x19   # through Oboro at 0x18
 
+#[[ AUTHORITATIVE, from scripts/utilities/game_memory.lua -- NOT invented.
+#
+# The first version of this table was reconstructed from PalMod's unit order
+# and was OFF BY ONE from 0x0B, because 0x0B is Random Select and I filled it
+# with Q-Bee. Everything after shifted:
+#
+#     0x0D  Lei-Lei   (I had Lilith)   -> page 0x30000 instead of 0x00000
+#     0x0F  Jedah     (I had D.Gallon) -> page 0x00000 instead of 0x20000
+#
+# Those are exactly the two characters that rendered scrambled: the
+# arrangement was right and the tiles came from the wrong 64K page.
+#
+# game_memory.lua's own comment notes a hand-written duplicate of this table
+# once shipped with Demitri and Morrigan inverted -- the same class of
+# mistake, which is why that file exports the mapping rather than inviting
+# copies. This one is transcribed from it deliberately, and the two entries
+# it lacks (Anita, Phobos) are left out rather than guessed.
 CHAR_NAMES = {
     0x00: "Bulleta", 0x01: "Demitri", 0x02: "Gallon", 0x03: "Victor",
     0x04: "Zabel", 0x05: "Morrigan", 0x06: "Anakaris", 0x07: "Felicia",
-    0x08: "Bishamon", 0x09: "Aulbath", 0x0A: "Sasquatch", 0x0B: "Q-Bee",
-    0x0C: "Lei-Lei", 0x0D: "Lilith", 0x0E: "Jedah", 0x0F: "Dark Gallon",
-    0x10: "Oboro Bishamon", 0x11: "Anita", 0x12: "Phobos",
+    0x08: "Bishamon", 0x09: "Aulbath", 0x0A: "Sasquatch",
+    0x0B: "Random Select", 0x0C: "Q-Bee", 0x0D: "Lei-Lei", 0x0E: "Lilith",
+    0x0F: "Jedah", 0x12: "Dark Gallon", 0x18: "Oboro",
 }
 
 
@@ -926,6 +943,28 @@ def cmd_write_index(ann: dict[int, dict]) -> int:
         for a, v in ann.items()
         if (m := CHAR_TABLE.match(v.get("label", "")))
     )
+
+    #[[ GALLON HAS NO <XX>_anim_table ANNOTATION, so he was simply absent.
+    #
+    # Found by structure instead of by label: scanning the gap between
+    # Demitri's table and Victor's for a run of 16-bit offsets whose entries
+    # resolve to frame records pointing at 0x0002-headed sprite-list blocks
+    # yields EXACTLY ONE candidate, 0x13B494 with 56 entries -- squarely in
+    # the profile of the annotated tables (BU 46, DE 49, ZA 57, MO 56, AN 56).
+    #
+    # It is annotated GA_Projectile_Anim_Start, which reads like a label
+    # dropped at the start of a region rather than a description of the table.
+    #
+    # MARKED INFERRED, not asserted. The address is structurally sound and it
+    # is the only candidate in the right place, but nothing has confirmed the
+    # table is Gallon's rather than something else of his. If Gallon browses
+    # as another character's animations, this is the line at fault.
+    INFERRED = {0x13B494: "GA"}
+    have = {ch for _, ch in tables}
+    for addr, ch in INFERRED.items():
+        if ch not in have:
+            tables.append((addr, ch))
+    tables.sort()
     if not tables:
         print("no <XX>_anim_table annotations found", file=sys.stderr)
         return 2
