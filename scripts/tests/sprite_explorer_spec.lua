@@ -655,3 +655,37 @@ H.test("sprite explorer: only the page bits of the bank word are used", function
   H.assert.eq(SE.page_from_struct(0xE000), 0x30000, "bit 15 is not a page bit")
   H.assert.eq(SE.page_from_struct(nil), nil, "a failed read is not page 0")
 end)
+
+H.test("sprite explorer: a pinned canvas holds one scale across an animation", function()
+  -- Frames of one move have different extents, so per-frame sizing made the
+  -- character appear to change SIZE between frames -- a rendering artefact,
+  -- not the sprite. A browser knows the whole animation and can pin it.
+  local real_imgui, real_tilegfx = imgui, tilegfx
+  imgui = { Image = function() end, SameLine = function() end,
+            Text = function() end, TextColored = function() end }
+  tilegfx = { tile = function() return string.rep("\0", 11 + 16 * 16 * 4) end }
+
+  local function comp(dx)
+    local f = { list = dx, tiles = { 0x100, 0x200 }, sizes = { 0x00, 0x00 } }
+    local _, w, h = SE.composite(f, 0x30000, 0,
+                                 { [1] = { dx = 0, dy = 0 }, [2] = { dx = dx, dy = 0 } })
+    return w, h
+  end
+
+  SE.pin_canvas(nil, nil)
+  local a = comp(16)
+  local b = comp(96)
+  H.assert.eq(a ~= b, true, "unpinned, extent drives the canvas")
+
+  SE.pin_canvas(128, 128)
+  local c = comp(16)
+  local d = comp(96)
+  H.assert.eq(c, d, "pinned, every frame shares one canvas and one scale")
+  H.assert.eq(c, 128)
+
+  -- Pinning must never clip: content still sets the floor.
+  local e = comp(300)
+  H.assert.eq(e >= 316, true, "a frame wider than the pin is not cut off")
+  SE.pin_canvas(nil, nil)
+  imgui, tilegfx = real_imgui, real_tilegfx
+end)

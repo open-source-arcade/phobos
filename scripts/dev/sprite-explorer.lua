@@ -664,6 +664,23 @@ function SpriteExplorer.rom_positions(frame, flip)
   return out
 end
 
+--[[ Force the canvas, so every frame of one animation renders at one scale.
+
+  The canvas normally follows each frame's own content. Across an animation
+  that means frames with different extents get different canvases, and
+  draw_size then scales them differently -- so the character appears to change
+  SIZE between frames of the same move. Reported from the browser, and it is
+  a rendering artefact, not the sprite.
+
+  A browser knows the whole animation up front, so it can measure the extent
+  once and pin the canvas for every frame. Set to nil to go back to
+  per-frame sizing, which is right for the live monitor where the next frame
+  is not known.
+]]
+function SpriteExplorer.pin_canvas(w, h)
+  SpriteExplorer.pinned_w, SpriteExplorer.pinned_h = w, h
+end
+
 function SpriteExplorer.composite(frame, page, pal, pos)
   if not (SpriteExplorer.can_draw_tiles() and frame and page and pos) then return nil end
   local tiles, sizes = frame.tiles or {}, frame.sizes or {}
@@ -710,6 +727,11 @@ function SpriteExplorer.composite(frame, page, pal, pos)
   local Q = SpriteExplorer.QUANTUM
   local W = math.ceil((maxx + 8) / Q) * Q
   local H = math.ceil((maxy + 8) / Q) * Q
+  -- A pinned canvas wins, but never clips: the content still sets the floor.
+  if SpriteExplorer.pinned_w then
+    W = math.max(SpriteExplorer.pinned_w, maxx)
+    H = math.max(SpriteExplorer.pinned_h or 0, maxy)
+  end
   SpriteExplorer.canvas_w, SpriteExplorer.canvas_h = W, H
 
   local ox = math.floor((W - maxx) / 2) + shiftx   -- centred, plus the shift

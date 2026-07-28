@@ -169,9 +169,47 @@ imgui.register(function()
   imgui.TextColored(150, 155, 160, 255,
     ("sprite-list 0x%06X   %d piece(s)"):format(f.list or 0, #f.tiles))
 
-  if page and #f.tiles > 0 then
+  --[[ WHY IT DID NOT DRAW, when it does not.
+
+    A blank panel is the least useful failure: "Anakaris did not load" could
+    be a missing page, a frame that would not decode, a refused composite or
+    an absent binding, and they need different fixes. Each is now named.
+  ]]
+  if not SpriteExplorer.can_draw_tiles() then
+    imgui.TextColored(255, 107, 107, 255,
+      "no tilegfx/imgui.Image binding -- emulator too old to draw tiles")
+  elseif not page then
+    imgui.TextColored(255, 107, 107, 255,
+      ("no tile page for %s -- CHAR_ID not resolved from gfx-banks"):format(ch))
+  elseif #f.tiles == 0 then
+    imgui.TextColored(150, 155, 160, 255, "no pieces in this frame")
+  else
+    -- Pin the canvas to the WHOLE animation's extent so every frame renders
+    -- at one scale. Measured once per (character, index) and cached.
+    local key = ("%s:%d"):format(ch, ui.index)
+    if ui.extent_key ~= key then
+      local mw, mh = 0, 0
+      for i = 1, math.min(len, RomAnim.MAX_FRAMES) do
+        local ff = RomAnim.frame(reader, addr, i)
+        local pp = ff and SpriteExplorer.rom_positions(ff, 0)
+        if pp then
+          for j, q in pairs(pp) do
+            local w = ((ff.sizes[j] or 0) % 16 + 1) * 16
+            local h = (math.floor((ff.sizes[j] or 0) / 16) % 16 + 1) * 16
+            if q.dx + w > mw then mw = q.dx + w end
+            if q.dy + h > mh then mh = q.dy + h end
+          end
+        end
+      end
+      ui.extent_key, ui.extent_w, ui.extent_h = key, mw, mh
+    end
+    SpriteExplorer.pin_canvas(ui.extent_w, ui.extent_h)
+
     local pos = SpriteExplorer.rom_positions(f, 0)
-    if pos then
+    if not pos then
+      imgui.TextColored(255, 107, 107, 255,
+        "no arrangement for this frame -- +0x06 missing or out of range")
+    else
       local img, w, h, placed, total =
         SpriteExplorer.composite(f, page, ui.pal or 0, pos)
       if img then
@@ -179,6 +217,9 @@ imgui.register(function()
         imgui.TextColored(143, 227, 136, 255,
           ("composite %dx%d   %d/%d pieces  [ROM]"):format(w, h, placed, total))
         pcall(imgui.Image, img, dw, dh)
+      else
+        imgui.TextColored(255, 107, 107, 255,
+          ("composite refused -- extent beyond the 512px guard, or 0 placed"))
       end
     end
   end
