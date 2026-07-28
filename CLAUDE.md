@@ -359,3 +359,46 @@ And prefer the instructions over the annotation prose when they
 disagree. `0x008E5E`'s comment says "% 31"; the instruction is
 `ANDI.W #$001F` -- mod 32. Assuming 31 gave 8/31 = 0.258 for a rate that
 is really 8/32 = 0.250, and cost an afternoon.
+
+### There is no single merged ROM image -- there are TWO, and they disagree
+
+The eight program ROMs in `fbneo-rr/roms/vsavj.zip` merge into one 4 MB
+image, but *which* 4 MB image depends on what you are reading, and picking
+the wrong one returns confident garbage rather than an error. Both cached
+under `.ghidra-cache/`:
+
+| image | built by | correct for |
+|---|---|---|
+| `program-image-true.bin` | mbdcps2 decryption | **code** -- disassembly, instruction fetches |
+| `program-image-data.bin` | concat + word byte-swap | **data** -- tables read by the running game |
+
+Two separate corrections are involved, and they are independent:
+
+1. **Byte order.** Concatenate `vm3j.03d` … `vm3j.10b` in that order (8 x
+   0x80000) and every 16-bit word is byte-swapped against the 68000's
+   big-endian view. `0xBCE7A` reads `11 00 2C 2C` where the address is
+   `0x112C2C`. `data_image()` in `tools/anim_names_from_rom.py` builds and
+   caches this.
+2. **Encryption, below `0x100000` only.** CPS2 decryption applies to
+   *instruction fetches*; data reads see the raw ROM. **1,044,428 of
+   1,048,576 bytes differ** between the two views there. From `0x100002`
+   up they are byte-identical -- only the single word AT `0x100000` differs,
+   2 of 3,145,728 bytes, the boundary itself. That is why the animation data
+   reads fine either way, and why this stayed invisible until the character
+   data tables at `0xBCE7A` were read and came back as noise.
+
+   Measured, not assumed: an earlier draft of this said "identical above
+   `0x100000`" and a spot check found the boundary word. State the range you
+   actually compared.
+
+Practical rule: **the disassembler's view is the wrong view for a data
+table below `0x100000`.** The tables at `0xBCE7A`/`0xBCEFA`/`0xBCF7A`/
+`0xBCFFA`/`0xBD07A` all live there.
+
+There is also a THIRD image-space gotcha, unrelated to either: the Ghidra
+image is *shifted* against the hardware above `0x15C000` -- `+0x00` below
+`0x15C000`, `+0x1C` to `0x1CBE00`, `+0xF4` beyond. Pass Ghidra addresses
+through `ghidra_rom.true_addr()`. Twelve characters' animation data read
+28 or 244 bytes short before this was found, and a subagent's report of
+`+0xF4` was dismissed because the three addresses spot-checked against it
+all happened to fall in agreeing regions.
