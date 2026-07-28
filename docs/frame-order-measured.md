@@ -8,13 +8,9 @@ Where the two disagree, that disagreement is the finding. Source:
 `scripts/investigate_frame_order.lua`, 240 frames, Demitri vs Morrigan,
 120 idle then 120 holding LP.
 
-> **The rates below were taken WITHOUT pinning the game speed**, so frames may
-> have been skipped during the capture. Rates counted per DRAWN frame are only
-> meaningful if drawn frames are every tick. `Dev.begin` now forces speed 0 for
-> every harness, so a re-run will be clean -- and the `Get_CPS2_Inputs` anomaly
-> below is the first thing to re-check, because frameskip is a candidate
-> explanation for it. Treat the ordering as sound and the absolute rates as
-> provisional.
+> Re-taken with the speed byte pinned to 0 (`# speed: forced to 0 (was 6)`).
+> The first capture ran at **speed 6** without pinning, and the difference is
+> worth keeping: see "The measurement regime was the answer" below.
 
 ---
 
@@ -22,21 +18,42 @@ Where the two disagree, that disagreement is the finding. Source:
 
 The rate says more than the label does.
 
-| routine | per frame | reading |
-|---|---|---|
-| `DrawFrame_Rendering` | **1.00** | the frame marker -- the only routine that fires exactly once |
-| `Walking_InputCheck` | 1.90 | **once per player** |
-| `Crouching_InputCheck` | 1.90 | once per player |
-| `Animate_Frame` `0x027F70` | 1.99 | once per player |
-| `INPUT_623+P_Check` | 2.00 | polled, twice |
-| `SetPlayerAnimation` | 2.72 | more than once per player |
-| `INPUT_236+P_Check` | 2.99 | polled, three times |
-| `check_frameskip` | 3.00 | exactly three |
-| `?_LoadSpriteData` | 8.08 | per drawn object, not per player |
-| `ReduceAnimationTimer` | 9.55 | per active entity -- players, projectiles, effects |
-| `Get_CPS2_Inputs` | 0.81 | **less than once per frame** `[OPEN]` |
-| `determine_if_frameskip` | 0.81 | tracks `Get_CPS2_Inputs` exactly |
-| `Attack_Did_Hit_Opponent_Hurtbox` | **0.07** | 18 firings in 240 frames -- an EVENT |
+240 frames, speed pinned to 0 so every tick is drawn.
+
+| routine | per frame | at speed 6 | reading |
+|---|---|---|---|
+| `DrawFrame_Rendering` | **1.00** | 1.00 | the frame marker |
+| `Get_CPS2_Inputs` | **1.00** | 0.81 | once per DRAWN frame |
+| `determine_if_frameskip` | **1.00** | 0.81 | tracks `Get_CPS2_Inputs` exactly |
+| `Walking_InputCheck` | 1.90 | 1.90 | **once per player** |
+| `Crouching_InputCheck` | 1.90 | 1.90 | once per player |
+| `Animate_Frame` `0x027F70` | 1.99 | 1.99 | once per player |
+| `INPUT_623+P_Check` | 2.00 | 2.00 | polled, twice |
+| `LoadAnimationById` | 2.07 | 2.04 | roughly per player |
+| `SetPlayerAnimation` | 2.75 | 2.72 | more than once per player `[OPEN]` |
+| `INPUT_236+P_Check` | 2.99 | 2.99 | polled, three times |
+| `check_frameskip` | 3.00 | 3.00 | exactly three |
+| `?_LoadSpriteData` | **10.00** | 8.08 | per drawn object -- an exact integer once pinned |
+| `ReduceAnimationTimer` | 10.19 | 9.55 | per active entity |
+| `Attack_Did_Hit_Opponent_Hurtbox` | **0.07** | 0.07 | 18 in 240 -- an EVENT |
+
+## The measurement regime was the answer `[MEASURED]`
+
+The first capture ran at **speed 6** without pinning, and reported
+`Get_CPS2_Inputs` at **0.81 per frame** -- less than once, which nothing
+explained and which was recorded as an open question about the game.
+
+It was arithmetic. Speed 6 skips 6 of 32 ticks, so `26/32 = 0.8125` of ticks
+are drawn. The routine runs once per DRAWN frame while the counter was
+counting TICKS, and `0.8125` is the number that came out. Pinning the speed
+moves it to exactly `1.00`.
+
+`?_LoadSpriteData` did the same thing more visibly: `8.08` unpinned,
+**exactly `10.00`** pinned. A ragged number becoming an exact integer is the
+signature of a measurement artefact rather than a property of the system.
+
+Two routines the labels suggest are related are NOT running together:
+`determine_if_frameskip` at 1.00 and `check_frameskip` at exactly 3.00.
 
 Never fired at all in 240 frames: `AnimationPrep`, `LoadHurtAnimation`,
 `Animate_Frame(0x0248F6)`, `SetPlayerGraphicsBank`. The last is expected --
@@ -67,12 +84,28 @@ right anchor for anything that needs to know a hit landed.
 checks run before the animation advance, which runs before sprite load, which
 runs before rendering:
 
+23 distinct orderings across 240 frames; the modal one covers 83. Cut at
+`DrawFrame_Rendering`, so the frame reads:
+
 ```
-INPUT_623+P_Check -> INPUT_236+P_Check -> Walking_InputCheck
-  -> Crouching_InputCheck -> Animate_Frame -> ReduceAnimationTimer
-  -> check_frameskip -> LoadAnimationById -> SetPlayerAnimation
-  -> ?_LoadSpriteData -> DrawFrame_Rendering
+DrawFrame_Rendering            <- the cut point
+  -> Get_CPS2_Inputs           read the pad
+  -> determine_if_frameskip    decide whether this tick draws
+  -> INPUT_623+P_Check         motion recognisers, polled
+  -> INPUT_236+P_Check
+  -> Walking_InputCheck        per player
+  -> Crouching_InputCheck
+  -> Animate_Frame             advance the animation
+  -> ReduceAnimationTimer
+  -> check_frameskip
+  -> LoadAnimationById         resolve any new animation
+  -> SetPlayerAnimation
+  -> ?_LoadSpriteData          build the sprite list
 ```
+
+Input is read first, moves are evaluated next, the animation advances, and
+sprite data is assembled last -- which is the order a fighting game ought to
+have, and is now supported by sequence rather than by assumption.
 
 **The first run's ordering was wrong, and looked fine.** It cut frames on the
 frameskip service tick and produced a sequence ENDING with `Get_CPS2_Inputs`
@@ -89,19 +122,15 @@ last is obviously wrong. A less obvious rotation would have been believed.
 
 ## Open
 
-- `[OPEN]` **Why do `Get_CPS2_Inputs` and `determine_if_frameskip` fire only
-  0.81 times per frame?** They track each other exactly (194 firings each in
-  240 frames), so they are on the same path. But this capture did NOT pin the
-  speed byte, so frameskip is a live candidate: if the frame counter advanced
-  on ticks the game did not draw, a per-drawn-frame routine would come out
-  below 1.0 for purely arithmetic reasons. Re-run with the speed pinned before
-  treating this as a property of the game.
+- ~~Why do `Get_CPS2_Inputs` and `determine_if_frameskip` fire only 0.81
+  times per frame?~~ **RESOLVED.** Frameskip at speed 6: `26/32 = 0.8125` of
+  ticks drawn. Both are exactly 1.00 once the speed is pinned.
 - `[OPEN]` `SetPlayerAnimation` at 2.72/frame is not a clean multiple of the
   two players. Either it is called more than once for one player, or something
   other than a player uses it.
 - `[OPEN]` `check_frameskip` at exactly 3.00 while `determine_if_frameskip` is
   at 0.81 -- two routines with frameskip in their names running at very
   different rates.
-- `[OPEN]` 26 distinct orderings is a lot for a deterministic loop. Worth
+- `[OPEN]` 23 distinct orderings is a lot for a deterministic loop. Worth
   checking whether the variance is real or an artefact of only recording each
   routine's FIRST firing per frame.
