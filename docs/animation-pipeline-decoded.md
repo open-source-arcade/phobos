@@ -38,6 +38,44 @@ Plus two things that are NOT in this data and must come from elsewhere:
 
 ---
 
+## Hitboxes are in the frame record `[MEASURED]`
+
+The 24-byte record carries the box ids, so an attack's active window is
+readable from ROM without performing the move.
+
+| offset | meaning | movement frames | attack frames |
+|---|---|---|---|
+| `+0x0A` | **attack box id** | `00` always | varies, non-zero when active |
+| `+0x09` | vulnerability box id `[OPEN]` | `01` always | varies alongside `+0x0A` |
+| `+0x10` | state flag | `0x7F` | `0x9F` |
+
+`+0x0A` is the same offset `cps2-hitboxes.lua` reads from `player+0x0A`, so
+the record is evidently copied into the struct each frame. What identifies it
+is not the coincidence of offsets but the behaviour: it is `00` on every frame
+of idle and walk, and non-zero only while an attack is active.
+
+Demitri's `5HP`, seven frames:
+
+```
+frame    1  2  3  4  5  6  7
+attack   0  0  5  6  0  0  0      ..##...
+vuln     1  1  8  9  9  9  1
+```
+
+**Two startup, two active, three recovery** -- frame data derived rather than
+transcribed, for any move of any character, without playing it.
+
+`[OPEN]` `+0x09` is called a vulnerability id here on the strength of varying
+alongside the attack id and being constant on movement. That is suggestive,
+not proof.
+
+`[OPEN]` **Resolving an id to a rectangle still needs the live box tables**,
+reached through `player+0x8C` (attack) and `+0x80/0x84/0x88/0x90`
+(vulnerability, pushbox), with the box at `table + (id << shift)`. Those are
+per-character live state, so the ROM browser can say WHICH box a frame uses
+but not yet where it is. The browser shows the ids and the active-window strip
+behind a toggle rather than drawing a guessed rectangle.
+
 ## Piece descriptor `[ROM]`
 
 `[tile#(word)][size][unused]`

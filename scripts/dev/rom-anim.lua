@@ -109,7 +109,32 @@ function RomAnim.frame(rd, anim_addr, index)
       if okx and oky then at[i + 1] = { s16(x), s16(y) } end
     end
   end
-  return { list = list, tiles = tiles, sizes = sizes, at = at, count = count }
+  --[[ BOX IDS, straight out of the frame record.
+
+    +0x0A is the ATTACK box id -- the same offset cps2-hitboxes reads from
+    player+0x0A, and the record is evidently copied into the struct. It is
+    00 on every frame of idle and walk, and non-zero only on attacking
+    frames, which is what identifies it.
+
+    +0x09 varies alongside it on attacks and is constant 01 on movement, so
+    it is box-related too -- most likely a vulnerability id. Marked as
+    UNCONFIRMED because "varies when attacks vary" is suggestive, not proof.
+
+    +0x10 reads 0x7F on movement and 0x9F on attacks: a state flag, not a
+    box.
+
+    Demitri's 5HP reads 00 00 05 06 00 00 00 across its seven frames --
+    two startup, two active, three recovery -- so the active window is
+    readable from ROM without playing the move.
+  ]]
+  local okb, atk = pcall(rd.u8, rec + 0x0A)
+  local okv, vuln = pcall(rd.u8, rec + 0x09)
+  local okf, flag = pcall(rd.u8, rec + 0x10)
+
+  return { list = list, tiles = tiles, sizes = sizes, at = at, count = count,
+           attack_id = okb and atk or nil,
+           vuln_id = okv and vuln or nil,
+           state_flag = okf and flag or nil }
 end
 
 --[[ How many frames an animation has.

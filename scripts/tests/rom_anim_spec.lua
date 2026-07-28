@@ -161,3 +161,35 @@ H.test("rom anim: length stops where the blocks stop being blocks", function()
   local n = R.length(reader(mem), 0x12DB8A)
   H.assert.eq(n, 2, "an in-range pointer to a non-block ends the walk")
 end)
+
+--[[ Box ids in the frame record.
+
+  +0x0A is the attack box id -- the same offset cps2-hitboxes reads from
+  player+0x0A. It is 00 on every frame of idle and walk and non-zero only on
+  attacking frames, which is what identifies it. +0x09 varies alongside it and
+  is constant on movement, so it is box-related; called a vulnerability id
+  here, unconfirmed.
+
+  Demitri's 5HP reads 00 00 05 06 00 00 00 across seven frames -- two startup,
+  two active, three recovery, without performing the move.
+]]
+H.test("rom anim: the attack box id comes out of the frame record", function()
+  local mem = demitri_8jlp()
+  mem[0x12DB8A + 0x0A] = 5      -- attack box 5
+  mem[0x12DB8A + 0x09] = 8
+  mem[0x12DB8A + 0x10] = 0x9F
+  local f = R.frame(reader(mem), 0x12DB8A, 1)
+  H.assert.eq(f.attack_id, 5, "+0x0A is the attack box")
+  H.assert.eq(f.vuln_id, 8, "+0x09 alongside it")
+  H.assert.eq(f.state_flag, 0x9F, "+0x10 is 0x9F on attacks, 0x7F on movement")
+end)
+
+H.test("rom anim: an idle frame reports no attack box", function()
+  local mem = demitri_8jlp()
+  mem[0x12DB8A + 0x0A] = 0
+  mem[0x12DB8A + 0x09] = 1
+  mem[0x12DB8A + 0x10] = 0x7F
+  local f = R.frame(reader(mem), 0x12DB8A, 1)
+  H.assert.eq(f.attack_id, 0, "zero means no box, and must not read as absent")
+  H.assert.eq(f.state_flag, 0x7F)
+end)

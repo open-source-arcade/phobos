@@ -186,6 +186,41 @@ imgui.register(function()
   imgui.TextColored(150, 155, 160, 255,
     ("sprite-list 0x%06X   %d piece(s)"):format(f.list or 0, #f.tiles))
 
+  --[[ HITBOX OVERLAY -- a toggle, because it is a different question.
+
+    The frame record carries the box ids: +0x0A is the attack box (the same
+    offset cps2-hitboxes reads from player+0x0A), +0x09 appears to be a
+    vulnerability id. They are 00/01 on every movement frame and vary only on
+    attacks, which is what identifies them.
+
+    Shown as data rather than drawn geometry: resolving an id to a rectangle
+    needs the box TABLES, which are reached through player+0x8C/0x80/0x84/
+    0x88/0x90 and are per-character live state. The browser reads ROM and has
+    no player, so it can honestly report WHICH box a frame uses and not yet
+    where that box is. Drawing an unresolved id as a guessed rectangle would
+    be worse than not drawing it.
+  ]]
+  local changed
+  changed, ui.show_boxes = imgui.Checkbox("hitbox data", ui.show_boxes or false)
+  if ui.show_boxes then
+    local atk = f.attack_id or 0
+    local c = atk > 0 and { 255, 107, 107 } or { 150, 155, 160 }
+    imgui.TextColored(c[1], c[2], c[3], 255,
+      ("attack id %d   vuln id %d   state 0x%02X%s"):format(
+        atk, f.vuln_id or 0, f.state_flag or 0,
+        atk > 0 and "   <- ACTIVE" or ""))
+
+    -- The whole animation's active window, which is the useful view: it is
+    -- startup / active / recovery without performing the move.
+    local strip = {}
+    for i = 1, math.min(len, RomAnim.MAX_FRAMES) do
+      local ff = RomAnim.frame(reader, addr, i)
+      strip[#strip + 1] = (ff and (ff.attack_id or 0) > 0) and "#" or "."
+      if i == ui.frame then strip[#strip] = "[" .. strip[#strip] .. "]" end
+    end
+    imgui.TextColored(220, 220, 220, 255, "frames: " .. table.concat(strip))
+  end
+
   --[[ WHY IT DID NOT DRAW, when it does not.
 
     A blank panel is the least useful failure: "Anakaris did not load" could
