@@ -27,8 +27,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ghidra_rom as _gr  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Evidence levels. These MIRROR scripts/state/evidence.lua exactly -- same
@@ -71,7 +75,17 @@ def memory_map_path() -> Path | None:
 
 
 def annotations_path() -> Path | None:
+    """The Ghidra-keyed source. Prefer annotations_hw_path() when it exists --
+    this is the raw file every lookup here has to shift at read time."""
     return _find("annotations/vsavj.json", "VSAV_ANNOTATIONS")
+
+
+def annotations_hw_path() -> Path | None:
+    """The hardware-keyed rewrite (tools/rewrite_annotations_hw.py), if it has
+    been generated. No shifting needed at lookup time when this is used --
+    see that script's docstring for why the shift is a one-time rewrite and
+    not a standing dependency on Ghidra."""
+    return _find("annotations/vsavj-hw.json", "VSAV_ANNOTATIONS_HW")
 
 
 def image_path(view: str = "true") -> Path | None:
@@ -89,29 +103,19 @@ def image_path(view: str = "true") -> Path | None:
 # ---------------------------------------------------------------------------
 # Ghidra <-> hardware address conversion.
 #
-# Copied from tools/ghidra_rom.py, which measured it three ways. The Ghidra
-# program image drifts from the real ROM in three regions, and the ANNOTATIONS
-# are keyed by the Ghidra address -- so looking a label up by a hardware
-# address silently finds nothing for two thirds of the ROM.
+# This used to duplicate ghidra_rom.SHIFTS locally ("Copied from
+# tools/ghidra_rom.py" -- a documented, deliberate risk of drift). Now that
+# this module lives beside ghidra_rom.py, import it instead: one definition
+# of the shift, not two that could disagree.
+#
+# NOTE: this conversion is what a lookup against the RAW vsavj.json needs.
+# When annotations_hw_path() finds tools/rewrite_annotations_hw.py's output,
+# Annotations skips this entirely and reads hardware-keyed data directly --
+# see that script's docstring for why the shift is a one-time rewrite, not a
+# standing runtime dependency on Ghidra.
 # ---------------------------------------------------------------------------
-SHIFTS = ((0x000000, 0x15C000, 0x00), (0x15C000, 0x1CBE00, 0x1C),
-          (0x1CBE00, 0x400000, 0xF4))
-
-
-def ghidra_addr(true: int) -> int:
-    """A hardware address -> the Ghidra address the annotations use."""
-    for lo, hi, s in SHIFTS:
-        if lo + s <= true < hi + s:
-            return true - s
-    return true
-
-
-def true_addr(gaddr: int) -> int:
-    """A Ghidra/annotation address -> where it actually lives on hardware."""
-    for lo, hi, s in SHIFTS:
-        if lo <= gaddr < hi:
-            return gaddr + s
-    return gaddr
+ghidra_addr = _gr.ghidra_addr
+true_addr = _gr.true_addr
 
 
 # ---------------------------------------------------------------------------
@@ -262,25 +266,42 @@ class MemoryMap:
 # annotations/vsavj.json
 # ---------------------------------------------------------------------------
 class Annotations:
-    """16,453 Ghidra annotations, keyed by GHIDRA address.
+    """16,453 Ghidra annotations.
 
-    Two facts that bite:
+    Two facts that bite regardless of which file this loads:
       * keys are "%06X" with no 0x prefix -- 0x14E8A must be looked up as
         "014E8A"; neither "14E8A" nor "00014E8A" exists.
       * `size` is the Ghidra DATA-item length, not a function extent. Every
         code label is size 1, including known functions. There is no call
         graph and no function end here.
+
+    `hw_keyed` says which file this is. True for
+    tools/rewrite_annotations_hw.py's output (keys are already hardware
+    addresses -- no shift on any lookup). False for the raw vsavj.json Ghidra
+    exports (keys need ghidra_addr()/true_addr() on every lookup, since that
+    file is keyed by the shifted Ghidra address, not hardware). Prefer the hw
+    file: see that script's docstring for why the shift is meant to happen
+    once, not on every read forever.
     """
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, hw_keyed: bool = False):
         self.path = path
+        self.hw_keyed = hw_keyed
         self.raw: dict[str, dict] = json.loads(path.read_text())
+        # Despite the name, `by_g` now holds whichever address space this
+        # file is actually keyed by -- hardware if hw_keyed, else Ghidra.
         self.by_g: dict[int, dict] = {int(k, 16): v for k, v in self.raw.items()}
         self.sorted_g = sorted(self.by_g)
 
+    def _key(self, hw_addr: int) -> int:
+        return hw_addr if self.hw_keyed else ghidra_addr(hw_addr)
+
+    def _unkey(self, k: int) -> int:
+        return k if self.hw_keyed else true_addr(k)
+
     def at(self, hw_addr: int) -> dict | None:
         """Annotation for a HARDWARE address (converted internally)."""
-        return self.by_g.get(ghidra_addr(hw_addr))
+        return self.by_g.get(self._key(hw_addr))
 
     def label(self, hw_addr: int) -> str | None:
         a = self.at(hw_addr)
@@ -297,15 +318,15 @@ class Annotations:
 
         Needed because the JSON carries no function extent -- see class doc.
         """
-        g = ghidra_addr(hw_addr)
+        k = self._key(hw_addr)
         import bisect
-        i = bisect.bisect_right(self.sorted_g, g)
+        i = bisect.bisect_right(self.sorted_g, k)
         while i < len(self.sorted_g):
             cand = self.sorted_g[i]
-            if cand - g > limit:
+            if cand - k > limit:
                 return None
             if (self.by_g[cand].get("label") or ""):
-                return true_addr(cand)
+                return self._unkey(cand)
             i += 1
         return None
 
@@ -344,14 +365,19 @@ class SymbolDB:
 
     @classmethod
     def load(cls) -> "SymbolDB":
-        mp, ap = memory_map_path(), annotations_path()
-        return cls(MemoryMap(mp) if mp else None,
-                   Annotations(ap) if ap else None)
+        mp = memory_map_path()
+        hw = annotations_hw_path()
+        anno = Annotations(hw, hw_keyed=True) if hw else None
+        if anno is None:
+            ap = annotations_path()
+            anno = Annotations(ap, hw_keyed=False) if ap else None
+        return cls(MemoryMap(mp) if mp else None, anno)
 
     def sources(self) -> dict:
         return {
             "memory_map": str(self.mmap.path) if self.mmap else None,
             "annotations": str(self.anno.path) if self.anno else None,
+            "annotations_hw_keyed": self.anno.hw_keyed if self.anno else None,
             "annotation_count": len(self.anno.by_g) if self.anno else 0,
         }
 
