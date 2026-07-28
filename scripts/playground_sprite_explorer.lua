@@ -455,7 +455,8 @@ imgui.register(function()
         ("composite %dx%d   %d/%d pieces placed%s")
           :format(w, h, placed or 0, total or 0,
                   complete and "" or "  (keep playing to fill in)"))
-      pcall(imgui.Image, img, w * 2, h * 2)
+      local dw, dh = SpriteExplorer.draw_size(w, h)
+      pcall(imgui.Image, img, dw, dh)
     else
       imgui.TextColored(150, 155, 160, 255,
         ("composite: %d/%d pieces placed - not enough yet")

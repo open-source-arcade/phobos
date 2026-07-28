@@ -483,3 +483,18 @@ H.test("sprite explorer: a partial frame must not grow the canvas", function()
   imgui, tilegfx = real_imgui, real_tilegfx
   H.assert.eq(SE.canvas_w > w0, true, "a complete frame still grows it")
 end)
+
+H.test("sprite explorer: the composite is scaled to fit, never larger than its box", function()
+  -- A tall canvas at a fixed 2x is what pushed the piece table off-screen.
+  local w, h = SE.draw_size(128, 224)
+  H.assert.eq(h <= SE.MAX_DRAW_H, true, "height is capped so the table stays visible")
+  H.assert.eq(w <= SE.MAX_DRAW_W, true, "and width too")
+  H.assert.eq(w / h > 0.5 and w / h < 0.6, true, "aspect ratio preserved")
+
+  -- A small sprite is still magnified, but never beyond 2x.
+  local sw, sh = SE.draw_size(32, 32)
+  H.assert.eq(sw, 64) H.assert.eq(sh, 64, "small sprites still get 2x, not more")
+
+  H.assert.eq(select(1, SE.draw_size(0, 0)), 0, "a zero canvas is not divided by")
+  H.assert.eq(select(1, SE.draw_size(nil, nil)), 0)
+end)

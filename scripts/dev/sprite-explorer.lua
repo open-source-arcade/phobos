@@ -154,6 +154,26 @@ SpriteExplorer.high_water = 0
 -- different frame, and the matches are coincidences of shared tile numbers.
 SpriteExplorer.CORROBORATION = 0.75
 
+--[[ Largest the composite may be DRAWN, in panel pixels.
+
+  Rendering at a fixed 2x turned a 128x224 canvas into 256x448 of panel, which
+  pushed the piece table entirely below the window -- the table looked broken
+  when it was simply off-screen. The composite is the headline, but it must
+  not consume the panel: it now scales to fit this box, down to 1:1 and below
+  if the sprite is large.
+]]
+SpriteExplorer.MAX_DRAW_H = 176
+SpriteExplorer.MAX_DRAW_W = 240
+
+-- Display size for a composite of w x h, never exceeding the box above.
+function SpriteExplorer.draw_size(w, h)
+  if not (w and h) or w <= 0 or h <= 0 then return 0, 0 end
+  local scale = math.min(SpriteExplorer.MAX_DRAW_W / w,
+                         SpriteExplorer.MAX_DRAW_H / h, 2)
+  if scale < 0.25 then scale = 0.25 end
+  return math.floor(w * scale), math.floor(h * scale)
+end
+
 -- True when the emulator is new enough to draw tiles at all. Older builds
 -- have neither binding, and the panel must degrade to the numeric list
 -- rather than render nothing.
