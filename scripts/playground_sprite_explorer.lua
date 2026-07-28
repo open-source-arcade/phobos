@@ -383,8 +383,15 @@ local function sample(data)
 
   local verified = false
   if state.frame and state.frame.tiles then
-    -- Prefer the page READ from the object word; fall back to scoring it.
-    local page = SpriteExplorer.page_from_objects(state.frame.tiles, state.objects)
+    -- The page comes from the PLAYER STRUCT now: player+0x18 is the
+    -- per-character graphics bank, written by SetPlayerGraphicsBank from a
+    -- CHAR_ID-indexed table. Reading it needs nothing to be on screen and
+    -- cannot be fooled by another character's tiles.
+    local page
+    local ok_b, bank = pcall(memory.readword, base + 0x18)
+    if ok_b then page = SpriteExplorer.page_from_struct(bank) end
+    state.page_source = page and "struct" or nil
+    page = page or SpriteExplorer.page_from_objects(state.frame.tiles, state.objects)
     local hits
     if not page then
       page, hits = SpriteExplorer.resolve_page(state.frame.tiles, state.screen)

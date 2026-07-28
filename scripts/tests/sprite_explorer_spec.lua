@@ -633,3 +633,25 @@ H.test("sprite explorer: an uncontested single vote is still usable", function()
   H.assert.eq(SE.page_from_objects({ 0x3973 }, objs), 0x30000,
     "nothing contests it, so there is no coin to flip")
 end)
+
+--[[ The tile page, read from the player struct.
+
+  SetPlayerGraphicsBank writes a per-character word to player+0x18; the page
+  is (word & 0x6000) << 3. Reading it needs nothing on screen and cannot be
+  fooled by another character's tiles -- which is how Demitri's frame came to
+  be drawn with Morrigan's page.
+]]
+H.test("sprite explorer: the page comes straight out of the bank word", function()
+  H.assert.eq(SE.page_from_struct(0x6000), 0x30000, "Demitri (CHAR_ID 1)")
+  H.assert.eq(SE.page_from_struct(0x0000), 0x00000, "Morrigan (CHAR_ID 5)")
+  H.assert.eq(SE.page_from_struct(0x2000), 0x10000)
+  H.assert.eq(SE.page_from_struct(0x4000), 0x20000)
+end)
+
+H.test("sprite explorer: only the page bits of the bank word are used", function()
+  -- Phase 3e read 0x6000E000 here as a LONGWORD and called it nonsense; the
+  -- top half is the bank. Low bits, and anything above 0x6000, must not leak.
+  H.assert.eq(SE.page_from_struct(0x6FFF), 0x30000, "low bits ignored")
+  H.assert.eq(SE.page_from_struct(0xE000), 0x30000, "bit 15 is not a page bit")
+  H.assert.eq(SE.page_from_struct(nil), nil, "a failed read is not page 0")
+end)

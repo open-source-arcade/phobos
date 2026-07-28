@@ -363,6 +363,37 @@ end
   stays as the fallback: it is needed when nothing on screen matches, which
   is exactly when a read would be impossible anyway.
 ]]
+--[[ THE TILE PAGE, READ FROM RAM. No inference at all.
+
+  SetPlayerGraphicsBank (0x0282B8) is four instructions:
+
+      MOVEQ  #0,D0
+      MOVE.B (A6+$0382),D0            D0 = CHAR_ID
+      ADD.W  D0,D0                    x2, word table
+      MOVE.W (PC,D0.W,$12),(A6+$0018) table 0x0282D4 -> player+0x18
+
+  So player+0x18 holds a per-character graphics-bank word, and the page is
+  (word & 0x6000) << 3. The table reads 6000 6000 0000 2000 6000 0000 4000...
+  -- Demitri is CHAR_ID 1 -> 0x6000 -> page 0x30000; Morrigan is 5 -> 0x0000
+  -> page 0x00000. Both confirmed against live captures.
+
+  CORRECTS A RECORDED DEAD END. vsav-knowledge's animation-pipeline.json
+  lists +0x18 as "NOT gfxbank -- meaning unknown", because Phase 3e read
+  0x6000E000 there and judged it nonsense. That was a LONGWORD read of a WORD
+  field: the top half is 0x6000, the bank itself. The original community
+  label was right and the disproof was the bug.
+
+  This replaces voting and scoring entirely. Those inferred the page from
+  what happened to be on screen, and a single coincidental tile collision
+  with another character could -- and did -- pick the wrong page, drawing
+  her pixels at his coordinates.
+]]
+function SpriteExplorer.page_from_struct(gfx_bank_word)
+  if type(gfx_bank_word) ~= "number" then return nil end
+  -- (w & 0x6000) << 3, in Lua 5.1 arithmetic.
+  return (gfx_bank_word % 0x8000 - gfx_bank_word % 0x2000) * 8
+end
+
 function SpriteExplorer.page_from_objects(tiles, objects)
   if not (tiles and objects) then return nil end
   local want = {}
@@ -858,7 +889,8 @@ function SpriteExplorer.draw(state)
        state.stale and "tick SKIPPED - comparison held from last drawn frame" or " ")
 
   if page then
-    line(GREEN, ("page 0x%05X   %d/%d pieces on screen"):format(page, hits, total))
+    line(GREEN, ("page 0x%05X [%s]   %d/%d pieces on screen")
+                  :format(page, state.page_source or "inferred", hits, total))
     line(DIM, " ")
   else
     line(RED, ("page UNRESOLVED   best %d/%d"):format(hits, total))

@@ -95,11 +95,25 @@ MemoryMap.Player = {
   ANIM_TIMER             = 0x020, -- byte, advances ~every displayed frame -- the per-frame driver
   ANIM_NEW_FLAG          = 0x021, -- byte, flips when a new animation begins (36/36, 100%)
 
-  -- NOT the graphics bank, despite an earlier label saying so. The tile page is
-  -- two bits of the CPS2 object-table entry ((w1 & 0x6000) << 3), not work RAM,
-  -- and it varies per character -- Demitri renders in page 0x30000, Morrigan in
-  -- 0x00000. Kept named-but-unknown rather than carrying the disproved name.
-  UNKNOWN_018            = 0x018, -- longword, meaning unconfirmed
+  -- IT IS THE GRAPHICS BANK AFTER ALL, and it is a WORD. The community label
+  -- was right; the disproof was the bug. SetPlayerGraphicsBank (0x0282B8) is
+  -- four instructions:
+  --
+  --     MOVEQ  #0,D0
+  --     MOVE.B (A6+$0382),D0             D0 = CHAR_ID
+  --     ADD.W  D0,D0                     x2, word table
+  --     MOVE.W (PC,D0.W,$12),(A6+$0018)  table 0x0282D4 -> here
+  --
+  -- The table reads 6000 6000 0000 2000 6000 0000 4000 ... so Demitri
+  -- (CHAR_ID 1) gets 0x6000 and Morrigan (5) gets 0x0000. The tile page is
+  -- (word & 0x6000) << 3: 0x30000 and 0x00000 respectively, matching every
+  -- live capture.
+  --
+  -- The earlier "NOT gfxbank" note came from reading 0x6000E000 here as a
+  -- LONGWORD and judging it nonsense. The top half is the bank. It is also
+  -- still true that the page reaches the hardware as two bits of the
+  -- object-table entry -- this is where the game gets them FROM.
+  GFX_BANK               = 0x018, -- word; page = (value & 0x6000) << 3
 
   CHARSELECT_TIMER       = 0x026, -- only ever referenced commented-out (gameState.lua)
   CHARSELECT_TIME_LIMIT  = 0x027, -- only ever referenced commented-out ("infinite char select time")
@@ -504,7 +518,7 @@ This file now carries the original versions of those entries (they are richer
 than the reconstructions -- e.g. METER_STOCKS keeps its full peon2 cross-check
 derivation), merged with the genuinely new work that arrived alongside the
 mistaken note: the Player animation-pipeline chain (ANIM_FRAME_PTR /
-ANIM_TIMER / ANIM_NEW_FLAG), the UNKNOWN_018 correction, and the corroborating
+ANIM_TIMER / ANIM_NEW_FLAG), the +0x18 GFX_BANK correction, and the corroborating
 evidence for two of the PEON2_* offsets.
 
 The one durable lesson is the ordering hazard, which was real: vsav-knowledge's
