@@ -89,9 +89,9 @@ end)
 
 H.test("rom anim: an absurd piece count is refused, not trusted", function()
   local mem = demitri_8jlp()
-  mem[0x1380E4 + 0x05] = 200        -- past the documented 32 maximum
-  local f = R.frame(reader(mem), 0x12DB8A, 1)
-  H.assert.eq(f.empty, true, "reading 200 descriptors would invent a sprite")
+  mem[0x1380E4 + 0x05] = 200        -- past any real block
+  H.assert.eq(R.frame(reader(mem), 0x12DB8A, 1), nil,
+    "reading 200 descriptors would invent a sprite out of 4KB of whatever")
 end)
 
 H.test("rom anim: a missing arrangement still yields tiles", function()
@@ -113,7 +113,7 @@ H.test("rom anim: length walks until the records stop looking like records", fun
 end)
 
 H.test("rom anim: an endless walk is capped and SAYS it was capped", function()
-  local mem = {}
+  local mem = demitri_8jlp()   -- gives a real block at 0x1380E4 to point at
   -- every record points at a valid-looking list, forever
   for i = 0, R.MAX_FRAMES do
     put(mem, 0x100000 + i * 0x18 + 0x04, {0x00,0x13,0x80,0xE4})
@@ -122,4 +122,42 @@ H.test("rom anim: an endless walk is capped and SAYS it was capped", function()
   H.assert.eq(n, R.MAX_FRAMES)
   H.assert.eq(capped, true,
     "a bad start address must not silently report a plausible length")
+end)
+
+--[[ The header, not the piece count, decides what is a sprite-list.
+
+  The count threshold was wrong in both directions: it rejected Jedah, whose
+  frames legitimately carry 42 pieces, and accepted Hyper Zabel's index 28,
+  which is not an animation at all. "1..32" was observed on two characters
+  and treated as a limit.
+]]
+H.test("rom anim: a 42-piece frame is accepted (Jedah is real)", function()
+  local mem = demitri_8jlp()
+  mem[0x1380E4 + 0x05] = 42
+  for i = 5, 41 do
+    put(mem, 0x1380E4 + 0x0A + i * 4, {0x40, 0x00, 0x00, 0x00})
+    put(mem, 0x301626 + i * 4, {0x00, 0x00, 0x00, 0x00})
+  end
+  local f = R.frame(reader(mem), 0x12DB8A, 1)
+  H.assert.eq(f ~= nil, true, "past the old 32 threshold, and legitimate")
+  H.assert.eq(#f.tiles, 42)
+end)
+
+H.test("rom anim: a block without the 0x0002 header is refused", function()
+  -- Hyper Zabel index 28: header 0x6FBA, and a piece count of 188 that is
+  -- just whatever byte happened to be there.
+  local mem = demitri_8jlp()
+  put(mem, 0x1380E4, {0x6F, 0xBA})
+  mem[0x1380E4 + 0x05] = 188
+  H.assert.eq(R.frame(reader(mem), 0x12DB8A, 1), nil,
+    "an in-range pointer is not enough -- the header decides")
+end)
+
+H.test("rom anim: length stops where the blocks stop being blocks", function()
+  local mem = demitri_8jlp()
+  put(mem, 0x12DB8A + 0x18 + 0x04, {0x00,0x13,0x80,0xE4})   -- valid
+  put(mem, 0x12DB8A + 0x30 + 0x04, {0x00,0x20,0x00,0x00})   -- in range...
+  put(mem, 0x200000, {0xFF, 0xFF})                          -- ...but not a block
+  local n = R.length(reader(mem), 0x12DB8A)
+  H.assert.eq(n, 2, "an in-range pointer to a non-block ends the walk")
 end)

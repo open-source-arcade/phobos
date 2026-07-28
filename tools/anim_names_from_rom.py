@@ -863,7 +863,38 @@ def anim_table_for(tab: int):
         if w == 0 or cand <= (i + 1) * 2:
             break
         lo, n = cand, i + 1
-    return [tab + w for w in ws[:n]]
+    addrs = [tab + w for w in ws[:n]]
+
+    #[[ VALIDATE EVERY ENTRY, do not just bound the table.
+
+    # The offset bound finds where the table's own data starts, which is not
+    # the same as where the table ends -- Hyper Zabel's runs on past its last
+    # real entry into whatever follows, and Jedah's does too. Those entries
+    # point at addresses that are in range but are not sprite-list blocks, so
+    # the browser showed "frame did not decode" for indices that were never
+    # animations.
+    #
+    # An animation's first frame record must point at a block whose header
+    # word is 0x0002. That check costs nothing now the image is a flat file,
+    # and it turns a plausible-looking table into an honest one.
+    dumpf, u8f, u16f, u32f = _rom()
+    img = dumpf(0, 0x400000)
+
+    def valid(anim_addr: int) -> bool:
+        try:
+            lst = u32f(img, 0, anim_addr + 0x04)
+            if not (0x1000 < lst <= 0x3FFFFF):
+                return False
+            return u16f(img, 0, lst) == 0x0002
+        except IndexError:
+            return False
+
+    out = []
+    for a in addrs:
+        if not valid(a):
+            break          # the table has ended, whatever the offsets suggest
+        out.append(a)
+    return out
 
 
 def cmd_write_index(ann: dict[int, dict]) -> int:

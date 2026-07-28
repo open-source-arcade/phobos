@@ -1,0 +1,245 @@
+# The VSAV animation pipeline, decoded
+
+The chain from "what the game is doing" to "these pixels" is now decoded end
+to end. This is the reference; it supersedes the open questions in
+vsav-knowledge's `data/animation-pipeline.json`, and it records the
+corrections that got here, because several were wrong for a while in ways
+that looked right.
+
+Claims are marked `[ROM]` (decoded from the program image), `[MEASURED]`
+(confirmed against live capture), `[OPEN]` (a question).
+
+---
+
+## The chain
+
+```
+player + 0x1C            live animation cursor (P1 0xFF841C, P2 0xFF8C1C)
+  |                      advances +0x18 per displayed frame
+  v
+24-byte frame record
+  +0x00  byte           type marker -- NOT a constant (see corrections)
+  +0x01  byte           flags; 0x80 on the last frame of an animation
+  +0x04  longword  -->  sprite-list block
+  v
+sprite-list block
+  +0x00  word           0x0002 -- the header, and the reliable validator
+  +0x05  byte           piece count
+  +0x06  longword  -->  arrangement table
+  +0x0A  run of 4-byte piece descriptors: [tile#(word)][size][unused]
+  v
+arrangement table         4 bytes per piece: [int16 x][int16 y]
+```
+
+Plus two things that are NOT in this data and must come from elsewhere:
+
+- the **tile page**, from `player + 0x18` or the `CHAR_ID` table (below)
+- the **facing**, applied at object-spawn time, not stored per piece
+
+---
+
+## Piece descriptor `[ROM]`
+
+`[tile#(word)][size][unused]`
+
+- `tile#` is **page-less**. The on-screen tile is `page + tile#`.
+- `size` is `((h-1) << 4) | (w-1)` in 16x16 tiles. `0x00` is 1x1, `0x42` is 3x5.
+- byte `+0x03` was `0x00` in all 51,008 samples examined.
+
+### Sub-tiles are NOT consecutive `[ROM]`
+
+A `w x h` piece does not use `n, n+1, n+2...`. Rows step by **sixteen** and the
+column wraps inside the low nibble (`cps_obj.cpp:519`, the "pgear fix"):
+
+```c
+nCpstTile = (n & ~0x0F) + (dy << 4) + ((n + dx) & 0x0F);
+```
+
+So a 2x4 block is four rows sixteen apart, and a column crossing the nibble
+boundary **wraps rather than carries**. Single tiles are identical under both
+rules, which is why assuming consecutive survives until it meets a big piece
+and produces a sprite whose parts are each correct and collectively scrambled.
+
+---
+
+## Arrangement -- where each piece sits `[MEASURED]`
+
+The `+0x06` longword points at a table of 4 bytes per piece, in piece order:
+signed 16-bit X then signed 16-bit Y.
+
+```
+unflipped:  screen   = origin + (x, y)
+flipped:    screen_x = origin_x - x - width_px
+            screen_y = origin_y + y
+```
+
+**The flip form is not a sign flip.** Mirroring a block puts its RIGHT edge
+where its left edge was, so the piece's own width comes off too. Plain
+negation matched 3 of 13 pieces; this matches all of them.
+
+Verified against live capture, comparing predicted positions with what
+`cps_obj_tap` reported the hardware was handed, over Demitri's 8jLP:
+
+| frame | pieces | X | Y |
+|---|---|---|---|
+| 1 | 5 | 5/5 | 5/5 |
+| 2 | 10 | 10/10 | 10/10 |
+| 3 | 10 | 10/10 | 10/10 |
+| 5 | 10 | 10/10 | 10/10 |
+| 6 | 13 | 13/13 | 13/13 |
+
+**48/48 on both axes.**
+
+---
+
+## The tile page `[MEASURED]`
+
+`SetPlayerGraphicsBank` (`0x0282B8`) is four instructions:
+
+```
+70 00              MOVEQ  #0,D0
+10 2E 03 82        MOVE.B (A6+$0382),D0             D0 = CHAR_ID
+D0 40              ADD.W  D0,D0                     x2, word table
+3D 7B 00 12 00 18  MOVE.W (PC,D0.W,$12),(A6+$0018)  table 0x0282D4 -> player+0x18
+4E 75              RTS
+```
+
+`page = (bank & 0x6000) << 3`, one of `0x00000/0x10000/0x20000/0x30000`.
+
+| page | characters |
+|---|---|
+| `0x00000` | Gallon, Morrigan, Bishamon, Lilith, Jedah, Phobos |
+| `0x10000` | Victor |
+| `0x20000` | Anakaris, Felicia, Sasquatch, Dark Gallon |
+| `0x30000` | Bulleta, Demitri, Zabel, Aulbath, Q-Bee, Lei-Lei, Oboro Bishamon, Anita |
+
+Committed as `scripts/state/gfx-banks.lua`. Live-confirmed: `player+0x18`
+reads `0x6000` for Demitri in a match.
+
+---
+
+## The animation index `[MEASURED]`
+
+Each character's `<XX>_anim_table` is a run of **16-bit offsets from its own
+base**, not pointers. It is self-terminating: the table ends where its own
+data begins.
+
+```
+DE_anim_table 0x12C2FE
+  [0] +0x0064 -> 0x12C362  DE_idle
+  [2] +0x02AC -> 0x12C5AA  DE_walk_forward
+  [4] +0x03D0 -> 0x12C6CE  DE_walk_backward
+  [9] +0x0524 -> 0x12C822  DE_crouch
+```
+
+**The index is stable across the roster.** Demitri's `[0]` is `DE_idle`;
+Bishamon's `[0]` is `BI_idle`. Index `2` is `walk_forward` for both. Two
+independent annotation efforts agreeing on the same indices is what makes a
+name learned on one character apply to that index on all fifteen -- which
+matters, because only Demitri and Bishamon are meaningfully annotated.
+
+Committed as `scripts/state/anim-index.lua`. All fifteen tables decode,
+48-64 entries each.
+
+`[OPEN]` **Not a complete animation list.** Demitri has 111 named blocks
+against 49 table entries. This covers states reached by index -- movement,
+stances -- and not attacks, which hang off a separate `Attacks` table. That
+table is the next target.
+
+---
+
+## Validating a block
+
+Use the **header word `0x0002`**, not the piece count.
+
+The count was wrong in both directions:
+
+- it **rejected Jedah**, whose frames legitimately carry **42 pieces**. The
+  "1..32" range in `animation-pipeline.json` was observed on Demitri and
+  Morrigan over 3000 frames -- a sample, not a limit -- and treating it as one
+  silently lost a character.
+- it **accepted Hyper Zabel's index 28**, which is not an animation at all:
+  header `0x6FBA`, type byte `0x01`, a "pointer" of `0x6C36` into the code
+  region, and a piece count of 188 that was simply whatever byte was there.
+
+Per-character decode with the header rule: 13 of 15 characters decode every
+index; HZ stops at 28 and JE at 38, which is where their tables actually end.
+
+---
+
+## Corrections to previously documented claims
+
+Each of these was written down as fact and was wrong. They are listed because
+the pattern matters more than the individual errors: every one looked right,
+and several survived being documented.
+
+**`player + 0x18` IS the graphics bank.** `memory-map.lua` and
+`animation-pipeline.json` both said it was not, because an earlier pass read
+`0x6000E000` there and judged it nonsense. It is a **word**; the top half is
+the bank. The community label was right and the disproof was the bug.
+
+**The tile page is not a fixed `0x30000`.** Phase 3e concluded that from
+10,298 descriptor matches -- every one of them Demitri. It is per-character.
+
+**The descriptor's `+0x02` byte is a size, not flip/priority.** The flip
+reading correlated at 88.7% in a two-character capture purely because larger
+blocks are more common in Demitri's animation set. Confounding by character
+identity, not an encoding.
+
+**`Y_POS` at `+0x014` was never broken.** A probe read a constant through a
+jump and it was reported as a dead instrument. It is **height above ground --
+up is LARGER** -- and the probe took the minimum as the peak, returning the
+ground value every time. "The instrument is broken" and "I read it upside
+down" look identical from outside.
+
+**The `+0x00` type byte is not a constant.** Documented as `07`; it is `03`
+for `Forward_Dash_Start`. `+0x09` is `04` there, not the documented `01`, and
+`+0x17` is `00`, not an `FF` terminator. That layout was derived from idle
+only.
+
+**The move handlers are polled, not events.** 0.51 fires per handler per tick,
+measured over 55,200 ticks -- every armed handler runs roughly every other
+tick regardless of input. "The last handler before the animation changed" is
+poll order, and 28 recorded label disagreements were noise.
+
+**`0x03D664` does not obviously feed `player+0x44`.** The store is
+`MOVE.W ...,(d16,A4)` and A4 is not the player base. But the field DOES reach
+the table's value during a jump (`-1..-8`, Demitri's entry is `-8`), so the
+refutation was also premature. `[OPEN]`, see `per-character-tables.md`.
+
+---
+
+## Tooling
+
+| what | where |
+|---|---|
+| generate the database from ROM | `tools/anim_names_from_rom.py --write` |
+| per-character tile pages | `--write-banks` -> `scripts/state/gfx-banks.lua` |
+| the animation index | `--write-index` -> `scripts/state/anim-index.lua` |
+| structured export | `--export` -> `docs/vsav-animations.json` |
+| audit the invariants | `--audit` |
+| walk animations live, from ROM | `scripts/dev/rom-anim.lua` |
+| browse and tag any animation | `lemalta --lua playground_anim_browser training` |
+| watch the live game | `lemalta --lua playground_sprite_explorer training` |
+
+ROM reads go through `tools/ghidra_rom.py`, which now dumps the image once
+and seeks: **6.2s per read became 0.05ms**, verified byte-identical on five
+ranges.
+
+---
+
+## Open
+
+- The `Attacks` sub-table -- where the other 62 of Demitri's named animations
+  live.
+- Whether the animation frame record carries a **duration**. `+0x16` was `06`
+  on one frame and `00` on three others. If it does, pose count and tick
+  length are different numbers and frame data cannot be read off block size.
+- `0x0BE1FA`, a per-character table read from six sites: everyone reads `8`
+  except Morrigan `3`, Sasquatch `4`, Anakaris `0`.
+- Whether the Ghidra image is correct above `~0x1E0000`. `mbdcps2` disagrees
+  with it by `+0xF4` up there. Our arrangement tables at `0x2C4D2E`,
+  `0x2FFA42` and `0x301626` are all in that region and verified 48/48 live, so
+  Ghidra looks right -- but that is three addresses, not a proof, and
+  Lei-Lei, Lilith and Jedah's tables are up there too.
+- The idle animation reportedly has more sprite slots than the explorer shows.
