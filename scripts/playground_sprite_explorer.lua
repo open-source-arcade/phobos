@@ -39,6 +39,7 @@ local InputChecks   = require 'scripts.state.input-checks'
 local Tagger        = require 'scripts.dev.anim-tagger'
 local Breakpoints   = require 'scripts.core.breakpoints'
 local Evidence      = require 'scripts.state.evidence'
+local Frameskip     = require 'scripts.state.frameskip'
 -- The move table directly rather than through charMoves: its lookup helpers
 -- are file-locals, and the animation database is Demitri-only today anyway.
 -- Widening this means picking the table by CHAR_ID, not a new mechanism.
@@ -495,6 +496,31 @@ imgui.register(function()
   if ui.also_pause and imgui.Button and imgui.Button("resume") then
     ui.frozen = false
     if emu and emu.unpause then pcall(emu.unpause) end
+  end
+
+  --[[ FRAMESKIP, stated rather than assumed.
+
+    The panel forces the speed byte to 0 so every tick is drawn, but until
+    now it never showed whether that was actually holding. The game rewrites
+    that byte on round start and menu transitions, so "normal speed is on"
+    and "the game is not skipping" are different claims -- and every
+    stale-object symptom this panel ever had traces back to skipping.
+
+    Shows the live speed byte, how many of the 32 ticks that pattern skips,
+    and the running drawn/skipped tally. If the tally moves while this says
+    0/32, something is rewriting the byte behind us.
+  ]]
+  do
+    local ok_s, speed = pcall(memory.readbyte, SPEED_ADDR)
+    speed = ok_s and speed or -1
+    local skips = (speed >= 0) and (Frameskip.skips_per_cycle
+                                    and Frameskip.skips_per_cycle(speed)) or nil
+    local clean = (skips == 0)
+    imgui.TextColored(clean and 143 or 255, clean and 227 or 200,
+                      clean and 136 or 87, 255,
+      ("frameskip: speed %d -> %s of 32 ticks skipped   %d drawn / %d skipped")
+        :format(speed, skips and tostring(skips) or "?",
+                ui.drawn_ticks or 0, ui.skipped_ticks or 0))
   end
 
   if not tap_ok then

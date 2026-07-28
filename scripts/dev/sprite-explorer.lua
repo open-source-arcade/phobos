@@ -367,14 +367,41 @@ function SpriteExplorer.page_from_objects(tiles, objects)
   if not (tiles and objects) then return nil end
   local want = {}
   for _, t in ipairs(tiles) do want[t] = true end
+
+  --[[ VOTE, do not take the first match.
+
+    Taking the first object whose tile lined up picked a page off a single
+    coincidence. Observed live: Demitri's DE_walk_backward resolved to page
+    0x00000 -- Morrigan's -- because one of its sixteen tile numbers happened
+    to collide with something she was drawing. The arrangement was then
+    correct and the PIXELS were another character's, which no amount of right
+    geometry can unscramble.
+
+    So every object that could belong to this frame casts a vote for the page
+    its own w1 declares, and the page with the most votes wins. A coincidence
+    is one vote; a real match is most of the sprite. A tie, or a winner with
+    a single vote and rivals, returns nil so the caller falls back to scoring
+    rather than trusting a coin flip.
+  ]]
+  local votes = {}
   for _, o in ipairs(objects) do
     if o.tile and o.w1 then
-      -- w1 & 0x6000, then << 3, in Lua 5.1 arithmetic.
       local page = (o.w1 % 0x8000 - o.w1 % 0x2000) * 8
-      if want[o.tile - page] then return page end
+      if want[o.tile - page] then votes[page] = (votes[page] or 0) + 1 end
     end
   end
-  return nil
+
+  local best, best_n, second = nil, 0, 0
+  for page, n in pairs(votes) do
+    if n > best_n then best, second, best_n = page, best_n, n
+    elseif n > second then second = n end
+  end
+  if not best then return nil end
+  -- A single vote is a coincidence unless nothing contests it, and a tie is
+  -- never decisive.
+  if best_n == second then return nil end
+  if best_n < 2 and second > 0 then return nil end
+  return best, best_n
 end
 
 --[[ Where each piece actually SITS, taken from what was drawn.

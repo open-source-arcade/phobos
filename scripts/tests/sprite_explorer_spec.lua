@@ -598,3 +598,38 @@ H.test("sprite explorer: a frame with no arrangement falls back rather than erro
   H.assert.eq(SE.rom_positions({ tiles = { 1 }, sizes = { 0 }, at = {} }, 0), nil)
   H.assert.eq(SE.rom_positions(nil, 0), nil)
 end)
+
+--[[ The page must be voted on, not taken from the first match.
+
+  Observed live: Demitri's DE_walk_backward resolved to page 0x00000 --
+  Morrigan's -- because one of its sixteen tiles collided with something she
+  was drawing. The arrangement was then right and the PIXELS were another
+  character's, which is unrecoverable by any later fix.
+]]
+H.test("sprite explorer: the page with the most votes wins", function()
+  local objs = {
+    -- three genuine Demitri pieces at page 0x30000 (w1 & 0x6000 = 0x6000)
+    { tile = 0x33973, w1 = 0x608D }, { tile = 0x339D0, w1 = 0x608D },
+    { tile = 0x339E2, w1 = 0x608D },
+    -- one coincidental collision at page 0
+    { tile = 0x03973, w1 = 0x008C },
+  }
+  local page, n = SE.page_from_objects({ 0x3973, 0x39D0, 0x39E2 }, objs)
+  H.assert.eq(page, 0x30000, "three votes beat one coincidence")
+  H.assert.eq(n, 3)
+end)
+
+H.test("sprite explorer: a lone vote against a rival is not decisive", function()
+  local objs = {
+    { tile = 0x33973, w1 = 0x608D },   -- one vote for 0x30000
+    { tile = 0x03973, w1 = 0x008C },   -- one vote for 0x00000
+  }
+  H.assert.eq(SE.page_from_objects({ 0x3973 }, objs), nil,
+    "a tie falls back to scoring rather than guessing")
+end)
+
+H.test("sprite explorer: an uncontested single vote is still usable", function()
+  local objs = { { tile = 0x33973, w1 = 0x608D } }
+  H.assert.eq(SE.page_from_objects({ 0x3973 }, objs), 0x30000,
+    "nothing contests it, so there is no coin to flip")
+end)
