@@ -25,6 +25,21 @@ method -- it generalises, and every table below came out of it.
 Two table forms appear: PC-relative (`MOVE.W (PC,D0.W,disp)`) and absolute
 (`MOVEA.L #addr` then index), so both are worth matching.
 
+## Player-struct fields that track motion `[MEASURED]`
+
+From `investigate_position_fields.lua`, which drives still/jump/walk and
+reports the RANGE of every word field. The still phase is what makes this
+meaningful: 3 fields move while standing and are excluded as timers.
+
+| offset | still | jump | walk | reading |
+|---|---|---|---|---|
+| `+0x010` | 0 | 0 | 117 | `X_POS` -- confirmed, horizontal only |
+| `+0x014` | 0 | 76 | 0 | `Y_POS` -- confirmed. **Height above ground; up is LARGER** |
+| `+0x006` | 0 | 4 | 1540 | `ACTION_SUB_STATE` -- swings hugely on a walk |
+| `+0x016`, `+0x046` | 0 | 57344 | 0 | range is exactly `0xE000`; flags or a straddled read, not a position |
+| `+0x094`, `+0x096` | 0 | 511 / 254 | 0 | hitbox ids per the documented chain, which advance with the animation |
+| `+0x044` | 0 | 15 | 0 | moves on a jump -- still unidentified `[OPEN]` |
+
 ## The tables
 
 | id | character | gfx bank | tile page | `+0x44` word | `0x0BE1FA` |
@@ -128,10 +143,16 @@ suggest the meaning before any code is read.
   actually configures. The annotations suggest a graphics RAM bank structure.
 - `0x0BE1FA` is still untested. It is ROM, so it cannot be poked; testing it
   needs a hook at one of its six call sites.
-- **A working Y measurement.** `investigate_char_tables.lua` read
-  `player+0x014` for jump height and got a constant `40` across an untouched
-  jump -- the control never moved, so that experiment measured nothing. Any
-  future position work needs an offset that demonstrably changes first.
+- ~~A working Y measurement~~ **RESOLVED, and the fault was mine.**
+  `player+0x014` works: `investigate_position_fields.lua` measured a range of
+  **76** during a jump and **0** while standing. `+0x010` likewise moves
+  **117** on a walk and **0** on a jump. Both documented offsets are correct.
+
+  The earlier "dead instrument" was a sign error: I assumed screen
+  coordinates and took the MINIMUM as the peak of a jump. **`+0x014` is
+  height above ground -- up is LARGER** -- so the minimum is the ground value,
+  returned every time. "The instrument is broken" and "I read it upside down"
+  look identical from the outside, and only one is about the game.
 - The scan covered `0x000000-0x060000` only. Higher code was not searched.
 - Absolute-form lookups (`MOVEA.L #addr`) were spotted but not enumerated;
   `0x0BE1FA` is the one that recurs.

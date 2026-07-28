@@ -131,15 +131,22 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
   for _, k in ipairs(ph.keys) do set[key(k)] = true end
   pcall(joypad.set, set)
 
-  -- NOTE: this measurement is known broken. An untouched jump reported a
-  -- constant Y, so the control never moved and the comparison below is not
-  -- evidence about anything. Left in place, and reported as inconclusive,
-  -- until an offset that demonstrably changes during a jump is found.
+  --[[ +0x014 IS HEIGHT ABOVE GROUND, NOT SCREEN Y. Up is LARGER.
+
+    This read a constant 40 and was reported as a dead instrument. It was
+    not: investigate_position_fields.lua measured a range of 76 here during a
+    jump and 0 while standing, so the field works. The bug was the sign
+    convention -- assuming screen coordinates, taking the MINIMUM as the peak,
+    and getting the ground value back every time.
+
+    Worth stating plainly because "the instrument is broken" and "I read it
+    upside down" look identical from the outside, and only one of them is
+    about the game.
+  ]]
   local y = s16(memory.readword(P1 + Y_OFF))
   if ph.name:find("jump") then
     local p = peak[ph.name]
-    -- Screen Y grows downward, so the peak of a jump is the MINIMUM.
-    if not p or y < p then peak[ph.name] = y end
+    if not p or y > p then peak[ph.name] = y end
   elseif ph.name:find("settle") then
     peak[ph.name .. "_ground"] = y
   end
@@ -152,8 +159,8 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
     done = true
     local ga = peak.settle_a_ground or 0
     local gb = peak.settle_b_ground or 0
-    local ha = ga - (peak.jump_a or ga)
-    local hb = gb - (peak.jump_b or gb)
+    local ha = (peak.jump_a or ga) - ga
+    local hb = (peak.jump_b or gb) - gb
     log(("# jump A (untouched)  ground %d  peak %d  height %d")
           :format(ga, peak.jump_a or ga, ha))
     log(("# jump B (+0x44 = %d) ground %d  peak %d  height %d")
@@ -167,10 +174,10 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
     -- REPORTED, NOT ASSERTED. "The height changed" would be a finding about
     -- +0x44; "it did not" is equally informative and equally worth seeing.
     -- Failing the run on either would turn an open question into a verdict.
-    if ha == 0 and hb == 0 then
-      log("# INCONCLUSIVE: the CONTROL jump measured zero height too, so the")
-      log("# instrument is dead -- 0x014 is not a Y that moves. This says")
-      log("# nothing about +0x44 either way.")
+    if ha == 0 then
+      log("# INCONCLUSIVE: the CONTROL jump measured zero height, so the")
+      log("# character did not jump or the read is wrong. Says nothing about")
+      log("# +0x44 either way. Expect about 76 for Demitri.")
     elseif ha == hb then
       log("# +0x44 poke changed NOTHING about jump height -- it is not that,")
       log("# or it is overwritten faster than this poke can hold it.")

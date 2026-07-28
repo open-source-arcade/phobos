@@ -75,7 +75,17 @@ MemoryMap.Player = {
   LANDED_STATE           = 0x007, -- byte == 4 on landing (dummyNeutral.lua is_jumping(), adjacent to ACTION_SUB_STATE)
   ROLL_DIRECTION         = 0x00A, -- byte, write-only: 0x01 toward, 0xFF away, 0x00 none (rolling.lua, resolved to PlayerRoles.dummy_num())
 
-  X_POS                  = 0x010, -- word
+  X_POS                  = 0x010, -- word. MEASURED: range 117 on a walk, 0 on
+                                  -- a jump and 0 standing still
+                                  -- (investigate_position_fields.lua).
+  -- MEASURED: range 76 on a jump, 0 on a walk, 0 standing still.
+  --
+  -- HEIGHT ABOVE GROUND, NOT SCREEN Y -- up is LARGER. Getting this backwards
+  -- costs a whole experiment quietly: taking the minimum as the peak of a
+  -- jump returns the GROUND value every time, which reads as "the field never
+  -- moves" rather than as a sign error. That is exactly what happened in
+  -- investigate_char_tables.lua, and the offset was blamed before the
+  -- convention was.
   Y_POS                  = 0x014, -- word
 
   -- Animation pipeline. RE'd in the fbneo-rr fork via the objtap Cps2ObjDraw
