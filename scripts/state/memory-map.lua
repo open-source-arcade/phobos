@@ -130,13 +130,25 @@ MemoryMap.Player = {
 
   AIR_STATE              = 0x038, -- byte, ~= 0 means airborne
 
-  -- Confirmed general (not one character's private storage) by TWO
-  -- independent Ghidra annotations reading the identical address for
-  -- different characters: AN_SPCL_SpellOfTurningIn ("Check Dark-Force
-  -- 0xFF8510") and AU_SPCL_JumpOnStingRay ("Check player is in Dark-Force,
-  -- 0xFF8510"). Distinct from INFINITE_DARK_FORCE (0x176) below, which is a
-  -- WRITE target for a cheat, not a read of current state.
-  IN_DARK_FORCE          = 0x110, -- byte, ~= 0 means currently in Dark Force
+  -- !! P1/P2 SYMMETRY IS NOT CONFIRMED -- overclaimed once already, corrected
+  -- here rather than left. "Confirmed general" originally meant only: two
+  -- DIFFERENT characters' handlers (AN_SPCL_SpellOfTurningIn,
+  -- AU_SPCL_JumpOnStingRay) both reference "0xFF8510". That is weaker than
+  -- it sounds. Every one of 45 Dark-Force annotation comments across the
+  -- whole ROM cites the literal address 0xFF8510 -- ZERO cite 0xFF8910
+  -- (what P2's copy would be under a plain +PLAYER_STRIDE offset), and none
+  -- carry the "A4 = FF8800 A6 = FF8400"-style base-register note that OTHER
+  -- conditions in this same annotation set do get. This project already has
+  -- one CONFIRMED case of P1/P2 not sitting a simple stride apart
+  -- (PlayerAbsolute.P1_BLOCK_STUN_TIMER / .P2_BLOCK_STUN_TIMER_ALT) -- so
+  -- absence of any P2-side evidence here is a real gap, not a formality.
+  -- 0xFF8510 as P1_BASE + 0x110 is what's recorded below because it reads
+  -- correctly for P1; whether MemoryMap.addr(2, ...) on this offset reads
+  -- P2's actual Dark-Force state, or something else entirely (a global
+  -- flag, a P1-only quirk), is UNCONFIRMED -- do not trust it for P2 without
+  -- checking live. Distinct from INFINITE_DARK_FORCE (0x176) below, which is
+  -- a WRITE target for a cheat, not a read of current state.
+  IN_DARK_FORCE          = 0x110, -- byte, ~= 0 means currently in Dark Force. P1 only, confirmed; P2 UNCONFIRMED.
 
   -- Attack-strength / incoming-move injection pair used by guardCancel.lua
   -- to force a fake attack onto a player's struct (counter-hit / guard

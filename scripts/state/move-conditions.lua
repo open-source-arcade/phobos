@@ -68,6 +68,9 @@ function MoveConditions.context(self_base, opp_base)
 		self_crouching    = byte(self_base, P.IS_CROUCHING) ~= 0,
 		self_blocking     = self_blocking,
 		self_dashing      = byte(self_base, P.IS_DASHING) ~= 0,
+		-- P1/P2 symmetry NOT confirmed for this one -- see IN_DARK_FORCE's
+		-- own comment in memory-map.lua. Reads correctly for P1; correctness
+		-- for self_base == P2_BASE is unverified.
 		self_dark_force   = byte(self_base, P.IN_DARK_FORCE) ~= 0,
 		self_projectile_active = word(self_base, P.PROJECTILE_ACTIVE) ~= 0,
 		self_otg_restricted    = byte(self_base, P.OTG_RESTRICTION) ~= 0,
