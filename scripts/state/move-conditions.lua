@@ -50,9 +50,23 @@ function MoveConditions.context(self_base, opp_base)
 	local dx = self_x - opp_x
 	if dx < 0 then dx = -dx end
 
+	-- SELF block-stun. Not a Player.* offset -- P1's and P2's block-stun
+	-- timers are two separate absolute addresses that do NOT sit
+	-- PLAYER_STRIDE apart the way every other field does (see
+	-- MemoryMap.KNOWN_ISSUES #2: P2's really is P1's address + STRIDE,
+	-- confirmed live 2026-07-21, but it's recorded as its own named constant
+	-- rather than derived, so pick the constant matching which side is
+	-- self). Nonzero means currently in block-stun -- the same "timer ~= 0"
+	-- reading dummyState.lua's own p1/p2_block_stun_timer fields already use.
+	local PA = MemoryMap.PlayerAbsolute
+	local self_stun_addr = (self_base == MemoryMap.P1_BASE)
+		and PA.P1_BLOCK_STUN_TIMER or PA.P2_BLOCK_STUN_TIMER_ALT
+	local self_blocking = memory.readbyte(self_stun_addr) ~= 0
+
 	return {
 		self_airborne     = byte(self_base, P.AIR_STATE) ~= 0,
 		self_crouching    = byte(self_base, P.IS_CROUCHING) ~= 0,
+		self_blocking     = self_blocking,
 		self_meter_stocks = byte(self_base, P.METER_STOCKS),
 		-- BLOCKING_OR_HIT_FLAG == 0x02 is what framedata.lua's `hurt` predicate
 		-- uses. Per that field's own comment it is true for BOTH hitstun and
@@ -75,6 +89,7 @@ MoveConditions.PREDICATES = {
 	-- absence, so a move can be gated either way without a second name.
 	self_airborne     = function(ctx, want) return ctx.self_airborne == want end,
 	self_crouching    = function(ctx, want) return ctx.self_crouching == want end,
+	self_blocking     = function(ctx, want) return ctx.self_blocking == want end,
 	opponent_airborne = function(ctx, want) return ctx.opponent_airborne == want end,
 	opponent_crouching = function(ctx, want) return ctx.opponent_crouching == want end,
 	opponent_blocking_or_hit =

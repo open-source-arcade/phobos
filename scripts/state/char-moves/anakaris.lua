@@ -64,11 +64,10 @@ return {
     {value = 0x16, name = "Pit of Blame",       conditions = {}, isReversalMove = true,
      notes = "0x3BB4E ('OTG-Super'). Gates on Dark Force, opponent-cursed, " ..
              "and an OTG-state check -- none representable yet." },
-    {value = 0x18, name = "Guard Cancel",       conditions = {}, isReversalMove = false,
-     notes = "0x3BBA2 ('Word of Truth Guard Cancel'). Gates on 'Anakaris is " ..
-             "in block-stun' -- a SELF-side blockstun check, same gap noted " ..
-             "in zabel.lua's Guard Cancel. Also Dark Force / meter / " ..
-             "cursed-opponent checks." },
+    {value = 0x18, name = "Guard Cancel",       conditions = {self_blocking = true}, isReversalMove = false,
+     notes = "0x3BBA2 ('Word of Truth Guard Cancel'). self_blocking added -- " ..
+             "see zabel.lua's Guard Cancel note. Also gates on Dark Force / " ..
+             "meter / cursed-opponent checks, none representable yet." },
     {value = 0x1C, name = "Pit of Blame",       conditions = {}, isReversalMove = true  },
     {value = 0x1A, name = "Taunt",              conditions = {self_airborne = false}, isReversalMove = true,
      notes = "0x3BB74. Also 'is in Dark Force' and remaining-taunts (see " ..

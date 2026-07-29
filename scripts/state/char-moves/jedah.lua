@@ -25,10 +25,9 @@ return {
              "with a documented exception -- 'In Dark Force, there is no " ..
              "Y-Position restriction' (Dark-Force state also has no " ..
              "predicate, so this exception isn't representable either)." },
-    {value = 0x04, name = "Guard Cancel",   conditions = {}, isReversalMove = false,
-     notes = "0x50CA0 ('Splecio Guard Cancel'). Gates on 'Jedah is in " ..
-             "block-stun' -- same SELF-side blockstun gap noted in " ..
-             "zabel.lua's Guard Cancel." },
+    {value = 0x04, name = "Guard Cancel",   conditions = {self_blocking = true}, isReversalMove = false,
+     notes = "0x50CA0 ('Splecio Guard Cancel'). self_blocking added -- see " ..
+             "zabel.lua's Guard Cancel note." },
     {value = 0x06, name = "Finale Rosso",   conditions = {self_airborne = false}, isReversalMove = true  , isEX = true,
      notes = "0x50CC6 ('Finale Rosso Pit Super'). Comment: 'lots of common " ..
              "commands are hard coded into the data of this super, not the " ..

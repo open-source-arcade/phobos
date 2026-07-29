@@ -34,12 +34,11 @@ return {
     {value = 0x0C, name = "Hell Gate",              conditions = {self_airborne = false}, isReversalMove = true,
      notes = "0x36A50." },
     {value = 0x0E, name = "Pursuit",                conditions = {}, isReversalMove = false },
-    {value = 0x10, name = "Guard Cancel",           conditions = {}, isReversalMove = true,
-     notes = "0x36A6E (wiki: 'Death Phrase - Guard Cancel'). Gates on " ..
-             "'player is in block-stun', which is a SELF-side check -- " ..
-             "MoveConditions only has opponent_blocking_or_hit (opponent " ..
-             "side), no self-blockstun predicate exists yet. A real, " ..
-             "well-motivated candidate, not built." },
+    {value = 0x10, name = "Guard Cancel",           conditions = {self_blocking = true}, isReversalMove = true,
+     notes = "0x36A6E (wiki: 'Death Phrase - Guard Cancel'). Annotation at " ..
+             "that address confirms the exact address (0xFF8558 == " ..
+             "PlayerAbsolute.P1_BLOCK_STUN_TIMER, already in memory-map.lua) " ..
+             "-- self_blocking added to move-conditions.lua's PREDICATES." },
     {value = 0x12, name = "Taunt",                  conditions = {self_airborne = false}, isReversalMove = true,
      notes = "0x36A94. Remaining-taunts check also documented -- see " ..
              "demitri.lua's Taunt note." },

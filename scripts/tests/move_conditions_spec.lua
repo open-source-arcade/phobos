@@ -19,7 +19,7 @@ local MemoryMap = require("scripts.state.memory-map")
 -- rather than silently testing the wrong byte.
 local function stub_memory(self_base, opp_base, spec)
 	local bytes, words = {}, {}
-	local P = MemoryMap.Player
+	local P, PA = MemoryMap.Player, MemoryMap.PlayerAbsolute
 	local function set(base, s)
 		bytes[base + P.AIR_STATE]            = s.airborne and 1 or 0
 		bytes[base + P.IS_CROUCHING]         = s.crouching and 1 or 0
@@ -29,6 +29,12 @@ local function stub_memory(self_base, opp_base, spec)
 	end
 	set(self_base, spec.me or {})
 	set(opp_base, spec.opp or {})
+	-- self_blocking reads an ABSOLUTE per-side constant, not a Player.*
+	-- offset (see move-conditions.lua's context() comment) -- stub whichever
+	-- constant corresponds to self_base's actual side.
+	local self_stun_addr = (self_base == MemoryMap.P1_BASE)
+		and PA.P1_BLOCK_STUN_TIMER or PA.P2_BLOCK_STUN_TIMER_ALT
+	bytes[self_stun_addr] = (spec.me or {}).blocking and 1 or 0
 	memory = {
 		readbyte = function(a) return bytes[a] or 0 end,
 		readword = function(a) return words[a] or 0 end,
@@ -81,6 +87,19 @@ H.test("move-conditions: every shipped char-move keeps its conditions evaluable"
 		end
 	end
 	ok(checked > 0)
+end)
+
+H.test("move-conditions: reads SELF block-stun via the per-side absolute constant", function()
+	-- Not a Player.* offset test like the others -- P1's and P2's block-stun
+	-- timers are separate named constants (memory-map.lua KNOWN_ISSUES #2),
+	-- so this exercises both sides explicitly rather than assuming symmetry.
+	local blocking = ctx_for({me = {blocking = true}})
+	ok(MoveConditions.evaluate({self_blocking = true}, blocking))
+	ok(not MoveConditions.evaluate({self_blocking = false}, blocking))
+
+	local free = ctx_for({me = {blocking = false}})
+	ok(not MoveConditions.evaluate({self_blocking = true}, free))
+	ok(MoveConditions.evaluate({self_blocking = false}, free))
 end)
 
 H.test("move-conditions: reads opponent airborne state", function()

@@ -37,9 +37,8 @@ return {
     {value = 0x10, name = "Taunt",      conditions = {self_airborne = false}, isReversalMove = true,
      notes = "0x49360. Remaining-taunts check also documented -- see " ..
              "demitri.lua's Taunt note." },
-    {value = 0x12, name = "R.M.",       conditions = {}, isReversalMove = true,
-     notes = "0x49382 ('R.M. Guard Cancel'). Gates on 'player is in " ..
-             "block-stun' -- same SELF-side blockstun gap noted in " ..
-             "zabel.lua's Guard Cancel." },
+    {value = 0x12, name = "R.M.",       conditions = {self_blocking = true}, isReversalMove = true,
+     notes = "0x49382 ('R.M. Guard Cancel'). self_blocking added -- see " ..
+             "zabel.lua's Guard Cancel note." },
     -- {value = 0x14, name = "Pursuit", conditions = {}, isReversalMove = false},
 }
