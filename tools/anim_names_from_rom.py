@@ -53,7 +53,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from annotations_xref import find_annotations, load_annotations  # noqa: E402
-from ghidra_rom import true_addr, ghidra_addr  # noqa: E402
+from ghidra_rom import true_addr, ghidra_addr, data_image  # noqa: E402
+# data_image() used to be a private copy defined here, with a hardcoded
+# ROM_ZIP path. Promoted to ghidra_rom.py (content-resolved fbneo-rr path, no
+# duplicate cache file) so any consumer of that shared module gets the
+# data-view fix -- this was docs/game-loop.md's open question #2, fixed in
+# one file but not shared where other tools would look for it.
 
 FRAME = 0x18  # 24-byte animation frame record; see the header
 
@@ -1071,41 +1076,6 @@ CHAR_TABLE_KINDS = {
     0xBCE7A: "main", 0xBCEFA: "Attacks", 0xBCF7A: "Hurt",
     0xBCFFA: "Throw", 0xBD07A: "Projectile",
 }
-
-ROM_ZIP = Path.home() / "dev/anita/fbneo-rr/roms/vsavj.zip"
-ROM_PARTS = ["vm3j.03d", "vm3j.04d", "vm3j.05a", "vm3j.06b",
-             "vm3j.07b", "vm3j.08a", "vm3j.09b", "vm3j.10b"]
-DATA_IMAGE = Path(__file__).resolve().parent.parent / ".ghidra-cache" / "program-image-data.bin"
-
-
-def data_image() -> bytes:
-    """The ROM as DATA reads see it -- which is not the disassembler's view.
-
-    Two corrections, both of which produce confident garbage if skipped:
-
-      1. The program ROMs are stored BYTE-SWAPPED within each 16-bit word.
-         The pointer table at 0xBCE7A reads `11 00 2C 2C` where the address
-         is 0x112C2C.
-      2. Below 0x100000, CPS2 decryption applies to instruction fetches only;
-         data reads see the raw ROM. 1,044,428 of 1,048,576 bytes differ, so
-         the decrypted image -- the one every other function here uses -- is
-         the WRONG image for these tables.
-
-    Above 0x100000 the two views agree, which is why the animation data
-    itself can be read either way and only these tables need this.
-    """
-    if DATA_IMAGE.exists():
-        return DATA_IMAGE.read_bytes()
-    import zipfile, array
-    with zipfile.ZipFile(ROM_ZIP) as z:
-        raw = b"".join(z.read(n) for n in ROM_PARTS)
-    a = array.array("H")
-    a.frombytes(raw)
-    a.byteswap()
-    DATA_IMAGE.parent.mkdir(parents=True, exist_ok=True)
-    DATA_IMAGE.write_bytes(a.tobytes())
-    return a.tobytes()
-
 
 def char_table_owners(roster: list[str]) -> dict[int, tuple[str, str]]:
     """table base -> (character code, which kind of table it is).

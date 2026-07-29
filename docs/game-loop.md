@@ -12,6 +12,7 @@ and three of that document's open questions are closed at the bottom.
   verified against instructions. Treat as a hypothesis.
 - `[MEASURED]` — observed live, from `frame-order-measured.md`.
 - `[OPEN]` — a question, not an answer.
+- `[RESOLVED]` — was `[OPEN]`, now answered; the entry says how and where.
 
 Addresses are **hardware** addresses. In everything below they are also Ghidra
 addresses, because the whole game loop lives under `0x15C000` where the
@@ -680,12 +681,18 @@ statement of the consequence `frameskip-and-hitboxes.md` §2 measured. `[ROM]`
    `JMP $93DA`) is real code and is reached from the other one. Resolving this
    decides whether the round timer runs inside or outside the tick this
    document describes. One breakpoint on `0x005B64` during a match settles it.
-2. `[OPEN]` **`ghidra_rom.dump()` silently returns the opcode view below
-   `0x100000`.** Any data table there — the per-character pointer tables at
-   `0x0BCE7A`, `0x0BD0FA`, `0x0BD57A`, `0x0BE87A`, the exception vectors —
-   reads as noise that looks like data. The fix is a second flat image (the
-   `mbdcps2 -c` concatenation) and a `dump_data()` that uses it under
-   `0x100000`. Cheap, and it removes a whole class of plausible-wrong result.
+2. `[RESOLVED]` **`ghidra_rom.dump()` silently returns the opcode view below
+   `0x100000`.** Confirmed exactly as described: any data table there — the
+   per-character pointer tables at `0xBCE7A` and its four siblings — read as
+   noise under the decrypted/opcode view (1,044,428 of the first 1,048,576
+   bytes differ between the two views). Fixed with `ghidra_rom.dump_data()` /
+   `data_image()`: a second flat image, byte-swapped per 16-bit word from the
+   raw `vsavj.zip` ROMs, resolved by content (`FBNEO_RR_REPO` override or a
+   `roms/vsavj.zip` search, not a hardcoded path). This existed once already
+   as a private copy inside `tools/anim_names_from_rom.py` — the fix other
+   tools most needed to find lived somewhere they had no reason to look —
+   and is now promoted into the shared module. Use `dump_data()`, never
+   `dump()`, for any table below `0x100000`.
 3. `[OPEN]` **The scheduler's wake path.** `0x001422` puts a task to sleep and
    `0x0011FA` restores the supervisor stack, but what marks a sleeping task
    runnable at vblank was not decoded. It matters because it is the only thing

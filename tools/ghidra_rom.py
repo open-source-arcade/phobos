@@ -173,6 +173,78 @@ TRUE_IMAGE = CACHE / "program-image-true.bin"
 SHIFTS = ((0x000000, 0x15C000, 0x00), (0x15C000, 0x1CBE00, 0x1C),
           (0x1CBE00, 0x400000, 0xF4))
 
+# ---------------------------------------------------------------------------
+# The DATA view, for reads below 0x100000.
+#
+# docs/game-loop.md's own open-questions list (#2) named this: dump() above
+# only ever returns TRUE_IMAGE, the decrypted/opcode view. Below 0x100000
+# that is the WRONG image for a data table -- CPS2 decryption applies to
+# instruction fetches only, so a data read there sees the raw ROM, and
+# 1,044,428 of the first 1,048,576 bytes differ between the two views. The
+# per-character pointer tables at 0xBCE7A and its siblings live in exactly
+# this region.
+#
+# This was fixed once already, but only as a private copy inside
+# tools/anim_names_from_rom.py -- the fix other tools most needed to find
+# lived somewhere they had no reason to look. Promoted here so any consumer
+# of this module (not just that one script) gets it via dump_data()/
+# data_image(), the same way TRUE_IMAGE-backed dump() is already shared.
+# ---------------------------------------------------------------------------
+DATA_IMAGE = CACHE / "program-image-data.bin"
+ROM_PARTS = ["vm3j.03d", "vm3j.04d", "vm3j.05a", "vm3j.06b",
+             "vm3j.07b", "vm3j.08a", "vm3j.09b", "vm3j.10b"]
+
+
+def _find_fbneo_rr() -> Path | None:
+    """Locate the fbneo-rr checkout BY CONTENT (roms/vsavj.zip), not a
+    hardcoded path -- same rule as find_ghidra_home()/find_project() in this
+    module and repos.py in vsav-knowledge: these checkouts have been renamed
+    and regrouped before, and every hardcoded path broke."""
+    env = os.environ.get("FBNEO_RR_REPO")
+    if env and (Path(env) / "roms" / "vsavj.zip").is_file():
+        return Path(env)
+    for root in (Path.home() / "dev" / "anita", Path.home() / "dev", Path.home()):
+        if not root.is_dir():
+            continue
+        for cand in root.glob("*/roms/vsavj.zip"):
+            return cand.parent.parent
+    return None
+
+
+def data_image() -> bytes:
+    """The ROM as DATA reads see it -- byte-swapped per 16-bit word, and (for
+    a caller who cares) the correct view below 0x100000 where TRUE_IMAGE is
+    the decrypted/opcode view instead. See the module note above.
+
+    Cached the same way TRUE_IMAGE is: derived, 4MB, deleted to force a
+    re-fetch rather than checked in.
+    """
+    if DATA_IMAGE.exists():
+        return DATA_IMAGE.read_bytes()
+    fbneo_rr = _find_fbneo_rr()
+    if not fbneo_rr:
+        raise GhidraNotFound(
+            "data_image: fbneo-rr checkout not found (need roms/vsavj.zip). "
+            "Set $FBNEO_RR_REPO.")
+    import zipfile, array
+    with zipfile.ZipFile(fbneo_rr / "roms" / "vsavj.zip") as z:
+        raw = b"".join(z.read(n) for n in ROM_PARTS)
+    a = array.array("H")
+    a.frombytes(raw)
+    a.byteswap()
+    DATA_IMAGE.parent.mkdir(parents=True, exist_ok=True)
+    DATA_IMAGE.write_bytes(a.tobytes())
+    return a.tobytes()
+
+
+def dump_data(start: int, end: int) -> list[int]:
+    """dump()'s counterpart for the data view: bytes in [start, end) as a
+    DATA read sees them, not an instruction fetch. Use this, never dump(),
+    for any table below 0x100000 -- see the module note above."""
+    if end <= start:
+        raise ValueError(f"empty range 0x{start:X}..0x{end:X}")
+    return list(data_image()[start:end])
+
 
 def ghidra_addr(true: int) -> int:
     """Inverse of true_addr: a hardware address back to its Ghidra one.
