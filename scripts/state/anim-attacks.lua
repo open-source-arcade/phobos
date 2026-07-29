@@ -16,12 +16,12 @@
   its way to avoid (see memory-map.lua's own list-per-address handling of
   0xFF8004/8/A).
 
-  SCOPED TO ATTACKS ONLY. Hurt scores a structurally impossible ~110
+  SCOPED TO ATTACKS ONLY at first. Hurt scores a structurally impossible ~110
   "entries" against a table physically 246 bytes wide (see
   anim-candidates.lua's own generator warning) -- guessing owners from
   adjacency there is exactly the failure this project corrected earlier.
-  Throw/Projectile share Attacks' clean shape but are far smaller in volume
-  and are not indexed here.
+  Throw and Projectile share Attacks' clean shape and are now indexed the
+  same way -- see anim-throw.lua / anim-projectile.lua.
 
   NO AGREED_NAMES. Cross-character index alignment is proven for movement
   states, never verified for attacks -- attack move lists differ per

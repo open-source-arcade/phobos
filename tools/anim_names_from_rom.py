@@ -859,6 +859,10 @@ INDEX_OUT = (Path(__file__).resolve().parent.parent
              / "scripts" / "state" / "anim-index.lua")
 ATTACKS_OUT = (Path(__file__).resolve().parent.parent
                / "scripts" / "state" / "anim-attacks.lua")
+THROW_OUT = (Path(__file__).resolve().parent.parent
+             / "scripts" / "state" / "anim-throw.lua")
+PROJECTILE_OUT = (Path(__file__).resolve().parent.parent
+                  / "scripts" / "state" / "anim-projectile.lua")
 
 
 # Sprite-list block headers seen at the START of a genuine animation frame.
@@ -1320,34 +1324,16 @@ return AnimCandidates
     return 0
 
 
-def cmd_write_attacks(ann: dict[int, dict]) -> int:
-    """Emit scripts/state/anim-attacks.lua -- every character's ATTACKS table,
-    indexed the way anim-index.lua indexes the main table.
+def _write_sibling_index(ann: dict[int, dict], kind: str, out_path: Path,
+                          lua_var: str, header_doc: str) -> int:
+    """Shared body for cmd_write_attacks/cmd_write_throw/cmd_write_projectile.
 
-    THE GAP THIS CLOSES. anim-index.lua's own docstring says outright that it
-    is "not a complete animation list... attacks hang off a separate Attacks
-    table." Demitri has 111 named animation blocks but only 49 main-table
-    entries -- 95 of the other 62-ish live in his Attacks table alone (Throw 7,
-    Projectile 4, main 4, Hurt 0 + 1 leaked from Gallon's adjacent span). So
-    Attacks is where the bulk of "the rest" of a character's moves actually is,
-    scoped to Attacks ONLY: Hurt scores a structurally impossible ~110
-    "entries" against a table physically 246 bytes wide (see
-    cmd_write_candidates's own warning about that shape), and Throw/Projectile
-    are a much smaller, separate extension if ever wanted.
-
-    HOW THE TABLE IS FOUND. Attacks tables carry only a generic, unprefixed
-    "Attacks" Ghidra marker -- not a per-character <XX>_anim_table label like
-    the main table -- so this can't reuse cmd_write_index's label regex. It
-    uses char_table_owners()/CHAR_TABLE_KINDS instead: read straight from the
-    ROM's own character-data pointer arrays (0xBCEFA and siblings), so the
-    table address is a fact, not an inference from adjacency.
-
-    NO AGREED_NAMES here, unlike the main index. Cross-character index
-    agreement is proven for MOVEMENT states (idle=0, walk_forward=2 for both
-    Demitri and Bishamon) but never checked for ATTACKS -- attack move lists
-    differ per character in count and kind (specials vs normals vs supers), so
-    "index 5 means the same kind of thing for every character" is a much
-    weaker assumption here. Left for a human to verify by hand before adding.
+    Same shape as anim-index.lua's main-table index (BY_CHAR/addr_for), just
+    sourced from one of the four sibling tables (0xBCEFA Attacks, 0xBCFFA
+    Throw, 0xBD07A Projectile -- Hurt is deliberately never called this way,
+    see cmd_write_attacks) instead of the main table at 0xBCE7A. Factored out
+    once three of these existed, so a fix to the walk or the emitted shape
+    only has to happen in one place.
     """
     owned = {}
     for a, v in ann.items():
@@ -1358,23 +1344,46 @@ def cmd_write_attacks(ann: dict[int, dict]) -> int:
 
     roster = roster_from_main_table(owned)
     table_owner = char_table_owners(roster)
-    attacks_bases = sorted((tab, ch) for tab, (ch, kind) in table_owner.items()
-                           if kind == "Attacks")
-    if not attacks_bases:
-        print("no Attacks tables found via char_table_owners()", file=sys.stderr)
+    bases = sorted((tab, ch) for tab, (ch, k) in table_owner.items() if k == kind)
+    if not bases:
+        print(f"no {kind} tables found via char_table_owners()", file=sys.stderr)
         return 2
 
     rows = []
     per_char = []
-    for tab, ch in attacks_bases:
+    for tab, ch in bases:
         addrs = anim_table_for(tab)
         per_char.append((ch, tab, addrs))
         entries = ", ".join(f"0x{a:06X}" for a in addrs)
         rows.append(f'  ["{ch}"] = {{ table_addr = 0x{tab:06X}, '
                     f'count = {len(addrs)},\n    addrs = {{ {entries} }} }},')
 
-    ATTACKS_OUT.write_text(f'''--[[
-  Attacks-table animation index -> address, per character. DO NOT HAND-EDIT.
+    out_path.write_text(f'''--[[
+{header_doc}
+]]
+
+local {lua_var} = {{}}
+
+{lua_var}.BY_CHAR = {{
+{chr(10).join(rows)}
+}}
+
+function {lua_var}.addr_for(char, index)
+  local c = {lua_var}.BY_CHAR[char]
+  return c and c.addrs[index + 1] or nil
+end
+
+return {lua_var}
+''')
+    print(f"wrote {out_path}")
+    print(f"  {len(per_char)} characters, "
+          f"{sum(len(a) for _, _, a in per_char)} indexed {kind.lower()} animations")
+    for ch, tab, addrs in per_char:
+        print(f"   {ch}: 0x{tab:06X}  {len(addrs)} entries")
+    return 0
+
+
+ATTACKS_DOC = '''  Attacks-table animation index -> address, per character. DO NOT HAND-EDIT.
   Regenerate with: tools/anim_names_from_rom.py --write-attacks
 
   Same shape as anim-index.lua, for the table anim-index.lua's own docstring
@@ -1391,39 +1400,88 @@ def cmd_write_attacks(ann: dict[int, dict]) -> int:
   its way to avoid (see memory-map.lua's own list-per-address handling of
   0xFF8004/8/A).
 
-  SCOPED TO ATTACKS ONLY. Hurt scores a structurally impossible ~110
+  SCOPED TO ATTACKS ONLY at first. Hurt scores a structurally impossible ~110
   "entries" against a table physically 246 bytes wide (see
   anim-candidates.lua's own generator warning) -- guessing owners from
   adjacency there is exactly the failure this project corrected earlier.
-  Throw/Projectile share Attacks' clean shape but are far smaller in volume
-  and are not indexed here.
+  Throw and Projectile share Attacks' clean shape and are now indexed the
+  same way -- see anim-throw.lua / anim-projectile.lua.
 
   NO AGREED_NAMES. Cross-character index alignment is proven for movement
   states, never verified for attacks -- attack move lists differ per
   character in count and kind, so "same index, same kind of move" is not a
   safe assumption yet. A human should check a handful of matched moves
-  between Demitri and Bishamon (both annotated here) before adding one.
-]]
+  between Demitri and Bishamon (both annotated here) before adding one.'''
 
-local AttacksIndex = {{}}
+THROW_DOC = '''  Throw-table animation index -> address, per character. DO NOT HAND-EDIT.
+  Regenerate with: tools/anim_names_from_rom.py --write-throw
 
-AttacksIndex.BY_CHAR = {{
-{chr(10).join(rows)}
-}}
+  Same structure as anim-attacks.lua, sourced from 0xBCFFA instead of
+  0xBCEFA. Header-value distribution checked across all 16 characters before
+  trusting this walk: {0x0002: 713, 0x000A: 11} plus exactly ONE outright
+  garbage value (Lilith, one entry reading 0x3100) that anim_table_for's own
+  header check already rejects and stops at -- not a value this file's data
+  had to work around by hand.
 
-function AttacksIndex.addr_for(char, index)
-  local c = AttacksIndex.BY_CHAR[char]
-  return c and c.addrs[index + 1] or nil
-end
+  Hyper Zabel has no Throw table (missing from char_table_owners() entirely,
+  same as Projectile -- he lacks a distinct CHAR_ID row for several of these
+  tables, matching the established finding that he falls back to Zabel's
+  data elsewhere).
 
-return AttacksIndex
-''')
-    print(f"wrote {ATTACKS_OUT}")
-    print(f"  {len(per_char)} characters, "
-          f"{sum(len(a) for _, _, a in per_char)} indexed attack animations")
-    for ch, tab, addrs in per_char:
-        print(f"   {ch}: 0x{tab:06X}  {len(addrs)} entries")
-    return 0
+  NO AGREED_NAMES, same reasoning as anim-attacks.lua: cross-character index
+  alignment for throws has not been checked.'''
+
+PROJECTILE_DOC = '''  Projectile-table animation index -> address, per character. DO NOT HAND-EDIT.
+  Regenerate with: tools/anim_names_from_rom.py --write-projectile
+
+  Same structure as anim-attacks.lua, sourced from 0xBD07A. LESS CLEAN than
+  Attacks or Throw, and that is stated here rather than smoothed over:
+
+  Header-value distribution across all 16 characters: 261 entries read
+  0x0002, 51 read 0x000A, and two are outright garbage (Zabel: a single
+  entry reading 0x3125; Morrigan: a single entry reading 0x0000) that
+  anim_table_for's header check already rejects and stops at.
+
+  0x000A here is NOT the same shape as Demitri's Attacks-table exception
+  (Demon_Billion_2: a unique address, its own Ghidra label, real distinct
+  byte content). For Victor and Bulleta specifically, MOST of the table's
+  entries collapse onto one single, unannotated 0x000A-headed block, repeated
+  many times over. [TENTATIVE] Read as bytes, that shared block is fully
+  well-formed by the same layout every 0x0002 block uses -- header, the
+  +0x02 word, a plausible piece count (43 for Victor's, 21 for Bulleta's),
+  and an arrangement pointer in-range -- and the repetition itself matches
+  an ALREADY-ACCEPTED pattern in this project's own main-table index (BU's
+  own anim-index.lua entries repeat the same placeholder address many times
+  in its tail). Read together, this is most likely a real, reused
+  "no active projectile" placeholder animation rather than noise -- but
+  unlike Demon_Billion_2, nothing here is independently confirmed by a
+  Ghidra label, so treat it as TENTATIVE, not ROM-confirmed fact.
+
+  Hyper Zabel has no Projectile table (see anim-throw.lua's note -- same
+  missing-CHAR_ID-row reason).
+
+  NO AGREED_NAMES, same reasoning as anim-attacks.lua.'''
+
+
+def cmd_write_attacks(ann: dict[int, dict]) -> int:
+    """Emit scripts/state/anim-attacks.lua -- every character's ATTACKS table,
+    indexed the way anim-index.lua indexes the main table. See ATTACKS_DOC
+    (written into the generated file itself) for the full rationale.
+    """
+    return _write_sibling_index(ann, "Attacks", ATTACKS_OUT, "AttacksIndex", ATTACKS_DOC)
+
+
+def cmd_write_throw(ann: dict[int, dict]) -> int:
+    """Emit scripts/state/anim-throw.lua. See THROW_DOC."""
+    return _write_sibling_index(ann, "Throw", THROW_OUT, "ThrowIndex", THROW_DOC)
+
+
+def cmd_write_projectile(ann: dict[int, dict]) -> int:
+    """Emit scripts/state/anim-projectile.lua. See PROJECTILE_DOC -- notably
+    less clean than Attacks/Throw; read that docstring before trusting
+    0x000A-headed entries in this file at face value."""
+    return _write_sibling_index(ann, "Projectile", PROJECTILE_OUT, "ProjectileIndex",
+                                PROJECTILE_DOC)
 
 
 def read_ptrs(path: Path) -> dict[int, int]:
@@ -1606,6 +1664,10 @@ def main() -> int:
                    help="regenerate scripts/state/anim-index.lua (animation ids)")
     g.add_argument("--write-attacks", action="store_true",
                    help="regenerate scripts/state/anim-attacks.lua (Attacks-table ids)")
+    g.add_argument("--write-throw", action="store_true",
+                   help="regenerate scripts/state/anim-throw.lua (Throw-table ids)")
+    g.add_argument("--write-projectile", action="store_true",
+                   help="regenerate scripts/state/anim-projectile.lua (Projectile-table ids)")
     g.add_argument("--write-banks", action="store_true",
                    help="regenerate scripts/state/gfx-banks.lua (per-character page)")
     g.add_argument("--export", action="store_true",
@@ -1648,6 +1710,10 @@ def main() -> int:
         return cmd_write_index(ann)
     if a.write_attacks:
         return cmd_write_attacks(ann)
+    if a.write_throw:
+        return cmd_write_throw(ann)
+    if a.write_projectile:
+        return cmd_write_projectile(ann)
     if a.write_banks:
         return cmd_write_banks()
     if a.export:
