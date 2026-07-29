@@ -97,6 +97,93 @@ TRAP #3 yield. `MainGameLoop` at `0x008E0C` is the gameplay one: it is the
 only one that runs the frameskip machinery, and `0x8E6A` is already
 established as firing once per logic tick in a live match. `[ROM]`+`[MEASURED]`
 
+### The scheduler scan loop, the dispatch table, and the TRAP family `[ROM]`+`[MEASURED]`
+
+`0x0011FA` ("the scheduler tail") is not a fallthrough of the TRAP #3
+handler — it is a shared **return-to-scheduler trampoline**, and TRAP #3 is
+not the only thing that reaches it. Disassembled with `r2` (opcode image,
+`.ghidra-cache/program-image-true.bin` — `capstone` was unavailable in this
+environment and `pip install capstone` is blocked by PEP 668, so `r2` stood
+in for the module the rest of this doc used):
+
+```
+0011A4  CLR.B   -$7B9C(A5)              ; scan-restart flag
+0011A8  LEA.L   -$7DA4(A5),A0
+0011AC  MOVE.W  #$F,D0                  ; 16 TCBs, dbra-counted
+0011B0  MOVE.W  #$2600,SR               ; loop top -- mask interrupts
+0011B4  TST.B   -$7B9C(A5)
+0011B8  BNE     $11A4                   ; flag set -> restart the whole scan
+0011BA  MOVE.B  (A0),D1                 ; this TCB's state byte
+0011BC  CMPI.B  #$4,D1
+0011C0  BCC     $11D6                   ; state < 4 (schedulable) -> dispatch
+0011C2  MOVE.W  #$2000,SR               ; state >= 4 (busy/running) -> skip it
+0011C6  LEA.L   $20(A0),A0              ; next TCB (stride 0x20)
+0011CA  DBRA    D0,$11B0
+0011CE  JSR     $1520                   ; full pass found nothing -- idle spin
+0011D4  BRA     $11A4                   ; (see 0x001520 below), then rescan
+0011D6  PEA.L   $11C2(PC)
+0011DA  MOVE.W  D0,-(A7)                ; save the scanner's own loop state
+0011DC  MOVE.L  A0,-(A7)                ; (TCB pointer, remaining count)
+0011DE  MOVE.L  A7,-$7BA4(A5)           ; snapshot the scanner's own A7
+0011E2  MOVE.L  A0,-$7BA0(A5)           ; "current TCB" pointer (0xFF0460)
+0011E6  EXT.W   D1
+0011E8  MOVEA.L $11EA(PC,D1.W),A1       ; 3-entry table, indexed by state
+0011EC  JMP     (A1)
+```
+
+So `0xFF025C`'s 16 TCBs are scanned round-robin every pass; a state byte
+`>= 4` (busy/running — dispatch sets it to `8`) is skipped, and `0/1/2` is
+schedulable and jumps through a table at `0x0011EE`/`0x0011F2`/`0x0011F6`:
+
+```
+0x1204  TCB_Resume_Sleeping   state==0: mark running (state:=8), push saved
+                              PC/SR, restore saved USP, RTE.
+0x1208  TCB_Resume_Running    state==1: same restore-and-RTE, shared tail of
+                              0x1204 (skips the "mark running" store).
+0x1218  TCB_Fresh_Start       state==2: mark running, load INITIAL pc/usp from
+                              +4/+0xC (not the +4/+8 saved-context pair),
+                              SR:=0 (full interrupts), jump in.
+```
+
+If a full 16-TCB pass finds nothing schedulable, it calls `0x001520`
+(8 bytes before `Get_CPS2_Inputs`, `0x001528` — already measured elsewhere
+at exactly 1.00 firings per drawn frame) and reruns the whole scan. **This
+call is the game's actual idle/vblank-wait spin**, not a separate mechanism.
+
+**TRAP #3 is one of at least three syscalls that end up at `0x0011FA`.** A
+byte-scan of the low code region for real `BSR.W`/`BRA.W`/`JSR.L`/`JMP.L`
+references to `0x0011FA` (literal 4-byte matches alone gave 17 false
+positives sitting in graphics data above `0x100000` — see item 2 above on why
+that region can't be read as code) found exactly three:
+
+| site | handler | what it does |
+|---|---|---|
+| `0x001444` | TRAP #3 tail (`0x001422`) | state \|= `0x100`/`0x200`, save PC/SR/USP — "sleep until woken", called via the heavy `movem`-saving wrapper at `0x001416` |
+| `0x001462` | TRAP #4 tail (`0x00144C`) | state `:= 4`, save PC/SR/USP — same shape as TRAP #3, but its wrapper (`0x001448`: `trap #4; rts`, 4 bytes, no register save) is far cheaper to call |
+| `0x0013E8` | "kill task" tail (`0x0013CE`) | zeroes TCB `+0x10/0x14/0x18/0x1C` and the state byte — a task-terminate syscall, reached via TRAP #1 by the wrapper-stub sequence that follows each of these branches |
+
+Hooked live (`scripts/investigate_trap_family_hook.lua`,
+`vsavj_p1_demitri.fs`, 240 ticks, speed forced to 0): these three sites
+account for **100.0%** of `0x0011FA`'s firings (11,397 / 11,397) — confirmed
+the complete set, no fourth path. The breakdown itself was the surprise:
+
+```
+kill-task tail (0x0013E8):     0 firings      (0.00 / tick)
+TRAP #3 tail   (0x001444):   480 firings      (2.00 / tick)
+TRAP #4 tail   (0x001462): 10917 firings      (45.49 / tick)
+scheduler tail (0x0011FA): 11397 firings      (47.49 / tick)
+```
+
+TRAP #4, not TRAP #3, is the dominant traffic. A follow-up hook on the TRAP #4
+vector itself (`scripts/investigate_trap4_tcb_hook.lua`, reading the current-
+TCB pointer at `0xFF0460` the same way the TRAP #3 capture already had) found
+it is **one single task**: TCB index 15 (`0xFF043C`) accounts for all 10,915
+of those firings alone — one task cooperatively yielding via the cheap TRAP
+#4 primitive ~45 times every tick, not a general per-object mechanism. TRAP #3,
+by contrast, fired from exactly 2 TCBs (index 3 at `0xFF02BC`, index 4 at
+`0xFF02DC`), each once per tick — `scripts/investigate_trap_hook.lua`,
+same rig, 240 ticks: 480 total / 2 per tick / 2 distinct TCBs.
+
 ---
 
 ## 2. The spine: `MainGameLoop` at `0x008E0C` `[ROM]`
@@ -491,6 +578,214 @@ advances **during step 3 for players and during steps 6–11 for everything
 else** — i.e. before collision and before the sprite list is built, which is
 what `frame-order-measured.md` observed and now has a mechanism.
 
+### Block-stun recovery lags the timer's zero by ~20 ticks `[MEASURED]`
+
+`player+0x05` is `Player.BLOCKING_OR_HIT_FLAG` — the same field the "Status 1"
+dispatch table switches on (`0x02244C`, see the switch-table section above).
+Value `2` is blocking/hit; it dispatches to `0x026144`, which immediately
+JSRs a **per-character** function pointer (indexed by `player+0x382` into a
+table at `0xBD3FA`) — confirmed by reading the table's actual ROM bytes
+(below `0x100000`, so via `dump_data()`, never `dump()` — see item 2 above),
+not assumed: `player+0x382` reads `1` for Demitri and `5` for Morrigan
+(constant per character, confirmed live across every strength/rep tested),
+and `0xBD3FA`'s entries at those indices are `0x0002FCC6` (Demitri) and
+`0x0003AFEA` (Morrigan) respectively — two genuinely different addresses,
+each character's own handler, not a shared routine. **Caution earned the
+hard way**: an earlier pass assumed a DIFFERENT address (`0x0270DC`, found
+by disassembling backward from the recovery-write site below) was this
+per-character target, without ever reading the table entry to check. It
+wasn't — `0x0270DC` turned out to have 40 unrelated `BSR` call sites
+scattered across the move-handling code, i.e. a generic shared helper, not
+a per-character dispatch target at all. Flagged here so the mistake doesn't
+get silently repeated: a jump-table *target* is a claim to verify by reading
+the table, not by finding plausible-looking code nearby.
+
+Demitri's real handler (`0x0002FCC6`) dispatches on a *different* field
+again, `player+0x006` (not `+0x382`, which is only the outer per-character
+selector) — `TST.B 0x101(A6)` gates entry, then a further jump table at
+`0x2FCE0` indexed by `+0x006` picks the actual case body. One visible case
+writes `+0x006 := 2`, reads `AIR_STATE` (`+0x038`) and `FACING` (`+0xB`,
+XOR'd against `+0x103` for a parity check) and `+0x023`, then jumps to a
+shared tail (`0x27EB8`/`0x2802E`). Not traced further than this yet — what
+follows is genuinely open, not asserted. What was measured live instead, in
+parallel with this static digging:
+
+**The block-stun timer (`PlayerAbsolute.P1_BLOCK_STUN_TIMER`) reaching zero
+does NOT mean the player can act.** Driven live (`scripts/investigate_blockstun_actionable.lua` —
+a real hit landing on a real block, not a synthetic RAM injection: both
+players walk together until pushbox-limited distance, `dx≈32`, no closer;
+P1 holds block, P2 taps light punch, `vsavj_p1_demitri.fs`, speed forced to
+0): from the tick of impact, three distinct transitions were observed, not
+one —
+
+```
+rel  0     impact -- block-stun timer = 14
+rel 28     block-stun timer reads 0
+rel 48     Player.BLOCKING_OR_HIT_FLAG leaves value 2 (the blocking state)   -- +20 ticks after the timer hit 0
+rel 56     AIR_STATE goes nonzero on a held jump input                       -- +8 more ticks
+```
+
+The last stage could just be normal jump-startup animation rather than
+additional un-actionable time, so it was checked against a baseline: from a
+neutral idle (no prior hit), holding "up" took **9 ticks** to make
+`AIR_STATE` nonzero (`scripts/investigate_jump_startup_baseline.lua`).
+9 ≈ 8, so the jump-based signal is fully explained by ordinary jump startup
+— input was most likely already being accepted around rel 48, and the
+extra 8 ticks is just how long a jump normally takes to leave the ground,
+not remaining lockout.
+
+**So the actionable moment lines up with `BLOCKING_OR_HIT_FLAG` leaving
+value 2, roughly 20 ticks after the block-stun timer itself reads zero** —
+not with the timer hitting zero, which is 20 ticks too early.
+
+**The exact recovery-complete instruction is `0x027138`** (found with
+`scripts/investigate_blockflag_writer.lua`, hooking `memory.registerwrite`
+on `player+0x005` rather than polling): the field is written as part of a
+4-byte `MOVE.L`, not a lone byte — the known dword pattern
+`0x02020400` (already in this repo's `memory-map.lua` comments, "currently
+hit / actively in hitstun") shows up mid-recovery at two earlier write
+sites (`0x024AE2`, `0x026D5C`) before `0x027138` finally writes the dword
+that clears the low byte to 0. Those two earlier writes don't change
+`BLOCKING_OR_HIT_FLAG`'s own byte (still reads 2 after each) — they're
+touching other fields packed into the same longword.
+
+**Does the ~20-tick gap scale with what connected? Yes — cleanly, and in a
+way that flips the obvious assumption.** Swept across P2's light/medium/heavy
+punch in one run (`scripts/investigate_blockstun_recovery_sweep.lua`, same
+real-hit methodology, savestate reloaded between reps for a fair start each
+time):
+
+| strength | block-stun timer length | gap (timer 0 → flag leaves "blocking") | total (impact → actionable) |
+|---|---|---|---|
+| light  | 28 ticks | 20 ticks | 48 |
+| medium | 28 ticks | 30 ticks | 58 |
+| heavy  | 28 ticks | 38 ticks | 66 |
+
+**The timer's own duration does not change at all across strengths** — the
+obvious assumption (harder hits mean a longer block-stun timer) is wrong for
+this move set. All of the hit-strength-dependent recovery time lives
+entirely in the post-timer gap, which scales close to linearly (+10, +8 per
+step up in strength here). This means any tool that predicts "actionable in
+N ticks" purely from the block-stun timer's current value is not just
+early by a fixed offset — it needs to know **which strength connected**, not
+just read the timer, to get the total right.
+
+Caveats, stated rather than smoothed over: one character (Demitri), one
+button per strength tier (no kicks, no specials/supers, no EX), one
+distance/spacing. The per-character indirection at `player+0x382` found
+above means this could still be Demitri-specific — repeating the sweep on
+a couple of other characters is the natural next step, not yet done.
+
+**Testing tools now in place for this, both re-runnable and extendable:**
+- `scripts/investigate_blockstun_recovery_sweep.lua` — the automated,
+  headless sweep above; add characters/strengths by extending its
+  `STRENGTHS` list or looping over additional savestates.
+- `scripts/dev/blockstun_recovery_break.lua` — an interactive, **toggleable**
+  breakpoint at `0x027138` for hand-verification during normal play (load it
+  directly through FBNeo's own Lua script loader, not through `lemalta test`
+  — hotkey 1 arms/disarms, hotkey 2 unpauses and re-arms). Pauses the
+  emulator the instant a real block-stun recovery completes so a human can
+  single-frame-step and confirm input timing by hand, independent of any
+  memory-read proxy.
+
+### The real hit/block-registration site, and why it's not `0x026144` `[ROM]`+`[MEASURED]`
+
+A single-step instruction trace (`cpu.setbreak` write-hook on
+`BLOCKING_OR_HIT_FLAG` becoming 2, then `cpu.onstep`/`cpu.stepinto` from that
+exact tick — `scripts/investigate_block_entry_singlestep.lua`) found the flag
+is actually set from **collision/hit-application code, not from the
+Status1-dispatch chain traced above**. The dispatch chain (`0x026144` →
+per-character table) never fires when this happens — confirmed live,
+217 exec-hook events over the whole capture window, zero of them `0x026144` —
+even though `BLOCKING_OR_HIT_FLAG` genuinely becomes 2 in that same window.
+That dispatch chain only *reads* the flag afterward; it doesn't set it.
+
+The real write, found by tracing the single-step instruction stream back
+into recognisable code (`0x014E8A` = `Get_Next_RNG`, `0x017F6A` = collision
+step 12 — both already documented above):
+
+```
+0182B0  MOVE.B  0x15B(A1),D0 / CMP.B 0x161(A1),D0 / BCS -> skip
+0182CC  MOVEA.L 0x1C(A1),A0        ; attacking move/object pointer
+0182D0  TST.B   0xB(A0)
+0182D4  BPL.W   0x187BC            ; different path entirely if clear
+0182D8  MOVE.L  #$02020000,0x4(A1) ; <-- THE write: player+4:=2, +5:=2 (BLOCKING_OR_HIT_FLAG)
+```
+
+**Uses register A1 for the defender, not A6** — genuinely different code
+from every A6-based routine traced elsewhere in this doc (the animation
+system, the Status1 dispatch, `HandleSpecialAttempt`). The gate immediately
+before the write (`0x018296`–`0x0182B2`) checks four fields, in order:
+`player+0x11F` (byte), `player+0x15E` (word), `player+0x18F` (byte), and
+`AIR_STATE` (`+0x038`) — if `0x11F` is set, or `0x15E` is already zero, or
+`AIR_STATE` is set, execution skips straight to the write above; if `0x18F`
+is set, it branches away to `0x187BC` entirely (flag never gets set that
+tick); only when all four gates fall through does it first run
+`0x0182B4: MOVE.B A3+0x1C,D0 / ADD.B D0,0x161(A1)` — accumulating a
+per-move constant (read from `A3`, the **attacker's** own move-properties
+record — see below) into a running counter on the defender, before falling
+through to the same write.
+
+`player+0x15E` is not a bespoke field — it's one of many entries in a
+**shared, generic per-object per-tick decrement pass**
+(`0x02246E`–`0x0224xx`: `TST.B/W fieldN(A6)` / `BEQ skip` /
+`SUBQ.B/W #1,fieldN(A6)`, repeated back-to-back for `0x147`
+(`INVULN_TIMER`), `0x174`, `0x143` (`THROW_INVULN_TIMER`), `0x158`
+(== `PlayerAbsolute.P1_BLOCK_STUN_TIMER`'s per-player offset), `0x1AB`,
+`0x15E`, `0x160`, `0x162`, confirmed live). **This is almost certainly why
+this codebase has so many separately-named "timer" fields** — one shared
+decrement routine serves all of them, not a bespoke countdown per field.
+Per the user, the `0x15E`-gated accumulation path is **"renda"** — VSAV's
+light-attack-only rapid-chain mechanic, matching `vsav-knowledge`'s own
+wiki framedata (`demitri.json` has a `renda` field with real values only
+for 5LP/5LK, `"N/A"` for 5MP/5HP/5MK/5HK). Not pursued further here — the
+priority was the per-move properties table below, which doesn't need this
+path at all.
+
+### The per-move properties table, confirmed from ROM data — Demitri's LP/MP/HP `[ROM]`
+
+`A3` above is a pointer into a **per-character, per-move 32-byte record
+table**, and it's the SAME table `scripts/state/cps2-hitboxes.lua` already
+reads for hitbox visualization (`"0x8C LONGWORD Attack Box Table Pointer"`):
+`attacker_base+0x8C` is the table's own base address (a per-character
+constant), and `(current animation's +0x0A byte) << 5` selects which
+32-byte record. Confirmed live for Demitri (`vsavj_p1_demitri.fs`,
+table base `0x093EF4` for every move tested):
+
+| move | box id | record address | `+0x0C` | `+0x0F` | `+0x19` | `+0x1C` | measured recovery gap |
+|---|---|---|---|---|---|---|---|
+| LP | `0x02` | `0x093F34` | 0 | 0 | 0 | **20** | 20 |
+| MP | `0x04` | `0x093F74` | 1 | 0 | 1 | **30** | 30 |
+| HP | `0x07` | `0x093FD4` | 2 | 0 | 2 | **40** | 38 |
+
+**`+0x1C` matches the independently-measured recovery gap for LP and MP
+exactly**, and is close (within the same margin of variance already seen
+elsewhere in this doc — the timer's own countdown showed ±1–7 tick
+variation across separate captures of the identical move) for HP. `+0x0C`
+and `+0x19` scale together in lockstep (0/1/2 across LP/MP/HP) — likely a
+paired property (e.g. hitstop vs. hitstun held separately), not yet
+identified individually. This is now the strongest, most directly
+ROM-verified explanation for the strength-scaling recovery gap found
+earlier: **`+0x1C` in the attacker's own move record is very likely the
+actual "how much extra recovery this specific move causes" constant.**
+
+Scope, stated plainly: **one character (Demitri), three moves (LP/MP/HP).**
+Per the user, this must NOT be extrapolated to other characters or other
+moves without testing each individually — the table address
+(`attacker_base+0x8C`) and box ids are per-character/per-move by
+construction, not a universal formula. Building the full table (every
+character, every move) is scoped as its own follow-on, not done here: for
+each character, read their own `+0x8C` pointer and walk their moves' box
+ids (available via the existing `char-moves.lua`/`anim-index.lua`
+infrastructure) to dump every record.
+
+**Open, not glossed over**: an attempted determinism check (replay the
+identical scripted input against the identical position 5 times, confirm
+byte-identical results) hit real script-infrastructure problems this
+session (an in-RAM snapshot via `savestate.save_mem`/`load_mem` stalled
+after one rep) and was not completed. Whether the small HP discrepancy
+(38 vs 40) is measurement noise or something real is still unresolved.
+
 ---
 
 ## 9. Step 12 — collision, at `0x017F0C` `[ROM]`
@@ -681,6 +976,23 @@ statement of the consequence `frameskip-and-hitboxes.md` §2 measured. `[ROM]`
    `JMP $93DA`) is real code and is reached from the other one. Resolving this
    decides whether the round timer runs inside or outside the tick this
    document describes. One breakpoint on `0x005B64` during a match settles it.
+   `[MEASURED]` update: hooking the TRAP #3 vector live during a match shows
+   **two** distinct TCBs (index 3 at `0xFF02BC`, index 4 at `0xFF02DC`) each
+   sleeping-until-woken exactly once per tick — not one loop idle while the
+   other runs. This confirms at least two top-level loops are both actively
+   yielding during live gameplay, which the original question didn't rule
+   out, but doesn't by itself say which TCB is `MainGameLoop` and which is
+   `0x005050` — that identification is still open. The saved PC at TCB `+0x4`
+   can't distinguish them: it's popped from the supervisor-stack exception
+   frame inside the TRAP #3 handler, which is the address right after the
+   `TRAP #3` instruction in the single shared `0x001416` wrapper (`0x00141C`)
+   for every caller. The saved USP at `+0x8`, by contrast, points into that
+   specific task's own stack — which still holds the wrapper's `movem.l`
+   register save and, below that, the real BSR/JSR return address into
+   whichever top-level loop called the wrapper. Reading forward from the
+   saved USP past the pushed registers to recover that caller address is the
+   planned next step; the exact offset hasn't been verified live yet, so it
+   is not asserted here as fact.
 2. `[RESOLVED]` **`ghidra_rom.dump()` silently returns the opcode view below
    `0x100000`.** Confirmed exactly as described: any data table there — the
    per-character pointer tables at `0xBCE7A` and its four siblings — read as
@@ -693,10 +1005,24 @@ statement of the consequence `frameskip-and-hitboxes.md` §2 measured. `[ROM]`
    tools most needed to find lived somewhere they had no reason to look —
    and is now promoted into the shared module. Use `dump_data()`, never
    `dump()`, for any table below `0x100000`.
-3. `[OPEN]` **The scheduler's wake path.** `0x001422` puts a task to sleep and
-   `0x0011FA` restores the supervisor stack, but what marks a sleeping task
-   runnable at vblank was not decoded. It matters because it is the only thing
-   standing between "one loop iteration per vblank" and an actual proof of it.
+3. `[OPEN]`→partially resolved. **The scheduler's wake path.** `0x001422`
+   puts a task to sleep and `0x0011FA` restores the supervisor stack, but what
+   marks a sleeping task runnable at vblank was not decoded. It matters
+   because it is the only thing standing between "one loop iteration per
+   vblank" and an actual proof of it.
+   `[ROM]`+`[MEASURED]` update: the **scan/dispatch half** is now fully
+   decoded (see §1's new "scheduler scan loop" subsection) — a TCB with state
+   `< 4` is picked up and resumed the next time the round-robin scanner
+   passes over it, purely by polling, not by an explicit interrupt-time
+   "mark runnable" store that was found. What is *still* `[OPEN]`: TRAP #3's
+   handler ORs a wait-*reason* bit (`0x100` or `0x200`) into the TCB's state
+   word rather than writing a small value directly, and the scanner's
+   schedulability check only reads the LOW byte of that word — meaning bits
+   8/9 are read by something else, most plausibly vblank's IRQ2 handler
+   (`0x00122C`→`0x00127C`, §1's interrupt-vector table) clearing the specific
+   reason bit a task is waiting on. IRQ2's body has not been disassembled to
+   confirm this; it is a strong hypothesis from the bit layout, not yet
+   `[ROM]`-verified.
 4. `[OPEN]` `0x002A9C` / `0x002718` — a triple-redundant 32-bit counter at
    `0x661030/0x662030/0x663030`, `MOVEP`-accessed, clamped to `0x127A3980`,
    incremented once per displayed frame. Purpose unverified.

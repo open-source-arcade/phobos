@@ -168,7 +168,16 @@ MemoryMap.Player = {
   PROJECTILE_ACTIVE      = 0x149, -- word, used by autoguard's incoming-projectile check
   GUARD_CANCEL_MOVE_VALUE_ALT = 0x14E, -- only referenced in commented-out code, unconfirmed
 
-  PUSHBACK_TIMER         = 0x164, -- word, guard-pushback / blockstun countdown
+  -- NOT a countdown -- confirmed live (investigate_blockstun_full_trace.lua)
+  -- it ASCENDS (0,0,1,1,2,2,...). It's an INDEX into a per-frame pushback-
+  -- velocity table, not a timer: 0x027DFC reads this field, uses it to index
+  -- a lookup table selected by MOVE_STRENGTH_RECEIVED (0x059) via a
+  -- double-indirect table at 0x285DE, and adds that frame's signed velocity
+  -- byte to X_POS (0x010) each tick. It stops ascending the instant the
+  -- table byte read is negative (a sentinel marking the end of that
+  -- strength's pushback curve) -- see 0x027E04's BMI. So its length is
+  -- data-driven per incoming-move-strength, not a fixed timer duration.
+  PUSHBACK_TIMER         = 0x164, -- word, pushback-curve frame index (ASCENDING, not a countdown)
   CANCEL_TIMER           = 0x167, -- byte ~= 0, special/normal cancel window
   MOVE_STRENGTH_RECEIVED = 0x059, -- byte. NOTE (timers.lua draw_move_strength_display): the P1-labeled read
                                    -- (move_strength_p1) actually uses P2_BASE and vice versa -- variable names
