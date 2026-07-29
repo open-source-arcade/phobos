@@ -233,6 +233,14 @@ local charMovesModule = {
     end,
     ["registerBefore"] = function(run_dummy_input, macroLua_funcs)
         return get_moves_obj()
-    end
+    end,
+    -- Exposes get_player_moves() so a caller who already has a base address
+    -- (P1_BASE or P2_BASE) can pick the RIGHT character's move table live,
+    -- instead of hardcoding one character's require(). nil for a CHAR_ID
+    -- with no move table (Oboro -- see moves_lookup's commented-out rows);
+    -- callers already treat "or {}" as the correct empty case.
+    ["moves_for"] = function(base_addr)
+        return get_player_moves(base_addr)
+    end,
 }
 return charMovesModule

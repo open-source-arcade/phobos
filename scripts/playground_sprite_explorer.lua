@@ -22,10 +22,18 @@
   drawn by this player, which usually means the tile page was misresolved or
   the pointer belongs to somebody else.
 
-  DEMITRI. The database currently covers Demitri only, because he is the
-  character the Ghidra annotations name (111 blocks). On anyone else every
+  DEMITRI. The ANIMATION database (AnimNames, scripts/state/anim-names.lua)
+  currently covers Demitri only, because he is the character the Ghidra
+  annotations name most densely (111 blocks). On anyone else every animation
   pointer reads UNNAMED -- that is honest, not broken. Regenerate wider with
-  `tools/anim_names_from_rom.py --write` once more characters are annotated.
+  `tools/anim_names_from_rom.py --write` once more characters are annotated,
+  or see anim-index.lua/anim-attacks.lua/anim-throw.lua/anim-projectile.lua
+  for addresses across all 16 characters even where a name isn't attached.
+
+  THE MOVE ID, by contrast, is NOT Demitri-only: scripts/state/charMoves.lua
+  already has a move table per character (moves_for(base_addr), reading live
+  CHAR_ID) and this panel now uses it, so the move-id readout tracks
+  whichever character is actually live at P1/P2 -- not always Demitri's.
 
   CONTROLS: [F] freeze, [P] swap player.
 ]]
@@ -40,10 +48,10 @@ local Tagger        = require 'scripts.dev.anim-tagger'
 local Breakpoints   = require 'scripts.core.breakpoints'
 local Evidence      = require 'scripts.state.evidence'
 local Frameskip     = require 'scripts.state.frameskip'
--- The move table directly rather than through charMoves: its lookup helpers
--- are file-locals, and the animation database is Demitri-only today anyway.
--- Widening this means picking the table by CHAR_ID, not a new mechanism.
-local MoveIds       = require 'scripts.state.char-moves.demitri'
+-- CharMoves.moves_for(base) reads live CHAR_ID and returns the matching
+-- character's move table -- was a hardcoded require of Demitri's alone; see
+-- the module docstring above for what that did and didn't limit.
+local CharMoves     = require 'scripts.state.charMoves'
 
 --[[ THE MOVE ID -- the causal signal the polled handlers could never be.
 
@@ -271,6 +279,11 @@ local function sample(data)
   end
   ui.catchup = 0
   local base = ui.show_p2 and MemoryMap.P2_BASE or MemoryMap.P1_BASE
+  -- Re-derived every tick (cheap: one memory.readbyte inside moves_for),
+  -- since the viewed player -- and therefore the live character -- can
+  -- change on a [P] swap or a character select without this panel
+  -- restarting.
+  local MoveIds = CharMoves.moves_for(base) or {}
   local ok, ptr = pcall(memory.readdword, base + 0x1C)
   if not ok then return end
 
