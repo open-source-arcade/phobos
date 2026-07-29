@@ -54,14 +54,31 @@ end)
 H.test("move-conditions: every shipped char-move keeps its conditions evaluable", function()
 	-- The real data, not a fixture: if a backfill ever lands a typo'd
 	-- condition name, that move would silently stop being offered.
-	local CharMoves = require("scripts.state.char-moves.sasquatch")
+	--
+	-- Was scoped to Sasquatch alone, and asserted evaluate(move.conditions,
+	-- ctx) was TRUE under one fixed all-false/all-zero context. That held
+	-- only by accident while Sasquatch's conditions were all {} -- the
+	-- first real gate added there (Big Banana's min_meter_stocks = 1) is
+	-- correctly FALSE under a zero-meter context, which is the evaluator
+	-- working, not a bug. Fixed to check what the comment above actually
+	-- promises: a typo'd key is caught (unknown_keys) and evaluate() runs
+	-- to a real boolean rather than erroring -- across every character now
+	-- that most of them carry real backfilled conditions, not just one.
+	local CHARS = {"anakaris", "aulbath", "bishamon", "bulleta", "demitri",
+	               "felicia", "gallon", "jedah", "leilei", "lilith",
+	               "morrigan", "qbee", "sasquatch", "victor", "zabel"}
 	local ctx = ctx_for({})
 	local checked = 0
-	for _, move in ipairs(CharMoves) do
-		eq(#MoveConditions.unknown_keys(move.conditions), 0,
-			"unknown condition on move: " .. tostring(move.name))
-		ok(MoveConditions.evaluate(move.conditions, ctx))
-		checked = checked + 1
+	for _, ch in ipairs(CHARS) do
+		local CharMoves = require("scripts.state.char-moves." .. ch)
+		for _, move in ipairs(CharMoves) do
+			eq(#MoveConditions.unknown_keys(move.conditions), 0,
+				ch .. "." .. tostring(move.name) .. ": unknown condition key")
+			local result = MoveConditions.evaluate(move.conditions, ctx)
+			eq(type(result), "boolean",
+				ch .. "." .. tostring(move.name) .. ": evaluate() must return a boolean, not error or nil")
+			checked = checked + 1
+		end
 	end
 	ok(checked > 0)
 end)
