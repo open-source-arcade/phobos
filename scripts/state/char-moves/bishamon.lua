@@ -43,7 +43,7 @@ return {
              "screen', explicitly flagged BROKEN, same as Air K.D. -- no " ..
              "predicate added." },
     {value = 0x10, name = "Pursuit",        conditions = {}, isReversalMove = false },
-    {value = 0x12, name = "OTG Slap Chop",  conditions = {self_airborne = false}, isReversalMove = false , isEX = true,
+    {value = 0x12, name = "OTG Slap Chop",  conditions = { self_airborne = false, self_otg_restricted = false }, isReversalMove = false , isEX = true,
      notes = "0x41952 ('Togakubi Sarashi'). Also gates on a Pursuit/OTG-hit " ..
              "restriction timer and opponent K.O.-state / facing-direction " ..
              "-- none representable yet." },
@@ -60,7 +60,7 @@ return {
      notes = "Same 0x419EE Rekka handler as K.D. 4+P -- see its note." },
     {value = 0x18, name = "K.D. ES-Hayate?",conditions = {}, isReversalMove = false,
      notes = "Same 0x419EE Rekka handler family -- see K.D. 4+P's note." },
-    {value = 0x1A, name = "Taunt",          conditions = {self_airborne = false}, isReversalMove = true,
+    {value = 0x1A, name = "Taunt",          conditions = { self_airborne = false, min_taunts_remaining = 1 }, isReversalMove = true,
      notes = "0x41A86. Remaining-taunts check also documented -- see " ..
              "demitri.lua's Taunt note." },
 }

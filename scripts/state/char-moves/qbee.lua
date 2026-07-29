@@ -34,7 +34,7 @@ return {
              "sense, no Return To Subroutine command'." },
     {value = 0x0C, name = "+B",         conditions = {}, isReversalMove = true  , isEX = true,
      notes = "0x49330. Same broken projectile-check pattern as Q.J." },
-    {value = 0x10, name = "Taunt",      conditions = {self_airborne = false}, isReversalMove = true,
+    {value = 0x10, name = "Taunt",      conditions = { self_airborne = false, min_taunts_remaining = 1 }, isReversalMove = true,
      notes = "0x49360. Remaining-taunts check also documented -- see " ..
              "demitri.lua's Taunt note." },
     {value = 0x12, name = "R.M.",       conditions = {self_blocking = true}, isReversalMove = true,

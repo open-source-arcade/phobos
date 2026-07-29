@@ -39,7 +39,7 @@ return {
              "that address confirms the exact address (0xFF8558 == " ..
              "PlayerAbsolute.P1_BLOCK_STUN_TIMER, already in memory-map.lua) " ..
              "-- self_blocking added to move-conditions.lua's PREDICATES." },
-    {value = 0x12, name = "Taunt",                  conditions = {self_airborne = false}, isReversalMove = true,
+    {value = 0x12, name = "Taunt",                  conditions = { self_airborne = false, min_taunts_remaining = 1 }, isReversalMove = true,
      notes = "0x36A94. Remaining-taunts check also documented -- see " ..
              "demitri.lua's Taunt note." },
 }

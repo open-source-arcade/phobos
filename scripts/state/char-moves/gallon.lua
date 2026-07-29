@@ -56,7 +56,7 @@ return {
     {value = 0x16, name = "Quick Move",         conditions = {}, isReversalMove = true,
      notes = "0x31EC2. Wiki gates on 'player is holding towards' -- no " ..
              "predicate exists for held-direction state; not built." },
-    {value = 0x18, name = "Taunt",            conditions = {self_airborne = false}, isReversalMove = true,
+    {value = 0x18, name = "Taunt",            conditions = { self_airborne = false, min_taunts_remaining = 1 }, isReversalMove = true,
      notes = "0x31EE6. Wiki also has 'check remaining-taunts value' -- " ..
              "Player.TAUNTS_REMAINING exists in memory-map.lua, a " ..
              "min_taunts_remaining predicate is buildable but not built yet." },

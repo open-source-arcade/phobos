@@ -51,7 +51,7 @@ return {
      notes = "0x4B4EC ('Chuukadan - Bomb'). BROKEN projectile check; " ..
              "'Chuukadan already on-screen' is a real candidate (no " ..
              "predicate); air-state check here is ambiguous." },
-    {value = 0x10, name = "Taunt",      conditions = {self_airborne = false}, isReversalMove = true,
+    {value = 0x10, name = "Taunt",      conditions = { self_airborne = false, min_taunts_remaining = 1 }, isReversalMove = true,
      notes = "0x4B518. Remaining-taunts check also documented -- see " ..
              "demitri.lua's Taunt note." },
 }

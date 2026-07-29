@@ -47,7 +47,7 @@ return {
              "naming uncertainty doesn't affect what conditions apply " ..
              "(none)." },
     {value = 0x14, name = "Pursuit",        conditions = {}, isReversalMove = false },
-    {value = 0x16, name = "Taunt",          conditions = {self_airborne = false}, isReversalMove = true,
+    {value = 0x16, name = "Taunt",          conditions = { self_airborne = false, min_taunts_remaining = 1 }, isReversalMove = true,
      notes = "0x46E86. Remaining-taunts check also documented -- see " ..
              "demitri.lua's Taunt note." },
     -- {value = 0x18, name = "Incomplete", conditions = {}, isReversalMove = false},

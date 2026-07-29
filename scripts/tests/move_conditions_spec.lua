@@ -26,6 +26,11 @@ local function stub_memory(self_base, opp_base, spec)
 		bytes[base + P.METER_STOCKS]         = s.stocks or 0
 		bytes[base + P.BLOCKING_OR_HIT_FLAG] = s.blocking_or_hit and 0x02 or 0x00
 		words[base + P.X_POS]                = s.x or 0
+		bytes[base + P.IS_DASHING]           = s.dashing and 1 or 0
+		bytes[base + P.IN_DARK_FORCE]        = s.dark_force and 1 or 0
+		words[base + P.PROJECTILE_ACTIVE]    = s.projectile_active and 1 or 0
+		bytes[base + P.OTG_RESTRICTION]      = s.otg_restricted and 1 or 0
+		bytes[base + P.TAUNTS_REMAINING]     = s.taunts_remaining or 0
 	end
 	set(self_base, spec.me or {})
 	set(opp_base, spec.opp or {})
@@ -100,6 +105,32 @@ H.test("move-conditions: reads SELF block-stun via the per-side absolute constan
 	local free = ctx_for({me = {blocking = false}})
 	ok(not MoveConditions.evaluate({self_blocking = true}, free))
 	ok(MoveConditions.evaluate({self_blocking = false}, free))
+end)
+
+H.test("move-conditions: reads self dashing/dark-force/projectile-active/OTG-restricted", function()
+	-- Each confirmed general (not one character's private storage) by
+	-- Ghidra annotations reading the identical address for two or more
+	-- different characters -- see move-conditions.lua's PREDICATES comments
+	-- for the specific citations.
+	local on = ctx_for({me = {dashing = true, dark_force = true,
+	                           projectile_active = true, otg_restricted = true}})
+	ok(MoveConditions.evaluate({self_dashing = true}, on))
+	ok(MoveConditions.evaluate({self_dark_force = true}, on))
+	ok(MoveConditions.evaluate({self_projectile_active = true}, on))
+	ok(MoveConditions.evaluate({self_otg_restricted = true}, on))
+
+	local off = ctx_for({me = {}})
+	ok(not MoveConditions.evaluate({self_dashing = true}, off))
+	ok(not MoveConditions.evaluate({self_dark_force = true}, off))
+	ok(not MoveConditions.evaluate({self_projectile_active = true}, off))
+	ok(not MoveConditions.evaluate({self_otg_restricted = true}, off))
+end)
+
+H.test("move-conditions: compares taunts remaining inclusively", function()
+	local ctx = ctx_for({me = {taunts_remaining = 2}})
+	ok(MoveConditions.evaluate({min_taunts_remaining = 2}, ctx))
+	ok(MoveConditions.evaluate({min_taunts_remaining = 1}, ctx))
+	ok(not MoveConditions.evaluate({min_taunts_remaining = 3}, ctx))
 end)
 
 H.test("move-conditions: reads opponent airborne state", function()

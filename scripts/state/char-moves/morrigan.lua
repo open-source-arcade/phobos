@@ -46,7 +46,7 @@ return {
      notes = "0x39A12 (wiki: 'EX-Move'). Also 'crouching or in hit-stun' " ..
              "(disjunction, not representable) and command-throw internals." },
     {value = 0x10, name = "Pursuit",            conditions = {}, isReversalMove = false },
-    {value = 0x12, name = "Taunt",              conditions = {self_airborne = false}, isReversalMove = true,
+    {value = 0x12, name = "Taunt",              conditions = { self_airborne = false, min_taunts_remaining = 1 }, isReversalMove = true,
      notes = "0x3984E. Remaining-taunts check also documented -- see " ..
              "demitri.lua's Taunt note." },
     -- {value = 0x14, name = "Incomplete Animation - Invincible"},

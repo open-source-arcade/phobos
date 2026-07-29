@@ -50,7 +50,7 @@ return {
      notes = "0x34590." },
     {value = 0x14, name = "Mega Stake",                 conditions = {self_airborne = false}, isReversalMove = true,
      notes = "0x345AC." },
-    {value = 0x16, name = "Taunt",                      conditions = {self_airborne = false}, isReversalMove = true,
+    {value = 0x16, name = "Taunt",                      conditions = { self_airborne = false, min_taunts_remaining = 1 }, isReversalMove = true,
      notes = "0x345EC. Remaining-taunts check also documented -- see " ..
              "demitri.lua's Taunt note, same candidate predicate." },
     {value = 0x18, name = "Gerdenheim 3",               conditions = {}, isReversalMove = true  , isEX = true,

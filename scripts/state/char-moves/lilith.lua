@@ -49,7 +49,7 @@ return {
     -- {value = 0x0E, name = "Soul Flash (Lower?)", conditions = {}, isReversalMove = true },
     -- {value = 0x10, name = "Air Soul Flash (Lower?)", conditions = {}, isReversalMove = true },
     {value = 0x12, name = "Pursuit",        conditions = {}, isReversalMove = false },
-    {value = 0x14, name = "Taunt",          conditions = {self_airborne = false}, isReversalMove = true,
+    {value = 0x14, name = "Taunt",          conditions = { self_airborne = false, min_taunts_remaining = 1 }, isReversalMove = true,
      notes = "0x4DDE6. Remaining-taunts check also documented -- see " ..
              "demitri.lua's Taunt note. Also 'Gloomy Puppet Show on-screen' " ..
              "(candidate)." },

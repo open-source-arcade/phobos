@@ -130,6 +130,14 @@ MemoryMap.Player = {
 
   AIR_STATE              = 0x038, -- byte, ~= 0 means airborne
 
+  -- Confirmed general (not one character's private storage) by TWO
+  -- independent Ghidra annotations reading the identical address for
+  -- different characters: AN_SPCL_SpellOfTurningIn ("Check Dark-Force
+  -- 0xFF8510") and AU_SPCL_JumpOnStingRay ("Check player is in Dark-Force,
+  -- 0xFF8510"). Distinct from INFINITE_DARK_FORCE (0x176) below, which is a
+  -- WRITE target for a cheat, not a read of current state.
+  IN_DARK_FORCE          = 0x110, -- byte, ~= 0 means currently in Dark Force
+
   -- Attack-strength / incoming-move injection pair used by guardCancel.lua
   -- to force a fake attack onto a player's struct (counter-hit / guard
   -- cancel training). Comment in guardCancel.lua calls these "strength" and

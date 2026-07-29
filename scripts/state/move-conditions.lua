@@ -67,6 +67,11 @@ function MoveConditions.context(self_base, opp_base)
 		self_airborne     = byte(self_base, P.AIR_STATE) ~= 0,
 		self_crouching    = byte(self_base, P.IS_CROUCHING) ~= 0,
 		self_blocking     = self_blocking,
+		self_dashing      = byte(self_base, P.IS_DASHING) ~= 0,
+		self_dark_force   = byte(self_base, P.IN_DARK_FORCE) ~= 0,
+		self_projectile_active = word(self_base, P.PROJECTILE_ACTIVE) ~= 0,
+		self_otg_restricted    = byte(self_base, P.OTG_RESTRICTION) ~= 0,
+		self_taunts_remaining  = byte(self_base, P.TAUNTS_REMAINING),
 		self_meter_stocks = byte(self_base, P.METER_STOCKS),
 		-- BLOCKING_OR_HIT_FLAG == 0x02 is what framedata.lua's `hurt` predicate
 		-- uses. Per that field's own comment it is true for BOTH hitstun and
@@ -90,6 +95,10 @@ MoveConditions.PREDICATES = {
 	self_airborne     = function(ctx, want) return ctx.self_airborne == want end,
 	self_crouching    = function(ctx, want) return ctx.self_crouching == want end,
 	self_blocking     = function(ctx, want) return ctx.self_blocking == want end,
+	self_dashing      = function(ctx, want) return ctx.self_dashing == want end,
+	self_dark_force   = function(ctx, want) return ctx.self_dark_force == want end,
+	self_projectile_active = function(ctx, want) return ctx.self_projectile_active == want end,
+	self_otg_restricted    = function(ctx, want) return ctx.self_otg_restricted == want end,
 	opponent_airborne = function(ctx, want) return ctx.opponent_airborne == want end,
 	opponent_crouching = function(ctx, want) return ctx.opponent_crouching == want end,
 	opponent_blocking_or_hit =
@@ -97,6 +106,7 @@ MoveConditions.PREDICATES = {
 
 	-- Numeric thresholds, inclusive.
 	min_meter_stocks = function(ctx, n) return ctx.self_meter_stocks >= n end,
+	min_taunts_remaining = function(ctx, n) return ctx.self_taunts_remaining >= n end,
 	max_meter_stocks = function(ctx, n) return ctx.self_meter_stocks <= n end,
 	min_distance     = function(ctx, n) return ctx.distance >= n end,
 	max_distance     = function(ctx, n) return ctx.distance <= n end,

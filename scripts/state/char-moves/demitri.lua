@@ -54,11 +54,11 @@ return {
     {value = 0x10, name = "Midnight Bliss",     conditions = {self_airborne = false},
      isReversalMove = true, isEX = true,
      notes = "0x300C4. Same condition text as Demon Billion." },
-    {value = 0x12, name = "Taunt",              conditions = {self_airborne = false},
+    {value = 0x12, name = "Taunt",              conditions = {self_airborne = false, min_taunts_remaining = 1},
      isReversalMove = true,
-     notes = "0x300E0. Wiki also has 'check player's remaining-taunts value' " ..
-             "-- Player.TAUNTS_REMAINING already exists in memory-map.lua, so " ..
-             "a min_taunts_remaining predicate is buildable, just not built yet." },
+     notes = "0x300E0. 'check player's remaining-taunts value' -- confirmed " ..
+             "via Ghidra annotation (0xFF8579 = Player.TAUNTS_REMAINING) and " ..
+             "built as min_taunts_remaining, applied here." },
     {value = 0x14, name = "Midnight Pleasure",  conditions = {self_airborne = false, min_meter_stocks = 2},
      isReversalMove = true, isEX = true,
      notes = "0x30106. Wiki: 'not in the air' + 'has 2-meter' -- both map " ..

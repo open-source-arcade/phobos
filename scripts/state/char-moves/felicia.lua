@@ -14,7 +14,7 @@
 -- `notes`/`conditions`: see char-moves/demitri.lua's header. Wiki source:
 -- "Felicia Conditions".
 return {
-    {value = 0x00, name = "Taunt",              conditions = {self_airborne = false}, isReversalMove = true,
+    {value = 0x00, name = "Taunt",              conditions = { self_airborne = false, min_taunts_remaining = 1 }, isReversalMove = true,
      notes = "0x3F272. Remaining-taunts check also documented -- see " ..
              "demitri.lua's Taunt note." },
     {value = 0x02, name = "22+KK",              conditions = {self_airborne = false}, isReversalMove = true,
@@ -51,12 +51,12 @@ return {
              "velocity)' and 'y-position greater than 14' -- no cooldown-timer " ..
              "or Y-velocity predicate exists yet, and the y-position check " ..
              "is redundant with the jump-state requirement already applied." },
-    {value = 0x12, name = "Toy Touch",          conditions = {}, isReversalMove = false,
+    {value = 0x12, name = "Toy Touch",          conditions = { self_otg_restricted = false }, isReversalMove = false,
      notes = "0x3F43E. Gates on a Pursuit/OTG-hit restriction timer, " ..
              "opponent K.O.-state, and opponent facing-direction -- none " ..
              "representable yet." },
     {value = 0x14, name = "Pursuit",            conditions = {}, isReversalMove = false },
-    {value = 0x16, name = "Command Taunt",      conditions = {self_airborne = false}, isReversalMove = true,
+    {value = 0x16, name = "Command Taunt",      conditions = { self_airborne = false, min_taunts_remaining = 1 }, isReversalMove = true,
      notes = "0x3F246. Remaining-taunts check also documented -- see " ..
              "demitri.lua's Taunt note." },
     -- {value = 0x18, name = "Delta Kick ?", conditions = {}, isReversalMove = false},

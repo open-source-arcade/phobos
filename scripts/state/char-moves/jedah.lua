@@ -12,7 +12,7 @@
 -- `notes`/`conditions`: see char-moves/demitri.lua's header. Wiki source:
 -- "Jedah Conditions".
 return {
-    {value = 0x00, name = "Dio Sega",       conditions = {}, isReversalMove = true,
+    {value = 0x00, name = "Dio Sega",       conditions = { self_projectile_active = false }, isReversalMove = true,
      notes = "0x50C4A ('Dio Sega Wheel'). Branch on air-state -- ground path " ..
              "re-confirms non-airborne internally, but the overall handler " ..
              "dispatches both states, matching the Chaos-Flare/Skull-Sting " ..
@@ -47,7 +47,7 @@ return {
      notes = "0x50D46 ('San Bassale Command Throw'). Also 'crouching or in " ..
              "hit-stun' (disjunction, not representable) and command-throw " ..
              "internals." },
-    {value = 0x12, name = "Taunt",          conditions = {self_airborne = false}, isReversalMove = true,
+    {value = 0x12, name = "Taunt",          conditions = { self_airborne = false, min_taunts_remaining = 1 }, isReversalMove = true,
      notes = "0x50D80. Remaining-taunts check also documented -- see " ..
              "demitri.lua's Taunt note." },
     -- {value = 0x14, name = "Unknown Fly State", conditions = {}, isReversalMove = true},
