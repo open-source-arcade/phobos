@@ -207,7 +207,14 @@ function Investigate.run(spec)
     end)
   else
     log("# cadence: frame (displayed frames only -- blind to skipped ticks)")
-    local prev = emu.registerafter(function()
+    -- Declared on its own line FIRST. `local prev = emu.registerafter(fn)`
+    -- does not bring `prev` into scope inside `fn` -- the name there resolves
+    -- to a global, which is always nil, so the chain-to-previous never ran and
+    -- whatever was registered before this was silently dropped. That is
+    -- exactly the failure CLAUDE.md warns about ("registerbefore/after REPLACE
+    -- rather than chain"), quietly present in the code meant to avoid it.
+    local prev
+    prev = emu.registerafter(function()
       if prev then prev() end
       if done then return end
       local extra = pending; pending = nil
