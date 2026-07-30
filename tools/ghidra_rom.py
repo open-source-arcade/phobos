@@ -443,15 +443,21 @@ def main() -> int:
             print(f"# extent    : 0x{prov['extent'] - 1:02X} max ({prov['extent']} "
                   f"records, bound by {prov['method']})")
             print(f"# source    : {src}")
+            # Warnings go to STDERR, not stdout. Every other line here is either
+            # a "#" comment or a byte row, so a consumer that strips comments
+            # and reads the rest would have taken an unprefixed WARNING line as
+            # data -- a guard that becomes a corrupt row is worse than no guard.
+            # The non-zero exit below is the machine-readable half; this is the
+            # human-readable one, and neither can be mistaken for a byte.
             if not prov["in_bounds"]:
                 print(f"WARNING: 0x{start:06X} is {prov['character']} box id "
                       f"0x{prov['box_id']:02X}, PAST the verified extent "
                       f"(0x{prov['extent'] - 1:02X}). The bytes below are not a "
-                      f"move record -- do not survey them as one.")
+                      f"move record -- do not survey them as one.", file=sys.stderr)
             if not prov["aligned"]:
                 print(f"WARNING: 0x{start:06X} is {prov['byte_in_record']} bytes "
                       f"into a record, so the +0xNN offsets below do not line up "
-                      f"with the struct fields.")
+                      f"with the struct fields.", file=sys.stderr)
 
         for off, v in enumerate(b):
             print(f"+0x{off:02X}  0x{start+off:06X}  {v:02X}")
