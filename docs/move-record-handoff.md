@@ -120,12 +120,24 @@ struct MoveRecord {                 // 32 bytes
   `+0x14` isn't `6*B`, `+0x1C` isn't on the ladder. So "tier lookup" is
   what these *look like when restricted to normals*, not what they are.
 
-  **`+0x0C`/`+0x0D`/`+0x19` are separable too** — a survey of all 936
-  records in all 16 tables (not the 13 moves this work had been reasoning
-  from) shows `+0x0C == +0x0D` in only 92% of records and `+0x0C == +0x19`
-  in only 77%. Earlier drafts of this doc said no move could ever separate
-  them; that was true of the sample, not the fields. The data was already
-  on disk. `[ROM]`
+  **`+0x19` is separable from `+0x0C`** `[ROM]` — 16 records at low box
+  ids (< 0x10, least likely to be past-table-end) have `+0x0C != +0x19`,
+  including 14 consecutive structurally-consistent Hyper Zabel records
+  plus Bulleta `0x0F` and Lilith `0x07`. Earlier drafts said no move could
+  ever separate these; that was true of the sample, not the fields.
+
+  **`+0x0C` vs `+0x0D` remains unestablished** `[OPEN]` — a first pass
+  claimed 66 counterexamples, but **every one is at a high box id** where
+  past-end contamination lives, and **all 16 low-id divergences have
+  `+0x0C == +0x0D`**. That claim is withdrawn; they may well be one field
+  mirrored. Bounding the tables (open item 3) settles it.
+
+  Do not quote the raw survey ratios (92% / 77%). They are contaminated —
+  divergence climbs 6%→16%→32%→35% with box id, which is what running off
+  the table end looks like — and agreement rate is a property of sample
+  composition (mostly normals, where these fields agree by construction),
+  not of the fields. What counts is whether credible counterexamples
+  exist: for `+0x19`, yes; for `+0x0D`, none yet.
 
 - **The always-zero region is not padding.** `+0x16`, `+0x17`, `+0x1A`,
   `+0x1F` read `0x00` on all 12 normals measured and carry `1`, `5`, `1`,
@@ -267,11 +279,19 @@ identical episode. `[OPEN]`
    - **Probe a super and an EX** (`263PP`/`263KK`, `LP,MP,→,MK,MK`) —
      meter cost is a property normals and this special both lack, so it
      should light a byte neither has.
-   - `+0x0C`/`+0x0D`/`+0x19` **do** separate — 66 records have
-     `+0x0C`≠`+0x0D` and 209 have `+0x0C`≠`+0x19`. Concrete live-measurement
-     targets (character + box id) are listed at the end of Phase 7 in
-     `move-record-notes.md`; Zabel ids `0x2A`–`0x2F` are the cleanest run.
-     This no longer needs a lucky move — the addresses are known.
+   - `+0x19` **does** separate from `+0x0C` — cleanest evidence is Hyper
+     Zabel ids `0x01`–`0x0E` (14 consecutive records, `0x0C=02` vs
+     `0x19=00/01`), plus Bulleta `0x0F` and Lilith `0x07`. Low box ids, so
+     least likely to be past-end artifacts. `+0x0C` vs `+0x0D` still has
+     no credible counterexample — treat as unresolved.
+   - **ES (two-button specials) and EX (supers) are entirely unprobed.**
+     Coverage is 12 normals + 1 special. These two classes add axes a plain
+     special lacks (two-button activation, meter cost), which is the
+     leverage needed to attribute `+0x16`/`+0x17`/`+0x1A`/`+0x1F`
+     individually. `char-moves/demitri.lua` already flags supers
+     (`isEX = true`) with their meter costs — start there. Note a super may
+     report a different `ACTION_SUB_STATE` than `0x0E`; reusing that
+     assertion blindly would make a working probe look like a failure.
    - Chaos Flare (`236P`) was deliberately avoided as a projectile —
      likely a separate object with its own table. Worth confirming that
      assumption at some point, since it's currently untested belief.

@@ -725,3 +725,85 @@ as that move's own value; it's a widely-shared constant. The three
 "textbook tier" normals combos are still the most common overall
 (117 + 82 + 62 = 261 records), so the ladder is real -- it's just the
 normals' corner of a bigger space.
+
+### RETRACTION (same session): the survey percentages were half contamination
+
+The 92% / 77% figures above do not support what they were used to claim.
+Two problems, found by a check that could have vindicated them and didn't:
+
+**1. The percentages are contaminated.** Divergence rate for
+`+0x0C != +0x19`, bucketed by box id:
+
+```
+id < 0x10    16/244   ( 6%)
+id 0x10-0x1F 40/245   (16%)
+id 0x20-0x2F 73/224   (32%)
+id >= 0x30   80/223   (35%)
+```
+
+Monotonically rising with id -- the signature of running off the end of
+each table into unrelated data, which the heuristic bound was already
+flagged as risking. The high-id records are doing most of the work in
+those percentages.
+
+**2. The percentage is the wrong statistic anyway.** Agreement rate is a
+property of *sample composition*, not of the fields: if most records are
+ordinary normals, and normals have these fields equal by construction, a
+high agreement rate says "most moves are normals" and nothing about
+whether the fields are the same field. **What matters is whether credible
+counterexamples exist, and how many** -- not the ratio.
+
+Restricting to id < 0x10 (least likely to be past-end), 16 divergent
+records survive, and **every single one has `+0x0C == +0x0D`**:
+
+```
+Bulleta      id 0x0F   0x0C=00 0x0D=00 0x19=01
+Hyper Zabel  id 0x01-0x0E (14 consecutive)  0x0C=02 0x0D=02 0x19=00 or 01
+Lilith       id 0x07   0x0C=00 0x0D=00 0x19=02
+```
+
+So, corrected:
+
+- **`+0x19` IS separable from `+0x0C`.** `[ROM]` Fourteen consecutive
+  structurally-consistent Hyper Zabel records plus two other characters is
+  not what corruption looks like. This part of the correction stands.
+- **`+0x0C` vs `+0x0D` is NOT established.** `[OPEN]` Zero low-id
+  counterexamples. All 66 sit at high ids that are plausibly past the
+  table end. **The earlier claim in this document that they are separable
+  is withdrawn** -- they may still be one field mirrored, exactly as
+  Phases 4 and 6 concluded.
+
+Bounding the tables properly (`[OPEN]`, listed in the handoff) would settle
+this immediately, and is now the blocking item for this question rather
+than a tidiness concern.
+
+### Untested categories: ES and EX `[OPEN]`
+
+Per the user, VSAV has **four** move classes, not two:
+
+| class | what it is | probed here? |
+|---|---|---|
+| normals | LP/MP/HP/LK/MK/HK | yes -- 12 (2 characters) |
+| specials | one-button, e.g. `623P` Demon Cradle | yes -- exactly 1 |
+| **ES** | **two-button specials** (enhanced) | **no** |
+| **EX** | **supers** | **no** |
+
+Half the taxonomy is unmeasured, and the unmeasured half is where the
+distinguishing properties live. This matters directly for the four
+special-only bytes (`+0x16`/`+0x17`/`+0x1A`/`+0x1F`), still unidentified:
+Demon Cradle differs from a normal along several axes at once, so nothing
+is attributable from it alone. ES and EX add axes a plain special lacks
+(two-button activation; meter cost), which is exactly the leverage needed
+to attribute individual bytes.
+
+Existing repo data to start from rather than rediscovering: **
+`scripts/state/char-moves/demitri.lua` already flags supers with
+`isEX = true`** (Demon Billion, Midnight Bliss, Midnight Pleasure) and
+carries their meter costs as `min_meter_stocks`, and
+`vsav-knowledge/wiki/demitri.json` lists the inputs (`263PP`, `263KK`,
+`LP,MP,6,MK,MK`). `investigate_special_record_probe.lua` already drives a
+motion+button sequence and asserts `sub_state == 0x0E`; extending its
+`SEQUENCE` table is the whole job, though the sub_state assertion will
+need checking -- a super may report a different ACTION_SUB_STATE than a
+special, and blindly reusing `0x0E` would make a successful super look
+like a failed probe.
