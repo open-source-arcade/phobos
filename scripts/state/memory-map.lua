@@ -105,6 +105,29 @@ MemoryMap.Player = {
   ANIM_TIMER             = 0x020, -- byte, advances ~every displayed frame -- the per-frame driver
   ANIM_NEW_FLAG          = 0x021, -- byte, flips when a new animation begins (36/36, 100%)
 
+  -- FIELDS INSIDE THE 24-BYTE ANIMATION FRAME ENTRY that ANIM_FRAME_PTR points
+  -- at -- NOT player-struct offsets. Grouped here because that is where a
+  -- reader will look for them.
+  --
+  --   frame+0x0A  attack-box slot id      (MoveRecord selector; long known)
+  --   frame+0x12  throw-position record id
+  --   frame+0x16  attack-sound id
+  --
+  -- +0x12 indexes CharDirectories.THROW_POSITION[attacker] then that block's
+  -- u16 header by the VICTIM's char id, reaching an 8-byte record of
+  -- {int16 dx, int16 dy, u8 pal_xor, u8 facing_xor, u16 victim_anim}. It
+  -- teleports the victim to attacker-relative coordinates. Decoded at 0x02802E.
+  --
+  -- +0x16 indexes CharDirectories.ATTACK_SOUNDS[owner], 8 bytes per record.
+  -- IT IS AUDIO, not an object spawn -- the dispatch it reaches (0x004CE2 ->
+  -- 0x003316) computes X(a6) - X(a3), clamps to [0, 0x17F] (383 = the CPS2
+  -- screen width) and indexes a byte table at 0x003366 that ramps monotonically
+  -- 9 -> 23. That is a stereo PAN curve, fifteen positions left to right.
+  -- Recorded emphatically because a careful reader decoded this same record as
+  -- an object-spawn table and built a conclusion on it; the Ghidra label is
+  -- "character_attack_sounds?" and the question mark was doing real work.
+  ANIM_FRAME_SIZE        = 0x018, -- 24 bytes per animation frame entry
+
   -- Base of THIS character's move-data table: a numbered list of 32-byte
   -- slots, one per attacking moment (damage, hitbox, stagger). Which slot the
   -- current animation frame uses is the frame's own SLOT_ID byte, and the
@@ -588,6 +611,46 @@ MemoryMap.AnimTableDirectories = {
   HURT       = 0x0BCF7A,
   THROW      = 0x0BCFFA,
   PROJECTILE = 0x0BD07A,
+}
+
+-- The other CHAR_ID-indexed directories in the same family. All are THIRTY-TWO
+-- entries, not 16: [0x00..0x0F] are the characters and [0x10..0x1F] mirror them
+-- for the "transformed" id (CHAR_ID | 0x10), which the game writes wholesale --
+-- e.g. 0x020BB6 does `move.b #0x12,0x382(a6)` for Gallon. Only index 0x18
+-- actually differs from its base: that is Oboro Bishamon's alternate box block.
+--
+-- box_tables_from_rom.py deliberately walks 16; that is correct for what it
+-- does, but the tables are wider and Oboro is reachable by passing 0x18.
+MemoryMap.CharDirectories = {
+  BOXES            = 0x0BD97A, -- five box tables per character
+  BOX_SCHEMES      = 0x0BD9FA,
+  PROJECTILE_BOXES = 0x0BDA7A, -- same five-slot shape, for projectile OBJECTS
+  PROJECTILE_HURT  = 0x0BDAFA,
+  THROW_POSITION   = 0x0BE27A, -- annotated "Throw"; see the note below
+  ATTACK_SOUNDS    = 0x0BF41A, -- annotated "character_attack_sounds?"
+}
+
+-- WHERE EACH ATTACK TABLE ENDS -- readable, not just scannable.
+--
+-- box_tables_from_rom.py --bounds finds each attack table's end by scanning,
+-- then corroborates with "an ascending offset table whose first u16 is 0x0040".
+-- That offset table is the character's THROW_POSITION block, and its address is
+-- simply CharDirectories.THROW_POSITION[char_id]. Verified: the scanned end
+-- equals the directory entry for 15 of 16 characters. The exception is Hyper
+-- Zabel, whose throw block lives inside Zabel's (0x09BB2A = Zabel + 0x40), so
+-- he has no terminator of his own and is bounded by the next block instead.
+--
+-- Zabel's "0x0080 first entry" was never a quirk either: his header is 32
+-- entries (his own 16 then Hyper Zabel's 16), so it is twice as long.
+
+-- Fields on a PROJECTILE/helper object (0xFF9400 bank), not on a player.
+-- SetProjectileBoxes (0x0546A4) is loadPlayerBoxes for objects: same five
+-- slots, same swapped push/attack order, same 32-byte move records -- but keyed
+-- on OWNER_CHAR_ID below instead of the player's CHAR_ID.
+MemoryMap.Projectile = {
+  OWNER_CHAR_ID = 0x09C, -- byte, written by Map_Player_Data_to_Projectile_Data
+                         -- (0x0545DE); indexes CharDirectories.PROJECTILE_BOXES
+  OWNER_STRUCT  = 0x030, -- word, the owning player's struct pointer
 }
 
 -- char code -> {standing = {punch_site, kick_site}, dash = {site}}.
