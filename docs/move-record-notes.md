@@ -860,3 +860,30 @@ Capture each move's box id, then read that record. If ES lands at an id
 whose `+0x0C` is 03/04, the strength-byte hypothesis is confirmed; if it
 reads 0/1/2 like everything else, ES-ness lives somewhere else -- most
 likely in the four special-only bytes.
+
+### Bounding attempt 1: `+0x10 == 1` is NOT a terminator `[ROM]` (negative result)
+
+`+0x10` reads `0x01` in all 13 confirmed-valid records (12 normals + Demon
+Cradle), so it looked like a structural invariant that could mark each
+table's end. It isn't. Mapping `+0x10 == 1` across ids 0..71
+(`1` = conforms, `X` = doesn't, `.` = all-zero record):
+
+```
+Demitri   X111111111111111111111111111111111X1X1111111XXX1111111XX1XXXXXX1111X11X1
+Morrigan  .111111111111XXX111X111111111111111111111111111XXXXXXX1XXXXXXXXXXXXXXXXX
+Bulleta   .111111111111111111111111111111XXXX11111X1XX11X11111XX1111XXXXXXXXXXXXXX
+```
+
+Non-conforming records appear *interleaved* with conforming ones well
+inside the plausible range (Morrigan ids `0x0D`-`0x0F` and `0x13`), not
+only in a tail. So there is no clean edge by this test, and `+0x10` is not
+a per-record validity flag. Two readings, both still open: the tables are
+sparse (some ids legitimately unused/non-attack), or `+0x10` means
+something that is simply 1 for most moves.
+
+Bounding therefore needs a different signal -- candidates not yet tried:
+the extent implied by the *other* four box tables in the same character
+block (attack is the highest-addressed of the five for both characters
+checked, so the next character's block start is an upper bound), or a
+count stored alongside the directory, or cross-referencing which ids are
+ever actually observed live. **The confound remains unresolved.**
