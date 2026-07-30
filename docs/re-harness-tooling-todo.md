@@ -1,6 +1,6 @@
-# RE harness tooling: three features to build
+# RE harness tooling: four features to build
 
-**For a fresh agent.** Three features that would materially improve the
+**For a fresh agent.** Four features that would materially improve the
 reverse-engineering loop here. Each is grounded in a specific real failure
 from the per-move-properties investigation (`docs/move-record-handoff.md`,
 `docs/move-record-notes.md`) — the "why" sections are history, not
@@ -9,10 +9,13 @@ hypotheticals.
 Read `CLAUDE.md` first. These features mostly exist to make its hardest-won
 rules **structural instead of advisory**.
 
-**Status: none started.** They're independent; 1 and 2 compose (2 renders
-what 1 declares). Together they address the stated want: *"I'd like to view
-any actions you're running and help confirm orders of operations in your
-test harnesses."*
+**Status: Feature 1 is built (`scripts/dev/timeline.lua`); 2, 3, 4 not started.**
+They are independent, but compose: 2 renders what 1 declares, and 4 supplies
+the phases 1 sequences. Together 1 and 2 address the stated want — *"I'd like
+to view any actions you're running and help confirm orders of operations"* —
+while **4 is arguably the highest-leverage of the four**: timeline answers
+"in what order did it happen", and 4 answers "was the game even in the state
+I claimed", which is where this session's failures actually lived.
 
 ## Read before designing — most of this already half-exists
 
@@ -265,3 +268,121 @@ tables and has a `--verify` mode to imitate); `tools/ghidra_rom.py`
 - Findings about **VSAV itself** (not our tooling) also belong in
   `~/dev/anita/vsav-knowledge` per `CLAUDE.md`. Commit there freely;
   **do not push without asking.**
+
+---
+
+## Feature 4 — Situation: reach a known state, and verify it held
+
+**Added after the first three, and arguably the highest-leverage of the
+four.** `scripts/dev/timeline.lua` (Feature 1, now built) answers *"in what
+order did things happen?"*. Nothing answers *"was the game actually in the
+state I think it was, and did it stay there?"* — which is where this
+session's failures overwhelmingly lived.
+
+### Why — four real failures, all setup/verification, none measurement
+
+1. **The savestate that silently didn't load.** An entire session's
+   cross-character work measured Demitri while believing it was Morrigan.
+   `require.character` (now auto-derived from the savestate filename) is the
+   *seed* of this feature: it generalizes from "which character" to "the
+   whole situation".
+2. **Whiffs.** `investigate_move_advantage_sweep.lua` carries an explicit
+   `WHIFFED` abort because the attack sometimes doesn't connect — i.e. the
+   situation it needed was never established, discovered only by the
+   measurement failing downstream.
+3. **Spacing was a hidden variable that silently changed the data.** The
+   `close_distance` gate (`|dx| <= 36`) parks the players at minimum pushbox
+   distance, so the *earliest* active frame connects. That is why `+0x08` /
+   `+0x09` read ±1 against the wiki for some moves — the probe was sampling
+   a ramp-up sub-frame, not the canonical one. **This was diagnosed only
+   after it looked like a data discrepancy.** Had spacing been a declared,
+   verified parameter instead of an incidental constant inside a gate, it
+   would have been obvious immediately.
+4. **Morrigan's 5HP anomaly** (`hitstun=2, advantage=-40`, still open) is
+   plausibly the same class — a hit landing at an atypical point in the
+   active window because of spacing, not a real property of the move.
+
+### What to build — `scripts/dev/situation.lua`
+
+Two halves. **Verification is the more valuable one**; even if reaching
+stays hand-written, asserting the situation would have caught 1, 2 and
+probably 4.
+
+**a. Declare and reach.** Emit Timeline-compatible phases so it *composes
+with* `timeline.lua` rather than replacing it:
+
+```lua
+local Situation = require 'scripts.dev.situation'
+
+Timeline.run{
+  ...
+  phases = Situation.reach{
+    p1 = { character = "Demitri", grounded = true, idle = true },
+    p2 = { character = "Morrigan", neutral = true },  -- not blocking/attacking
+    spacing = 36,                                     -- EXPLICIT, was incidental
+    facing = "toward",
+  },
+  -- ... then the measurement phases
+}
+```
+
+**b. Verify — before, during, and after.**
+
+- `Situation.verify(spec)` → `true`, or `false, "p2 is blocking, expected neutral"`.
+  Name the clause that failed; a bare false is what made the savestate bug
+  take a session to find.
+- `Situation.hold(spec)` — re-check every tick *during* measurement and
+  invalidate the reading if the situation breaks mid-measure. **Nothing does
+  this today**, so a measurement taken across a situation change currently
+  looks identical to a clean one.
+- **Post-conditions**: assert the thing you claimed to measure actually
+  happened — a hit *connected* (not a whiff), the move that came out was a
+  special (`ACTION_SUB_STATE == Harness.SPECIAL`, `0x0E`), the `box_id` was
+  captured on the impact tick.
+
+**c. Named presets**, because spacing changes which sub-frame record you read
+— that is a finding, not a convenience:
+
+```lua
+Situation.PRESETS = {
+  point_blank_hit = { spacing = 36, p2 = { neutral  = true } },
+  mid_range_hit   = { spacing = 60, p2 = { neutral  = true } },
+  blocked         = { spacing = 36, p2 = { blocking = true } },
+}
+```
+
+Re-running an existing measurement at `mid_range_hit` instead of
+`point_blank_hit` is the cheapest available test of the ±1 damage
+discrepancy AND of Morrigan's 5HP anomaly.
+
+### Verification catalogue
+
+Assertable clauses: character (extend `Harness.is_character`), match phase
+(`scripts/state/game-phase.lua`), spacing (`X_POS`), facing (`FACING`),
+per-player state (neutral / blocking / attacking / airborne / hitstun, all
+already in `memory-map.lua`), health (don't measure across a KO), and
+**meter**.
+
+Meter matters immediately: **probing EX supers is blocked without it.**
+`char-moves/demitri.lua` records `min_meter_stocks = 2` for Midnight
+Pleasure. If a probe drives a super without the meter, the move never comes
+out and it looks exactly like a failed probe rather than an unmet
+precondition — the same failure shape as the savestate bug.
+
+### Files
+`scripts/dev/situation.lua` (new); `scripts/tests/situation_spec.lua` (new,
+hand-register in `scripts/tests/run.lua`); migrate
+`investigate_move_advantage_sweep.lua`'s `close_distance` phase as proof.
+
+### Acceptance
+- `Situation.verify` fails with a **specific clause name** when the wrong
+  character is loaded — reproduce the original bug deliberately (point it at
+  a savestate whose character doesn't match) and confirm it names the
+  mismatch. **Make it fail on purpose once.**
+- `Situation.hold` invalidates a measurement when the situation breaks
+  mid-run; verify by forcing a break.
+- The migrated probe still reproduces **Demitri LP startup=8 atkrecov=18
+  hitstun=30 advantage=+12**.
+- Running the same measurement at two different `spacing` presets produces a
+  *documented* difference or sameness in the captured `box_id` — either
+  outcome resolves an open question in `move-record-notes.md`.
