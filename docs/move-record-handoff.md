@@ -36,9 +36,16 @@ need the bytes.
 
 ## The record, as currently understood
 
+**All 16 characters' tables are now derivable from ROM with no emulator** —
+`python3 tools/box_tables_from_rom.py` (and `--verify`). See "Deriving the
+tables" below; the live-capture route is only needed for the id→move
+mapping now, not the table address.
+
 ```c
 // attacker_base + 0x8C  -> table_ptr   (PER-CHARACTER constant [ROM])
-//        Demitri = 0x093EF4, Morrigan = 0x09F390  -- confirmed, 2 of 15
+//        = dir[CHAR_ID] + u16(dir[CHAR_ID] + 8),
+//          dir = u32(0x0BD97A + CHAR_ID*4)      -- loadPlayerBoxes, 0x028DD4
+//        Demitri 0x093EF4, Morrigan 0x09F390 (live-confirmed); all 16 derived
 // table_ptr + (box_id << 5) -> a 32-byte record
 //        box_id = (current animation ptr, attacker+0x1C) byte +0x0A
 // A move owns SEVERAL adjacent records -- one per active animation
@@ -56,8 +63,8 @@ struct MoveRecord {                 // 32 bytes
 
     uint8_t _zero_0A_0B[2];
 
-    uint8_t tier_A1;      // +0x0C  0/1/2 by tier          [ROM]
-    uint8_t tier_A2;      // +0x0D  == tier_A1 on EVERY move seen, incl. specials
+    uint8_t tier_A1;      // +0x0C  0/1/2 by tier on normals [ROM]
+    uint8_t tier_A2;      // +0x0D  == A1 in 92% of all 936 records, NOT always
     uint8_t _zero_0E_0F[2];
 
     uint8_t _const_one;   // +0x10  always 1
@@ -71,7 +78,7 @@ struct MoveRecord {                 // 32 bytes
     uint8_t special_16;   // +0x16  0 on all 12 normals, 1 on Demon Cradle [ROM]
     uint8_t special_17;   // +0x17  0 on all 12 normals, 5 on Demon Cradle [ROM]
     uint8_t _zero_18;
-    uint8_t tier_A3;      // +0x19  == tier_A1 (3rd copy!) [ROM]
+    uint8_t tier_A3;      // +0x19  == A1 in only 77% of records -- independent
     uint8_t special_1A;   // +0x1A  0 on all 12 normals, 1 on Demon Cradle [ROM]
     uint8_t _zero_1B;
     uint8_t renda_step;   // +0x1C  20/30/40 on normals, 70 on Demon Cradle
@@ -112,7 +119,13 @@ struct MoveRecord {                 // 32 bytes
   **A special move breaks this apart** (see below): `+0x11`≠`+0x12`,
   `+0x14` isn't `6*B`, `+0x1C` isn't on the ladder. So "tier lookup" is
   what these *look like when restricted to normals*, not what they are.
-  Only `+0x0C`/`+0x0D`/`+0x19` still move in lockstep everywhere.
+
+  **`+0x0C`/`+0x0D`/`+0x19` are separable too** — a survey of all 936
+  records in all 16 tables (not the 13 moves this work had been reasoning
+  from) shows `+0x0C == +0x0D` in only 92% of records and `+0x0C == +0x19`
+  in only 77%. Earlier drafts of this doc said no move could ever separate
+  them; that was true of the sample, not the fields. The data was already
+  on disk. `[ROM]`
 
 - **The always-zero region is not padding.** `+0x16`, `+0x17`, `+0x1A`,
   `+0x1F` read `0x00` on all 12 normals measured and carry `1`, `5`, `1`,
@@ -254,23 +267,33 @@ identical episode. `[OPEN]`
    - **Probe a super and an EX** (`263PP`/`263KK`, `LP,MP,→,MK,MK`) —
      meter cost is a property normals and this special both lack, so it
      should light a byte neither has.
-   - `+0x0C`/`+0x0D`/`+0x19` **still** move in lockstep, even here. They
-     need a move differing from a tier-2 normal in whatever dimension
-     they encode; nothing tried so far does.
+   - `+0x0C`/`+0x0D`/`+0x19` **do** separate — 66 records have
+     `+0x0C`≠`+0x0D` and 209 have `+0x0C`≠`+0x19`. Concrete live-measurement
+     targets (character + box id) are listed at the end of Phase 7 in
+     `move-record-notes.md`; Zabel ids `0x2A`–`0x2F` are the cleanest run.
+     This no longer needs a lucky move — the addresses are known.
    - Chaos Flare (`236P`) was deliberately avoided as a projectile —
      likely a separate object with its own table. Worth confirming that
      assumption at some point, since it's currently untested belief.
 
-3. **Scale to the remaining 13 characters.** `[OPEN]`, blocked on **1
-   only** (item 2 is orthogonal — it's about special-move fields, not the
-   normals sweep).
-   Mechanically cheap once unblocked: `investigate_move_advantage_sweep.lua`
-   already takes `MOVE_ADV_SAVESTATE` / `MOVE_ADV_STRENGTHS` env vars, so
-   it loops from a shell. **Identify multi-hit normals up front** from the
-   wiki (comma-separated `damage`/`white_damage` — e.g. Morrigan's 5HK is
-   `"19,21"`) and handle them separately rather than discovering them
-   move-by-move; they don't fit the single-hit tier table and will look
-   like broken data if fed in blind.
+3. **Scale to the remaining 13 characters** — now half-solved. `[OPEN]`
+   - **Table addresses: done.** All 16 derived from ROM,
+     `tools/box_tables_from_rom.py`. No emulator, no savestate.
+   - **id→move mapping: still needs live capture, per character.** Do not
+     assume a shared id layout — tested and refuted (assuming
+     Demitri/Morrigan's `0x01/0x03/0x05`, `0x08/0x0A/0x0C` for everyone
+     matched the tier ladder in only 38 of 96 records). The records are
+     fine; they're just different moves. `investigate_move_advantage_sweep.lua`
+     takes `MOVE_ADV_SAVESTATE`/`MOVE_ADV_STRENGTHS`, so it loops from a
+     shell once savestates are healthy.
+   - **Bound the table length first.** The survey's per-table length is a
+     heuristic and some high-id records are probably past the end (they
+     read like garbage: `0x19=0xEF`, all-zero `+0x1C`). Finding the real
+     terminator makes every per-character dump trustworthy at the tail.
+   - **Identify multi-hit normals up front** from the wiki
+     (comma-separated `damage`/`white_damage` — Morrigan's 5HK is
+     `"19,21"`); they don't fit the single-hit tier table and look like
+     broken data if fed in blind.
 
 4. **Fix the savestate path duplication properly** (see Infrastructure).
    `[OPEN]` Small, and it prevents a silent-wrong-data class of bug.
@@ -297,6 +320,12 @@ identical episode. `[OPEN]`
 
 Built this session:
 
+- **`tools/box_tables_from_rom.py`** — derives all five box tables
+  (head/body/foot/push/attack) for all 16 characters straight from ROM, the
+  way `loadPlayerBoxes` does. `--verify` cross-checks against live-captured
+  values and exits non-zero on mismatch — run that before trusting output.
+  `--char Demitri` filters. **This removes the emulator from the table-
+  address half of the problem entirely.**
 - **`tools/ghidra_rom.py --record <addr>`** — dumps 32 bytes as a labeled
   offset table via `dump_data()` (the correct raw view below `0x100000`).
   `python3 tools/ghidra_rom.py 93F34 --record`.
@@ -350,3 +379,21 @@ sweep script follows), `investigate_renda_a3.lua` (prior art for hooking
   broke the tier formula; the wiki explained it in one lookup (a two-hit
   move). Her 5HP also broke, has no such explanation, and is now open
   item 1 rather than a footnote.
+
+- **Query the annotations before writing a search.** The byte search for
+  the table pointer came first, found nothing, and cost time — the pointers
+  aren't stored, they're computed from self-relative offsets. One
+  annotation query (`028DD4 loadPlayerBoxes`) gave the whole mechanism, and
+  six more annotations turned out to already name the very tables being
+  hunted. `CLAUDE.md` leads with this lesson and it was still learned the
+  expensive way here.
+- **A control is what makes a zero result mean anything.** "The pointer
+  isn't in the ROM" and "my search is broken" look identical. Searching for
+  a value known to be present (the hurtbox pointer, found 4×) alongside the
+  target is what turned a null into evidence.
+- **Widen the sample before declaring something unidentifiable.** Two
+  separate phases concluded `+0x0C`/`+0x0D`/`+0x19` could never be
+  separated by any move. Reading all 936 records already sitting in the ROM
+  — no new measurement, no emulator — found 209 counterexamples. "No
+  experiment can distinguish these" deserves the same scrutiny as any other
+  strong claim.

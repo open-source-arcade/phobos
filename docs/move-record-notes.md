@@ -594,3 +594,134 @@ figure, which is the opposite assignment to the one confirmed on 11
 single-hit normals. Do not resolve this by picking whichever reading fits
 -- multi-hit moves may encode damage differently, or the wiki's `AxB`
 notation may not mean what's assumed here. Flagged, unresolved.
+
+---
+
+## Phase 7 -- the table is derivable from ROM for ALL 16 characters `[ROM]`
+
+No emulator needed, which retroactively makes most of the "blocked on
+savestates" framing above unnecessary for the ROM half of this work.
+
+### `loadPlayerBoxes` (0x028DD4), decoded
+
+Found by querying the annotations for box-related labels (`028DD4
+loadPlayerBoxes`) rather than by byte-searching -- the search that came
+first found nothing and cost time. Decoded from instructions:
+
+```
+MOVE.B  $382(A6),D0                 ; CHAR_ID
+EXT.W D0 / ADD.W D0,D0 / ADD.W D0,D0 ; -> CHAR_ID*4
+MOVEA.L #$000BE17A,A0 ; MOVE.W (A0,D0.W),$132(A6)   [char*2 -- other table]
+MOVEA.L #$000BD9FA,A0 ; MOVE.L (A0,D0.W),$64(A6)    Box_Schemes
+MOVEA.L #$000BD97A,A0 ; MOVEA.L (A0,D0.W),A0        box DIRECTORY
+MOVEA.L A0,A1         ; MOVE.L A1,$60(A6)
+MOVE.W  (A1),D1   / LEA (A1,D1.W),A0 / MOVE.L A0,$80(A6)   head
+MOVE.W  $2(A1),D1 / LEA (A1,D1.W),A0 / MOVE.L A0,$84(A6)   body
+MOVE.W  $4(A1),D1 / LEA (A1,D1.W),A0 / MOVE.L A0,$88(A6)   foot
+MOVE.W  $6(A1),D1 / LEA (A1,D1.W),A0 / MOVE.L A0,$90(A6)   push
+MOVE.W  $8(A1),D1 / LEA (A1,D1.W),A0 / MOVE.L A0,$8C(A6)   ATTACK
+RTS
+```
+
+`player+0x8C = dir[CHAR_ID] + u16(dir[CHAR_ID] + 8)`, where
+`dir = u32(0x0BD97A + CHAR_ID*4)`.
+
+**Why a byte search finds nothing.** The pointers are never stored -- they
+are computed from **self-relative 16-bit offsets**. Searching the ROM for
+Demitri's `0x093EF4` as a longword returns 0 hits in both the data and
+true images. Verified with a control that CAN pass: the hurtbox pointer
+`0x093B6A` IS found, 4 times. Without that control the zero result would
+have been indistinguishable from a broken search.
+
+**Slot order != struct order.** The directory runs head, body, foot,
+**push, attack**; the player struct runs +0x80/84/88 head/body/foot then
+**+0x8C attack, +0x90 push**. Slots 3 and 4 swap. Reading the directory in
+struct order gives every character a pushbox where the attack table should
+be -- and the result still looks like a plausible box table, so it would
+not announce itself.
+
+### All 16 tables, and how strongly they're confirmed
+
+`tools/box_tables_from_rom.py` (new) derives head/body/foot/push/attack for
+every character; `--verify` checks against live-captured values and exits
+non-zero on mismatch.
+
+Independent confirmations, from two unrelated efforts:
+- **2 live** -- Demitri `0x093EF4`, Morrigan `0x09F390`, captured from a
+  running player struct earlier this session. Both match exactly.
+- **6 annotations** -- Ghidra labels `Attack` at `0x09250A`, `0x093EF4`,
+  `0x097D28`, `0x09AF2A`, `0x0A17AE`, `0x0A67AA`. **All 6 match** derived
+  attack tables. A 7th `Attack` label (`0x0BCEFA`) is the animation table
+  and correctly does NOT match.
+- 15 of 17 `Hurtboxes` labels match a derived directory; the 2 that don't
+  are the pointer table itself (`0x0BD97A`) and `0x0B3450`, a 17th entry
+  outside the 16-slot table (unexplained, `[OPEN]`).
+
+### Index 0x0B is Hyper Zabel, not Random Select `[ROM]`
+
+`CLAUDE.md` records char_id `0x0B` as an unresolved disagreement
+(`game_memory.lua` says "Random Select", `charMoves.lua` says "Zabel").
+These box tables are read **mid-match** off `player+0x382`, where Random
+Select cannot occur. The ROM settles it: the sibling per-character table at
+`0xBCE7A` holds `0x167326` at index `0x0B`, which `anim-index.lua`
+independently names `HZ` (Hyper Zabel / Dark-Force Zabel -- "technically
+his own character, the 16th" per the wiki). Every other index in that table
+agrees with `anim-index.lua` too, so the ordering is not in doubt.
+`box_tables_from_rom.py` overrides the shared name map for this index only,
+with that reasoning inline.
+
+### NEGATIVE RESULT: box ids are per-character, confirmed the hard way
+
+Assumed all characters share Demitri/Morrigan's id layout (punches
+`0x01/0x03/0x05`, kicks `0x08/0x0A/0x0C`) and checked whether the tier
+ladder held: **38 of 96 records**. It does not generalize. The records
+themselves are well-formed -- they're simply not the moves assumed. This
+re-confirms what the original handoff warned and this session briefly
+forgot: **the id->move mapping must be captured live, per character.**
+Deriving the table ADDRESS from ROM is free; deriving which id is 5HP is
+not.
+
+### The tier fields ARE separable -- correcting an earlier claim in this doc `[ROM]`
+
+Surveyed **every** record in all 16 attack tables (936 non-empty records)
+instead of the 13 this session had been reasoning from, so nothing depends
+on an id->move guess:
+
+```
++0x0C == +0x0D : 870/936  (92%)   -> 66 records where they differ
++0x0C == +0x19 : 727/936  (77%)   -> 209 records where they differ
+```
+
+**They are not the same field.** Phase 4 and Phase 6 both concluded these
+were inseparable ("no normal move from any character can ever separate
+them"); that was true of the *sample*, not of the fields. A wider read of
+data already on disk refuted it -- no new measurement required.
+
+Concrete targets for live measurement, where the pair actually splits
+(66 records total, first few):
+
+```
+Zabel    id 0x2A-0x2C   0x0C=04 0x0D=00 0x19=02
+Zabel    id 0x2D        0x0C=02 0x0D=00 0x19=02
+Zabel    id 0x2E-0x2F   0x0C=01 0x0D=00 0x19=02
+Demitri  id 0x38        0x0C=04 0x0D=01 0x19=00
+Gallon   id 0x35        0x0C=00 0x0D=02 0x19=02
+Bulleta  id 0x33        0x0C=04 0x0D=02 0x19=00
+```
+
+**Caveat on the survey bound:** table length is a heuristic (next known
+table address, capped at 64 records). High-id records may lie past the real
+end -- some read implausibly (`0x19=0xEF`, `0x19=0xA8`, all-zero `+0x1C`),
+which is what running off the end looks like. The aggregate percentages are
+robust because the common combos dominate, but **do not trust an individual
+high-id record without bounding the table properly first.** Finding the
+real terminator is `[OPEN]`.
+
+### `+0x1C = 0x46` (70) is common, not Demon-Cradle-specific
+
+Second most common combo in the whole survey: `0x0C=02 0x11=03 0x19=02
+0x1C=46`, 92 records. Phase 6 read `0x46` off Demon Cradle and treated it
+as that move's own value; it's a widely-shared constant. The three
+"textbook tier" normals combos are still the most common overall
+(117 + 82 + 62 = 261 records), so the ladder is real -- it's just the
+normals' corner of a bigger space.
