@@ -2188,3 +2188,106 @@ distance the players were not at. Going forward the log prints both, and
 `spacing` travels with the row into the NDJSON stream -- a table of results
 without its distance is not comparable to another table of results, and that
 is not a style preference: it cost two sessions and produced one retraction.
+
+---
+
+## Phase 17: near/far DECODED -- thresholds for 13 characters, from ROM `[ROM]`
+
+`0x04861A` ("Close normals vs Far normals") is decoded, and with it the whole
+proximity-normal mechanism. Thresholds are now derivable mechanically instead
+of read from per-move prose.
+
+### The mechanism
+
+```
+0x048608  moveq  #0, d0
+0x04860A  move.b 0x102(a6), d0          ; D0 = attack strength (INCOMING_MOVE_STRENGTH)
+0x04860E  move.w 0x48624(pc, d0.w), d1  ; D1 = THRESHOLD_TABLE[strength]
+0x048612  cmp.w  0x130(a6), d1          ; vs player+0x130, annotated "Distance from Opponent"
+0x048616  bcc.b  0x4861A                ; within threshold -> keep the CLOSE index
+0x048618  addq.w #1, d0                 ; beyond it -> index+1 = the FAR variant
+0x04861A  addi.w #0, d0
+0x04861E  jmp    LoadCancelableAttackAnimation (0x027E86)
+```
+
+Three things worth pulling out:
+
+1. **`player+0x130` is the live distance to the opponent**, already annotated
+   and **not in `memory-map.lua`**. Add it.
+2. **Far is literally `close_index + 1`.** This is the same adjacency seen from
+   the data side in Phase 15 (`5LP` -> slots `01|02`, `5MP` -> `03|04`); now
+   confirmed as the mechanism rather than inferred from layout.
+3. `0x04861A` itself is `ADDI.W #0,D0` -- a no-op. It is the fall-through
+   label, which is why the annotation sits there and why the site looks empty
+   in isolation. The real work is the four instructions above it.
+
+### Finding every site
+
+The comparison `cmp.w 0x130(a6),d1` is bytes `B2 6E 01 30`, and it occurs
+**30 times** in `0x000000-0x100000`. 28 have a PC-relative table read
+(`move.w d16(pc,d0.w),d1` = `32 3B ..`) within 20 bytes above them. Each table
+is **3 words** -- L/M/H -- and the sites come in **pairs: punches, then kicks.**
+
+Attribution uses the 16 `<XX>_Handle_Special_Attempt` anchors: a site belongs
+to the character whose anchor is the **next one above it**. That rule is not
+assumed -- it is what puts Demitri's pair in Demitri's block, and Demitri is
+the one character whose thresholds are independently published.
+
+### The table `[ROM]`
+
+Distance (px) beyond which a standing normal becomes its FAR version:
+
+| character | punches L/M/H | kicks L/M/H | sites |
+|---|---|---|---|
+| Bulleta | 6 / 6 / 18 | 6 / 6 / 18 | `0x02D3B0` `0x02D41E` |
+| **Demitri** | **28 / 32 / 36** | **40 / 52 / 60** | `0x02FB2E` `0x02FBAC` |
+| Gallon | 36 / 36 / 32 | 36 / 36 / 36 | `0x0314A2` `0x031532` |
+| Victor | 32 / 64 / 64 | 32 / 64 / 64 | `0x0338E4` `0x0339CE` |
+| Morrigan | 36 / 36 / 32 | 36 / 36 / 36 | `0x038994` `0x038A12` |
+| Felicia | 36 / 36 / 32 | 36 / 36 / 36 | `0x03EA74` `0x03EAE0` |
+| Bishamon | 36 / 36 / 32 | 36 / 36 / 36 | `0x0410CE` `0x041164` |
+| Aulbath | 40 / 40 / 40 | 40 / 40 / 40 | `0x043836` `0x0439B0` |
+| Sasquatch | 36 / 36 / 32 | 36 / 36 / 36 | `0x0460BE` `0x046120` |
+| Q-Bee | 36 / 36 / 32 | 36 / 36 / 36 | `0x048612` `0x0486D4` |
+| Lei-Lei | 40 / 40 / 48 | 40 / 40 / 40 | `0x04AE82` `0x04AEFE` |
+| Lilith | 36 / 36 / 32 | 36 / 36 / 36 | `0x04D772` `0x04D7C6` |
+| Jedah | 16 / 48 / 48 | 16 / 48 / 48 | `0x05067A` `0x050716` |
+
+### Validated against the only published numbers
+
+The Demitri wiki page is the sole source anywhere giving these, and gives three:
+
+```
+5MP far at 32  ->  ROM punch M = 32   MATCH
+5HP far at 36  ->  ROM punch H = 36   MATCH
+5MK far at 52  ->  ROM kick  M = 52   MATCH
+```
+
+**3 of 3.** That validates the mechanism, the table format, the punch-then-kick
+pairing, and the attribution rule simultaneously.
+
+### Open, and stated rather than smoothed over
+
+- **Zabel, Anakaris and Oboro Bishamon have no site.** Either they have no
+  proximity normals, or theirs dispatch differently. Not determined. `[OPEN]`
+- **Bulleta has two pairs**, `[6,6,18]` and `[16,48,48]` at `0x02D6F0`/
+  `0x02D834`. A second stance or mode is plausible for her; unverified. The
+  table above lists only her first pair. `[OPEN]`
+- **Seven characters share `36/36/32` and `36/36/36` exactly.** Consistent with
+  a copied default, but nothing here proves those sites are really theirs
+  rather than one shared routine reached from several blocks. Demitri, Bulleta,
+  Victor, Aulbath, Lei-Lei and Jedah differ, so the mechanism is genuinely
+  per-character -- the identical rows are the ones to re-check first. `[OPEN]`
+- Hyper Zabel has no `Handle_Special_Attempt` anchor at all, so he is outside
+  this attribution entirely.
+
+### Consequence for our tooling, now quantified
+
+`Situation`'s `point_blank_hit` preset uses spacing **36**. That is exactly the
+threshold for **seven characters' light and medium punches** and for Demitri's
+heavy punch. Measuring at 36 sits on the boundary for most of the roster, not
+just for the one move noticed in Phase 16.
+
+**Safe near band across the whole roster is below 6px** (Bulleta's minimum),
+which is impractical; per-character presets driven by this table are the real
+fix. A `far` preset needs to clear 64 (Victor's maximum).
