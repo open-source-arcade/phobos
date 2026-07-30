@@ -1425,3 +1425,155 @@ mid range), which is expected for a move whose recovery overlaps the
 defender's, and is worth stating plainly: **"the advantage of Demitri's 5HP"
 is not a number, it is a function of spacing.** Any single figure quoted for
 it -- including the wiki's -- is quoting a distance it probably did not state.
+
+---
+
+## Phase 11: does the class ordering generalize? Partly -- and the byte signature does not `[ROM]`
+
+Phase 10 found Demitri's box ids ordered by move class. Two follow-ups: does
+the ordering hold for another character, and can Demitri's ES byte-signature
+find ES on characters that have no annotations? **Yes (with care), and no.**
+
+### First, the coverage reality
+
+Named animation blocks exist for **4 of 16** characters: Demitri 111,
+Bishamon 25, Bulleta 12, Anakaris 1. **Morrigan has zero.** She is richly
+annotated for *breakpoint handlers* (126 entries, 4x Demitri) and not at all
+for animation blocks -- two separate efforts with opposite coverage. Asking
+"is Morrigan annotated" without saying *for what* gets the wrong answer,
+which is the failure CLAUDE.md already records once.
+
+### The ordering holds: every character has a contiguous low band
+
+Using "+0x16, +0x1A, +0x1F all zero" as a normals proxy, scanning up from box
+id 1 (id 0 is the no-attack-box placeholder and must be excluded):
+
+```
+char          n   normals band   first nonzero      char          n   normals band   first nonzero
+Bulleta      58   0x01-0x1A      0x1B               Bishamon    104   0x01-0x23      0x24
+Demitri      83   0x01-0x1F      0x20               Aulbath      67   0x01-0x28      0x29
+Gallon       72   0x01-0x1B      0x1C               Sasquatch    86   0x01-0x27      0x28
+Victor      120   0x01-0x1A      0x1B               Hyper Zabel  24   (none)         0x01
+Zabel        94   0x01-0x29      0x2A               Q-Bee        65   0x01-0x14      0x15
+Morrigan    100   0x01-0x0F      0x10               Lei-Lei      72   0x01-0x2D      0x2E
+Anakaris     69   0x01-0x1A      0x1B               Lilith      118   0x01-0x04      0x05
+Felicia     113   0x01-0x2B      0x2C               Jedah        70   0x01-0x1A      0x1B
+```
+
+**15 of 16 have the structure** -- a contiguous zero band at the bottom, then
+a boundary. Hyper Zabel is the exception (boundary at the very first record),
+consistent with a 24-record boss-shaped table.
+
+**But the boundary is per-character and Demitri's 0x1F is not typical**
+(range 0x05 to 0x2E). Do not carry Demitri's ranges to another character;
+derive the boundary from that character's own records.
+
+### Validated on Bishamon, whose tags are all normals
+
+His 25 named blocks are `5*`/`2*` normals plus idle/walk/intro -- no specials
+or supers -- so they test the bottom of the ordering:
+
+**26 of 27 tagged normal box ids fall in `0x01`-`0x1A`**, contiguous, at the
+very bottom. Exactly Demitri's shape.
+
+His tagged set contains no `j*`/`8j*` blocks at all, which explains the gap
+between his tagged normals ending at `0x1A` and the proxy boundary at `0x24`:
+`0x1B`-`0x23` are plausibly the untagged jumping normals. `[GUESS]` -- it fits,
+but nothing here tests it.
+
+**One outlier, unexplained `[OPEN]`:** `2MP` yields `{0x15, 0x3B}`. `0x3B` is
+deep in the special band. Either a genuine second hit reaching a far record or
+a block-boundary artifact; not determined, and not worth assuming either way.
+
+**Address trap, hit and avoided here:** `anim_names_from_rom.py --char` prints
+**Ghidra** addresses. Bishamon's table is `0x1C4C62` Ghidra = `0x1C4C7E`
+hardware (+0x1C). Reading at the printed address lands 28 bytes short and
+returns plausible garbage -- CLAUDE.md's documented shift, still live. Demitri
+sits below `0x15C000` where the shift is zero, which is why Phase 10 was
+unaffected and why this stayed invisible there.
+
+### The ES byte-signature does NOT generalize -- negative result
+
+Phase 10 found `+0x1E = 0x10` on ES in two Demitri families. Tested as a
+roster-wide ES detector, it fails outright:
+
+- **12 of 16 characters have ZERO records with `+0x1E = 0x10`** -- Bulleta,
+  Gallon, Victor, Zabel, Morrigan, Anakaris, Felicia, Bishamon, Sasquatch,
+  Hyper Zabel, Lei-Lei, Jedah. Every character in VSAV has ES moves, so a
+  marker absent for twelve of them is not the ES marker.
+- Of the 21 records matching roster-wide, **16 are Demitri's**. Aulbath 1,
+  Q-Bee 3, Lilith 1.
+
+And it is not even exact within Demitri. Against the annotation ground truth:
+
+```
+ES ids (annotated)  : 2B 2C 2D 2E 35 36 37 47 48
++0x1E == 0x10 ids   : 21 22 23 24 2B 2C 2D 2E 35 36 37 44 45 47 48 49
+recall  9/9  = 100%      precision 9/16 = 56%
+```
+
+Every annotated ES id does carry it -- so it is a **necessary condition, not a
+sufficient one** -- but 7 non-ES ids carry it too, and two of those (`0x23`,
+`0x24`) belong to other named blocks, so they are positively not ES.
+
+`+0x1E`'s value distribution says why: `0x00` x1103, `0x20` x131, `0xFF` x29,
+`0x10` x21, `0x30` x20, `0x08` x5, `0x80` x3, `0x0A` x2, `0x60` x1. Those are
+**bit flags** (`0x30 = 0x10|0x20`), so `+0x1E` is a bitfield and `0x10` is one
+bit that Demitri's ES moves happen to set. Phase 10's "suspiciously round,
+worth checking whether it is a bitfield" was the right suspicion.
+
+**So Phase 10's four bytes describe what ES does to those two Demitri
+families. They are not an ES detector, and must not be used as one.**
+
+### How the missing tags actually get made
+
+The structural half is already done and roster-wide:
+`scripts/state/anim-candidates.lua` (regenerate with
+`anim_names_from_rom.py --write-candidates`) derives **93 anim_table-shaped
+runs** by a purely structural test -- it found Gallon, who has no annotation
+at all. Morrigan's runs are in there.
+
+What is missing is only the **naming**, and naming is authored, not derived.
+The recipe, per move:
+
+1. Perform a known input while capturing the animation pointer
+   (`0xFF841C` P1 / `0xFF8C1C` P2) per tick to ndjson.
+2. The captured pointer falls inside exactly one candidate run, at a known
+   frame index (`(ptr - base) // 24`).
+3. That run is that move -- author the label, address and size.
+4. `anim_names_from_rom.py --join <capture.ndjson>` then names future captures
+   automatically.
+
+Needs the emulator, one capture per move. That is the cheapest route to
+testing whether the class ordering holds above the normals band for a
+character other than Demitri -- which is the part still untested.
+
+### Morrigan 5HP: the anomaly was the artifact `[MEASURED]`
+
+Re-run with the fixed probe, all six strengths, both presets. Phase 5's
+`hitstun=2, advantage=-40` for 5HP does not reproduce:
+
+```
+              startup  atkrecov  hitstun  advantage  box_id  blinks
+point_blank  hp     18       42       48         +6    0x06       0
+mid_range    hp     18       50       49         -1    0x07       1
+committed    hp     17       42        2        -40    0x06
+```
+
+`atkrecov` and `box_id` match the committed row exactly at point-blank; only
+the hitstun-derived pair moved, from `2/-40` to `48/+6`. That is the blink
+signature and nothing else. **Neither explanation offered for it previously --
+a third active sub-frame, or an out-of-range hit -- was needed.** MK and HK
+reproduce the committed row column-for-column at point-blank, which is the
+control that makes the HP change meaningful rather than a general drift.
+
+Note Morrigan's committed table is the **point-blank** one, where Demitri's is
+mid-range (previous section) -- more evidence that spacing was never held
+fixed across sessions, only now declared.
+
+`[OPEN]`, unchanged and not chased here: Morrigan HK reads `box_id 0x63` at
+mid range against `0x0C` point-blank -- not a neighbouring sub-frame like every
+other move, and `0x63` is the very last in-bounds id for her table (extent 100,
+ids `0x00..0x63`). HK is her genuine two-hit normal, so a second hit landing at
+a different distance plausibly indexes somewhere else entirely, but that is a
+guess and the number sits suspiciously exactly at the table's last valid entry.
