@@ -475,6 +475,16 @@ in.
 
 ### HP is a real, unexplained anomaly -- flagged, not resolved
 
+> **RESOLVED, and it was never a property of the move.** `hitstun=2` is a
+> measurement artifact with a specific, reproduced cause -- see
+> "`hitstun=2` was the measurement, not the move" below. The same signature
+> was reproduced on *Demitri* LP and MP, on demand, and made to disappear.
+> The paragraph below is kept as written because its reasoning -- "re-run
+> with the dummy slightly further back so the hit lands later in the active
+> window" -- was pointing at the right variable (spacing) for the wrong
+> reason. Morrigan's 5HP should be re-measured with the fixed probe before
+> anything is concluded about its box_id gap.
+
 Unlike HK, there's no equivalent clean explanation for HP yet:
 `hitstun=2, advantage=-40` is a wild outlier next to every other
 measurement in this document (every other hitstun value is 30-60), and the
@@ -1118,3 +1128,115 @@ declares `investigate_move_advantage_sweep.log` regardless of the env vars,
 so only that spelling ever worked.
 
 Cheapest guard: read the script's declared log name rather than inventing one.
+
+---
+
+## Phase 10: ES-ness is encoded, and four bytes carry it `[ROM]`
+
+No emulator. Derived entirely from the ROM by joining three things that
+already existed: `anim_names_from_rom.py --char DE` (111 named Demitri
+animation blocks), the `+0x0A` box-id byte in each 24-byte animation frame,
+and `box_tables_from_rom.py`'s verified extents. Reproduce with the snippets
+in this section's commit message.
+
+**The annotations already name ES variants outright** -- `ES_Chaos_Flare`,
+`ES_Demon_Cradle`, `ES_Dash_Demon_Cradle`, `ES_Bat_Spin_*`. This was reachable
+without driving a single input, and the earlier plan to probe ES live was
+solving a problem the annotations had already solved. (Demitri only: 12
+distinct `ES_` labels exist in the whole file, all his. Coverage is uneven --
+see CLAUDE.md.)
+
+### Box ids stratify by move class
+
+Joining every named Demitri block to the box ids its frames actually carry:
+
+| class | box ids | range |
+|---|---|---|
+| normals | 32 ids, contiguous | `0x00`-`0x1F` |
+| specials | 18 ids | `0x23`-`0x41` |
+| ES | 11 ids | `0x2B`-`0x48` |
+| supers (EX) | 5 ids | `0x4D`-`0x50` |
+
+So the table is **ordered by move class**, and "high box id" and "not a
+normal" really are near-synonyms for this character -- which is exactly the
+confound that forced the earlier `+0x0C`/`+0x0D`/`+0x19` retraction. It is now
+a measured property rather than a suspicion.
+
+`box id 0x00` appears in every class: it is the no-attack-box placeholder on
+non-active frames, and must be excluded from any per-class survey or it
+contaminates all four.
+
+### The four "special-only" bytes are not special-only
+
+`+0x16`/`+0x17`/`+0x1A`/`+0x1F` were called a "zero region that is not
+padding" on the strength of 12 normals and one special. Surveyed across all
+**1315 in-bounds records, all 16 characters**, 67% have at least one nonzero.
+With denominators, by box-id band:
+
+```
+band          n     +0x16   +0x17   +0x1A   +0x1F     any
+id<0x10     256        6%     19%      0%      1%     22%
+0x10-0x1F   248       10%     37%     11%      9%     40%
+id>=0x20    811       63%     70%     77%     81%     90%
+```
+
+They are ordinary fields that are mostly zero on normals, and normals are what
+the original sample was. Note also they are **not one region** -- distinct
+value counts across all in-bounds records are `+0x16`: **2** (a boolean),
+`+0x1A`: 8, `+0x1F`: 7, `+0x17`: 48. Treating them as a block is wrong.
+
+**`+0x16` is a flag** -- only `0x00`/`0x01` ever occur, in 1315 records.
+
+And the tidy hypothesis dies: supers read `+0x16 = 0` and `+0x1A = 0` on all
+5 of their box ids, while specials and ES read them nonzero. Whatever `+0x16`
+and `+0x1A` mean, "is not a normal" is not it.
+
+### What ES actually changes -- replicated, with a control
+
+Compare the same move family across LP/MP/HP/ES, first active record of each.
+Two independent families, both Demitri:
+
+```
+             Demon_Cradle              Dash_Demon_Cradle
+off      LP   MP   HP   ES         LP   MP   HP   ES
++0x08    18   19   20    6         18   19   20    6    tier ladder, ES far lower
++0x09     6    7    8    2          6    7    8    2    tier ladder, ES far lower
++0x14     9    9    9    0          9    9    9    0    ES DIFFERS
++0x1A     1    1    1    2          1    1    1    2    ES DIFFERS
++0x1E     0    0    0   16          0    0    0   16    ES DIFFERS
++0x1F     1    1    1    2          1    1    1    2    ES DIFFERS
+```
+
+**`+0x14`, `+0x1A`, `+0x1E`, `+0x1F` change for ES while the three strength
+tiers agree, in both families.** `[ROM]`
+
+The control earned its keep -- it killed a candidate. `+0x13` looked like a
+fifth (`0,0,0 -> 1` on Demon Cradle) but reads `1,1,1,1` on Dash Demon Cradle,
+so it is move-specific, not ES-specific. `+0x12` likewise: a `5,6,7 -> 9`
+ladder on one family, flat `9,9,9,9` on the other. One family alone would
+have published both.
+
+ES also carries **more box ids** than its LMH siblings (4 and 3, vs 2 each)
+and much lower per-hit damage (`+0x08` 18/19/20 -> 6). Consistent with ES
+being multi-hit: more active records, less damage per hit. Whether the total
+exceeds the single-hit version is `[OPEN]` and needs the live measurement.
+
+### Projectiles carry no attack box on the player `[ROM]`
+
+All four Chaos Flare variants (LP/MP/HP/ES) have `+0x0A = 0` on **every**
+frame -- 8 frames each, no exceptions. The fireball's boxes live in the
+separate projectile table (see the wiki's Throw/Projectile indexing entry),
+not in the player's attack table. This is why a Chaos Flare join comes back
+empty; it is a structural fact, not a failed lookup.
+
+**Consequence:** any survey that treats "record exists" as "move exists"
+undercounts projectile specials for every character who has one.
+
+### Open
+
+- All of the above is **one character**. Only Demitri has `ES_` annotations,
+  so replication elsewhere needs the box-id ranges derived another way.
+- `+0x1E = 0x10` on ES in both families is a suspiciously round value; worth
+  checking whether it is a bitfield rather than a count.
+- Supers were compared as a class, never LMH-vs-EX within one family, because
+  supers have no strength variants to hold constant.

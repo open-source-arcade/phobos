@@ -155,6 +155,14 @@ struct MoveRecord {                 // 32 bytes
   `+0x1F` read `0x00` on all 12 normals measured and carry `1`, `5`, `1`,
   `1` on Demon Cradle. Meanings unidentified. `[ROM]`
 
+  **Widened in Phase 10 of `move-record-notes.md` — and it is not a
+  "region".** Across all 1315 in-bounds records, 67% have at least one of
+  the four nonzero, and their distinct-value counts differ wildly
+  (`+0x16`: **2**, i.e. a boolean; `+0x1A`: 8; `+0x1F`: 7; `+0x17`: 48).
+  They are ordinary fields that are mostly zero *on normals*, which is what
+  the 12-move sample was. They also do not mean "not a normal": supers read
+  `+0x16 = 0` and `+0x1A = 0` on all five of their box ids. `[ROM]`
+
 ### What's disproved
 
 **`+0x1C` is NOT a general "how much recovery this move causes"
