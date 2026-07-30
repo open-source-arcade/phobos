@@ -100,10 +100,11 @@ end
 local DELAY = { startup = -1, atk_recover = 1, hit_recover = 1 }
 
 -- Per-rep state that is not a measurement: the hitfreeze tick count that the
--- recovery arithmetic subtracts out, and the "last tick box_id was nonzero"
--- latch. The latter is NOT simply the previous tick -- see the capture comment
--- in the attack phase.
-local freeze_ticks, prev_bid, prev_tp
+-- recovery arithmetic subtracts out, the "last tick box_id was nonzero" latch,
+-- and the unconfirmed end-of-hitstun tick. The box-id latch is NOT simply the
+-- previous tick -- see the capture comment in the attack phase; the hitstun
+-- candidate is explained where it is used.
+local freeze_ticks, prev_bid, prev_tp, hitstun_at
 
 -- 0x0182B4 is the renda/hit-registration accumulation site. Does field_0x1C get
 -- added to the defender's renda counter ONCE per hit, or once per tick the
@@ -143,7 +144,7 @@ Timeline.run{
   end,
 
   on_rep_start = function()
-    freeze_ticks, prev_bid, prev_tp = 0, nil, nil
+    freeze_ticks, prev_bid, prev_tp, hitstun_at = 0, nil, nil, nil
     a3_hits, a3_field_0x1c = 0, nil
     -- Fresh per rep: the reload is exactly what can silently fail, so rep N's
     -- hold must not inherit rep N-1's verdict.
@@ -246,8 +247,36 @@ Timeline.run{
           end
         end
 
-        if r.startup and (o2.hurt or o2.thrown) and not (p2.hurt or p2.thrown) then
-          r.hitstun = t - freeze_ticks - r.startup + DELAY.hit_recover
+        --[[ The defender's hit flags BLINK, and a blink is not a recovery.
+
+          Measured, in the tape for this very probe (tools/tape.py): on
+          Demitri's MP, p2.hurt went 0->1 at tick 197, back to 0 at 198, and
+          1 again at 199 -- and p1.hitfreeze/p2.hitfreeze blinked with it, the
+          whole hit state off for exactly one tick. Reading that first 1->0 as
+          "hitstun ended" is what produced hitstun=2, advantage=-35 for a move
+          whose real numbers are 40 and +4. LP has no blink on the same run,
+          which is precisely why the anomaly looked like a property of the
+          MOVE rather than of the MEASUREMENT.
+
+          So the end of hitstun has to survive a tick before it counts. The
+          candidate keeps the tick number it was first seen at, so confirming
+          it costs a tick of latency but not a tick of accuracy.
+        ]]
+        if r.startup and not r.hitstun then
+          local recovered = not (p2.hurt or p2.thrown)
+          if hitstun_at and not recovered then
+            hitstun_at = nil                      -- it blinked; still in hitstun
+            -- Counted, not just swallowed. The residual +/-1 against the
+            -- committed table is suspected to come from the blink tick being
+            -- counted as a non-freeze tick (both recoveries subtract
+            -- freeze_ticks), and that suspicion is only testable if each rep
+            -- reports whether it blinked at all.
+            r.blinks = (r.blinks or 0) + 1
+          elseif hitstun_at and recovered then
+            r.hitstun = hitstun_at                -- survived a second tick
+          elseif recovered and (o2.hurt or o2.thrown) then
+            hitstun_at = t - freeze_ticks - r.startup + DELAY.hit_recover
+          end
         end
 
         if r.atkrecov and r.hitstun and not r.advantage then
@@ -270,7 +299,7 @@ Timeline.run{
   }),
 
   columns = {"rep", "startup", "atkrecov", "hitstun", "advantage",
-             "box_id", "table_ptr", "a3_hits", "a3_field_0x1c"},
+             "box_id", "table_ptr", "blinks", "a3_hits", "a3_field_0x1c"},
   fmt = {
     advantage     = function(v) return ("%+d"):format(v) end,
     box_id        = function(v) return ("0x%02X"):format(v) end,

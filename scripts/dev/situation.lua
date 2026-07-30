@@ -483,6 +483,42 @@ function Situation.reach(spec, opts)
     }
   end
 
+  --[[ Let go, and let the spacing stop moving.
+
+    Walking changes x every tick, so "spacing <= 36" is true on the tick the
+    gate samples and need not be true on the next one. Measured: walking P1
+    into P2 from this savestate, the gate fires at 36 and the very next tick
+    reads 39 -- while releasing the input settles to 33 within two ticks and
+    holds there for at least 40. 36 was never a distance the players rest at;
+    it was a value the walk cycle passed through.
+
+    That is not a rounding detail. Everything downstream -- which active frame
+    connects, and therefore startup, hitstun, and the box id captured on impact
+    -- is a function of the distance at the moment of the attack. Gating on a
+    transient means every rep attacks from a slightly different place while the
+    log reports one declared number, which is exactly the "spacing was a hidden
+    variable that silently changed the data" failure this module exists for.
+
+    So this is a state gate, not a settle: no input, and the distance the same
+    on two consecutive ticks. `Dev.after_ticks` would have been the wrong tool
+    -- it would have picked a number and hoped.
+  ]]
+  if spec.spacing ~= nil then
+    phases[#phases + 1] = {
+      name = "settle_spacing",
+      desc = "spacing unchanged for two ticks, with no input",
+      observe = function() return { spacing = Situation.spacing(r, 1, 2) } end,
+      gate_value = function(ctx)
+        return ("spacing %s -> %s, still moving")
+                 :format(tostring(ctx.prev.spacing), tostring(ctx.cur.spacing))
+      end,
+      until_ = function(ctx)
+        return ctx.cur.spacing ~= nil and ctx.cur.spacing == ctx.prev.spacing
+      end,
+      timeout = opts.settle_spacing_timeout or 60,
+    }
+  end
+
   -- The whole point: assert the situation before anything is measured, and
   -- abort NAMING THE CLAUSE if it is not what was declared. Without this the
   -- measurement runs anyway and the wrongness surfaces, if at all, as a number
@@ -490,6 +526,11 @@ function Situation.reach(spec, opts)
   phases[#phases + 1] = {
     name = "verify_situation",
     desc = "the declared situation holds",
+    -- Observe what verify is about to read. Without this the phase inherits the
+    -- previous one's `cur`, and the tape prints a stale number against a fresh
+    -- tick -- which is how a verify failure reading 39 came to sit beside a
+    -- tape row claiming 36 for the same tick.
+    observe = function() return { spacing = Situation.spacing(r, 1, 2) } end,
     until_ = function(ctx)
       local ok, why = Situation.verify(spec, r)
       if not ok then

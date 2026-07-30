@@ -1240,3 +1240,126 @@ undercounts projectile specials for every character who has one.
   checking whether it is a bitfield rather than a count.
 - Supers were compared as a class, never LMH-vs-EX within one family, because
   supers have no strength variants to hold constant.
+
+---
+
+## Phase 10: `hitstun=2` was the measurement, not the move `[MEASURED]`
+
+Phase 9 caught the LP reading as invalid and stopped one step short of why.
+Its two conclusions are corrected here, both by measurement rather than by
+argument, and the corrected probe now produces **byte-identical output on two
+consecutive runs** -- which no earlier version of it did.
+
+```
+rep  startup  atkrecov  hitstun  advantage  box_id  table_ptr
+lp         8       17       30        +13    0x01   0x093EF4
+mp        11       37       41         +4    0x03   0x093EF4
+hp        16       59       49        -10    0x05   0x093EF4
+```
+
+### Correction 1: 36 is not a distance the players ever rest at
+
+Phase 9 read the LP abort as rep-1-specific and suspected "a difference in
+settle between the two savestate load paths". It is neither rep-specific nor
+about loading. **Spacing is in motion the entire time the gate is looking at
+it.** `close_distance` walks P1 in while sampling `|dx|`, so the gate fires on
+whatever value the walk happens to be passing through on the tick it looks.
+
+Measured directly (`_probe_spacing.lua`, since deleted -- walk in, release,
+watch): the gate fires at 36, and with the stick released the distance goes
+`36 33 33 33 33 …` -- **33, reached two ticks after release and held for at
+least 40**. 36 is a value the walk passes through; 33 is where the players
+stand. Verification a tick after the gate read 39 for LP simply because LP's
+walk cycle was on a different phase than MP's and HP's -- not because rep 1 is
+special.
+
+The fix is a state gate, not a tick count: `Situation.reach` now emits a
+`settle_spacing` phase between `close_distance` and `verify_situation` that
+drives **no input** and waits for the distance to be the same on two
+consecutive ticks. `Dev.after_ticks` would have been the wrong tool here --
+it would have picked a number and hoped, which is the failure mode CLAUDE.md's
+"don't settle-and-hope" section exists for.
+
+With spacing settled, LP reads `hitstun=30` -- the committed value -- and no
+longer aborts.
+
+### Correction 2: `hitstun=2` is NOT a signature of an out-of-range hit
+
+Phase 9's closing note says `hitstun=2` means the hit landed from too far out,
+and recommends re-running Morrigan's 5HP under `Situation` on that basis. That
+is wrong, and following it would have produced a second wrong explanation.
+
+Once spacing was settled, **the anomaly moved to MP** -- same run, same
+verified situation, `hitstun=2, advantage=-35` for a move whose real numbers
+are 41 and +4. A cause that moves between moves when the situation is held
+fixed is not a property of either move.
+
+The tape (`tools/tape.py`) shows what actually happens, on the tick:
+
+```
+mp 197  attack  -  p2 {hurt: True,  hitfreeze: True}    <- the hit lands
+mp 198  attack  -  p2 {hurt: False, hitfreeze: False}   <- ...and blinks OFF
+mp 199  attack  -  p2 {hurt: True,  hitfreeze: True}    <- ...and back on
+```
+
+**The defender's hit flags drop for exactly one tick shortly after impact**,
+`BLOCKING_OR_HIT_FLAG` and both players' hitfreeze together. Any measurement
+that counts a `hurt: 1 -> 0` transition reads that blink as the end of hitstun
+and reports ~2. LP had no blink on the same run, which is exactly why the
+anomaly looked like a property of the *move* rather than of the *method*, and
+why it hopped from LP to MP when the spacing changed which tick the hit landed
+on.
+
+`framedata.lua`'s algorithm -- which this probe ports and the live trainer
+uses -- counts precisely this transition, so **the live frame-data display is
+subject to the same artifact**; it has simply never been checked against a
+reference. Worth doing.
+
+The probe now requires the recovery to survive a tick before it counts,
+keeping the tick number it was first seen at so confirmation costs latency and
+not accuracy. That is the whole fix, and it is what makes two consecutive runs
+agree.
+
+### What this does to the committed numbers
+
+| strength | committed (Phase 2) | now | delta |
+|---|---|---|---|
+| LP | 8 / 18 / 30 / **+12** | 8 / 17 / 30 / **+13** | atkrecov -1 |
+| MP | 12 / 36 / 40 / **+4**  | 11 / 37 / 41 / **+4**  | startup -1, both recoveries +1 |
+| HP | 16 / 60 / 48 / **-12** | 16 / 59 / 49 / **-10** | atkrecov -1, hitstun +1 |
+
+`box_id` and `table_ptr` match the committed table exactly for all three. The
+advantage column is confirmed for MP, off by one for LP, and off by two for
+HP.
+
+**The remaining ±1 is NOT the blink `[MEASURED]` (negative result).** The
+obvious hypothesis was that the blink tick, counted as a non-freeze tick while
+both recoveries subtract `freeze_ticks`, lands directly on these numbers. The
+probe now counts blinks per rep, so the hypothesis was testable in one run:
+
+```
+rep  startup  atkrecov  hitstun  advantage  blinks
+lp         8       17       30        +13       -     <- 0 blinks, still atkrecov -1
+mp        11       37       41         +4       1
+hp        16       59       49        -10       1
+```
+
+**LP blinks zero times and still differs from the committed table by one
+tick.** So the blink cannot be the explanation, or at least not the whole one.
+Recorded as a negative result rather than quietly dropped -- the hypothesis
+was written down before the run, and it lost.
+
+The likelier remaining account is that the *committed* numbers are the
+uncontrolled ones: they were taken before per-rep reloading worked and before
+spacing was settled, so reps 2..N measured from drifted positions at a
+distance nobody was holding fixed. Under that reading the Phase 10 table
+supersedes Phase 2's rather than disagreeing with it within error. That is an
+explanation, not a measurement, and it is **not** established here. The test
+that would settle it: re-measure at a second declared spacing
+(`Situation.PRESETS.mid_range_hit`) and see whether the components move
+together with distance.
+
+**Re-run Morrigan's 5HP under the fixed probe.** Its `hitstun=2,
+advantage=-40` has this signature, and both explanations offered for it so far
+(a third active sub-frame; an out-of-range hit) were reached before the blink
+was known about.

@@ -311,7 +311,8 @@ H.test("situation: followed_by keeps setup ahead of measurement", function()
     { { name = "attack", until_ = function() end, timeout = 600 } })
   local names = {}
   for i, p in ipairs(phases) do names[i] = p.name end
-  eq(table.concat(names, ","), "settle,close_distance,verify_situation,attack")
+  eq(table.concat(names, ","),
+     "settle,close_distance,settle_spacing,verify_situation,attack")
 end)
 
 H.test("situation: a hold that was never ticked reports zero, not a pass", function()
@@ -354,10 +355,49 @@ H.test("situation: reach emits phases timeline accepts, ending in a verify", fun
                                  { reader = world({}, DEFAULT_P2) })
   local names = {}
   for i, p in ipairs(phases) do names[i] = p.name end
-  eq(table.concat(names, ","), "settle,close_distance,verify_situation")
+  eq(table.concat(names, ","), "settle,close_distance,settle_spacing,verify_situation")
   -- Normalisation is timeline's contract: every phase needs until_ and timeout.
   local norm = Timeline.normalize{ name = "t", phases = phases }
-  eq(#norm, 3)
+  eq(#norm, 4)
+end)
+
+--[[ Why settle_spacing exists, pinned.
+
+  Walking changes x every tick, so close_distance's gate can fire on a value
+  the players are merely passing through. Measured on the real game: the gate
+  fired at 36 and the next tick read 39, while releasing the input settled to
+  33 and held. Since which active frame connects is a function of the distance
+  at the moment of the attack, gating on a transient silently varies the thing
+  every downstream number depends on.
+
+  So the gate must require the distance to be the SAME on two consecutive
+  ticks -- not merely small, and not a tick count.
+]]
+H.test("situation: settle_spacing waits for the distance to stop changing", function()
+  local phases = Situation.reach({ spacing = 36 }, { reader = world({}, DEFAULT_P2) })
+  local settle
+  for _, p in ipairs(phases) do if p.name == "settle_spacing" then settle = p end end
+  ok(settle ~= nil, "reach must emit it whenever a spacing is declared")
+  eq(settle.hold, nil, "it must drive no input -- that is what lets x come to rest")
+
+  -- Still moving: small enough, but not the same twice.
+  eq(settle.until_{ cur = { spacing = 33 }, prev = { spacing = 36 } }, false)
+  -- At rest.
+  eq(settle.until_{ cur = { spacing = 33 }, prev = { spacing = 33 } }, true)
+  -- Unreadable is not "unchanged", even when both sides are nil.
+  eq(settle.until_{ cur = { spacing = nil }, prev = { spacing = nil } }, false)
+end)
+
+H.test("situation: verify_situation observes what it is about to verify", function()
+  local phases = Situation.reach({ spacing = 36 }, { reader = world({}, DEFAULT_P2) })
+  local verify
+  for _, p in ipairs(phases) do if p.name == "verify_situation" then verify = p end end
+  -- Without its own observe, the phase inherits the previous one's values and
+  -- the tape prints a stale number against a fresh tick -- which is how a
+  -- verify failure reading 39 came to sit beside a tape row claiming 36 for
+  -- the same tick.
+  ok(verify.observe ~= nil, "the tape must show the value verify actually read")
+  eq(verify.observe().spacing, DEFAULT_P2.x - 100)
 end)
 
 H.test("situation: reach's plan renders the spacing it will establish", function()
