@@ -2111,3 +2111,53 @@ Coverage is uneven **per structure**, not just per character: Demitri has 111
 animation blocks and Morrigan has none, while Morrigan has 85 named records
 and Demitri has none. Checking one and concluding "not annotated" is how the
 last three phases each did more work than they needed to.
+
+### RETRACTION: the live trainer does NOT have the blink `[MEASURED]`
+
+Phase 10 above says:
+
+> `framedata.lua`'s algorithm -- which this probe ports and the live trainer
+> uses -- counts precisely this transition, so **the live frame-data display is
+> subject to the same artifact**; it has simply never been checked against a
+> reference. Worth doing.
+
+**That was wrong, and it was reasoned rather than measured.** It is true that
+`framedata.lua:122` counts the identical transition. It is not true that it
+sees the same thing, because it is not on the same clock:
+
+- Every `investigate_*` probe subscribes to the **frameskip TICK stream**
+  (`frameskip.get_current_frame_frameskip_data():subscribe`).
+- `framedata.lua` runs from `emu.registerafter`
+  (`scripts/core/systems.lua`'s `registerAfterSystems`), once per emulated
+  **FRAME**.
+
+Measured on the frame clock -- same savestate, same three attacks, defender's
+hurt flag sampled after every `emu.frameadvance()`:
+
+```
+lp: hurt-frames=22 blinks=0   0001111111111111111111111000000000...
+mp: hurt-frames=24 blinks=0   0000011111111111111111111111100000...
+hp: hurt-frames=27 blinks=0   0000000111111111111111111111111111...
+```
+
+**Zero one-frame dropouts, and the hurt runs are perfectly contiguous.** The
+blink is an artifact of tick sampling and does not exist frame to frame, which
+also explains cleanly why it was non-deterministic between runs (Phase 11) --
+the game state never blinked at all; the sampling did.
+
+Consequences:
+
+1. **Do not "fix" `framedata.lua`.** It has no bug here. Adding a debounce
+   would delay every reading it makes by a frame to defend against something
+   it cannot observe.
+2. The debounce in `investigate_move_advantage_sweep.lua` stays -- it is on the
+   clock where the artifact is real.
+3. **A probe that wants to avoid the artifact entirely can sample the frame
+   clock**, at the cost that its numbers no longer line up tick-for-tick with
+   the harness's own counters (CLAUDE.md's "sample on the TICK clock" rule
+   exists for that alignment). That is a real trade, now with evidence on both
+   sides, rather than a rule to follow blindly.
+
+The general lesson is the one this document keeps re-learning: *"counts the
+same transition"* is not *"sees the same data"*. The clock is part of the
+measurement.
