@@ -236,6 +236,12 @@ investigate_move_advantage_sweep.log` (the filename every other run in this
 doc used) worked immediately. Unexplained lemalta quirk, not chased further
 since it's tooling not game behavior -- noted here in case it recurs.
 
+**RESOLVED in Phase 9 below (2026-07-30): not a quirk.** `lemalta test --log X`
+must name the same file the script declares in `Dev.begin{log = ...}`. lemalta
+waits for the file it was told about while the script writes the one it was
+configured with, so a mismatched name blocks until timeout with the log never
+created. Reproduced both directions; see Phase 9 for the detail.
+
 ### box_id RESOLVED: `investigate_mp_move_record.lua`'s values were from a later, uninterrupted animation frame `[MEASURED]`
 
 The per-tick trace (`MOVE_ADV_TRACE=1`) for LP shows `box_id` going
@@ -1034,3 +1040,81 @@ It exits 3 on an out-of-bounds read, and warns separately when the address is
 not record-aligned (the `+0xNN` labels would not line up with the struct).
 `source` distinguishes a live-confirmed table address (Demitri, Morrigan)
 from a derived one (the other 14).
+
+---
+
+## Phase 9: first clean multi-rep run, and two infrastructure corrections `[MEASURED]`
+
+Run 2026-07-30 17:12, `investigate_move_advantage_sweep.lua` against the
+timeline after `132b5c9` (per-rep savestate re-resolution). This is the
+**first run in which `every rep started from a freshly loaded savestate`
+actually passed** -- every earlier multi-rep result in this document was
+produced with reps 2..N measuring the tail of rep 1.
+
+```
+rep  startup  atkrecov  hitstun  advantage  box_id  table_ptr  a3_hits
+lp   situation: spacing is 39, expected at most 36
+mp        11        36       40         +4    0x03   0x093EF4        0
+hp        14        61       49        -12    0x05   0x093EF4        0
+```
+
+MP and HP broadly confirm the Phase-2 table (`mp` advantage `+4` exact; `hp`
+advantage `-12` exact, components drift by 1-2 ticks run to run). `0x0182B4`
+still fires 0 times, consistent with the `+0x1C` disproof above.
+
+### The LP anomaly was never a measurement -- the situation was never established
+
+Two runs earlier the same day (the pre-migration control and the migrated
+probe, before Situation was wired in) BOTH reported LP as
+`startup=8 atkrecov=19 hitstun=2 advantage=-17`, against this document's
+committed `8/18/30/+12`. That looked like an irreproducibility in the
+committed numbers. It is not.
+
+With `Situation` verifying, the LP rep **aborts**: `spacing is 39, expected
+at most 36`. The tape shows why -- all three reps walk in and reach exactly
+36 at the `close_distance -> verify_situation` transition, but by the tick
+verification reads it, LP has drifted back to 39 while MP and HP have not:
+
+```
+lp     89  verify_situation  -   spacing 36   <- phase close_distance->verify_situation
+hp    306  verify_situation  -   spacing 36   <- ... then attack at 307, verified ok
+```
+
+So `hitstun=2, advantage=-17` is what a Demitri LP measures when it is thrown
+from 3px too far out. **It is an invalid reading that previously looked
+exactly like a valid one**, which is the failure Feature 4 was specified to
+catch -- and it caught it on its first real outing. The committed
+`8/18/30/+12` stands; the 2/-17 pair should not be quoted.
+
+**Still open, and rep-1-specific `[OPEN]`:** LP fails and MP/HP pass, every
+time. Rep 1 runs off the savestate loaded by `Dev.begin` at script-load time,
+reps 2-3 off an in-callback reload -- the obvious suspect is a difference in
+settle between those two paths, but that is a hypothesis, not a measurement.
+Whoever picks this up: the LP rep is a reliable reproduction, and the tape
+(`tools/tape.py <log>.ndjson`) shows the drift directly.
+
+Note this also means **`hitstun=2` is a signature of an out-of-range hit**,
+not a property of a move. Morrigan's 5HP anomaly earlier in this document
+(`hitstun=2, advantage=-40`, still open) has exactly that signature and
+should be re-run under `Situation` before being treated as real.
+
+### The "unexplained lemalta quirk" is explained -- `--log` must match the script
+
+The Run note in Phase 2 above records two timeouts against
+`--log investigate_move_advantage_trace.log` as an "unexplained lemalta
+quirk, not chased further". It is not a quirk and it is fully general:
+
+**`lemalta test --log X` must name the same file the script itself declares**
+in `Dev.begin{log = ...}` / `Timeline.run{log = ...}`. lemalta waits for the
+file it was told about; the script writes the one it was configured with. Name
+them differently and lemalta blocks until timeout on a file that is never
+created, with an empty-looking failure and no error from the script.
+
+Reproduced both ways today: `--log move_adv_sweep.log` against a script
+declaring `investigate_move_advantage_sweep.log` timed out at 300s with the
+log never created; the identical command with the matching name succeeded
+immediately. The earlier trace attempts hit exactly this -- the script
+declares `investigate_move_advantage_sweep.log` regardless of the env vars,
+so only that spelling ever worked.
+
+Cheapest guard: read the script's declared log name rather than inventing one.
