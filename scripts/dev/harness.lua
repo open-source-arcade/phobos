@@ -82,26 +82,47 @@ end
 -- Locating savestates
 -- ---------------------------------------------------------------------
 --
--- FBNeo chdir()s into the script's own directory before running it, and
--- scripts/ is a symlink (fbneo-rr/scripts -> phobos/scripts). Wine resolves
--- ".." lexically against the DOS cwd string rather than through the symlink's
--- physical target, so "../dev-scripts/savestates/" names fbneo-rr's scratch
--- directory, not phobos's. Both exist; only one holds the states.
+-- THE PROCESS HAS TWO WORKING DIRECTORIES, AND WHICH ONE YOU GET DEPENDS ON
+-- WHEN YOU ASK. Both halves of this were measured, not reasoned about
+-- (scripts/verify_savestate_paths.lua pins the first, and the second was
+-- established by an offscreen probe that io.open'd the same seven spellings at
+-- script-load time and again from inside a frameskip callback):
 --
--- That is not a fact worth reasoning through once and hardcoding -- it is
--- worth probing. Each root is tried with io.open and the first hit wins, so a
--- state that has moved is found rather than missed, and a state that is
--- genuinely absent produces a named error listing everywhere it looked.
+--   * At LOAD time, cwd is the script's own directory. FBNeo chdir()s there
+--     before running a script, and scripts/ is a symlink (fbneo-rr/scripts ->
+--     phobos/scripts). Wine resolves ".." lexically against the DOS cwd string
+--     rather than through the symlink's physical target, so
+--     "../dev-scripts/savestates/" names fbneo-rr's directory, not phobos's.
+--     Both exist -- fbneo-rr's is a symlink to phobos's -- so it works.
+--
+--   * From inside a CALLBACK (the frameskip tick stream, where every per-rep
+--     savestate reload happens), cwd is the CHECKOUT ROOT. FBNeo does not hold
+--     the script's directory beyond the load. Every "../"-prefixed spelling
+--     above fails there; "dev-scripts/savestates/" is the one that works.
+--
+-- That difference silently broke every reload after the first: the path was
+-- resolved once at load time and reused per rep, so reps 2..N loaded nothing
+-- and measured the tail of rep 1 while reporting success. Hence two rules
+-- here. Roots cover BOTH cwds, and resolution happens at CALL time, never
+-- cached -- a path resolved in one context is not a fact about the other.
+--
+-- Absolute paths work from either (verified for POSIX and DOS spellings), so
+-- VSAV_SAVESTATE_DIR is the escape hatch for a checkout laid out differently;
+-- the env does reach the emulator through Wine.
 Harness.STATE_ROOTS = {
-  -- Correct under BOTH readings: lexically it is fbneo-rr/dev-scripts/savestates,
-  -- a symlink to the line below; physically it is that directory already.
+  -- cwd = script dir. First is fbneo-rr/dev-scripts/savestates, a symlink to
+  -- the second; the second names the canonical store outright.
   "../dev-scripts/savestates/",
-  -- The canonical store, named outright.
   "../../phobos/dev-scripts/savestates/",
-  -- Last resort: the in-app savestate library (savestate-library.json), which
-  -- catalogues its own copies of these files. A separate system with a separate
-  -- owner -- the app writes here -- so it is a fallback, never the target.
+  -- cwd = checkout root. Same two directories, spelled for the other context.
+  "dev-scripts/savestates/",
+  "../phobos/dev-scripts/savestates/",
+  -- Last resort, both cwds: the in-app savestate library
+  -- (savestate-library.json), which catalogues its own copies of these files.
+  -- A separate system with a separate owner -- the app writes here -- so it is
+  -- a fallback, never the target.
   "../savestates/vsavj/savestates/",
+  "savestates/vsavj/savestates/",
 }
 
 local function readable(path)
@@ -111,29 +132,75 @@ local function readable(path)
   return true
 end
 
+-- Roots in probe order, with the env override ahead of everything. Built per
+-- call rather than at require time so a test (or a caller) can set the env and
+-- have it take effect, and so STATE_ROOTS stays the plain readable list above.
+local function state_roots()
+  local roots = {}
+  local dir = os.getenv("VSAV_SAVESTATE_DIR")
+  if dir and dir ~= "" then
+    roots[1] = dir:sub(-1) == "/" and dir or (dir .. "/")
+  end
+  for _, r in ipairs(Harness.STATE_ROOTS) do roots[#roots + 1] = r end
+  return roots
+end
+
 -- Accepts a bare character slug ("morrigan"), a bare filename
--- ("vsavj_p1_morrigan.fs"), or a path containing a separator (used as-is).
--- Returns absolute-or-relative path on success, or nil plus an error naming
--- every candidate tried.
+-- ("vsavj_p1_morrigan.fs"), or a path containing a separator (tried as written
+-- first). Returns a path that is readable RIGHT NOW -- see the two-cwd note
+-- above; do not cache the result across a callback boundary -- or nil plus an
+-- error naming every candidate tried.
 function Harness.state_path(name)
   if type(name) ~= "string" or name == "" then
     return nil, "savestate: expected a name, got " .. tostring(name)
   end
 
+  local file = name
+  local tried = {}
   if name:find("[/\\]") then
+    -- An explicit path is honoured when it works. When it does not, it is far
+    -- more likely to be the 26 scripts' hardcoded "../dev-scripts/savestates/…"
+    -- being read from the wrong cwd than a genuinely absent file, so fall
+    -- through to the roots with its basename rather than giving up.
     if readable(name) then return name end
-    return nil, string.format("savestate not found at '%s'", name)
+    tried[1] = name
+    file = name:match("([^/\\]+)$") or name
+  elseif not name:find("%.fs$") then
+    file = "vsavj_p1_" .. name .. ".fs"
   end
 
-  local file = name:find("%.fs$") and name or ("vsavj_p1_" .. name .. ".fs")
-  local tried = {}
-  for _, root in ipairs(Harness.STATE_ROOTS) do
+  for _, root in ipairs(state_roots()) do
     local candidate = root .. file
     if readable(candidate) then return candidate end
     tried[#tried + 1] = candidate
   end
   return nil, string.format("savestate '%s' not found; tried: %s",
                             file, table.concat(tried, ", "))
+end
+
+--[[ Resolve, load, and report -- the single call site every probe should use.
+
+  pcall's FIRST return is "did it raise", not "did it work". savestate.load
+  does not raise on a bad path; it returns (false, err). A bare
+  `pcall(savestate.load, p)` therefore reads the pcall status and treats every
+  failed load as a success, which is precisely how a sweep once produced a full
+  table of advantage numbers for a character that was never loaded.
+
+  Builds predating the (ok, err) return give back no values at all, so nil
+  means "this build cannot tell us" -- which must not be reported as failure.
+
+  Returns (path, nil) on success, or (nil, err).
+]]
+function Harness.load_state(name)
+  local path, perr = Harness.state_path(name)
+  if not path then return nil, perr end
+  local pok, ok, lerr = pcall(savestate.load, path)
+  if not pok then
+    return nil, "savestate.load raised: " .. tostring(ok)
+  elseif ok == false then
+    return nil, "savestate.load failed: " .. tostring(lerr)
+  end
+  return path
 end
 
 -- Savestate filename slug -> the character the state actually contains.
@@ -178,35 +245,14 @@ function Harness.begin(opts)
   -- character/phase checks below then verify the load actually did what was
   -- expected, rather than trusting it.
   if opts.savestate then
-    local path, perr = Harness.state_path(opts.savestate)
+    local path, lerr = Harness.load_state(opts.savestate)
     if not path then
-      failures[#failures + 1] = perr
+      failures[#failures + 1] = lerr
     else
       log("# loading savestate: " .. path)
-      --[[ pcall's FIRST return is "did it raise", not "did it work".
-
-        savestate.load does not raise on a bad path -- it returns (false, err).
-        So the old `local loaded = pcall(savestate.load, p)` read the pcall
-        status and treated every failed load as a success, which is precisely
-        how a sweep once produced a full table of advantage numbers for a
-        character that was never loaded: the path pointed at a directory that
-        existed but held no states, the load did nothing at all, and the game
-        went on answering with the character it already had.
-
-        Only an explicit `false` counts as failure. Builds predating the
-        (ok, err) return give back no values at all, so nil means "this build
-        cannot tell us" -- which must not be reported as a failed load.
-      ]]
-      local pok, ok, lerr = pcall(savestate.load, path)
-      if not pok then
-        failures[#failures + 1] = "savestate.load raised: " .. tostring(ok)
-      elseif ok == false then
-        failures[#failures + 1] = "savestate.load failed: " .. tostring(lerr)
-      else
-        -- Let the load settle; reads taken on the same frame can still show the
-        -- pre-load state.
-        for _ = 1, (opts.savestate_settle or 2) do emu.frameadvance() end
-      end
+      -- Let the load settle; reads taken on the same frame can still show the
+      -- pre-load state.
+      for _ = 1, (opts.savestate_settle or 2) do emu.frameadvance() end
     end
 
     -- Arm the character check from the filename when the caller did not state
@@ -309,6 +355,11 @@ function Harness.begin(opts)
     log = log, marker = marker, keys = keys,
     frame = 0, passed = 0, failed = 0,
     speed_addr = SPEED_ADDR, prior_speed = prior_speed,
+    -- Initialized here rather than left to callers. Probe scripts each invented
+    -- this latch themselves to stop finish() running twice off the tick
+    -- callback, which means every one of them depended on a field the harness
+    -- never promised.
+    marker_emitted = false,
   }
 
   -- Optional structured observation channel (scripts/dev/streams.lua):
@@ -489,6 +540,30 @@ end
 
 function Harness.release_all()
   pcall(joypad.set, {})
+end
+
+-- ---------------------------------------------------------------------
+-- Phase gates
+-- ---------------------------------------------------------------------
+
+-- The explicit, greppable escape hatch from state-gating.
+--
+-- CLAUDE.md's "Don't settle-and-hope" rule exists because a frame-count settle
+-- silently measured the wrong window twice: a 60-frame settle outlasted the
+-- ~40-frame jump it was meant to capture, and a match-start sample sat inside
+-- the round-start freeze. Both produced clean, confident, meaningless output.
+--
+-- A raw integer settle is anonymous -- it looks like any other number in the
+-- probe. Spelling it `Dev.after_ticks(10)` makes choosing one a deliberate,
+-- searchable decision (`grep after_ticks scripts/`), and makes it render as
+-- itself in a timeline dry run rather than hiding inside a predicate.
+function Harness.after_ticks(n)
+  assert(type(n) == "number" and n >= 0, "after_ticks needs a tick count")
+  return {
+    ticks = n,
+    desc = ("after_ticks(%d)"):format(n),
+    pred = function(ctx) return ctx.phase_tick >= n end,
+  }
 end
 
 return Harness

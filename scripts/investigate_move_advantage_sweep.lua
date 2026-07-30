@@ -22,13 +22,22 @@
   byte) the instant IS_ATTACKING turns on, same technique as
   investigate_mp_move_record.lua -- so this script doubles as the box-id
   capture for Phase 4 (LK/MK/HK) once STRENGTHS below is extended.
+
+  Structure is scripts/dev/timeline.lua's: phases are data, so the order of
+  operations is reviewable without reading the tick callback, and
+
+      DRY_RUN=1 lua scripts/investigate_move_advantage_sweep.lua
+
+  prints the plan without launching anything.
 ]]
 
 local Dev = require 'scripts.dev.harness'
+local Timeline = require 'scripts.dev.timeline'
 local MemoryMap = require 'scripts.state.memory-map'
-local joypadKeys = require 'scripts.utilities.joypad-keys'
 
 local P = MemoryMap.Player
+local P1, P2 = MemoryMap.P1_BASE, MemoryMap.P2_BASE
+
 local SAVESTATE = os.getenv("MOVE_ADV_SAVESTATE")
                   or "../dev-scripts/savestates/vsavj_p1_demitri.fs"
 local STRENGTHS_ENV = os.getenv("MOVE_ADV_STRENGTHS")
@@ -38,47 +47,6 @@ if STRENGTHS_ENV then
 else
   STRENGTHS = {"lp", "mp", "hp"}
 end
-
-local run = Dev.begin{
-  title = "live-measure on-hit advantage for P1's normals (framedata.lua's algorithm, standalone)",
-  log = "investigate_move_advantage_sweep.log",
-  marker = "MOVE_ADV_SWEEP_DONE",
-  savestate = SAVESTATE,
-  require = { in_match = true },
-  streams = true,
-}
-if not run then return end
-local log = run.log
-
-local keys1 = joypadKeys.discover(log, 1)
-local keys2 = joypadKeys.discover(log, 2)
-
-local P1, P2 = MemoryMap.P1_BASE, MemoryMap.P2_BASE
-
--- Does field_0x1C get added to the defender's renda counter ONCE per hit, or
--- once per tick the whole time the 0x15E gate holds? game-loop.md's own
--- pseudocode for maybe_register_hit_or_block() shows the accumulation
--- (0x0182B4) and the blocking_or_hit_flag=2 write happening together, gated
--- on 0x15E being nonzero -- which sounds like "every qualifying tick", not
--- "once at the moment of impact". investigate_renda_a3.lua already proved
--- this site can fire multiple times, but only under deliberate rapid
--- mashing; it was never checked for a single, isolated hit like this
--- script's. If it fires more than once here, field_0x1C is a per-tick rate,
--- not the one-shot "recovery gap constant" the earlier session assumed --
--- which would explain why it only loosely matched the measured gap.
-local a3_hits, a3_last_field_0x1c = 0, nil
-local a3_handle = cpu.setbreak(0x0182B4, "exec", function()
-  local oka1, a1 = pcall(cpu.getregister, "a1")
-  if not (oka1 and a1 == P2) then return end -- only P2-as-defender events (our on-hit setup)
-  a3_hits = a3_hits + 1
-  local oka3, a3 = pcall(cpu.getregister, "a3")
-  if oka3 and a3 then
-    local okb, b = pcall(memory.readbyte, a3 + 0x1C)
-    if okb then a3_last_field_0x1c = b end
-  end
-end)
-log(("# armed 0x0182B4 exec-hook (renda/hit-registration accumulation site): %s")
-      :format(tostring(a3_handle ~= nil)))
 
 local function x_of(base) return memory.readword(base + P.X_POS) end
 local function attacking(base) return memory.readbyte(base + P.IS_ATTACKING) ~= 0 end
@@ -94,189 +62,191 @@ local function box_id(base)
   return okb and b or nil
 end
 
+local function dx()
+  local d = x_of(P1) - x_of(P2)
+  return d < 0 and -d or d
+end
+
 -- DELAY -- the same fudge constants framedata.lua uses (games.[vsav].delay),
 -- so results are directly comparable to what the live trainer would show.
 local DELAY = { startup = -1, atk_recover = 1, hit_recover = 1 }
 
-local results = {}
-local strength_i = 1
-local phase = "reload"
-local reload_wait = 0
-local rel_start_tick = nil
-local done = false
-local TICKS_PER_STRENGTH_MAX = 600
+-- Per-rep state that is not a measurement: the hitfreeze tick count that the
+-- recovery arithmetic subtracts out, and the "last tick box_id was nonzero"
+-- latch. The latter is NOT simply the previous tick -- see the capture comment
+-- in the attack phase.
+local freeze_ticks, prev_bid, prev_tp
 
--- Per-rep counting state, framedata.lua's `count` table ported 1:1 minus
--- superfreeze/projectile handling (not needed for P1's grounded normals).
-local count, old = {}, {p1 = {}, p2 = {}}
-local captured_box_id, captured_table_ptr
-local prev_box_id, prev_table_ptr
+-- 0x0182B4 is the renda/hit-registration accumulation site. Does field_0x1C get
+-- added to the defender's renda counter ONCE per hit, or once per tick the
+-- whole time the 0x15E gate holds? game-loop.md's pseudocode for
+-- maybe_register_hit_or_block() shows the accumulation and the
+-- blocking_or_hit_flag=2 write happening together, gated on 0x15E being
+-- nonzero -- which sounds like "every qualifying tick", not "once at impact".
+-- investigate_renda_a3.lua proved this site CAN fire multiple times, but only
+-- under deliberate rapid mashing; it was never checked for a single isolated
+-- hit like this script's. More than one fire here means field_0x1C is a
+-- per-tick rate, not the one-shot "recovery gap constant" an earlier session
+-- assumed -- which would explain why it only loosely matched the measured gap.
+local a3_handle, a3_hits, a3_field_0x1c
 
-local function reset_count()
-  count = { active = false, total = 0, hitfreeze = 0 }
-end
+Timeline.run{
+  name = "move_advantage_sweep",
+  title = "live-measure on-hit advantage for P1's normals (framedata.lua's algorithm, standalone)",
+  log = "investigate_move_advantage_sweep.log",
+  marker = "MOVE_ADV_SWEEP_DONE",
+  savestate = SAVESTATE,
+  require = { in_match = true },
+  reps = STRENGTHS,
 
-local frameskip = require 'scripts.core.frameskip-service'
-if frameskip.registerStart then frameskip.registerStart() end
-
-local function start_rep()
-  local ok = pcall(savestate.load, SAVESTATE)
-  if not ok then
-    log(("# savestate reload failed for strength '%s'"):format(STRENGTHS[strength_i]))
-  end
-  reload_wait = 3
-  phase = "settling"
-  rel_start_tick = run.frame
-  reset_count()
-  old = { p1 = {}, p2 = {} }
-  captured_box_id, captured_table_ptr = nil, nil
-  prev_box_id, prev_table_ptr = nil, nil
-  a3_hits, a3_last_field_0x1c = 0, nil
-  log(("# --- rep %d/%d: strength=%s ---"):format(strength_i, #STRENGTHS, STRENGTHS[strength_i]))
-end
-
-local function finish_sweep()
-  log("# --- summary (P1 attacker, on-hit) ---")
-  log("# strength  startup  atkrecov  hitstun  advantage  box_id  table_ptr  0182B4_fires  field_0x1C")
-  for _, r in ipairs(results) do
-    if r.timed_out then
-      log(("#   %-8s  TIMED OUT"):format(r.strength))
-    else
-      log(("#   %-8s  %7s  %8s  %7s  %+9s  %6s  0x%06X  %12d  %10s"):format(
-            r.strength, tostring(r.startup), tostring(r.atkrecov),
-            tostring(r.hitstun), tostring(r.advantage),
-            r.box_id and ("0x%02X"):format(r.box_id) or "?", r.table_ptr or 0,
-            r.a3_hits or 0, r.a3_field_0x1c and ("0x%02X"):format(r.a3_field_0x1c) or "?"))
-    end
-  end
-  run.streams:emit("move_advantage_sweep.result", { results = results })
-  local all_ok = true
-  for _, r in ipairs(results) do if r.timed_out then all_ok = false end end
-  Dev.check(run, all_ok, "every strength rep completed (no timeouts)")
-  Dev.check(run, #results == #STRENGTHS, "all strengths were attempted")
-  pcall(cpu.clearbreak, a3_handle)
-  Dev.finish(run)
-end
-
-start_rep()
-
-frameskip.get_current_frame_frameskip_data():subscribe(function()
-  if done then return end
-  run.frame = run.frame + 1
-
-  if (run.frame - rel_start_tick) > TICKS_PER_STRENGTH_MAX then
-    log(("# strength=%s timed out without completing"):format(STRENGTHS[strength_i]))
-    results[#results + 1] = { strength = STRENGTHS[strength_i], timed_out = true }
-    strength_i = strength_i + 1
-    if strength_i > #STRENGTHS then done = true; finish_sweep() else start_rep() end
-    return
-  end
-
-  local set = {}
-  if phase == "settling" then
-    reload_wait = reload_wait - 1
-    if reload_wait <= 0 then phase = "close_distance" end
-
-  elseif phase == "close_distance" then
-    set[keys1.right] = true
-    local dx = x_of(P1) - x_of(P2)
-    if dx < 0 then dx = -dx end
-    if dx <= 36 then phase = "attack"; count.active = true; count.total = 0 end
-
-  elseif phase == "attack" then
-    -- Hold the strength button briefly (not continuously -- a long hold
-    -- risks the game consuming a second press once recovery ends within the
-    -- window, contaminating the single-hit measurement) then let go and let
-    -- the move play out untouched. P2 stands neutral: no input at all, so
-    -- nothing blocks and the hit connects.
-    if count.total < 4 then set[keys1[STRENGTHS[strength_i]]] = true end
-
-    local p1 = { attacking = attacking(P1), hurt = hurt(P1), hitfreeze = hitfreeze(P1) }
-    local p2 = { hurt = hurt(P2), thrown = thrown(P2), hitfreeze = hitfreeze(P2) }
-
-    -- box_id is 0 during startup frames (no active attack box yet -- the
-    -- first version of this script captured on the FIRST attacking tick and
-    -- got 0x00 for all three known-nonzero moves) and can step through
-    -- MULTIPLE nonzero ids across a single move's active frames. Naively
-    -- keeping "the latest nonzero seen" over-shot by exactly 1 for all three
-    -- moves (0x01/0x03/0x06 vs. the known-good 0x02/0x04/0x07) -- because
-    -- p2.hurt is only OBSERVED a tick after the collision that caused it
-    -- (game-loop.md: "a hit detected on tick N is reacted to on tick N+1"),
-    -- so by the time the transition fires, P1's animation has already
-    -- stepped past the frame that actually connected. Fix: capture from
-    -- `prev_box_id` (the tick BEFORE this one) at the moment of the
-    -- transition, not whatever's current.
-    local cur_bid, cur_tp
-    if p1.attacking then
-      cur_bid = box_id(P1)
-      if cur_bid and cur_bid ~= 0 then cur_tp = table_ptr(P1) end
-    end
-    if os.getenv("MOVE_ADV_TRACE") then
-      log(("#   trace t=%d attacking=%s bid=%s p2.hurt=%s"):format(
-            count.total, tostring(p1.attacking),
-            cur_bid and ("0x%02X"):format(cur_bid) or "0/nil", tostring(p2.hurt)))
-    end
-
-    if count.active and not count.startup then
-      if p2.hurt and not old.p2.hurt then
-        count.startup = count.total + DELAY.startup
-        captured_box_id = (prev_box_id and prev_box_id ~= 0) and prev_box_id or cur_bid
-        captured_table_ptr = (prev_box_id and prev_box_id ~= 0) and prev_table_ptr or cur_tp
-      elseif p2.thrown and not old.p2.thrown then
-        count.startup = count.total
-        captured_box_id = (prev_box_id and prev_box_id ~= 0) and prev_box_id or cur_bid
-        captured_table_ptr = (prev_box_id and prev_box_id ~= 0) and prev_table_ptr or cur_tp
-      elseif old.p1.attacking and not p1.attacking then
-        -- attack finished without ever hitting -- whiffed, abort this rep
-        log(("# strength=%s WHIFFED (no hit registered) -- aborting rep"):format(STRENGTHS[strength_i]))
-        results[#results + 1] = { strength = STRENGTHS[strength_i], timed_out = true,
-                                   box_id = captured_box_id, table_ptr = captured_table_ptr }
-        strength_i = strength_i + 1
-        if strength_i > #STRENGTHS then done = true else start_rep() end
+  on_start = function(ctx)
+    a3_handle = cpu.setbreak(0x0182B4, "exec", function()
+      local oka1, a1 = pcall(cpu.getregister, "a1")
+      if not (oka1 and a1 == P2) then return end -- only P2-as-defender events
+      a3_hits = (a3_hits or 0) + 1
+      local oka3, a3 = pcall(cpu.getregister, "a3")
+      if oka3 and a3 then
+        local okb, b = pcall(memory.readbyte, a3 + 0x1C)
+        if okb then a3_field_0x1c = b end
       end
-    end
+    end)
+    ctx.log(("# armed 0x0182B4 exec-hook (renda/hit-registration accumulation site): %s")
+              :format(tostring(a3_handle ~= nil)))
+  end,
 
-    if count.startup and not count.atkrecov then
-      if old.p1.hurt and not p1.hurt then
-        count.atkrecov = count.total - count.hitfreeze - count.startup + DELAY.atk_recover
-      elseif old.p1.attacking and not (p1.attacking or p1.hurt) then
-        count.atkrecov = count.total - count.hitfreeze - count.startup + DELAY.atk_recover
-      end
-    end
+  on_rep_start = function()
+    freeze_ticks, prev_bid, prev_tp = 0, nil, nil
+    a3_hits, a3_field_0x1c = 0, nil
+  end,
 
-    if count.startup and
-       (old.p2.hurt or old.p2.thrown) and not (p2.hurt or p2.thrown) then
-      count.hitstun = count.total - count.hitfreeze - count.startup + DELAY.hit_recover
-    end
+  phases = {
+    -- The savestate reload needs a few ticks to settle before anything read
+    -- from the player struct means anything. This is a deliberate tick count,
+    -- not a state gate, hence the explicit spelling.
+    { name = "settle",
+      until_ = Dev.after_ticks(3),
+      timeout = 60 },
 
-    if count.active and count.atkrecov and count.hitstun then
-      count.advantage = count.hitstun - count.atkrecov
-      log(("# strength=%s startup=%d atkrecov=%d hitstun=%d advantage=%+d box_id=%s table_ptr=0x%06X")
-            :format(STRENGTHS[strength_i], count.startup, count.atkrecov, count.hitstun,
-                    count.advantage, captured_box_id and ("0x%02X"):format(captured_box_id) or "?",
-                    captured_table_ptr or 0))
-      log(("#   0x0182B4 fired %d time(s) for this hit; last field_0x1C read = %s")
-            :format(a3_hits, a3_last_field_0x1c and ("0x%02X"):format(a3_last_field_0x1c) or "?"))
-      results[#results + 1] = {
-        strength = STRENGTHS[strength_i], startup = count.startup,
-        atkrecov = count.atkrecov, hitstun = count.hitstun, advantage = count.advantage,
-        box_id = captured_box_id, table_ptr = captured_table_ptr, timed_out = false,
-        a3_hits = a3_hits, a3_field_0x1c = a3_last_field_0x1c,
-      }
-      strength_i = strength_i + 1
-      if strength_i > #STRENGTHS then done = true else start_rep() end
-    end
+    { name = "close_distance",
+      hold = {"right"},
+      desc = "|p1.x - p2.x| <= 36",
+      gate_value = function(ctx)
+        return ("|dx| was %d, needed <= 36"):format(ctx.cur.dx or -1)
+      end,
+      observe = function() return { dx = dx() } end,
+      until_ = function(ctx) return (ctx.cur.dx or 999) <= 36 end,
+      timeout = 300 },
 
-    if p1.hitfreeze or p2.hitfreeze then count.hitfreeze = count.hitfreeze + 1 end
-    count.total = count.total + 1
-    old.p1, old.p2 = p1, p2
-    if cur_bid and cur_bid ~= 0 then prev_box_id, prev_table_ptr = cur_bid, cur_tp end
-  end
+    { name = "attack",
+      -- Hold the strength button briefly (not continuously -- a long hold
+      -- risks the game consuming a second press once recovery ends within the
+      -- window, contaminating the single-hit measurement) then let go and let
+      -- the move play out untouched. P2 stands neutral: no input at all, so
+      -- nothing blocks and the hit connects.
+      hold = function(ctx)
+        if ctx.phase_tick < 4 then return { ctx.rep } end
+        return {}
+      end,
+      hold_desc = "P1:<rep> (4tk)",
+      desc = "atkrecov and hitstun both measured",
+      gate_value = function(ctx)
+        return ("startup=%s atkrecov=%s hitstun=%s"):format(
+          tostring(ctx.result.startup), tostring(ctx.result.atkrecov),
+          tostring(ctx.result.hitstun))
+      end,
 
-  pcall(joypad.set, set)
+      observe = function(ctx)
+        local t = ctx.phase_tick
+        local r = ctx.result
+        local p1 = { attacking = attacking(P1), hurt = hurt(P1), hitfreeze = hitfreeze(P1) }
+        local p2 = { hurt = hurt(P2), thrown = thrown(P2), hitfreeze = hitfreeze(P2) }
+        local o1, o2 = ctx.prev.p1 or {}, ctx.prev.p2 or {}
 
-  if done and not run.marker_emitted then
-    run.marker_emitted = true
-    finish_sweep()
-  end
-end)
+        local cur_bid, cur_tp
+        if p1.attacking then
+          cur_bid = box_id(P1)
+          if cur_bid and cur_bid ~= 0 then cur_tp = table_ptr(P1) end
+        end
+        if os.getenv("MOVE_ADV_TRACE") then
+          ctx.log(("#   trace t=%d attacking=%s bid=%s p2.hurt=%s"):format(
+                    t, tostring(p1.attacking),
+                    cur_bid and ("0x%02X"):format(cur_bid) or "0/nil",
+                    tostring(p2.hurt)))
+        end
+
+        -- box_id is 0 during startup frames (no active attack box yet -- the
+        -- first version of this probe captured on the FIRST attacking tick and
+        -- got 0x00 for all three known-nonzero moves) and can step through
+        -- MULTIPLE nonzero ids across a single move's active frames. Naively
+        -- keeping "the latest nonzero seen" over-shot by exactly 1 for all
+        -- three moves (0x01/0x03/0x06 vs. the known-good 0x02/0x04/0x07) --
+        -- because p2.hurt is only OBSERVED a tick after the collision that
+        -- caused it (game-loop.md: "a hit detected on tick N is reacted to on
+        -- tick N+1"), so by the time the transition fires, P1's animation has
+        -- already stepped past the frame that actually connected. Capture from
+        -- the last nonzero-box tick, not from whatever is current.
+        local function capture()
+          local use_prev = prev_bid and prev_bid ~= 0
+          r.box_id = use_prev and prev_bid or cur_bid
+          r.table_ptr = use_prev and prev_tp or cur_tp
+        end
+
+        if not r.startup then
+          if p2.hurt and not o2.hurt then
+            r.startup = t + DELAY.startup
+            capture()
+          elseif p2.thrown and not o2.thrown then
+            r.startup = t
+            capture()
+          elseif o1.attacking and not p1.attacking then
+            -- The attack finished without ever hitting.
+            ctx.abort("WHIFFED (no hit registered)")
+            return { p1 = p1, p2 = p2 }
+          end
+        end
+
+        if r.startup and not r.atkrecov then
+          if (o1.hurt and not p1.hurt)
+             or (o1.attacking and not (p1.attacking or p1.hurt)) then
+            r.atkrecov = t - freeze_ticks - r.startup + DELAY.atk_recover
+          end
+        end
+
+        if r.startup and (o2.hurt or o2.thrown) and not (p2.hurt or p2.thrown) then
+          r.hitstun = t - freeze_ticks - r.startup + DELAY.hit_recover
+        end
+
+        if r.atkrecov and r.hitstun and not r.advantage then
+          r.advantage = r.hitstun - r.atkrecov
+          r.a3_hits, r.a3_field_0x1c = a3_hits, a3_field_0x1c
+        end
+
+        -- Both counters advance AFTER the checks above, which is what makes
+        -- them mean "as of the start of this tick".
+        if p1.hitfreeze or p2.hitfreeze then freeze_ticks = freeze_ticks + 1 end
+        if cur_bid and cur_bid ~= 0 then prev_bid, prev_tp = cur_bid, cur_tp end
+
+        return { p1 = p1, p2 = p2 }
+      end,
+
+      until_ = function(ctx)
+        return ctx.result.atkrecov ~= nil and ctx.result.hitstun ~= nil
+      end,
+      timeout = 600 },
+  },
+
+  columns = {"rep", "startup", "atkrecov", "hitstun", "advantage",
+             "box_id", "table_ptr", "a3_hits", "a3_field_0x1c"},
+  fmt = {
+    advantage     = function(v) return ("%+d"):format(v) end,
+    box_id        = function(v) return ("0x%02X"):format(v) end,
+    table_ptr     = function(v) return ("0x%06X"):format(v) end,
+    a3_field_0x1c = function(v) return ("0x%02X"):format(v) end,
+  },
+
+  reduce = function(_, log, run)
+    log("# (P1 attacker, on-hit; advantage = hitstun - atkrecov)")
+    pcall(cpu.clearbreak, a3_handle)
+    run.log("# 0x0182B4 hook cleared")
+  end,
+}

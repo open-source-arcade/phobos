@@ -23,6 +23,10 @@ exclude_files = {
 read_globals = {
   "emu", "memory", "gui", "joypad", "savestate", "input", "bit",
   "mame", "fba", "gens", "FCEU", "pcsx", "snes9x", "vba",
+  -- fbneo-rr's own additions: the CPU/breakpoint surface the RE probes drive
+  -- (cpu.setbreak/getregister/clearbreak). Every investigate_* script using it
+  -- was reporting "accessing undefined variable cpu" as permanent noise.
+  "cpu",
 }
 
 -- Intentional project-wide bare globals (documented in globals.lua's header).
