@@ -211,6 +211,14 @@ eye -- worth stating plainly rather than forcing a fit. `+0x09`
 (white_damage, confirmed exact in Phase 1) remains the strongest finding so
 far.
 
+> **RESOLVED in Phase 10** ("The residual ±1 is spacing, and so is the
+> `box_id` caveat"): `box_id` is a function of **spacing**. Point-blank
+> connects with one active sub-frame and mid range with the next --
+> `0x01/0x03/0x05` vs `0x02/0x04/0x07`, reproduced on demand by changing only
+> the declared situation. Both sessions were right about different distances.
+> Neither capture logic was wrong. The caveat below is kept for its reasoning
+> about the 1-tick collision lag, which is still correct and still needed.
+
 **Caveat on `box_id`:** these ran `0x01/0x03/0x05`, not the earlier
 session's `0x02/0x04/0x07` (also not a clean, single-offset difference --
 HP differs by 2, LP/MP by 1). The capture logic samples the animation's
@@ -1349,17 +1357,71 @@ tick.** So the blink cannot be the explanation, or at least not the whole one.
 Recorded as a negative result rather than quietly dropped -- the hypothesis
 was written down before the run, and it lost.
 
-The likelier remaining account is that the *committed* numbers are the
-uncontrolled ones: they were taken before per-rep reloading worked and before
-spacing was settled, so reps 2..N measured from drifted positions at a
-distance nobody was holding fixed. Under that reading the Phase 10 table
-supersedes Phase 2's rather than disagreeing with it within error. That is an
-explanation, not a measurement, and it is **not** established here. The test
-that would settle it: re-measure at a second declared spacing
-(`Situation.PRESETS.mid_range_hit`) and see whether the components move
-together with distance.
+The likelier remaining account is that the *committed* numbers were taken at a
+different distance. The test that would settle it: re-measure at a second
+declared spacing (`Situation.PRESETS.mid_range_hit`) and see whether the
+components move together with distance.
+
+**That test was run -- see the next section. They do, and the committed table
+turns out to be the mid-range one.**
 
 **Re-run Morrigan's 5HP under the fixed probe.** Its `hitstun=2,
 advantage=-40` has this signature, and both explanations offered for it so far
 (a third active sub-frame; an out-of-range hit) were reached before the blink
 was known about.
+
+### The residual ±1 is spacing, and so is the `box_id` caveat `[MEASURED]`
+
+The test proposed immediately above was run: the same three moves, same
+probe, same savestate, only the declared situation changed from
+`point_blank_hit` to `mid_range_hit` (`MOVE_ADV_SITUATION=mid_range_hit`).
+Both runs below reproduced byte-for-byte on a repeat.
+
+```
+                startup  atkrecov  hitstun  advantage  box_id  blinks
+point_blank  lp        8       17       30        +13    0x01       0
+             mp       11       37       41         +4    0x03       1
+             hp       16       59       49        -10    0x05       1
+mid_range    lp        8       18       30        +12    0x02       0
+             mp       14       38       40         +2    0x04       0
+             hp       18       49       48         -1    0x07       0
+```
+
+Three things fall out, and one of them closes a caveat that has been carried
+in this document since Phase 2.
+
+**1. The committed Phase 2 table is the MID-RANGE measurement.** Demitri LP at
+mid range reads `8 / 18 / 30 / +12` -- the committed numbers exactly, every
+column. The probe that produced them described itself as point-blank; it was
+not. The residual ±1 in Phase 10's table is therefore not error in either
+measurement: the two tables were taken at different distances, and only now is
+the distance a declared parameter rather than whatever the walk happened to
+leave behind.
+
+**2. `box_id` is a function of spacing.** Phase 2's caveat reads: *"these ran
+`0x01/0x03/0x05`, not the earlier session's `0x02/0x04/0x07` -- also not a
+clean, single-offset difference"*. It is a clean difference; it just is not an
+offset. Point-blank connects with one active sub-frame and mid range with the
+next one along, per strength:
+
+| | LP | MP | HP |
+|---|---|---|---|
+| point-blank | `0x01` | `0x03` | `0x05` |
+| mid range   | `0x02` | `0x04` | `0x07` |
+
+So the earlier session and the later one were both right, about different
+distances. **Any per-move record read live must state the spacing it was
+captured at, or it names an arbitrary one of the move's sub-frame records** --
+which is precisely the provenance problem Feature 3 solved for the ROM side
+and which was, until now, wide open on the live side.
+
+**3. The blink is a point-blank phenomenon.** Zero blinks in either mid-range
+run; one each for MP and HP point-blank. Not explained -- recorded because it
+is a reproducible correlation and the next person should not have to
+rediscover it.
+
+Advantage varies with distance by a lot (`hp` is `-10` point-blank and `-1` at
+mid range), which is expected for a move whose recovery overlaps the
+defender's, and is worth stating plainly: **"the advantage of Demitri's 5HP"
+is not a number, it is a function of spacing.** Any single figure quoted for
+it -- including the wiki's -- is quoting a distance it probably did not state.
