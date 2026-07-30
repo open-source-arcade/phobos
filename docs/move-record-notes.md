@@ -162,7 +162,7 @@ The earlier session's headline finding ("`+0x1C` is very likely the actual
 direct test, and the mechanism now explains *why* it only ever "loosely"
 matched.
 
-`docs/game-loop-pseudocode.md`'s `maybe_register_hit_or_block()` shows
+`docs/game-loop/05-player-update.c`'s `maybe_register_hit_or_block()` shows
 `field_0x1C` is read and added to the defender's `renda_counter_0x161`
 **only inside the `0x0182B4` accumulation branch**, which `game-loop.md`'s
 own prose says is gated on four conditions -- critically, `player+0x15E`
