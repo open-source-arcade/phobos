@@ -1995,3 +1995,119 @@ claim above rests on.
 The general lesson stands regardless: **a "move" is not one animation, and the
 count of blocks per label is meaningful data rather than noise to be
 deduplicated away.**
+
+---
+
+## Phase 16: read the annotations FIRST -- three things were already documented `[ROM]`+`[WIKI]`
+
+Prompted to check the existing RE before publishing more. Doing so found that
+**three of the last four phases re-derived documented knowledge**, and that one
+published claim is wrong. CLAUDE.md's most expensive lesson, collected again --
+and again by searching for the structure I had in mind rather than the topic.
+
+### 1. Morrigan's records ARE annotated -- 85 of them, by move name
+
+Phase 11 said *"Morrigan has zero named animation blocks"* and concluded she
+could not be classified without a live capture. The first half is true. The
+conclusion was wrong: her **records** are annotated even though her animations
+are not, which is strictly better for this purpose.
+
+```
+slot 0x01 MO_Close-ST.LP    0x02 MO_FAR-ST.LP     0x03 MO_Close-ST.MP
+slot 0x04 MO_FAR-ST.MP      0x06 MO_CLOSE-ST.HP   0x07 MO_FAR-ST.HP
+slot 0x0C MO_CLOSE-ST.HK    0x0E MO_Close-ST.HK2  0x0F MO_Close-ST.HK3
+slot 0x10 MO_DarknessIllusion-Air                 0x11 MO_FAR-ST.HK
+slot 0x12 MO_CR.LP  ... 0x18 MO_CR.HK   0x19 MO_D.LP ... 0x1E MO_D.HK
+slot 0x25 MO_LP-ShadowBlade ... 0x2E MO_ES-ShadowBlade
+```
+
+They are keyed by **record address** (`0x09F390 + slot*0x20`), not by animation
+address, which is why every animation-block search missed them. **Search the
+topic, not the structure you already have in mind.**
+
+### 2. Near/far was already documented, with per-move pixel thresholds
+
+Phase 15 presented near/far as a finding. It is community knowledge and it is
+on this project's own wiki, per move, with thresholds -- e.g. on the Demitri
+page:
+
+```
+At 32 pixels away from the opponent this turns into Far 5MP.
+At 36 pixels away from the opponent this turns into Far 5HP.
+At 52 pixels away from the opponent this turns into Far 5MK.
+```
+
+The annotations also name the switching code: `0x04861A`, *"Close normals vs
+Far normals"*.
+
+What Phase 15 *did* add is the mapping to records and the damage difference.
+That part stands; the discovery framing does not.
+
+**`0x04861A` has not been decoded** and is the obvious next target: it should
+yield the threshold for every move mechanically instead of per-move prose.
+`[OPEN]`
+
+### 3. THE TOOLING BUG: `point_blank = 36` sits exactly ON the 5HP threshold
+
+Our `Situation` preset `point_blank_hit` uses spacing **36**. Demitri's 5HP
+turns into Far 5HP at **36 pixels**. The preset is parked precisely on the
+boundary between two different moves.
+
+That is not a fine distinction -- it decides which of two separately authored
+moves you measure. Every 5HP measurement taken at that preset is one pixel of
+noise away from measuring the other move, and the LP rep's observed drift to
+39 (Phase 9) sits on the far side of it.
+
+**Recommended: move `point_blank_hit` well inside the near band (Demitri's
+tightest documented threshold is 32, so ~24-28), and add a `far` preset
+outside 52.** Not applied here -- `situation.lua` belongs to the other session
+today. Flagged as the highest-value tooling fix currently known.
+
+### 4. RETRACTED: the class ordering does NOT generalize
+
+Phase 11 published *"15 of 16 characters show a contiguous zero band at the
+bottom, then a boundary"* and read that band as "the normals". The band
+detection is real. The interpretation is **wrong**, and Morrigan disproves it:
+
+```
+0x0F  MO_Close-ST.HK3          normal
+0x10  MO_DarknessIllusion-Air  HER SUPER  <-- proxy's "boundary"
+0x11  MO_FAR-ST.HK             normal
+0x12..0x18  MO_CR.*            normals
+0x19..0x1E  MO_D.*             normals (aerials)
+0x25+       ShadowBlade        specials
+```
+
+Her normals run to `0x1E` with a **super parked at `0x10`**. The proxy was
+right that `0x10` is not a normal (red=129, `FIELD_1A`=11, `FIELD_1F`=3 -- it
+looks nothing like a normal). It was wrong that everything after it is
+non-normal.
+
+So: **the first non-normal record is detectable; "everything below it is
+normals, everything above is not" is false.** Demitri happens to be cleanly
+ordered. Morrigan is not. Any per-character extent derived from the proxy is
+a lower bound on the normals, not the boundary.
+
+This also explains Phase 11's oddity that Morrigan's band ended at `0x0F` while
+other characters ran to `0x2E` -- not a short normals set, an early super.
+
+### 5. Independent validation of RED_DAMAGE
+
+The Demitri wiki page gives CL.5HP as **Total Damage 21, White Damage 7**.
+`21 - 7 = 14`, and the ROM record for near 5HP reads `RED_DAMAGE = 14`.
+Exact, against a number nobody involved here produced. The
+`red = total - white` identity is confirmed from outside this project.
+
+### Standing instruction for whoever is next
+
+Before deriving anything about a character's moves, run **both** searches:
+
+```
+label/comment contains the move name          (finds record annotations)
+label starts with <XX>_ and looks like a run  (finds animation blocks)
+```
+
+Coverage is uneven **per structure**, not just per character: Demitri has 111
+animation blocks and Morrigan has none, while Morrigan has 85 named records
+and Demitri has none. Checking one and concluding "not annotated" is how the
+last three phases each did more work than they needed to.
