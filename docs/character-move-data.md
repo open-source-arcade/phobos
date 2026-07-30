@@ -77,7 +77,7 @@ version plays:
 
 | character | punches L/M/H | kicks L/M/H |
 |---|---|---|
-| Bulleta | 6 / 6 / 18 | 6 / 6 / 18 |
+| Bulleta | 16 / 48 / 48 | 16 / 48 / 48 |
 | Demitri | 28 / 32 / 36 | 40 / 52 / 60 |
 | Gallon | 36 / 36 / 32 | 36 / 36 / 36 |
 | Victor | 32 / 64 / 64 | 32 / 64 / 64 |
@@ -95,10 +95,28 @@ version plays:
 Demitri wiki page gives 5MP@32, 5HP@36, 5MK@52, and all three read straight out
 of these tables.
 
-**Zabel, Anakaris and Hyper Zabel have no dispatch site.** `[OPEN]`
-**Bulleta has a second pair** (`16/48/48`). `[OPEN]`
-Seven characters share `36/36/32` + `36/36/36` exactly — plausibly a copied
-default, unverified. `[OPEN]`
+### Who does NOT have proximity normals `[ROM]`
+
+**Anakaris, Hyper Zabel and Oboro Bishamon have none at all.** Their standing
+normals index the animation directly by strength with no variant slot. Oboro's
+block contains **zero** references to `LoadCancelableAttackAnimation` — his
+normals are one animation per strength (three slots, not six).
+
+**Zabel is the interesting case.** He has no distance-keyed standing normals,
+but he *does* have a proximity check on his **dash attack** — a *fused* site at
+`0x0358B2` serving punches and kicks from one comparison, thresholds
+**48 / 80 / 80** for both. His standing normals do take a two-slot index, but
+key it on `0x103(a6)`, an input-derived field written by `TechHit_3Inputs`, not
+on distance. What selects it is `[OPEN]`.
+
+**Lilith is the only character with both systems** — standing thresholds above,
+plus a dash site at `0x04D988`.
+
+The seven characters sharing `36/36/32` + `36/36/36` are **genuinely separate**:
+14 distinct sites with 14 distinct inlined tables, each in the right character's
+block, differing in their surrounding code (Bishamon's is preceded by an
+entirely different branch; Q-Bee's by a renda guard). The values repeat because
+the 12-byte core is copy-pasted per character, not shared.
 
 ### This breaks our measurement presets
 

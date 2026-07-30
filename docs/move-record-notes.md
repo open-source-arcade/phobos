@@ -2361,3 +2361,95 @@ what `box_tables_from_rom.py --inventory` now does.
   `handicap_dmg_modifier` and 12 `defense_bonus_table` rows. **It is in no
   extent table we have** -- and it is the first place to look for whether a
   second simultaneous attack box is possible. `[OPEN]`
+
+---
+
+## Phase 19: the near/far table was WRONG for Bulleta, and Zabel does have one `[ROM]`
+
+Phase 17's table was published from a hand-rolled scan. An independent
+re-derivation found three errors in it. All are now fixed in
+`box_tables_from_rom.py --inventory`, which reproduces the corrected result.
+
+### Error 1 -- `cmp.w 0x130(a6),d1` alone is NOT the signature
+
+12 of the 30 raw matches are not proximity dispatch. They are a camera /
+screen-edge test in **shared engine code** (`a6` is `SYSTEM_BASE` there, not a
+player struct) sitting directly above a `jmp (pc,d1.w)` switch, whose offset
+entries read as a perfectly plausible 3-word threshold table.
+
+That is where "Bulleta 6/6/18" came from: `0x02D3A6` holds `00 06 00 06 00 12`,
+the offsets for `jmp 0x2d3a6(pc,d1.w)`. The enclosing routine has **32 callers**
+across every character block.
+
+**The discriminator is the tail `jmp` to an animation loader.** A real site ends
+at `0x027E86` or `0x027EB8`; nothing else does. Requiring it removes every false
+positive and keeps every true one.
+
+**Bulleta's real and only pair is `16/48/48`** at `0x02D6F0`/`0x02D834` --
+identical to Jedah's.
+
+### Error 2 -- the attribution rule had no lower bound
+
+"The character whose `Handle_Special_Attempt` is the next anchor above" gives
+the **first** character everything from `0x000000` upward, including all shared
+engine code. Every false positive above therefore landed on Bulleta, which is
+also why she alone appeared to have two pairs.
+
+### Error 3 -- the PC-relative displacement is 8 bits, not 16
+
+`move.w d16(pc,Dn.w),Dy` uses a **brief extension word**: the displacement is
+its **low byte, signed**; the high byte is index register / size / scale.
+
+Reading all 16 bits agrees by luck whenever the high byte is zero -- which is
+every standing-normal site -- so this was invisible until Zabel's `34 3B 10 18`
+was decoded as `+0x1018` and pointed `0x10000` past the real table. **A bug that
+only misfires on the one case you have not looked at yet.**
+
+### What was actually missing: Zabel, and dash attacks
+
+Scanning only `d1` hid an entire second system. Widening to all eight data
+registers finds it:
+
+| character | kind | site | thresholds |
+|---|---|---|---|
+| Zabel | **dash attack** | `0x0358B2` | 48 / 80 / 80 (punch and kick) |
+| Lilith | **dash attack** | `0x04D988` | 36 / 36 / 36 |
+
+Zabel's is **fused** -- one comparison serves punches and kicks, with
+`0x101(a6)` selecting base 0 or 6 -- and it uses `d2`, which is why a `d1`-only
+scan reported him as having nothing. Dash sites jump to `LoadAttackAnimation`
+(`0x027EB8`), standing sites to `LoadCancelableAttackAnimation` (`0x027E86`);
+the former falls through into the latter, so **the entry point chosen IS the
+classification** (chain-cancelable or not).
+
+**Lilith is the only character with both systems.**
+
+### Who genuinely has no proximity normals `[ROM]`
+
+**Anakaris, Hyper Zabel, Oboro Bishamon.** Their standing normals index the
+animation directly by strength with no variant slot at all. Oboro's block has
+**zero** references to `0x027E86` -- his normals are one animation per strength
+(`lsr.b #1,d0` gives 0/1/2, three slots not six).
+
+**Zabel's standing normals do take a two-slot index** -- but key it on
+`0x103(a6)`, an input-derived field written by `TechHit_3Inputs`, not on
+distance. What actually selects it is `[OPEN]` and worth chasing: it is a
+proximity-normal-shaped mechanism driven by something else.
+
+### Confirmed, not merely assumed: the seven identical tables are real
+
+14 distinct sites, 14 distinct inlined tables, each inside the correct
+character's block, each with **different surrounding code** -- Bishamon's is
+preceded by an entirely different branch, Q-Bee's by a renda guard, Sasquatch's
+by an extra `bsr`. The values repeat because a 12-byte core is copy-pasted per
+character, not because one routine is being counted seven times. That was the
+specific worry that held publication back; it is resolved.
+
+### Two scanner traps recorded for the next tool
+
+- **Lei-Lei's `addi` is byte-sized** (`06 00 00 06`), not word (`06 40 00 06`).
+  A scanner keyed on `0640` misses it.
+- **Victor's `addi` sits 0x12 bytes past the compare**, with an intervening
+  per-index startup-timer table. A short forward window misses it.
+
+Neither affects the current implementation, which keys on the loader `jmp`.

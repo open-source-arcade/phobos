@@ -435,8 +435,19 @@ MOVE_RECORD = {          # mirrors scripts/state/memory-map.lua MemoryMap.MoveRe
 # Phase 17. `cmp.w 0x130(a6),d1` compares the live distance to the opponent
 # against THRESHOLD_TABLE[attack strength]; beyond it, the move index gains 1
 # and the FAR variant loads instead.
-_NEARFAR_CMP = bytes([0xB2, 0x6E, 0x01, 0x30])
-_NEARFAR_TBL = bytes([0x32, 0x3B])       # move.w d16(pc,d0.w),d1
+# `cmp.w 0x130(a6),Dn` for every data register, not just D1. Scanning only D1
+# reports Zabel as having no proximity dispatch at all -- his is fused (one
+# site serving punches and kicks) and uses D2.
+_NEARFAR_CMP = [bytes([0xB0 + 2 * n, 0x6E, 0x01, 0x30]) for n in range(8)]
+
+# `move.w d16(pc,Dx.w),Dn` -- the threshold-table load, likewise any register.
+_NEARFAR_TBL = [bytes([0x30 + 2 * n, 0x3B]) for n in range(8)]
+
+# The two animation loaders, and the difference is the classification:
+#   0x027E86 LoadCancelableAttackAnimation -> standing normals (chain timers)
+#   0x027EB8 LoadAttackAnimation           -> dash attacks (no cancel timers)
+# 0x027E86 falls through into 0x027EB8; the entry point chosen IS the meaning.
+_LOADERS = {0x86: "standing", 0xB8: "dash"}
 
 _ANNS: dict | None = None
 
@@ -488,31 +499,65 @@ def near_far_thresholds() -> dict[int, list[dict]]:
          "BI", "AU", "SA", "HZ", "QB", "LE", "LI", "JE"])}
     anchors = _handle_special_anchors()
 
+    sites = sorted({i for pat in _NEARFAR_CMP
+                    for i in _find_all(img, pat)})
+
     out: dict[int, list[dict]] = {}
-    start = 0
-    while True:
-        i = img.find(_NEARFAR_CMP, start)
-        if i < 0:
-            break
-        start = i + 1
+    for i in sites:
         tbl = None
-        for back in range(2, 20):                 # the table read sits just above
+        for back in range(2, 24):                 # the table read sits just above
             j = i - back
-            if img[j:j + 2] == _NEARFAR_TBL:
-                tbl = j + 2 + int.from_bytes(img[j + 2:j + 4], "big")
+            if any(img[j:j + 2] == p for p in _NEARFAR_TBL):
+                # BRIEF EXTENSION WORD: the displacement is the LOW 8 BITS and
+                # is SIGNED. The upper byte is index register / size / scale.
+                #
+                # Reading all 16 bits agrees by luck wherever the high byte is
+                # zero, which is every standing-normal site -- so this was
+                # invisible until Zabel's fused site, whose `34 3B 10 18` was
+                # decoded as +0x1018 and pointed 0x10000 past the real table.
+                ext = int.from_bytes(img[j + 2:j + 4], "big")
+                disp = ext & 0xFF
+                if disp & 0x80:
+                    disp -= 0x100
+                tbl = j + 2 + disp
                 break
         if tbl is None:
             continue
+
+        # THE DISCRIMINATOR, and it is load-bearing. `cmp.w 0x130(a6),d1` alone
+        # matches 30 places, and 12 of them are not proximity dispatch at all:
+        # a camera/screen-edge test in shared engine code (a6 = SYSTEM_BASE
+        # there, not a player) sits right above a `jmp (pc,d1.w)` switch whose
+        # offset entries read as a plausible 3-word table. Taking those on
+        # faith published "Bulleta 6/6/18", which is a jump table.
+        #
+        # A real site ends by jumping to one of the two animation loaders.
+        # Requiring that removes every false positive and keeps every real one.
+        kind = None
+        for t, name in _LOADERS.items():
+            if img[i:i + 44].find(bytes([0x4E, 0xF9, 0x00, 0x02, 0x7E, t])) >= 0:
+                kind = name
+                break
+        if kind is None:
+            continue
+
         owner = next((c for a, c in anchors if a > i), None)
         cid = code_for.get(owner)
         if cid is None:
             continue
         out.setdefault(cid, []).append({
-            "site": i, "table": tbl,
+            "site": i, "table": tbl, "kind": kind,
             "thresholds": [int.from_bytes(img[tbl + 2 * k:tbl + 2 * k + 2], "big")
                            for k in range(3)],
         })
     return out
+
+
+def _find_all(hay: bytes, needle: bytes):
+    at = hay.find(needle)
+    while at >= 0:
+        yield at
+        at = hay.find(needle, at + 1)
 
 
 def record_names(char_id: int) -> dict[int, str]:
@@ -567,13 +612,20 @@ def inventory_report(want: int | None, as_json: str | None) -> int:
               f"{d['extent']} slots  (bound: {d['bound_method']})")
         nf = d["near_far"]
         if nf:
-            kinds = ["punches", "kicks", "extra", "extra"]
-            for k, p in zip(kinds, nf):
-                print(f"  near/far {k:8s} L/M/H = "
+            seen: dict[str, int] = {}
+            for p in nf:
+                n = seen.get(p["kind"], 0)
+                seen[p["kind"]] = n + 1
+                # Standing sites come punch-then-kick. A fused site (Zabel)
+                # serves both from one comparison, so don't label it either.
+                slot = ("punches", "kicks")[n] if p["kind"] == "standing" and n < 2 \
+                    else f"#{n + 1}"
+                print(f"  {p['kind']:8s} {slot:8s} L/M/H = "
                       + "/".join(str(x) for x in p["thresholds"])
                       + f"   (site 0x{p['site']:06X}, table 0x{p['table']:06X})")
         else:
-            print("  near/far  NO DISPATCH SITE FOUND -- see docs, this is [OPEN]")
+            print("  proximity  NO DISPATCH SITE -- this character has no "
+                  "near/far normals [ROM]")
         print(f"  named records: {d['named_records']}"
               + ("" if d["named_records"] else "   (none -- try the animation blocks)"))
         print(f"\n  {'slot':>5} {'red':>4} {'wht':>4} {'tier':>5} {'renda':>6} "
