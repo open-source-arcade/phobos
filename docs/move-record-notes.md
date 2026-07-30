@@ -1810,3 +1810,106 @@ Phase 10 left open whether ES total damage exceeds the single-hit version.
 That cannot be answered from `RED_DAMAGE` sums without knowing the hit count,
 which per the above is not in this data. It stays `[OPEN]`, and the route is a
 live measurement, not more ROM reading.
+
+---
+
+## Phase 14: Bishamon's air normals and specials, found without annotations `[ROM]`
+
+Phase 11 guessed that Bishamon's slots `0x1B`-`0x23` were his untagged jumping
+normals -- the gap between his tagged ground normals (ending `0x1A`) and his
+first special-flavoured slot (`0x24`). **Confirmed, and the specials came with
+it.** No emulator, no new annotations.
+
+### The method: attacks live in a SIBLING table
+
+`anim_table_for(<XX>_anim_table)` returns the character's MAIN animation table
+-- idle, walk, jump, hurt reactions. Bishamon's has 50 entries of which
+**exactly one** carries an attack slot. Concluding from that that his attacks
+are unfindable would have been wrong.
+
+Each character has **five** animation tables, indexed by CHAR_ID*4:
+
+```
+main  0xBCE7A    attacks 0xBCEFA    hurt 0xBCF7A    throw 0xBCFFA    projectile 0xBD07A
+```
+
+Bishamon: main `0x1C4C7E`, **attacks `0x1C6578`** (98 animations), hurt
+`0x1CBDBA`, throw `0x1CBEAE`, projectile `0x1CE572`.
+
+Two traps, both hit here:
+
+- **Read the table pointers from the DATA image.** They live below `0x100000`.
+- **`anim_table_for` wants a HARDWARE address.** Handed the Ghidra address it
+  returns **0 entries** -- silently, no error. Bishamon's table is Ghidra
+  `0x1C4C62` / hardware `0x1C4C7E`.
+
+### Air normals: `0x1B`-`0x23`, nine slots, three L/M/H triples
+
+Nine consecutive single-slot animations, 3-7 frames each -- structurally
+identical to his tagged ground normals, sitting immediately after them:
+
+```
+anim        f   slot   red  white
+0x1C7682    6   0x1B     4    3
+0x1C772A    6   0x1C     9    7
+0x1C77D2    7   0x1D    12    8
+0x1C7892    3   0x1E     4    3
+0x1C78DA    4   0x1F     9    7
+0x1C796A    4   0x20    12    8
+0x1C79FA    3   0x21     3    3
+0x1C7A42    3   0x22     7    6
+0x1C7A8A    4   0x23     9    7
+```
+
+Three clean light/medium/heavy triples. The first two are **byte-identical in
+damage** (4/9/12), which is the punch-equals-kick tier pattern already
+confirmed on Demitri -- so those two triples are almost certainly the air
+punches and the air kicks. The third triple (3/7/9) is a different set.
+
+**Which slot is which input is still `[OPEN]`** -- the triples are unambiguous,
+the labels are not. Demitri carries 12 air normals (6 neutral-jump + 6
+diagonal) where Bishamon has 9, so some of his are presumably shared between
+jump directions. Naming them needs one capture per move (Phase 11's recipe).
+
+Also visible: six unnamed animations just before the gap carry slots
+`13`/`15`+`3B`/`16`/`18`/`19`/`1A` -- duplicates of the tagged crouching
+normals. Alternate variants, the same way `5LP` has two tagged blocks.
+
+### Specials: six families of three, and the strength adds hits
+
+```
+0x44 / 0x45 / 0x46    red 12 / 5 / 3
+0x55 / 0x56 / 0x57    red 12 / 5 / 3
+0x5B / 0x5C / 0x5D    red 13 / 5 / 3
+0x4A / 0x4B / 0x4C    red 10 / 5 / 3
+0x58 / 0x59 / 0x5A    red 10 / 5 / 3
+0x5E / 0x5F / 0x60    red 11 / 5 / 3
+```
+
+Each family is three separate animations with increasing frame counts, and the
+LP version's animation carries one slot, MP two, HP three:
+
+```
+0x1C8726   8f   slots 44
+0x1C8876   9f   slots 44 45
+0x1C89C6  10f   slots 44 45 46
+```
+
+So **the strength buys extra hits, and each extra hit does less than the last**
+(12, then 5, then 3). Strongly suggested rather than proven: per Phase 13 a
+slot count is not a hit count on its own. What makes it more than suggestive
+here is that these are three DISTINCT animations of increasing length, not one
+animation with a longer active window -- but confirming it needs the active
+windows checked for separation, or a live count.
+
+### Limitation of this walk, stated so it is not trusted too far
+
+Frames were walked until the `+0x17 == 0xFF` terminator with a **64-frame cap**.
+Roughly a dozen of Bishamon's 98 attack animations hit that cap, meaning the
+walk ran past the real end into whatever follows -- their slot lists (e.g.
+`04 18 52 53`, `05 06 07 25 3A 52`) mix bands and are **not trustworthy**.
+Every result quoted above comes from an animation that terminated normally.
+
+A proper block-end rule -- rather than a cap -- is the obvious next
+improvement, and would make this a roster-wide inventory instead of a
+per-character one.
