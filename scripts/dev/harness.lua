@@ -78,10 +78,97 @@ local function emit_summary(log, marker, passed, failed)
   log(marker)
 end
 
+-- ---------------------------------------------------------------------
+-- Locating savestates
+-- ---------------------------------------------------------------------
+--
+-- FBNeo chdir()s into the script's own directory before running it, and
+-- scripts/ is a symlink (fbneo-rr/scripts -> phobos/scripts). Wine resolves
+-- ".." lexically against the DOS cwd string rather than through the symlink's
+-- physical target, so "../dev-scripts/savestates/" names fbneo-rr's scratch
+-- directory, not phobos's. Both exist; only one holds the states.
+--
+-- That is not a fact worth reasoning through once and hardcoding -- it is
+-- worth probing. Each root is tried with io.open and the first hit wins, so a
+-- state that has moved is found rather than missed, and a state that is
+-- genuinely absent produces a named error listing everywhere it looked.
+Harness.STATE_ROOTS = {
+  -- Correct under BOTH readings: lexically it is fbneo-rr/dev-scripts/savestates,
+  -- a symlink to the line below; physically it is that directory already.
+  "../dev-scripts/savestates/",
+  -- The canonical store, named outright.
+  "../../phobos/dev-scripts/savestates/",
+  -- Last resort: the in-app savestate library (savestate-library.json), which
+  -- catalogues its own copies of these files. A separate system with a separate
+  -- owner -- the app writes here -- so it is a fallback, never the target.
+  "../savestates/vsavj/savestates/",
+}
+
+local function readable(path)
+  local fh = io.open(path, "rb")
+  if not fh then return false end
+  fh:close()
+  return true
+end
+
+-- Accepts a bare character slug ("morrigan"), a bare filename
+-- ("vsavj_p1_morrigan.fs"), or a path containing a separator (used as-is).
+-- Returns absolute-or-relative path on success, or nil plus an error naming
+-- every candidate tried.
+function Harness.state_path(name)
+  if type(name) ~= "string" or name == "" then
+    return nil, "savestate: expected a name, got " .. tostring(name)
+  end
+
+  if name:find("[/\\]") then
+    if readable(name) then return name end
+    return nil, string.format("savestate not found at '%s'", name)
+  end
+
+  local file = name:find("%.fs$") and name or ("vsavj_p1_" .. name .. ".fs")
+  local tried = {}
+  for _, root in ipairs(Harness.STATE_ROOTS) do
+    local candidate = root .. file
+    if readable(candidate) then return candidate end
+    tried[#tried + 1] = candidate
+  end
+  return nil, string.format("savestate '%s' not found; tried: %s",
+                            file, table.concat(tried, ", "))
+end
+
+-- Savestate filename slug -> the character the state actually contains.
+-- Spelled out rather than derived from CODE_FOR because the slugs are not
+-- lowercased names: "qbee" is Q-Bee and "leilei" is Lei-Lei.
+Harness.CHARACTER_IN_SLUG = {
+  anakaris = "Anakaris", aulbath = "Aulbath", bishamon = "Bishamon",
+  bulleta  = "Bulleta",  demitri = "Demitri", felicia  = "Felicia",
+  gallon   = "Gallon",   jedah   = "Jedah",   leilei   = "Lei-Lei",
+  lilith   = "Lilith",   morrigan = "Morrigan", qbee   = "Q-Bee",
+  sasquatch = "Sasquatch", victor = "Victor",  zabel   = "Zabel",
+  oboro    = "Oboro",
+}
+
+-- "…/vsavj_p1_morrigan_midjump.fs" -> "Morrigan", and equally the bare
+-- "morrigan" that state_path also accepts. Returns nil for anything that does
+-- not match the convention, so an unrecognised name synthesises no
+-- precondition rather than a wrong one.
+function Harness.character_in_state(name)
+  if type(name) ~= "string" then return nil end
+  local base = name:match("([^/\\]+)$") or name
+  base = base:gsub("%.fs$", "")
+  -- A variant suffix ("_midjump") still names the same character, so take the
+  -- first token either way.
+  local slug = base:match("vsavj_p1_([%a%-]+)") or base:match("^([%a%-]+)")
+  return slug and Harness.CHARACTER_IN_SLUG[slug:lower()] or nil
+end
+
 function Harness.begin(opts)
   local log = Harness.logger(opts.log)
   local marker = opts.marker or "HARNESS_DONE"
-  local req = opts.require or {}
+  -- Shallow copy: the savestate block below may add a derived precondition,
+  -- and mutating the caller's literal would surprise anyone reusing it.
+  local req = {}
+  for k, v in pairs(opts.require or {}) do req[k] = v end
   local failures = {}
 
   log("# " .. (opts.title or "harness"))
@@ -91,14 +178,50 @@ function Harness.begin(opts)
   -- character/phase checks below then verify the load actually did what was
   -- expected, rather than trusting it.
   if opts.savestate then
-    log("# loading savestate: " .. opts.savestate)
-    local loaded = pcall(savestate.load, opts.savestate)
-    if not loaded then
-      failures[#failures + 1] = "savestate.load failed for " .. opts.savestate
+    local path, perr = Harness.state_path(opts.savestate)
+    if not path then
+      failures[#failures + 1] = perr
     else
-      -- Let the load settle; reads taken on the same frame can still show the
-      -- pre-load state.
-      for _ = 1, (opts.savestate_settle or 2) do emu.frameadvance() end
+      log("# loading savestate: " .. path)
+      --[[ pcall's FIRST return is "did it raise", not "did it work".
+
+        savestate.load does not raise on a bad path -- it returns (false, err).
+        So the old `local loaded = pcall(savestate.load, p)` read the pcall
+        status and treated every failed load as a success, which is precisely
+        how a sweep once produced a full table of advantage numbers for a
+        character that was never loaded: the path pointed at a directory that
+        existed but held no states, the load did nothing at all, and the game
+        went on answering with the character it already had.
+
+        Only an explicit `false` counts as failure. Builds predating the
+        (ok, err) return give back no values at all, so nil means "this build
+        cannot tell us" -- which must not be reported as a failed load.
+      ]]
+      local pok, ok, lerr = pcall(savestate.load, path)
+      if not pok then
+        failures[#failures + 1] = "savestate.load raised: " .. tostring(ok)
+      elseif ok == false then
+        failures[#failures + 1] = "savestate.load failed: " .. tostring(lerr)
+      else
+        -- Let the load settle; reads taken on the same frame can still show the
+        -- pre-load state.
+        for _ = 1, (opts.savestate_settle or 2) do emu.frameadvance() end
+      end
+    end
+
+    -- Arm the character check from the filename when the caller did not state
+    -- one. This guard existed all along; what it lacked was anyone remembering
+    -- to set it, because naming vsavj_p1_morrigan.fs already feels like saying
+    -- which character you meant. Now saying it once is enough.
+    if not req.character then
+      local want = Harness.character_in_state(opts.savestate)
+      if want then
+        req.character = { [1] = want }
+        log("# derived precondition from filename: P1 must be " .. want)
+      else
+        log("# note: no character derivable from '" .. tostring(opts.savestate)
+            .. "' -- add require.character to verify the load landed")
+      end
     end
   end
 

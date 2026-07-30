@@ -264,3 +264,146 @@ H.test("dev-harness: begin(streams=true) opens an ndjson channel finish closes",
   eq(stream, '{"f":41,"run":"spec-run","t":"css.move","d":{"dir":"down","from":1,"to":6}}\n')
   ok(files["x.ndjson"].closed, "finish() closes the stream")
 end)
+
+--[[
+  Savestate loading: the silent-wrong-data class.
+
+  A sweep once produced a complete table of frame-advantage numbers for a
+  character that was never loaded. Three things had to line up: the path
+  resolved into a directory that existed but held no savestates, the load
+  therefore did nothing, and nothing anywhere could report that -- begin()
+  read pcall's status ("did it raise") rather than savestate.load's own
+  result ("did it work"), and savestate.load does not raise. The run measured
+  whoever was already on screen and reported it with confidence.
+
+  These pin all three so that shape cannot come back silently.
+]]
+
+-- io.open serves two masters in these tests: Harness.logger's sink and
+-- state_path's existence probe. The mode argument tells them apart -- "rb" is
+-- a probe, anything else is the log.
+local function stub_io(present)
+  local lines, real = {}, io.open
+  io.open = function(name, mode)
+    if mode == "rb" then
+      if present[name] then return {close = function() end} end
+      return nil
+    end
+    return {write = function(_, s) lines[#lines + 1] = s end,
+            flush = function() end, close = function() end}
+  end
+  return lines, function() io.open = real end
+end
+
+-- Installs a savestate.load returning whatever `ret` yields, plus the
+-- emu.frameadvance that the post-load settle needs.
+local function stub_load(ret)
+  local seen = {}
+  local realss, realemu = rawget(_G, "savestate"), rawget(_G, "emu")
+  savestate = {load = function(p) seen[#seen + 1] = p; return ret() end}
+  emu = {frameadvance = function() end}
+  return seen, function() savestate = realss; emu = realemu end
+end
+
+H.test("dev-harness: state_path finds a state under a later root", function()
+  local _, restore = stub_io{["../../phobos/dev-scripts/savestates/vsavj_p1_morrigan.fs"] = true}
+  -- The first root -- fbneo-rr's dev-scripts/ -- is a real directory that
+  -- simply holds no savestates. Walking into it and finding nothing must not
+  -- end the search.
+  eq(Dev.state_path("morrigan"),
+     "../../phobos/dev-scripts/savestates/vsavj_p1_morrigan.fs")
+  restore()
+end)
+
+H.test("dev-harness: state_path names every place it looked when a state is missing", function()
+  local _, restore = stub_io{}
+  local path, err = Dev.state_path("morrigan")
+  restore()
+  eq(path, nil, "a missing state must not resolve to a path")
+  ok(string.find(err, "vsavj_p1_morrigan.fs", 1, true) ~= nil)
+  ok(string.find(err, "../dev-scripts/savestates/", 1, true) ~= nil,
+     "the error must list the candidates, so a wrong root is visible at a glance")
+end)
+
+H.test("dev-harness: begin() aborts when the savestate cannot be found at all", function()
+  stub()
+  set_char(1, 0x01)
+  dwords[MemoryMap.P1_BASE + MemoryMap.Player.ANIM_FRAME_PTR] = 0x0012C362
+  local lines, restore_io = stub_io{}
+  local seen, restore_ss = stub_load(function() return true end)
+  local run = Dev.begin{log = "x.log", marker = "T_DONE", savestate = "morrigan"}
+  restore_ss(); restore_io()
+  eq(run, nil, "an unfindable savestate must abort the run")
+  eq(#seen, 0, "and must not attempt the load at all")
+  ok(string.find(table.concat(lines, ""), "SUMMARY: 0 passed", 1, true) ~= nil)
+end)
+
+H.test("dev-harness: begin() treats a (false, err) load as failure, not success", function()
+  stub()
+  set_char(1, 0x05)
+  dwords[MemoryMap.P1_BASE + MemoryMap.Player.ANIM_FRAME_PTR] = 0x0012C362
+  local lines, restore_io = stub_io{["../dev-scripts/savestates/vsavj_p1_morrigan.fs"] = true}
+  -- This is the exact regression. savestate.load RETURNS the failure; it does
+  -- not raise. pcall therefore succeeds, and reading only pcall's status --
+  -- which begin() used to do -- calls a load that did nothing a success.
+  local _, restore_ss = stub_load(function() return false, "could not load 'x'" end)
+  local run = Dev.begin{log = "x.log", marker = "T_DONE", savestate = "morrigan"}
+  restore_ss(); restore_io()
+  eq(run, nil, "a failed load must abort, not proceed to measure the wrong state")
+  ok(string.find(table.concat(lines, ""), "could not load", 1, true) ~= nil,
+     "the underlying error must reach the log")
+end)
+
+H.test("dev-harness: begin() accepts a load from a build that returns nothing", function()
+  stub()
+  set_char(1, 0x05)
+  dwords[MemoryMap.P1_BASE + MemoryMap.Player.ANIM_FRAME_PTR] = 0x0012C362
+  local _, restore_io = stub_io{["../dev-scripts/savestates/vsavj_p1_morrigan.fs"] = true}
+  -- Builds predating the (ok, err) return give back no values. nil means "this
+  -- build cannot say", which must not be reported as a failed load.
+  local _, restore_ss = stub_load(function() return end)
+  local run = Dev.begin{log = "x.log", marker = "T_DONE", savestate = "morrigan"}
+  restore_ss(); restore_io()
+  ok(run ~= nil, "no news from an old build is not bad news")
+end)
+
+H.test("dev-harness: begin() derives the character precondition from the state filename", function()
+  stub()
+  -- The load "succeeds" but the game still has Demitri -- the precise shape of
+  -- the incident: a state that did not land, on a rig nobody checked. The
+  -- caller named no require.character, exactly as the sweep scripts do.
+  set_char(1, 0x01)
+  dwords[MemoryMap.P1_BASE + MemoryMap.Player.ANIM_FRAME_PTR] = 0x0012C362
+  local lines, restore_io = stub_io{["../dev-scripts/savestates/vsavj_p1_morrigan.fs"] = true}
+  local _, restore_ss = stub_load(function() return true end)
+  local run = Dev.begin{log = "x.log", marker = "T_DONE", savestate = "morrigan"}
+  restore_ss(); restore_io()
+  eq(run, nil, "naming morrigan.fs must be enough to catch Demitri being loaded")
+  local blob = table.concat(lines, "")
+  ok(string.find(blob, "P1 is Demitri, expected Morrigan", 1, true) ~= nil,
+     "and must say who was actually there")
+end)
+
+H.test("dev-harness: an explicit require.character still wins over the filename", function()
+  stub()
+  set_char(1, 0x01)                       -- Demitri, and the caller says so
+  dwords[MemoryMap.P1_BASE + MemoryMap.Player.ANIM_FRAME_PTR] = 0x0012C362
+  local _, restore_io = stub_io{["../dev-scripts/savestates/vsavj_p1_morrigan.fs"] = true}
+  local _, restore_ss = stub_load(function() return true end)
+  -- A state whose filename disagrees with a deliberate expectation is a real
+  -- use (states get re-saved); the caller's stated intent must not be
+  -- overridden by a guess from the name.
+  local run = Dev.begin{log = "x.log", marker = "T_DONE", savestate = "morrigan",
+                        require = {character = {[1] = "DE"}}}
+  restore_ss(); restore_io()
+  ok(run ~= nil, "the explicit precondition holds, so the run proceeds")
+end)
+
+H.test("dev-harness: character_in_state reads the slugs that are actually on disk", function()
+  eq(Dev.character_in_state("../dev-scripts/savestates/vsavj_p1_qbee.fs"), "Q-Bee")
+  eq(Dev.character_in_state("vsavj_p1_leilei.fs"), "Lei-Lei")
+  -- A variant suffix names the same character.
+  eq(Dev.character_in_state("vsavj_p1_morrigan_midjump.fs"), "Morrigan")
+  -- Anything off-convention derives nothing rather than guessing wrong.
+  eq(Dev.character_in_state("hello.fs"), nil)
+end)
