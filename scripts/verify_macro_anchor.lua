@@ -68,29 +68,27 @@ Dev.check(run, macro.has_anchor() == true, "and took an anchor savestate")
 
 -- 2. A corrupt anchor is refused ---------------------------------------------
 --
--- MacroDir() is relative to the PROCESS cwd (the checkout root) while a script
--- runs with cwd = its own directory, so the path is probed rather than assumed
--- -- the same rule the savestate roots follow.
--- THE PATH AND THE CHECK RESOLVE FROM DIFFERENT DIRECTORIES. macro.save is
--- DEFERRED - it is applied between frames, where the process cwd is the
--- checkout root - so it takes MacroDir()-relative "macros/...". Lua's io.open
--- here runs at script-load time, where cwd is this script's own directory, so
--- the very same file is "../macros/...". Measured, not assumed: the C++ side
--- created <checkout>/macros while io.open("macros/...") looked in
--- phobos/scripts/macros and found nothing.
+-- ONE STRING, BOTH SIDES. macro.dir() is absolute, so the path handed to
+-- macro.save (deferred - applied between frames, where cwd is the app
+-- directory) and the path io.open reads here (script-load time, where cwd is
+-- this script's own directory) are the same file without the caller having to
+-- know which side of that boundary it is on. That is the fix under test as
+-- much as anything else here: a relative macro dir made these two spellings
+-- differ, and every caller had to get it right by hand.
 local dir = macro.dir()
 log("# macro.dir() = " .. tostring(dir))
+Dev.check(run, dir:find("^%a:[/\\]") ~= nil or dir:find("^/") ~= nil,
+          "macro.dir() is absolute, so one spelling works from either cwd")
 
-local path   = dir .. "/_guardtest.fbmacro"   -- as the C++ will resolve it
-local anchor = "../" .. dir .. "/_guardtest.fs"   -- as Lua resolves the same file
-local seen   = "../" .. path
+local path   = dir .. "/_guardtest.fbmacro"
+local anchor = dir .. "/_guardtest.fs"
 
 local save_err = apply(macro.save, path)
 log(("# save('%s') -> %q"):format(path, tostring(save_err)))
 local fh = io.open(anchor, "rb")
 if fh then fh:close() end
 Dev.check(run, fh ~= nil,
-          "the macro saved, anchor and all (setup for what follows)")
+          "the macro saved, anchor and all, at the path macro.dir() named")
 Dev.check(run, save_err == nil or save_err == "",
           "and reported no error: " .. tostring(save_err))
 if not fh then path = nil end
@@ -114,7 +112,7 @@ if path then
             "and the error names the anchor as the reason")
 
   os.remove(anchor)
-  os.remove(seen)
+  os.remove(path)
 end
 
 Dev.finish(run)
