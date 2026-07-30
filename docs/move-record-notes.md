@@ -1,0 +1,596 @@
+# Per-move properties table -- running notes
+
+Working log for decoding `attacker_base+0x8C`'s 32-byte-per-move records
+(see `docs/hit-interactions-handoff.md` item 1, `docs/game-loop.md` §8).
+Not a polished doc -- raw dumps, reasoning, and dead ends as they happen.
+Claims marked `[ROM]` (read from the ROM data image, not in doubt),
+`[MEASURED]` (observed live), `[GUESS]` (pattern-matched, unconfirmed),
+`[WIKI]` (from `vsav-knowledge/wiki/*.json`, community-sourced -- lower
+confidence, see caveat below).
+
+Once this settles, the durable version goes into `docs/game-loop.md` §8 and
+`docs/hit-interactions-handoff.md` per usual; this file is the scratch pad
+along the way.
+
+---
+
+## Phase 1 -- full 32-byte dump, Demitri LP/MP/HP `[ROM]`
+
+Previously only 4 of these 32 bytes had ever been read (`docs/game-loop.md`'s
+table: `+0x0C`, `+0x0F`, `+0x19`, `+0x1C`). Read the rest with the ROM's DATA
+view (`dump_data()`, required below `0x100000` per `CLAUDE.md` -- `dump()`
+would silently return the wrong, instruction-decrypted bytes here), now
+exposed as `python3 tools/ghidra_rom.py <addr> --record`:
+
+```
+offset  LP(0x093F34)  MP(0x093F74)  HP(0x093FD4)
++0x00   FF             FF             FF
++0x01   CB             CA             C0     <- varies
++0x02   00             00             00
++0x03   4F             48             40     <- varies
++0x04   00             00             00
++0x05   1E             26             2C     <- varies
++0x06   00             00             00
++0x07   07             08             08     <- varies
++0x08   05             0A             0D     <- varies
++0x09   03             06             07     <- varies
++0x0A   00             00             00
++0x0B   00             00             00
++0x0C   00             01             02     <- varies (already known)
++0x0D   00             01             02     <- varies (NEW)
++0x0E   00             00             00
++0x0F   00             00             00     (already known: constant)
++0x10   01             01             01
++0x11   01             02             03     <- varies (NEW)
++0x12   01             02             03     <- varies (NEW)
++0x13   00             00             00
++0x14   06             0C             12     <- varies (NEW)
++0x15   00             00             00
++0x16   00             00             00
++0x17   00             00             00
++0x18   00             00             00
++0x19   00             01             02     <- varies (already known)
++0x1A   00             00             00
++0x1B   00             00             00
++0x1C   14             1E             28     <- varies (already known = 20/30/40)
++0x1D   00             00             00
++0x1E   00             00             00
++0x1F   00             00             00
+```
+
+**Most of the record is zero/constant for these 3 moves.** Only 11 of 32
+bytes vary at all across LP/MP/HP. That narrows the search a lot before
+guessing meaning.
+
+### Reading it as words, not bytes -- `+0x00..0x07` is the box geometry
+
+`scripts/state/cps2-hitboxes.lua`'s `box_list` entry for `type = "attack"`
+already documents this record as starting with 4 fields it reads for
+drawing: `val_x`, `val_y`, `rad_x`, `rad_y`. Every `00 XX` pair in
+`+0x00..0x07` is consistent with those being 16-bit **words**, not 8 lone
+bytes:
+
+| word | LP | MP | HP | as | reading |
+|---|---|---|---|---|---|
+| `+0x00` | `0xFFCB` | `0xFFCA` | `0xFFC0` | signed | -53, -54, -64 (`val_x`) |
+| `+0x02` | `0x004F` | `0x0048` | `0x0040` | signed | 79, 72, 64 (`val_y`) |
+| `+0x04` | `0x001E` | `0x0026` | `0x002C` | signed | 30, 38, 44 (`rad_x`) |
+| `+0x06` | `0x0007` | `0x0008` | `0x0008` | signed | 7, 8, 8 (`rad_y`) |
+
+`rad_x` (attack-box half-width) growing 30 -> 38 -> 44 from LP to HP is
+exactly what you'd expect -- heavier punches reach further. This is a real
+confirmation of the existing `cps2-hitboxes.lua` field layout, not a new
+claim, but it's the first time it's been checked against actual numbers
+rather than just "it draws a plausible-looking box on screen."
+
+### `+0x09` matches wiki white_damage EXACTLY `[ROM]` cross-checked against `[WIKI]`
+
+```
++0x09:            03   06   07
+wiki white_damage: 3    6    7   (vsav-knowledge/wiki/demitri.json, 5LP/5MP/5HP)
+```
+
+Exact match, all three moves, no rounding involved. This is a **much**
+stronger correlation than the earlier `+0x1C` finding (which only matched 2
+of 3 moves and was off by 2 for HP) -- worth flagging because chip/white
+damage is also the kind of number community datamining gets right reliably
+(it's read directly off a life-bar pixel count, not inferred from timing),
+unlike frame-advantage numbers, which the user has flagged as the
+harder-to-trust category. Treating `+0x09` as **white (chip) damage** with
+higher confidence than anything else found so far.
+
+### `+0x08` -- CONFIRMED: permanent (red) damage, not raw damage `[ROM]` cross-checked against `[WIKI]`
+
+Corrected reading, per the user: VSAV's health bar has two damage
+components -- per `vsav-wiki-clean/Vampire_Savior_HUD.md`, **red is the
+PERMANENT/unrecoverable portion, white is the TEMPORARY/recoverable
+portion** (opposite of what "white_damage" alone suggests without that
+context). The wiki's `damage` field is the total; `white_damage` is only
+the recoverable slice. So permanent (red) damage = `damage - white_damage`
+-- not `damage` itself, which is why the original comparison in this doc
+looked merely "close but not exact":
+
+```
+move   damage  white  perm(=damage-white)  ROM +0x08
+5LP      8       3            5                05   exact
+5MP     16       6           10             11 (0x0B, id3) / 10 (0x0A, id4)
+5HP     20       7           13             14 (0x0E, id5) / 13 (0x0D, id7)
+5LK      8       3            5                05   exact
+5MK     19       7           12                0C   exact
+5HK     22       8           14                0E   exact
+```
+
+4 of 6 exact; MP/HP match exactly on the OTHER sub-frame id (the one from
+`investigate_mp_move_record.lua`'s original uninterrupted capture, ids
+2/4/7) rather than this session's hit-verified id (1/3/5), off by exactly
+1 there. Plausible, not just excused: this session's capture setup holds
+P1/P2 at minimum pushbox distance, so the earliest possible active frame
+connects -- if a swing's hitbox "ramps up" over 2 active sub-frames, that's
+the partial/opening one, not the canonical full-extension frame most
+normal-spacing hits land on. Kicks only had one captured id each and
+matched exactly regardless.
+
+**`+0x08` = permanent (red) damage. `+0x09` = white (temporary) damage --
+an adjacent, self-consistent damage pair.** This is now the second
+confirmed field in the record, same confidence tier as `+0x09`.
+
+### `+0x0C`, `+0x0D`, `+0x19` are collinear -- can't be individually identified from 3 moves
+
+All three read exactly `{0, 1, 2}` across LP/MP/HP. `+0x11`/`+0x12` do the
+same thing shifted by one (`{1, 2, 3}`). **This is the actual reason
+`+0x0C`/`+0x19` (the pseudocode doc's "hitstop vs hitstun" pair) has stayed
+unidentified** -- with only a strength-ordered triad of moves, every field
+that simply encodes "which of these 3 moves is this" will show the identical
+0/1/2 pattern, whether it's really hitstop, hitstun, priority, a chain-tier,
+or a plain redundant copy of the strength index. **Three collinear data
+points cannot distinguish four-plus hypotheses.** This is exactly why
+Phase 4 (Demitri's LK/MK/HK) matters before touching another character: if
+kicks reproduce the same 0/1/2 pattern, that's consistent with a pure
+strength-tier field; if a kick's hitstun/hitstop genuinely differs from its
+punch counterpart (plausible -- kicks and punches don't always match
+frame-for-frame), the fields will finally separate.
+
+`+0x14` = `6, 12, 18` = exactly 6x the `+0x11`/`+0x12` value. Could be
+derived from the same tier index (6 * tier) or could be its own thing that
+happens to land on a multiple for this move set -- **`[GUESS]`**, same
+caveat as above.
+
+### `+0x1C` -- REVISED: confirmed to be the renda-accumulator step, NOT a general recovery constant `[MEASURED]`
+
+The earlier session's headline finding ("`+0x1C` is very likely the actual
+'how much extra recovery this move causes' constant") does not survive a
+direct test, and the mechanism now explains *why* it only ever "loosely"
+matched.
+
+`docs/game-loop-pseudocode.md`'s `maybe_register_hit_or_block()` shows
+`field_0x1C` is read and added to the defender's `renda_counter_0x161`
+**only inside the `0x0182B4` accumulation branch**, which `game-loop.md`'s
+own prose says is gated on four conditions -- critically, `player+0x15E`
+(the renda window) must already be **nonzero** for the accumulation to run
+at all; if it's zero (as it is before any prior hit has opened a renda
+window), execution "skips straight to the write" and `0x0182B4` never
+executes.
+
+Tested directly: `scripts/investigate_move_advantage_sweep.lua` now arms a
+`cpu.setbreak` exec-hook on `0x0182B4` (same technique as
+`investigate_renda_a3.lua`, which only ever tested deliberate rapid
+mashing) during the same single, isolated LP/MP/HP hits used for the
+advantage measurement below. Result: **`0x0182B4` fired 0 times for all
+three moves**, even though each hit was real and correctly detected
+(`hurt` transitioned, advantage computed normally). This matches the gate
+exactly -- these are first, isolated hits, so `+0x15E` starts at 0 and the
+accumulation branch is skipped every time.
+
+**Conclusion: `+0x1C` is the per-move renda-accumulation step (only
+relevant during rapid light-attack chaining), not a general "recovery gap"
+constant that applies to every hit.** Its earlier apparent match to the
+measured 20/30/38-tick block-stun gap was most likely coincidental --
+plausible since many per-move fields scale monotonically with strength
+(see the `+0x0C`/`+0x0D`/`+0x19`/`+0x11`/`+0x12` collinearity above, which
+is the same phenomenon). **What actually encodes hit/block recovery
+duration is still open** -- back to unidentified, not just unconfirmed.
+
+### Real on-hit advantage, LP/MP/HP `[MEASURED]`
+
+`scripts/investigate_move_advantage_sweep.lua` (framedata.lua's
+attacking/hurt/thrown/hitfreeze algorithm, ported standalone -- P1 attacks,
+P2 stands neutral so every hit connects, real single non-mashed hits, one
+savestate reload per rep):
+
+| strength | startup | atkrecov | hitstun | advantage | box_id (see caveat) |
+|---|---|---|---|---|---|
+| LP | 8 | 18 | 30 | **+12** | `0x01` |
+| MP | 12 | 36 | 40 | **+4** | `0x03` |
+| HP | 16 | 60 | 48 | **-12** | `0x05` |
+
+These are the real, ROM-derived (not wiki) advantage numbers to correlate
+the record's bytes against in Phase 3. None of the already-known bytes
+(`+0x0C/0x0D/0x19` = 0/1/2, `+0x11/0x12` = 1/2/3, `+0x14` = 6/12/18,
+`+0x1C` = 20/30/40) land anywhere near these hitstun/advantage values by
+eye -- worth stating plainly rather than forcing a fit. `+0x09`
+(white_damage, confirmed exact in Phase 1) remains the strongest finding so
+far.
+
+**Caveat on `box_id`:** these ran `0x01/0x03/0x05`, not the earlier
+session's `0x02/0x04/0x07` (also not a clean, single-offset difference --
+HP differs by 2, LP/MP by 1). The capture logic samples the animation's
+current box-id byte and, on the tick the defender's `hurt` flag transitions,
+uses the PREVIOUS tick's nonzero reading (to account for `game-loop.md`'s
+documented 1-tick collision-detection lag) -- but the mismatch persisted
+even after that fix, and isn't a clean off-by-one, so there's still a real
+discrepancy between this script's capture and the earlier session's
+values. **Not yet resolved -- flagging rather than picking one.** Both
+scripts read `table_ptr` as `0x093EF4`/`0x093EF4`/`0x093EF4` for all three
+strengths, which matches the earlier session, so the table BASE isn't in
+question -- only which record-index byte is "the" canonical one for a
+move whose active frames may carry more than one box id as the animation
+advances. Needs the full per-tick trace (`MOVE_ADV_TRACE=1` env var, added
+to the script but not yet successfully captured -- the one attempt timed
+out, see below) before trusting either value over the other.
+
+**Run note:** the first two `--log investigate_move_advantage_trace.log`
+attempts both timed out with "harness log: never created" -- turned out to
+be specific to that `--log` filename, not the script or the env vars:
+re-running the identical env vars against `--log
+investigate_move_advantage_sweep.log` (the filename every other run in this
+doc used) worked immediately. Unexplained lemalta quirk, not chased further
+since it's tooling not game behavior -- noted here in case it recurs.
+
+### box_id RESOLVED: `investigate_mp_move_record.lua`'s values were from a later, uninterrupted animation frame `[MEASURED]`
+
+The per-tick trace (`MOVE_ADV_TRACE=1`) for LP shows `box_id` going
+`0x00` (ticks 3-8, startup) -> `0x01` (ticks 9-36) -> `0x00` (ticks 37-48,
+recovery) -> not-attacking (tick 49+). Critically, **`p2.hurt` flips to
+`true` on the exact same tick `box_id` first reads `0x01`** -- so `0x01` is
+provably the record active at the instant of impact, not an early or
+stale read.
+
+The earlier session's `0x02/0x04/0x07` came from `investigate_mp_move_record.lua`,
+which holds the attack button with **no opponent in range at all** -- so
+Demitri's punch plays out uninterrupted, and the animation can advance past
+the frame that would have connected into a *later* active sub-frame with a
+different box id. This hit-based capture is the right one to trust for
+correlating against real measured hits, since it's provably the record that
+caused this specific, real hit.
+
+**Dumped both ids per move to check what actually differs
+(`base+id*0x20`, ids 1/3/5 = this session's hit-based capture; 2/4/7 = the
+earlier session's uninterrupted capture):**
+
+- **LP (id 1 vs id 2): byte-for-byte IDENTICAL, all 32 bytes.** No
+  ambiguity here at all -- the earlier "0x02" and this session's "0x01"
+  happen to be the same data for this move.
+- **MP (id 3 vs id 4) and HP (id 5 vs id 7): differ ONLY in `+0x00..0x07`
+  (box geometry -- expected, the fist is in a different position on a
+  later animation frame) and `+0x08` (the damage candidate, by exactly 1:
+  MP `0x0B` vs `0x0A`, HP `0x0E` vs `0x0D`).** Every other field --
+  `+0x09` (white_damage), `+0x0C/0x0D`, `+0x11/0x12`, `+0x14`, `+0x19`,
+  `+0x1C` -- is byte-identical between a move's two sampled sub-frame
+  records.
+
+**This is a real structural finding, not just a resolved discrepancy: the
+record fields split cleanly into PER-ACTIVE-FRAME (box geometry, and
+maybe `+0x08`) vs. genuinely PER-MOVE (everything else, including all the
+still-unidentified fields).** Practical consequence: which specific
+sub-frame's box id gets captured doesn't matter for correlating the
+per-move fields against measured advantage -- they're constant across a
+move's sub-frames either way. It only matters if `+0x08` turns out to be
+real (still unconfirmed) and one needs to know exactly which sub-frame's
+value to use.
+
+---
+
+## Open, going into Phase 3 / Phase 4
+
+- **What actually encodes hit/block recovery duration is unidentified
+  again** -- the `+0x1C` hypothesis is down, not just unconfirmed. None of
+  the currently-known bytes obviously match the real advantage numbers
+  above by eye.
+- `box_id` capture is resolved for correlation purposes (see above) -- the
+  per-move fields don't depend on which sub-frame id is used.
+- Need Demitri's LK/MK/HK box ids + advantage to break the
+  `+0x0C`/`+0x0D`/`+0x19`/`+0x11`/`+0x12` collinearity -- still the
+  binding constraint. Three collinear moves (LP/MP/HP) cannot distinguish
+  more than one hypothesis no matter how many more bytes get dumped from
+  them.
+- `+0x00..0x07` (box geometry) is corroborated, not newly discovered --
+  already in `cps2-hitboxes.lua`. Not claiming this as new.
+- `+0x08` is now CONFIRMED (permanent/red damage, see below -- resolved
+  after this list was first written; leaving this line as a trail marker).
+
+---
+
+## Phase 4 -- Demitri's LK/MK/HK `[MEASURED]` + `[ROM]`
+
+Live-measured (same script, `MOVE_ADV_STRENGTHS=lk,mk,hk`) and dumped
+(`base=0x093EF4`, ids `0x08`/`0x0A`/`0x0C`):
+
+| strength | startup | atkrecov | hitstun | advantage | box_id |
+|---|---|---|---|---|---|
+| LK | 10 | 20 | 30 | **+10** | `0x08` |
+| MK | 12 | 42 | 40 | **-2** | `0x0A` |
+| HK | 20 | 54 | 48 | **-6** | `0x0C` |
+
+Kicks occupy their own id range (`0x08/0x0A/0x0C`), spaced by 2 just like
+the punches (`0x01/0x03/0x05`) -- consistent with each move owning 2
+adjacent sub-frame records (see the box_id section above), punches and
+kicks just living in different parts of the table.
+
+### The collinearity DIDN'T break -- it's stronger than suspected `[ROM]`
+
+The plan's stated hope for this phase was that kicks would separate
+`+0x0C`/`+0x19` (etc.) from a pure strength-tier reading. They didn't --
+they made the opposite case, decisively:
+
+```
+off    LP  MP  HP  LK  MK  HK
++0x0C  00  01  02  00  01  02   (LP=LK, MP=MK, HP=HK -- exact)
++0x0D  00  01  02  00  01  02   (exact)
++0x11  01  02  03  01  02  03   (exact)
++0x12  01  02  03  01  02  03   (exact)
++0x14  06  0C  12  06  0C  12   (exact)
++0x19  00  01  02  00  01  02   (exact)
++0x1C  14  1E  28  14  1E  28   (exact -- 20/30/40 regardless of punch or kick)
+```
+
+**Every one of these fields is byte-identical between the punch and kick of
+the same strength tier.** Not "close" -- exact, across a totally different
+box-id range, a totally different animation, a totally different move.
+That rules out "coincidence from a small strength-ordered sample" (the
+Phase 1 worry) and replaces it with a stronger, cleaner conclusion: **these
+fields are a pure strength-tier lookup (weak/medium/strong -> a small fixed
+constant), not per-move data at all.** `+0x1C` scaling as `20 + 10*tier`
+(20/30/40) is likely the actual formula, not a per-move-authored number.
+
+**Consequence for the plan:** no normal move, from ANY character, can ever
+separate `+0x0C` from `+0x0D` from `+0x19`, or otherwise individually
+identify them -- they'll always read identically across all six normals of
+any character, because that's what the field actually IS. Testing a second
+character's normals (Phase 5) can still check whether the *tier formula
+itself* is universal (does every character's `+0x1C` read `20/30/40`, or
+does the formula's constants vary per character?), but it cannot make
+further progress on WHAT `+0x0C`/`+0x0D`/`+0x19` individually mean. That
+needs a move that ISN'T reducible to "which of the 3 strength tiers is
+this" -- i.e. eventually a special/command move, which the plan had
+deferred as a separately-hard problem (motion-input automation). Flagging
+this now rather than discovering it after Phase 6.
+
+`+0x09` (white_damage) holds up for 5 of 6 moves now (LP/MP/HP/LK/HK exact
+against `vsav-knowledge/wiki/demitri.json`) but MK reads `0x06` where the
+wiki says `7` -- a real, single-move discrepancy, not smoothed over.
+Plausibly the same sub-frame variation already seen in `+0x08` (this
+session only sampled ONE of MK's ≥2 sub-frame records) rather than a wrong
+field identification, given 5/6 is very strong odds against coincidence
+for a field with this little cardinality -- but stated as a real gap, not
+assumed away.
+
+---
+
+## Phase 5 -- BLOCKED: `savestate.load()` silently doesn't switch character
+
+Attempted to repeat Phases 1-2 against Morrigan
+(`MOVE_ADV_SAVESTATE=../dev-scripts/savestates/vsavj_p1_morrigan.fs`). The
+run completed with no errors and produced numbers -- but they were
+**byte-for-byte identical to the Demitri run** (same startup/atkrecov/
+hitstun/box_id/table_ptr for all 6 strengths), and the log's own
+`Harness.describe_players()` line read `P1=Demitri (DE)  P2=Morrigan (MO)`
+-- the same as every Demitri run in this doc.
+
+Cross-checked with independent, already-existing tooling
+(`investigate_char_tables.lua`, which predates this session and is
+unrelated to today's script) rather than trusting my own script might have
+a bug: same result. Tried three different savestate files
+(`vsavj_p1_morrigan.fs`, `vsavj_p1_zabel.fs`, `vsavj_p1_bulleta.fs`) --
+**all three report `CHAR_ID 0x01 (Demitri)`, P1=Demitri, P2=Morrigan,
+identical down to unrelated fields** (`player+0x44` ground/jump values
+matched exactly across all three runs). `savestate.load()`'s `pcall`
+reports success every time; the log prints "loading savestate: <correct
+per-character path>" every time; the actual emulator state never changes.
+
+**This is the same class of failure `docs/savestate-api-handoff.md`
+already documented for `savestate.save`** (`BurnStateSave`'s Lua binding
+discards its own return value, so `pcall` succeeding proves nothing) --
+but a different, previously-undocumented symptom: that doc's open blocker
+was "`lemalta test --lua` isn't executing scripts at all" (timeout, log
+never created). This is different and sharper: **execution works fine,
+results get produced, but `savestate.load()` itself is the thing silently
+no-op'ing.** Added as a new, more specific data point to that doc.
+
+**Consequence: every result in this document is Demitri-only, and no
+result from a `savestate.load()` mid-script reload (the recovery/advantage
+sweep pattern used throughout this session AND in
+`investigate_blockstun_recovery_sweep.lua` from the earlier session) can
+currently be trusted to have actually reloaded between reps either** --
+within a single already-Demitri run this was undetectable (reloading
+"back to Demitri" and "not reloading, already Demitri" look identical),
+which is exactly why this stayed invisible until a genuinely different
+character was requested. Not able to fix from `phobos` -- this is
+`fbneo-rr` (C++) territory, `lua_savestate.cpp`, same file
+`savestate-api-handoff.md` already names for the `.save` side.
+
+**RESOLVED, same session.** Root cause found by the user/another agent
+working in `fbneo-rr`: FBNeo intentionally `chdir()`s to the Lua script's
+own directory before running (already documented in this repo's own
+`CLAUDE.md` for asset loading -- turns out it also governs where
+`savestate.load()`'s relative path resolves). `fbneo-rr/dev-scripts/` is a
+real, separate directory (a different investigation's scratch space --
+`gekko_*`/`quark_*`/`objtap_*` files) with **no `savestates/` subdirectory
+at all**, so `../dev-scripts/savestates/vsavj_p1_X.fs` resolved to nothing
+there -- and thanks to the same unreportable-failure pattern as Mystery 1,
+that silently left the emulator on whatever state was already running
+instead of erroring. **Fix: copied `phobos/dev-scripts/savestates/*.fs`
+into `fbneo-rr/dev-scripts/savestates/`.** Confirmed immediately after:
+`CHAR_TABLES_CHAR=morrigan` now correctly reports `P1=Morrigan (MO)`,
+`CHAR_ID 0x05 (Morrigan)`.
+
+---
+
+## Phase 5 -- Morrigan, now unblocked `[MEASURED]` + `[ROM]`
+
+Repeated Phases 1-2 for real this time. `table_ptr` differs from Demitri's
+(`0x09F390` vs `0x093EF4`) as expected -- per-character constant, confirmed
+directly for a second character for the first time.
+
+| strength | startup | atkrecov | hitstun | advantage | box_id |
+|---|---|---|---|---|---|
+| LP | 8  | 18 | 30 | **+12** | `0x01` |
+| MP | 13 | 46 | 40 | **-6**  | `0x03` |
+| HP | 17 | 42 | 2  | **-40** | `0x06` |
+| LK | 13 | 18 | 30 | **+12** | `0x08` |
+| MK | 12 | 30 | 40 | **+10** | `0x0A` |
+| HK | 16 | 70 | 60 | **-10** | `0x0C` |
+
+Full records dumped at each id (`base=0x09F390`).
+
+### The tier-lookup formula generalizes -- confirmed on a second character `[ROM]`
+
+`+0x0C/0x0D/0x11/0x12/0x19` and `+0x1C`'s `20/30/40` progression are
+**IDENTICAL to Demitri's**, for LP/MP/HP/LK/MK: same 0/1/2, 1/2/3, and
+`20+10*tier` values, byte-for-byte. This is the real Phase 5 result: the
+strength-tier lookup found in Phase 4 isn't Demitri-specific -- it's a
+shared, character-independent encoding (or at minimum, two characters now
+independently confirm the exact same constants for the exact same tiers).
+
+### HK breaks the pattern -- explained, not hand-waved: it's genuinely a 2-hit move
+
+Morrigan's `+0x14` reads `0x05` (not the tier-2-predicted `0x12`=18) and
+`+0x1C` reads `0x0A`=10 (not `0x28`=40). Before assuming the formula just
+"doesn't hold sometimes," checked `vsav-knowledge/wiki/morrigan.json`:
+**5HK's `damage` field is `"19,21"` and `white_damage` is `"7,7"` --
+comma-separated, two values.** Morrigan's 5HK is a genuine two-hit
+normal, structurally different from the other five (all single-hit). The
+tier formula was only ever tested against single-hit moves; a multi-hit
+move plausibly has its own distinct constants by design (or this
+session's single-record capture only grabbed one of its two hits' records,
+which wouldn't be expected to fit a single-hit tier table anyway). Not
+claiming this as a broken formula -- it's an out-of-scope move for the
+comparison, now correctly identified as such rather than silently averaged
+in.
+
+### HP is a real, unexplained anomaly -- flagged, not resolved
+
+Unlike HK, there's no equivalent clean explanation for HP yet:
+`hitstun=2, advantage=-40` is a wild outlier next to every other
+measurement in this document (every other hitstun value is 30-60), and the
+box_id gap from MP (`0x03`) to HP (`0x06`) is +3, not the usual +2 seen
+everywhere else -- suggesting Morrigan's 5HP may have 3 active sub-frame
+records instead of 2, and this session's point-blank capture setup may
+have caught an atypical one (tail-end/transitional frame, not the "main"
+hit). `vsav-knowledge/wiki/morrigan.json` shows 5HP as single-hit (not the
+HK explanation), so this needs a dedicated look -- dump ids `0x04`/`0x05`
+too and compare, or re-run the advantage capture with the P2 dummy
+slightly further back so the hit lands later in the active window. **Not
+resolved this session -- recorded as open rather than smoothed over.**
+
+### Damage pair (`+0x08`/`+0x09`) holds up again, same noise pattern
+
+Single-hit moves only (LP/MP/HP/LK/MK; HK excluded, see above):
+
+```
+move  damage white perm(calc) ROM+0x08   |  white(wiki) ROM+0x09
+5LP     6      3        3        04 (+1)      3            03  exact
+5MP    15      6        9        0A (+1)      6            06  exact
+5HP    19      6       13        0D exact      6            07  (+1)
+5LK     6      3        3        03  exact     3            03  exact
+5MK    15      6        9        09  exact     6            06  exact
+```
+
+3/5 exact, 2/5 off by exactly 1 -- same magnitude and same "occasional
+±1, never more" pattern seen in Demitri's data (there it was MP/HP that
+drifted; here it's LP/MP for perm-damage and HP for white-damage --
+different specific moves each time, reinforcing that this is
+sub-frame-selection noise rather than a systematic per-character or
+per-strength bias). **Confirms `+0x08`/`+0x09` generalize as the damage
+pair.**
+
+## Where this leaves Phase 6
+
+The core finding -- tier-lookup fields are a shared, cross-character
+constant table, and the damage pair reads correctly -- is now confirmed on
+2 of 15 characters, not 1. Two real open items before trusting a full
+15-character sweep: (1) Morrigan's HP anomaly needs an actual explanation,
+not just a flag, in case it's a capture-method problem that would silently
+corrupt every future character's HP reading too; (2) multi-hit normals
+(now known to exist -- Morrigan's 5HK, likely others across the roster)
+need to be identified UP FRONT from wiki data (comma-separated
+damage/white_damage is the tell) and excluded or handled specially, not
+discovered move-by-move after the fact.
+
+---
+
+## Phase 6 -- a SPECIAL move: the zeroes are not padding `[ROM]`+`[MEASURED]`
+
+`scripts/investigate_special_record_probe.lua` finally ran (it had failed 4x
+with the never-created-log timeout, all before the savestate fix; it worked
+first try afterward, unchanged). Demon Cradle, `623P`, Demitri.
+
+Instrument proved itself: captured `sub_state=0x0E`, which is
+`Harness.SPECIAL` -- a real special move actually came out, not a normal
+mis-fired. Two records, ids `0x25` and `0x26`, same table base `0x093EF4`.
+
+```
+off   LP(0x01)  HP(0x05)  DC_a(0x25)  DC_b(0x26)
++0x08  05        0E        12          0E
++0x09  03        07        06          04
++0x0C  00        02        02          02
++0x0D  00        02        02          02
++0x11  01        03        03          03
++0x12  01        03        05          05    <-- != +0x11 for the FIRST time
++0x14  06        12        09          09    <-- not 6 * (+0x11)
++0x16  00        00        01          01    <-- NONZERO ONLY ON SPECIAL
++0x17  00        00        05          05    <-- NONZERO ONLY ON SPECIAL
++0x19  00        02        02          02
++0x1A  00        00        01          01    <-- NONZERO ONLY ON SPECIAL
++0x1C  14        28        46          46    <-- 70, breaks the 20/30/40 ladder
++0x1F  00        00        01          01    <-- NONZERO ONLY ON SPECIAL
+```
+
+### Four always-zero bytes light up: `+0x16`, `+0x17`, `+0x1A`, `+0x1F`
+
+Across all 12 normals measured (6 moves x 2 characters) these read `0x00`
+without exception. On a special they carry `01`, `05`, `01`, `01`. **The
+zero region is not padding** -- it holds fields normals simply don't use.
+What they mean is unidentified; Demon Cradle's distinguishing properties
+per the wiki are multi-hit (`8x10`), invulnerability (`1-8 whole body`),
+and being a special at all, so those are the candidate meanings to test,
+not conclusions. `[OPEN]`
+
+### `+0x11` and `+0x12` are DIFFERENT fields -- the predicted disambiguation worked
+
+On every normal ever measured, `+0x11 == +0x12` (1/2/3 by tier). Here
+`+0x11 = 3` but `+0x12 = 5`. **This is exactly the separation that Phase 4
+proved no normal move could ever provide**, and it's the single concrete
+reason the "probe a special" item was ranked as high-information. They are
+two independent fields that happen to agree on normals.
+
+`+0x14 = 9` is likewise not `6 * (+0x11)` = 18, nor `6 * (+0x12)` = 30 --
+so `+0x14` is independent too, and the "`+0x14` == 6*tier_B" reading from
+Phase 1 was an artifact of normals only.
+
+### `+0x1C` is per-move after all, not tier-locked
+
+Reads `0x46` = 70 for Demon Cradle, breaking the 20/30/40 ladder every
+normal followed. **This corrects a claim made in this very document**
+(Phase 4 called it "likely `20 + 10*tier`, not a per-move-authored
+number"): it IS per-move-authored; the normals just happen to be
+regular. What does NOT change is the mechanism result -- `0x0182B4` is
+still its only reader and still never fires on an isolated hit -- so
+`+0x1C` remains renda-step, not a general recovery constant. Both things
+are true: per-move value, renda-only effect.
+
+### `+0x0C` / `+0x0D` / `+0x19` STILL cannot be separated
+
+All three read `0x02` here, same as each other, same as HP's tier-2 value.
+A special move was the hoped-for disambiguator and it did separate
+`+0x11`/`+0x12` -- but not these. Need a move whose properties differ from
+a tier-2 normal in whatever dimension these encode. `[OPEN]`
+
+### Damage pair does NOT cleanly extend to this multi-hit special `[OPEN]`
+
+Wiki gives Demon Cradle `damage: "8x10"`, `white_damage: "2x10"` (8 dmg x
+10 hits; per-hit perm = 8-2 = 6). Record reads `+0x08=18, +0x09=6` (DC_a)
+and `+0x08=14, +0x09=4` (DC_b). `+0x09=6` matches the per-hit PERMANENT
+figure, which is the opposite assignment to the one confirmed on 11
+single-hit normals. Do not resolve this by picking whichever reading fits
+-- multi-hit moves may encode damage differently, or the wiki's `AxB`
+notation may not mean what's assumed here. Flagged, unresolved.

@@ -1,0 +1,352 @@
+# The per-move properties table: what's decoded, what's disproved, what's next
+
+Handoff for whoever continues decoding `attacker_base+0x8C`'s 32-byte
+per-move records. This is the successor to
+`docs/hit-interactions-handoff.md` item 1 ("generalize the per-move
+properties table beyond Demitri"), which is now substantially answered —
+and answered differently than that item assumed.
+
+Claims marked `[ROM]` (read from the ROM data image, not in doubt),
+`[MEASURED]` (observed live, reproducible), `[GUESS]` (pattern-matched,
+unconfirmed), `[OPEN]` (a question), `[DISPROVED]` (was believed, now
+refuted — with how).
+
+`docs/move-record-notes.md` is the blow-by-blow working log with every raw
+dump and the reasoning as it happened. **This doc is the actionable
+summary; that one is the evidence.** Read this first, go there when you
+need the bytes.
+
+---
+
+## Read these first
+
+1. **This doc**, all of it — it's short and half of it is corrections to
+   things previously written down as fact.
+2. `docs/move-record-notes.md` — raw dumps, per-phase reasoning, dead ends.
+3. `docs/game-loop.md` §8 — the surrounding mechanism (hit registration at
+   `0x0182D8`, the Status1 dispatch, block-stun recovery). **Its per-move
+   table subsection now carries an UPDATE header pointing here**; the
+   original `+0x1C` claim below it is disproved and must not be quoted
+   without that header.
+4. `docs/savestate-api-handoff.md` — infrastructure. Its "Mystery 3" is
+   now root-caused and fixed (see "Infrastructure" below); read it before
+   assuming anything about savestate behaviour.
+
+---
+
+## The record, as currently understood
+
+```c
+// attacker_base + 0x8C  -> table_ptr   (PER-CHARACTER constant [ROM])
+//        Demitri = 0x093EF4, Morrigan = 0x09F390  -- confirmed, 2 of 15
+// table_ptr + (box_id << 5) -> a 32-byte record
+//        box_id = (current animation ptr, attacker+0x1C) byte +0x0A
+// A move owns SEVERAL adjacent records -- one per active animation
+// sub-frame. Punch ids and kick ids live in different ranges
+// (Demitri: punches 0x01/0x03/0x05, kicks 0x08/0x0A/0x0C).
+
+struct MoveRecord {                 // 32 bytes
+    int16_t val_x;        // +0x00  attack box centre x   [ROM] per sub-frame
+    int16_t val_y;        // +0x02  attack box centre y   [ROM] per sub-frame
+    int16_t rad_x;        // +0x04  attack box half-width [ROM] per sub-frame
+    int16_t rad_y;        // +0x06  attack box half-height[ROM] per sub-frame
+
+    uint8_t permanent_damage; // +0x08  red/unrecoverable  [ROM]+[WIKI]
+    uint8_t white_damage;     // +0x09  temporary/recoverable [ROM]+[WIKI]
+
+    uint8_t _zero_0A_0B[2];
+
+    uint8_t tier_A1;      // +0x0C  0/1/2 by tier          [ROM]
+    uint8_t tier_A2;      // +0x0D  == tier_A1 on EVERY move seen, incl. specials
+    uint8_t _zero_0E_0F[2];
+
+    uint8_t _const_one;   // +0x10  always 1
+    uint8_t field_B1;     // +0x11  1/2/3 on normals       [ROM]
+    uint8_t field_B2;     // +0x12  == B1 on normals, DIFFERS on specials [ROM]
+
+    uint8_t _zero_13;
+    uint8_t field_C;      // +0x14  6/12/18 on normals; 9 on Demon Cradle
+                          //        -- independent, NOT 6*B [ROM]
+    uint8_t _zero_15;
+    uint8_t special_16;   // +0x16  0 on all 12 normals, 1 on Demon Cradle [ROM]
+    uint8_t special_17;   // +0x17  0 on all 12 normals, 5 on Demon Cradle [ROM]
+    uint8_t _zero_18;
+    uint8_t tier_A3;      // +0x19  == tier_A1 (3rd copy!) [ROM]
+    uint8_t special_1A;   // +0x1A  0 on all 12 normals, 1 on Demon Cradle [ROM]
+    uint8_t _zero_1B;
+    uint8_t renda_step;   // +0x1C  20/30/40 on normals, 70 on Demon Cradle
+                          //        PER-MOVE. renda-only effect, NOT recovery
+    uint8_t _zero_1D_1E[2];
+    uint8_t special_1F;   // +0x1F  0 on all 12 normals, 1 on Demon Cradle [ROM]
+};
+```
+
+### What's genuinely confirmed
+
+- **The addressing mechanism** — `+0x8C` base, `(anim+0x0A) << 5` index —
+  works and is per-character. Two characters' bases now read directly.
+  `[ROM]`
+- **`+0x00..0x07` is box geometry**, matching `cps2-hitboxes.lua`'s
+  long-standing field layout. First time it's been checked against actual
+  numbers rather than "the drawn box looks right": `rad_x` grows 30→38→44
+  across Demitri's LP→HP. Corroboration, not a new discovery. `[ROM]`
+- **`+0x08` = permanent (red) damage, `+0x09` = white (temporary)
+  damage** — an adjacent pair. Cross-checked against
+  `vsav-knowledge/wiki/*.json` for 11 single-hit normals across two
+  characters: mostly exact, occasionally off by exactly 1.
+  `[ROM]`+`[WIKI]`
+
+  The ±1 is understood, not ignored: a move spans several sub-frame
+  records and the value can differ by 1 between them, so which sub-frame
+  the probe captured decides it. Per the wiki's own HUD page, **red =
+  permanent/unrecoverable, white = temporary/recoverable**, so the wiki's
+  `damage` column is the TOTAL and permanent damage is
+  `damage - white_damage` — comparing `+0x08` against `damage` directly
+  is what made it look like a near-miss for a while.
+- **`+0x0C/0x0D/0x11/0x12/0x14/0x19/0x1C` all read as a strength-tier
+  lookup *on normal moves*** — byte-identical between the punch and the
+  kick of the same tier (LP≡LK, MP≡MK, HP≡HK), and byte-identical between
+  Demitri and Morrigan. Three separate copies of the same 0/1/2 tier index
+  live in one record (`+0x0C`, `+0x0D`, `+0x19`). `[ROM]`
+
+  **A special move breaks this apart** (see below): `+0x11`≠`+0x12`,
+  `+0x14` isn't `6*B`, `+0x1C` isn't on the ladder. So "tier lookup" is
+  what these *look like when restricted to normals*, not what they are.
+  Only `+0x0C`/`+0x0D`/`+0x19` still move in lockstep everywhere.
+
+- **The always-zero region is not padding.** `+0x16`, `+0x17`, `+0x1A`,
+  `+0x1F` read `0x00` on all 12 normals measured and carry `1`, `5`, `1`,
+  `1` on Demon Cradle. Meanings unidentified. `[ROM]`
+
+### What's disproved
+
+**`+0x1C` is NOT a general "how much recovery this move causes"
+constant.** `[DISPROVED]`
+
+`docs/game-loop.md` §8 previously called this "the strongest, most
+directly ROM-verified explanation for the strength-scaling recovery gap"
+on the strength of `20/30/40` closely matching a measured `20/30/38`
+block-stun recovery gap.
+
+It doesn't survive testing the mechanism instead of the correlation. The
+**only** site that reads `+0x1C` is `0x0182B4`, the renda accumulator,
+and `game-loop.md`'s own decode shows it gated on the defender's `+0x15E`
+renda window being already non-zero. An exec-hook on `0x0182B4` during
+real, isolated hits (`investigate_move_advantage_sweep.lua`, which reports
+the firing count per hit) shows it firing **zero times, on every hit, for
+all six of Demitri's normals** — while those same hits registered
+correctly and produced sane advantage numbers.
+
+So `+0x1C` only does anything during rapid light-attack chaining. The
+original correlation was coincidence, and the reason it was so easy to
+believe is now itself a documented finding: **on normals `+0x1C` runs
+`20/30/40` by tier, as does almost everything else in the record**, so
+*any* quantity that scales with strength will appear to match it across a
+strength-ordered sample.
+
+Note the two halves of this are independent, and both hold: `+0x1C` **is**
+a genuine per-move value (Demon Cradle reads `70`, off the normals'
+ladder entirely), **and** it still has no effect on an isolated hit
+because its only reader doesn't run. Per-move authored, renda-only effect.
+
+**Consequence for the reader:** what actually encodes hit/block recovery
+duration is **unidentified**. Not "narrow", not "unconfirmed" — unknown.
+Nothing found so far in this record plausibly encodes it.
+
+### What the zeroes mean — answered, partly
+
+22 of 32 bytes read `0x00` for every normal move tested (6 moves ×
+2 characters). **Four of them are not padding**: on Demon Cradle (`623P`)
+`+0x16`=`01`, `+0x17`=`05`, `+0x1A`=`01`, `+0x1F`=`01`. `[ROM]`
+
+Meanings unknown. Demon Cradle's distinguishing properties versus a normal
+— multi-hit (`8x10`), invulnerability (`1-8 whole body`), being a special
+at all — are the candidate readings **to test**, not conclusions. The
+remaining 18 zero bytes stayed zero even here; a super, an EX, or a
+projectile may light more of them.
+
+---
+
+## Infrastructure: read this before running anything
+
+**`savestate.load()` silently loading nothing — root-caused and fixed.**
+
+Symptom: `savestate.load(path)` returns success, the harness logs "loading
+savestate: <correct path>", and the emulator state **does not change**.
+Every character-specific savestate produced identical readings (P1=Demitri
+every time, jump height 76 every time, same values in unrelated fields),
+which is indistinguishable from "the reload worked, state was already
+this" whenever a script reloads the *same* character between reps.
+
+Cause: **FBNeo `chdir()`s to the Lua script's own directory before running
+it** (intentional, documented behaviour — `CLAUDE.md` already warns about
+this for *asset* loading; it governs savestate paths too). Scripts run via
+`lemalta test --lua scripts/foo.lua` therefore resolve
+`../dev-scripts/savestates/…` against **`fbneo-rr/`**, not `phobos/` —
+and `fbneo-rr/dev-scripts/` is a real, unrelated directory (another
+investigation's `gekko_*`/`quark_*`/`objtap_*` scratch space) that had
+**no `savestates/` subdirectory at all**. The file was simply absent, and
+the failure was unreportable for the same reason `savestate.save`'s was
+(see `savestate-api-handoff.md` Mystery 1).
+
+Fix applied: copied `phobos/dev-scripts/savestates/*.fs` →
+`fbneo-rr/dev-scripts/savestates/`. Verified immediately:
+`CHAR_TABLES_CHAR=morrigan` now reports `P1=Morrigan (MO)`,
+`CHAR_ID 0x05`. `[MEASURED]`
+
+**This duplication is a trap, not a solution.** There are now two copies
+of every savestate and nothing keeps them in sync — a new savestate saved
+into `phobos/` will silently not exist for any harness run. A real fix
+(symlink `fbneo-rr/dev-scripts/savestates` → phobos's, or resolve
+savestate paths through `devtools.script_path()` the way
+`make_pointblank_savestate.lua` already does) is **open item 4**.
+
+**What this invalidates:** any earlier result that depended on a
+*mid-script* savestate reload switching or resetting state. Within a
+single-character run this was invisible and mostly harmless (reps just
+didn't get the clean reset they thought they had). Any cross-character
+claim produced before this fix is void — there is one in the git history
+(`investigate_char_tables.lua`'s per-character sweep) worth re-running.
+
+**Second, unrelated, still open:** `lemalta test --lua` intermittently
+times out with the harness log **never created** — meaning execution never
+reached `Dev.begin`'s first `io.open`. Seen ~6 times this session, always
+recoverable by re-running, and once correlated with a non-standard `--log`
+filename (two runs with `--log investigate_move_advantage_trace.log`
+failed back-to-back; the identical run with
+`--log investigate_move_advantage_sweep.log` worked immediately). Not
+explained. `savestate-api-handoff.md` documents an earlier, possibly
+identical episode. `[OPEN]`
+
+---
+
+## Open items, ranked
+
+1. **Explain Morrigan's 5HP anomaly before scaling to 13 more
+   characters.** `[OPEN]`
+   Measured `hitstun=2, advantage=-40` — every other measurement in this
+   work sits at hitstun 30–60. Its box_id is `0x06`, a **+3** gap from MP's
+   `0x03` where every other move steps by +2, suggesting 5HP has three
+   sub-frame records and the point-blank capture caught an atypical one
+   (a tail/transitional frame). The wiki lists 5HP as single-hit, so the
+   multi-hit explanation used for 5HK does **not** apply here.
+   Cheapest next step: dump ids `0x04`/`0x05` and compare against `0x06`;
+   then re-run the advantage capture with the dummy positioned further
+   back so the hit lands later in the active window. **If this is a
+   capture-method flaw it will silently corrupt the HP column for every
+   character in a full sweep** — which is exactly why it blocks item 3.
+
+2. **Identify what the special-only fields mean.** `[OPEN]`
+   One special is now probed (Demon Cradle, `623P`, via
+   `scripts/investigate_special_record_probe.lua` — it works; the 4 earlier
+   failures were the log-never-created timeout, and it succeeded first try
+   afterward unchanged). That run answered the *structural* question — the
+   zeroes aren't padding, and `+0x11`/`+0x12`/`+0x14` are independent
+   fields rather than tier copies — but identified none of them.
+
+   Concrete next steps, cheapest first:
+   - **Vary one property at a time.** Demon Cradle differs from a normal
+     in several ways at once, so nothing is attributable yet. A special
+     that is *not* multi-hit, or *not* invulnerable, isolates which
+     property drives `+0x16`/`+0x17`/`+0x1A`/`+0x1F`. `+0x17`=5 against
+     an `invuln: 1-8` window and a `3x9,2` active pattern is suggestive
+     of a frame count, and is a testable guess — **not a finding**.
+   - **Probe a super and an EX** (`263PP`/`263KK`, `LP,MP,→,MK,MK`) —
+     meter cost is a property normals and this special both lack, so it
+     should light a byte neither has.
+   - `+0x0C`/`+0x0D`/`+0x19` **still** move in lockstep, even here. They
+     need a move differing from a tier-2 normal in whatever dimension
+     they encode; nothing tried so far does.
+   - Chaos Flare (`236P`) was deliberately avoided as a projectile —
+     likely a separate object with its own table. Worth confirming that
+     assumption at some point, since it's currently untested belief.
+
+3. **Scale to the remaining 13 characters.** `[OPEN]`, blocked on **1
+   only** (item 2 is orthogonal — it's about special-move fields, not the
+   normals sweep).
+   Mechanically cheap once unblocked: `investigate_move_advantage_sweep.lua`
+   already takes `MOVE_ADV_SAVESTATE` / `MOVE_ADV_STRENGTHS` env vars, so
+   it loops from a shell. **Identify multi-hit normals up front** from the
+   wiki (comma-separated `damage`/`white_damage` — e.g. Morrigan's 5HK is
+   `"19,21"`) and handle them separately rather than discovering them
+   move-by-move; they don't fit the single-hit tier table and will look
+   like broken data if fed in blind.
+
+4. **Fix the savestate path duplication properly** (see Infrastructure).
+   `[OPEN]` Small, and it prevents a silent-wrong-data class of bug.
+
+5. **Publish to `vsav-knowledge`.** `[OPEN]` **Not done — this is
+   outstanding work, not a nicety.** Per `CLAUDE.md`, facts about VSAV
+   itself belong in the wiki in the same change that found them. What
+   needs to land there:
+   - `+0x08`/`+0x09` as the permanent/white damage pair.
+   - The tier-lookup finding (and that three fields are redundant copies).
+   - **An amendment, not an addition**: the wiki's existing
+     per-move-properties-record section (added last session) carries the
+     `+0x1C` = recovery-constant claim that is now disproved. Correcting
+     it matters more than adding the new fields — it's wrong in a shared,
+     public repo under our name.
+   - The `fbneo-rr/annotations/vsavj.json` entry for `0182B4`
+     (`Accumulate_Move_Property`) describes `+0x1C` accurately already;
+     check before rewriting.
+   Commit there freely; **do not push without asking.**
+
+---
+
+## Tools and scripts
+
+Built this session:
+
+- **`tools/ghidra_rom.py --record <addr>`** — dumps 32 bytes as a labeled
+  offset table via `dump_data()` (the correct raw view below `0x100000`).
+  `python3 tools/ghidra_rom.py 93F34 --record`.
+- **`scripts/investigate_move_advantage_sweep.lua`** — the workhorse.
+  Live-measures startup / atkrecov / hitstun / advantage by porting
+  `framedata.lua`'s flag-transition algorithm into a standalone harness
+  (the trainer itself can't be loaded from a harness — `CLAUDE.md`'s
+  "loading the training stack" trap). Also captures `box_id`/`table_ptr`
+  at the moment of impact and counts `0x0182B4` firings.
+  Env vars: `MOVE_ADV_SAVESTATE`, `MOVE_ADV_STRENGTHS` (comma list),
+  `MOVE_ADV_TRACE=1` (per-tick trace).
+- **`scripts/investigate_special_record_probe.lua`** — drives a special
+  (Demon Cradle, `623P`) and reports the box_id sequence plus
+  `ACTION_SUB_STATE`. Asserts a nonzero box_id was captured, and logging
+  `sub_state=0x0E` (`Harness.SPECIAL`) is what proves a *special* actually
+  came out rather than a mis-fired normal — keep that check if you adapt
+  it for supers/EX. Env: `SPECIAL_PROBE_SAVESTATE`,
+  `SPECIAL_PROBE_STRENGTH`.
+
+Reused: `investigate_char_tables.lua` (independent confirmation of the
+savestate bug — its `CHAR_TABLES_CHAR` env-var pattern is the model the
+sweep script follows), `investigate_renda_a3.lua` (prior art for hooking
+`0x0182B4`), `scripts/dev/harness.lua`, `vsav-knowledge/wiki/*.json`.
+
+---
+
+## Lessons worth not re-learning
+
+- **Test the mechanism, not the correlation.** `+0x1C` matched measured
+  recovery for 2 of 3 moves and was written up as near-certain. One
+  exec-hook on the field's only reader refuted it in a single run. When a
+  field "explains" a measurement, find the code that reads it and prove
+  that code runs in the scenario you're explaining.
+- **A strength-ordered sample cannot distinguish strength-ordered
+  hypotheses.** Three moves that differ only in strength make every
+  tier-scaled field look identical and every strength-scaled measurement
+  look like a match. Adding kicks — same tiers, completely different
+  animations and box ids — is what proved these were tier lookups. Vary
+  the dimension you're *not* interested in.
+- **"It loaded successfully" is not "it loaded."** Two separate
+  unreportable-failure bugs in one API (`savestate.save`, then
+  `savestate.load`) both presented as clean passes. The load bug survived
+  this long specifically because every prior session used one character,
+  where a no-op reload is indistinguishable from a working one. **Assert
+  on the state you asked for, not on the call's return.**
+- **Check the wiki's units before calling a match a near-miss.** `+0x08`
+  looked like "damage, but scaled oddly" for a while; it's exactly
+  `damage - white_damage`, because red damage is the permanent portion.
+  The data was right, the comparison was wrong.
+- **An anomaly is a finding, not noise to average out.** Morrigan's 5HK
+  broke the tier formula; the wiki explained it in one lookup (a two-hit
+  move). Her 5HP also broke, has no such explanation, and is now open
+  item 1 rather than a footnote.

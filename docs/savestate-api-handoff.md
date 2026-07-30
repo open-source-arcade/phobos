@@ -73,6 +73,44 @@ re-run of identical scripted input) instead of fighting `save_mem`/`load_mem`
 further — no file I/O, no slot bookkeeping, just an integer to compare.
 `[OPEN]`: not yet tried.
 
+## Mystery 3, found later (separate session): `savestate.load()` also has an unreportable-failure mode
+
+Same class of bug as Mystery 1 (`.save`), different symptom, found via
+`docs/move-record-notes.md`'s per-move-properties-table work. **This time
+`lemalta test --lua` executes fine** (not Mystery 2/the blocker below) --
+scripts run, produce logs, pass their own `Dev.check` assertions -- but
+`savestate.load(path)` silently does not change the emulated machine's
+actual state, for ANY path other than whatever was already active.
+
+Reproduced 3 times with 3 different files
+(`vsavj_p1_morrigan.fs`, `vsavj_p1_zabel.fs`, `vsavj_p1_bulleta.fs`), via
+two independent scripts (this session's `investigate_move_advantage_sweep.lua`
+and the pre-existing `investigate_char_tables.lua`, unrelated to this
+session): every single one reports `CHAR_ID 0x01 (Demitri)`, `P1=Demitri
+P2=Morrigan`, and even unrelated field values (`player+0x44` ground/jump
+readings) identical down to the number -- i.e. genuinely the same
+underlying state every time, not just "the character read happens to
+agree." `pcall(savestate.load, path)` returns `true` (no error) every
+time, and the harness's own log line ("loading savestate: <path>") prints
+the correct, per-file path each time -- the failure is entirely inside
+`savestate.load`, invisible to the caller, exactly like Mystery 1.
+
+**Not yet root-caused** -- same suspect file as Mystery 1
+(`fbneo-rr/src/burner/lua/lua_savestate.cpp`), not read again this pass.
+Whether this is the SAME underlying binding bug as `.save` (a discarded
+return value) or a distinct issue in the load path specifically is open.
+
+**Practical fallout:** every earlier `investigate_*.lua` script in this repo
+that reloads a savestate mid-run to get several reps from a clean state
+(`investigate_blockstun_recovery_sweep.lua`, this session's
+`investigate_move_advantage_sweep.lua`, `investigate_char_tables.lua`'s own
+per-character sweep) has had no way to detect whether that reload actually
+happened, because "reloaded back to the same state" and "reload silently
+no-op'd, state was already that" are indistinguishable from inside the
+script. This was invisible in every single-character session so far
+because the loaded character never needed to CHANGE mid-session. It only
+surfaced once a script tried to load a genuinely different character.
+
 ## New blocker, found while testing the fix: `lemalta test --lua` isn't executing scripts
 
 While trying to runtime-verify the `make_pointblank_savestate.lua` fix,

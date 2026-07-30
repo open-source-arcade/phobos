@@ -744,6 +744,17 @@ path at all.
 
 ### The per-move properties table, confirmed from ROM data — Demitri's LP/MP/HP `[ROM]`
 
+**UPDATE, later session — see `docs/move-record-notes.md` for the full
+log:** the `+0x1C` = "recovery gap constant" claim below is now
+**disconfirmed**, not just unextended. Its only read site (`0x0182B4`) was
+instrumented directly and fires zero times on an isolated hit — it's the
+renda-chain accumulator, gated on a window that starts at zero, not a
+general per-hit constant. Separately, `+0x0C`/`+0x0D`/`+0x11`/`+0x12`/
+`+0x14`/`+0x19`/`+0x1C` were all found to be byte-identical between the
+punch and kick of the same strength tier (all six of Demitri's normals
+tested) — pure strength-tier lookups, not per-move-authored data. What
+actually encodes hit/block recovery duration is open again.
+
 `A3` above is a pointer into a **per-character, per-move 32-byte record
 table**, and it's the SAME table `scripts/state/cps2-hitboxes.lua` already
 reads for hitbox visualization (`"0x8C LONGWORD Attack Box Table Pointer"`):

@@ -83,13 +83,26 @@ Ranked roughly by how directly they serve "all the interactions involved
 with getting hit":
 
 1. **Generalize the per-move properties table beyond Demitri's LP/MP/HP.**
-   This is the single highest-value next step. The mechanism is confirmed;
-   only the data is narrow. Per-character: read their own `+0x8C` pointer,
-   walk their moves' box ids (existing infra: `char-moves.lua`,
-   `anim-index.lua`), dump every 32-byte record. **Explicitly do NOT
-   extrapolate current Demitri numbers to other characters/moves** — the
-   pointer and box ids are per-character/per-move by construction, this was
-   emphasized repeatedly this session and is easy to get wrong.
+   **IN PROGRESS, BLOCKED** — see `docs/move-record-notes.md` for the full
+   working log. Correction to this item's original framing: box ids for
+   normals are NOT available via `char-moves.lua`/`anim-index.lua` (verified
+   false — neither file catalogues them; they're only obtainable live).
+   What's actually been done: full 32-byte dumps + live-measured on-hit
+   advantage (not wiki) for all six of Demitri's normals. Two headline
+   results: (a) `+0x1C` (the earlier session's "recovery gap constant") is
+   now DISCONFIRMED — instrumented its only read site (`0x0182B4`) and it
+   never fires on an isolated hit, only during renda chains; (b)
+   `+0x0C/0x0D/0x11/0x12/0x14/0x19/0x1C` are byte-identical between the
+   punch and kick of the same strength tier (LP≡LK, MP≡MK, HP≡HK) — proven
+   to be pure strength-tier lookups, not per-move data, meaning no normal
+   move from any character can ever individually identify them; that needs
+   a special/command move eventually. `+0x09` (white_damage) is the
+   strongest surviving field ID, 5/6 exact wiki matches. **Blocked on
+   testing a second character**: `savestate.load()` silently fails to
+   switch character (confirmed 3x independently) — see
+   `docs/savestate-api-handoff.md`'s "Mystery 3". Do not extrapolate
+   Demitri's numbers to other characters/moves — still true, more strongly
+   evidenced now.
 2. **Identify `+0x0C` and `+0x19`** in the per-move record. They scale
    together in lockstep (0/1/2 across Demitri's LP/MP/HP) but aren't
    individually identified. Leading candidate: hitstop vs. hitstun held as

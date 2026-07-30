@@ -387,6 +387,14 @@ def main() -> int:
     ap.add_argument("--refresh", action="store_true", help="ignore the cache")
     ap.add_argument("--where", action="store_true",
                     help="just report which Ghidra install/project resolved")
+    ap.add_argument("--record", action="store_true",
+                    help="treat `start` as a DATA read (dump_data(), not "
+                         "dump()) and print it as a labeled offset table -- "
+                         "for structs below 0x100000 like the per-move "
+                         "properties table (attacker_base+0x8C, 32-byte "
+                         "records). `end` is optional, default start+0x20. "
+                         "Pass multiple --record addresses via repeated "
+                         "invocations and diff by eye; this only prints one.")
     a = ap.parse_args()
 
     if a.where:
@@ -396,8 +404,21 @@ def main() -> int:
         print(f"cache   : {CACHE}")
         return 0
 
-    if not a.start or not a.end:
-        ap.error("start and end are required (or use --where)")
+    if not a.start:
+        ap.error("start is required (or use --where)")
+
+    if a.record:
+        start = int(a.start, 16)
+        end = int(a.end, 16) if a.end else start + 0x20
+        b = dump_data(start, end)
+        for off, v in enumerate(b):
+            print(f"+0x{off:02X}  0x{start+off:06X}  {v:02X}")
+        if a.json:
+            Path(a.json).write_text(json.dumps({"start": start, "end": end, "bytes": b}))
+        return 0
+
+    if not a.end:
+        ap.error("end is required (or use --where/--record)")
     start, end = int(a.start, 16), int(a.end, 16)
     try:
         b = dump(start, end, refresh=a.refresh, quiet=False)
