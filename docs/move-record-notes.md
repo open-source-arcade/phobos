@@ -1639,3 +1639,174 @@ Every address in this phase has a name now (`scripts/state/memory-map.lua`:
 offsets because no vocabulary existed when they were written; prefer the names
 from here on, and add one when a field graduates from `FIELD_<offset>` to
 something confirmed.
+
+## Phase 11: hardening -- every guard made to fire, and what that turned up `[MEASURED]`
+
+`docs/re-harness-tooling-todo.md` asks for a deliberate failure by name for
+three of the four features ("Make it fail on purpose once"). None had been run
+live; all four features were trusted on the strength of their guards never
+having fired, which is indistinguishable from their guards being wired to
+nothing. Two scripts now do it:
+
+- `scripts/verify_guards_fire.lua` -- 13 assertions, all of them that a guard
+  FIRES and that its message names the specific thing that broke. Passes.
+- `scripts/verify_impossible_gate.lua` -- **expected to fail**; the artifact is
+  the message, asserted from the shell. Produces:
+
+  ```
+  # phase 'impossible' timed out after 20 ticks; gate was `a distance below
+    zero, which no two positions can be`, |dx| was 174, and no distance is
+    ever negative
+  ```
+
+Feature 3's guard was verified separately: `ghidra_rom.py 0x094FF4 --record`
+warns and **exits 3**, an in-bounds read exits 0.
+
+### It found a real bug, in the emulator, not the harness `[FIXED]`
+
+`savestate.load` on a file that exists and is not a savestate returned
+**`ok=true`**. In `BurnStateLoad` (`src/burner/state.cpp`):
+
+```c
+INT32 nRet = 0;
+fread(szReadHeader, 1, 4, fp);
+if (memcmp(szReadHeader, szHeader, 4) == 0) {   // "FB1 "
+    nRet = BurnStateLoadEmbed(fp, -1, bAll, pLoadGame);
+}
+// no else -- nRet is still 0, which means SUCCESS
+```
+
+**This is the root of the entire silent-savestate-failure class**, and it
+survived the fix that was supposed to close it: `cfbd91c60` plumbed the return
+value out to Lua as `(ok, err)`, but the return value itself was wrong for the
+commonest failure there is -- a path that resolves to something that is not a
+state. Every layer above it was reporting faithfully; the bottom layer was
+lying.
+
+Fixed by giving the header check an `else` that returns `-2` (the code
+`BurnStateLoadEmbed` already uses for "not the right file type"), and by gating
+the movie-extra parse and the `.luasav` sidecar callback on the state having
+actually loaded. A *missing* file already returned 1, so every caller already
+handled a non-zero return. Verified: the guard now reports
+`ok=false, err=could not load '...' (missing, or not a valid savestate...)`,
+and the advantage sweep reproduces its numbers byte-for-byte across the fix.
+
+### NEGATIVE RESULT: two identical runs do NOT produce identical tapes `[MEASURED]`
+
+Feature 2's stated acceptance -- *"`--diff` reports nothing for two identical
+runs"* -- **is not achievable, and the reason is worth more than the criterion
+was.** Two consecutive runs of the same probe, same savestate, same situation,
+producing byte-identical summary numbers, diverge at tape row 151 (188 rows vs
+193).
+
+It is not a clock shift. Every phase spans the **exact same tick range in both
+runs**:
+
+```
+rep/phase                 run A            run B
+('mp','close_distance')   162-256 (65)     162-256 (65)
+('mp','attack')           259-334 (11)     259-334 (13)   <- same ticks, more changes
+('hp','attack')           377-475 ( 9)     377-475 (12)   <- same ticks, more changes
+```
+
+Same start, same end, **different number of observed state changes inside**.
+The tape records only changed ticks, so that is the game's flags toggling a
+different number of times across an identical window -- i.e. **the blink from
+Phase 10 is non-deterministic between runs, while everything else is
+deterministic.** The emulator's timing is stable; the sampling of the hit flags
+is not.
+
+Three consequences:
+
+1. **The blink is a sampling race, not game behaviour.** The game reaches the
+   same states on the same ticks either way. That is why the debounce works and
+   why the measurements survive: transitions are counted, absolute ticks are
+   not.
+2. **`tools/tape.py --diff` is a debugging aid, not a determinism assertion.**
+   Between two runs of any probe that lands a hit it will report divergence,
+   correctly. Use it to see where two runs parted company, not to assert they
+   did not.
+3. **A tape-level regression test would be permanently red**, so the thing to
+   pin is the derived measurement, which IS stable across runs, the emulator
+   fix, and the blink count.
+
+---
+
+## Phase 13: RETRACTION -- projectiles DO have records, and labels are not unique `[ROM]`
+
+### The error
+
+Phase 10 claimed: *"Projectiles carry no attack box on the player -- all four
+Chaos Flare variants read `+0x0A = 0` on every frame,"* and concluded that a
+survey treating "record exists" as "move exists" **undercounts projectile
+specials**. The first clause is true and the conclusion is **wrong**.
+
+Demitri's listing contains **two** blocks named `LP_Chaos_Flare`:
+
+```
+0x12E51A   8 frames   slots 00 00 00 00 00 00 00 00   <- Demitri casting
+0x1333D4  20 frames   slots 3F 3F 3F ... 3F           <- the fireball itself
+```
+
+The projectile has its own animation block, and it carries slot `0x3F` on
+every one of its 20 frames -- a record in the **same** attack table, not a
+separate one. Same for MP (`0x40`), HP (`0x41`) and ES (`0x42`).
+
+So projectile specials are **not** undercounted: their records are present and
+reachable, via the projectile's animation block rather than the caster's.
+
+### The cause, which is the more useful finding
+
+**Animation labels are not unique, and keying by label silently drops data.**
+Ten labels repeat in Demitri's listing alone -- `5LP` appears twice (two
+sub-frame variants), and each Chaos Flare name appears twice (caster and
+projectile). The Phase 10 script built `blocks[label] = ...`, kept whichever
+block came first, and discarded the rest. It reported a confident zero.
+
+**Always keep blocks as a list of `(addr, frames, label)`.** A label is a
+description, not a key.
+
+The Phase 10/11 class-ordering results are **unaffected** -- that script did
+iterate a list, which is why `0x3F`-`0x41` already appear in its "specials"
+range and `0x42` in its "ES" range. Only the Chaos-Flare-specific claim, which
+came from the dict version, was wrong.
+
+### Also retracted: "ES is multi-hit"
+
+Phase 10 said ES carrying more slots was *"consistent with ES being
+multi-hit."* The frame-level view says otherwise:
+
+```
+LP_Demon_Cradle  3f   active f1-2  slots 25/26
+ES_Demon_Cradle  7f   active f1-6  slots 2B/2C/2D/2E
+```
+
+ES has **one longer active window with more sub-frames**, not several separate
+windows. More sub-frames is not more hits.
+
+### What IS derivable about hits, and what is not `[MEASURED]`
+
+Dumping the slot byte per animation frame gives each move's **active-window
+structure** -- when attack boxes are live, for how long, which records, and the
+gaps between windows. Across Demitri's 30 named normals and his specials,
+every move is a single active window. Bishamon's `2MP` is the counterexample:
+two windows four frames apart (Phase 12).
+
+**Two separated windows are unambiguously two hits.** A single long window is
+**not** unambiguously one hit -- a sustained active box can hit repeatedly
+under the game's re-hit rules, which live in code and are not in this data.
+ES Demon Cradle's six-frame window is exactly that ambiguous case, and its
+first sub-frame reads `RED_DAMAGE` 6 against LP's 18, which would be strange
+for a single-hit enhanced move and is suggestive of repeat hits -- but
+suggestive is all it is.
+
+**So: active-window structure is ROM-derivable roster-wide; hit COUNT is not.**
+Deriving hit counts needs the re-hit logic, or a live measurement. Do not
+publish a hit count sourced from frame data alone.
+
+### Consequence for the earlier ES damage question
+
+Phase 10 left open whether ES total damage exceeds the single-hit version.
+That cannot be answered from `RED_DAMAGE` sums without knowing the hit count,
+which per the above is not in this data. It stays `[OPEN]`, and the route is a
+live measurement, not more ROM reading.
