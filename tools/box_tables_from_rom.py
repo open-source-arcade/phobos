@@ -416,6 +416,177 @@ def verify() -> int:
     return 1 if bad else 0
 
 
+# ---------------------------------------------------------------------
+# Inventory: everything known about one character's moves, in one place
+# ---------------------------------------------------------------------
+#
+# Assembled rather than discovered -- every part below already existed, in a
+# different file, in a different address convention, behind a different tool.
+# Answering "what do we know about Bishamon's moves" meant joining four sources
+# by hand, which is how the same facts kept getting re-derived.
+
+MOVE_RECORD = {          # mirrors scripts/state/memory-map.lua MemoryMap.MoveRecord
+    "red": 0x08, "white": 0x09, "tier_a": 0x0C, "tier_b": 0x0D, "tier_c": 0x19,
+    "f14": 0x14, "f16": 0x16, "f17": 0x17, "f1a": 0x1A, "renda": 0x1C,
+    "f1e": 0x1E, "f1f": 0x1F,
+}
+
+# The near/far dispatch, decoded at 0x048612. See docs/move-record-notes.md
+# Phase 17. `cmp.w 0x130(a6),d1` compares the live distance to the opponent
+# against THRESHOLD_TABLE[attack strength]; beyond it, the move index gains 1
+# and the FAR variant loads instead.
+_NEARFAR_CMP = bytes([0xB2, 0x6E, 0x01, 0x30])
+_NEARFAR_TBL = bytes([0x32, 0x3B])       # move.w d16(pc,d0.w),d1
+
+_ANNS: dict | None = None
+
+
+def _anns() -> dict:
+    """The Ghidra annotations, via the resolver that already exists.
+
+    Note the module-level `annotations` name is `from __future__ import
+    annotations`, not a function -- hence the underscore. Resolved by content
+    through annotations_xref rather than by a hardcoded path, because paths
+    between these checkouts have broken every time they were hardcoded.
+    """
+    global _ANNS
+    if _ANNS is None:
+        from annotations_xref import find_annotations, load_annotations
+        p = find_annotations()
+        _ANNS = load_annotations(p) if p else {}
+    return _ANNS
+
+
+def _handle_special_anchors() -> list[tuple[int, str]]:
+    """(address, 2-letter code) for each <XX>_Handle_Special_Attempt, ascending.
+
+    These are the only one-per-character code anchors in the annotations, and
+    they are what makes near/far attribution checkable instead of guessed: a
+    site belongs to the character whose anchor is the NEXT ONE ABOVE it. That
+    rule is not assumed -- it is what puts the [28,32,36]/[40,52,60] pair in
+    Demitri's block, and Demitri is the one character whose thresholds are
+    independently published (5MP@32, 5HP@36, 5MK@52 -- all three match).
+    """
+    out = []
+    for a, v in _anns().items():
+        lbl = v.get("label", "")
+        if len(lbl) > 3 and lbl[2:] == "_Handle_Special_Attempt":
+            out.append((a, lbl[:2]))
+    return sorted(out)
+
+
+def near_far_thresholds() -> dict[int, list[dict]]:
+    """char_id -> [{'site','table','thresholds'}], punches first then kicks.
+
+    Reads the TRUE (decrypted) image: these are instructions, and below
+    0x100000 the data view is a different set of bytes entirely.
+    """
+    from ghidra_rom import dump as _true_dump
+    img = bytes(_true_dump(0x000000, 0x100000))
+    code_for = {c: i for i, c in enumerate(
+        ["BU", "DE", "GA", "VI", "ZA", "MO", "AN", "FE",
+         "BI", "AU", "SA", "HZ", "QB", "LE", "LI", "JE"])}
+    anchors = _handle_special_anchors()
+
+    out: dict[int, list[dict]] = {}
+    start = 0
+    while True:
+        i = img.find(_NEARFAR_CMP, start)
+        if i < 0:
+            break
+        start = i + 1
+        tbl = None
+        for back in range(2, 20):                 # the table read sits just above
+            j = i - back
+            if img[j:j + 2] == _NEARFAR_TBL:
+                tbl = j + 2 + int.from_bytes(img[j + 2:j + 4], "big")
+                break
+        if tbl is None:
+            continue
+        owner = next((c for a, c in anchors if a > i), None)
+        cid = code_for.get(owner)
+        if cid is None:
+            continue
+        out.setdefault(cid, []).append({
+            "site": i, "table": tbl,
+            "thresholds": [int.from_bytes(img[tbl + 2 * k:tbl + 2 * k + 2], "big")
+                           for k in range(3)],
+        })
+    return out
+
+
+def record_names(char_id: int) -> dict[int, str]:
+    """slot -> annotated move name, for characters whose RECORDS are named.
+
+    Coverage is uneven per STRUCTURE, not just per character: Morrigan has 85
+    named records and no named animations; Demitri is the exact mirror. Looking
+    for one and concluding "undocumented" is a mistake this repo has made twice.
+    """
+    e = attack_extent(char_id)
+    base, out = e["start"], {}
+    for a, v in _anns().items():
+        if base <= a < e["end"] and (a - base) % RECORD_SIZE == 0:
+            lbl = v.get("label", "")
+            if lbl:
+                out[(a - base) // RECORD_SIZE] = lbl
+    return out
+
+
+def inventory(char_id: int) -> dict:
+    """Everything this project knows about one character's move records."""
+    from ghidra_rom import dump_data
+    e = attack_extent(char_id)
+    raw = dump_data(e["start"], e["end"])          # DATA view: tables, not code
+    names = record_names(char_id)
+    slots = []
+    for s in range(e["extent"]):
+        o = s * RECORD_SIZE
+        slots.append({"slot": s, "name": names.get(s, ""),
+                      **{k: raw[o + off] for k, off in MOVE_RECORD.items()}})
+    return {"char_id": char_id, "name": CHAR_NAMES.get(char_id, "?"),
+            "table": e["start"], "extent": e["extent"], "end": e["end"],
+            "bound_method": e["method"], "bound_evidence": e["evidence"],
+            "near_far": near_far_thresholds().get(char_id, []),
+            "named_records": len(names), "slots": slots}
+
+
+def inventory_report(want: int | None, as_json: str | None) -> int:
+    ids = [want] if want is not None else sorted(all_extents())
+    data = [inventory(c) for c in ids]
+
+    if as_json:
+        import json as _json
+        with open(as_json, "w") as fh:
+            _json.dump(data, fh, indent=1)
+        print(f"wrote {as_json} ({len(data)} character(s))")
+        return 0
+
+    for d in data:
+        print(f"\n{'=' * 72}\n{d['name']}  (id 0x{d['char_id']:02X})")
+        print(f"  attack table 0x{d['table']:06X} .. 0x{d['end']:06X}  "
+              f"{d['extent']} slots  (bound: {d['bound_method']})")
+        nf = d["near_far"]
+        if nf:
+            kinds = ["punches", "kicks", "extra", "extra"]
+            for k, p in zip(kinds, nf):
+                print(f"  near/far {k:8s} L/M/H = "
+                      + "/".join(str(x) for x in p["thresholds"])
+                      + f"   (site 0x{p['site']:06X}, table 0x{p['table']:06X})")
+        else:
+            print("  near/far  NO DISPATCH SITE FOUND -- see docs, this is [OPEN]")
+        print(f"  named records: {d['named_records']}"
+              + ("" if d["named_records"] else "   (none -- try the animation blocks)"))
+        print(f"\n  {'slot':>5} {'red':>4} {'wht':>4} {'tier':>5} {'renda':>6} "
+              f"{'f16':>4} {'f1a':>4} {'f1e':>4} {'f1f':>4}   name")
+        for s in d["slots"]:
+            if not (s["red"] or s["white"] or s["name"]):
+                continue                            # unused slot, not padding
+            print(f"  0x{s['slot']:02X} {s['red']:>6} {s['white']:>4} "
+                  f"{s['tier_a']:>5} {s['renda']:>6} {s['f16']:>4} {s['f1a']:>4} "
+                  f"{s['f1e']:>4} {s['f1f']:>4}   {s['name']}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -425,6 +596,12 @@ def main() -> int:
     ap.add_argument("--bounds", action="store_true",
                     help="where each attack table ENDS, with the evidence for "
                          "each bound")
+    ap.add_argument("--inventory", action="store_true",
+                    help="everything known about each character's moves: table, "
+                         "extent, near/far thresholds, and every slot's data "
+                         "with its annotated name where one exists")
+    ap.add_argument("--json", metavar="FILE",
+                    help="with --inventory, write machine-readable JSON instead")
     ap.add_argument("--char", help="only this character (hex id, or name like Demitri)")
     a = ap.parse_args()
 
@@ -444,6 +621,9 @@ def main() -> int:
             if want is None:
                 print(f"error: unknown character {a.char!r}", file=sys.stderr)
                 return 2
+
+    if a.inventory:
+        return inventory_report(want, a.json)
 
     print(f"{'char':11s} {'id':4s} {'directory':10s} "
           + " ".join(f"{n:9s}" for _, _, n in SLOTS))
