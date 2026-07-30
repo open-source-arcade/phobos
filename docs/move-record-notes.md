@@ -1577,3 +1577,65 @@ other move, and `0x63` is the very last in-bounds id for her table (extent 100,
 ids `0x00..0x63`). HK is her genuine two-hit normal, so a second hit landing at
 a different distance plausibly indexes somewhere else entirely, but that is a
 guess and the number sits suspiciously exactly at the table's last valid entry.
+
+---
+
+## Phase 12: multi-hit moves scatter their slots, which bounds the class ordering `[MEASURED]`
+
+Phase 11 left Bishamon's `2MP` open -- it yields slots `0x15` and `0x3B`, and
+`0x3B` sits in his special-move region. Two readings were possible: a genuine
+second hit reaching a far slot, or a block-boundary artifact. Neither was
+assumed; the frames were dumped.
+
+```
+Bishamon 2MP, 9 frames, slot id per frame:
+  frame 0  slot 0x00
+  frame 1  slot 0x00
+  frame 2  slot 0x15   <- first hit
+  frame 3  slot 0x00
+  frame 4  slot 0x00
+  frame 5  slot 0x00
+  frame 6  slot 0x3B   <- second hit, four frames later
+  frame 7  slot 0x00
+  frame 8  slot 0x00
+```
+
+**Sequential, not simultaneous, and not an artifact.** It is a real two-hit
+normal whose two hits are four frames apart.
+
+### What this costs the class-ordering result
+
+**A move's slots are not contiguous and need not be near each other.** The
+first hit sits at `0x15`, among the normals; the second at `0x3B`, among the
+specials. So Phase 11's proxy identifies the class of a **first hit only**.
+A later hit of a multi-hit normal can live arbitrarily high in the table.
+
+This is the same shape as Morrigan's 5HP, whose second hit lands at the very
+last valid slot. Two characters, same pattern -- so it is a property of how
+multi-hit moves are stored, not a per-character quirk.
+
+Phase 11's headline survives but must be stated more narrowly: the ordering
+describes where a move's FIRST attacking moment is stored. It is not a map of
+"which slots belong to normals".
+
+### Can two attack boxes be active at once?
+
+Not through this table. An animation frame carries exactly **one** slot byte
+(`+0x0A`), and one slot holds exactly **one** box (`BOX_GEOMETRY` is 8 bytes,
+`+0x00..0x07`). There is no room in either structure for a second simultaneous
+attack box.
+
+So if VSAV has moves with two attack boxes live on the same frame, the second
+comes from somewhere other than the attack table -- the projectile and throw
+tables are the obvious candidates, both of which are separate tables in the
+same per-character block. **`[OPEN]`, and deliberately not resolved here:**
+nothing above tests whether such moves exist. What is established is only that
+*this* structure cannot express one.
+
+### Naming
+
+Every address in this phase has a name now (`scripts/state/memory-map.lua`:
+`Player.MOVE_DATA_TABLE`, `MemoryMap.MoveRecord.*`). Prior phases quote raw
+offsets because no vocabulary existed when they were written; prefer the names
+from here on, and add one when a field graduates from `FIELD_<offset>` to
+something confirmed.

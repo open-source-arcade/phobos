@@ -266,6 +266,18 @@ MemoryMap.Player = {
 -- damage can differ by 1 between them -- which sub-frame connected depends on
 -- SPACING, so any live reading must state the distance it was taken at.
 --
+-- A frame carries exactly ONE slot number and a slot holds exactly ONE box
+-- (BOX_GEOMETRY is 8 bytes). So two attack boxes active on the SAME frame
+-- cannot be expressed here; if VSAV has such moves their second box comes
+-- from somewhere else. `[OPEN]` -- not tested, do not assume either way.
+--
+-- A move's slots are NOT contiguous and need not be near each other.
+-- Bishamon's 2MP is two hits four frames apart: frame 2 uses slot 0x15, down
+-- among the normals, and frame 6 uses slot 0x3B, up where his specials live.
+-- So "which region of the table is this slot in" identifies the move class of
+-- a FIRST hit only -- a later hit of a multi-hit normal can sit arbitrarily
+-- high. Morrigan's 5HP shows the same pattern at the very last valid slot.
+--
 -- Names here follow the repo rule: say what is CONFIRMED, and use a neutral
 -- FIELD_<offset> name for anything whose meaning is not established. A
 -- confident name on an unconfirmed field is how +0x1C spent a year being
