@@ -9,15 +9,28 @@
   Loads vsavj_p1_demitri.fs, closes distance, then holds BOTH players
   neutral (no input) for a settle window once close, and saves the result
   to vsavj_p1_demitri_pointblank.fs alongside the source savestate.
+
+  Paths are resolved from this script's OWN location (devtools.script_path),
+  not from the process cwd. FBNeo's cwd at the time a script runs isn't
+  guaranteed to be this script's directory, and savestate.save's Lua binding
+  discards BurnStateSave's return value entirely -- if fopen() fails because
+  a relative path landed in a directory that doesn't exist from whatever the
+  real cwd was, pcall(savestate.save, ...) still reports success. That
+  silent failure is exactly what happened the first time this script was
+  run: "saved" with no file ever appearing on disk. So this also verifies
+  the write independently afterward (file exists, non-trivial size, real
+  "FB1 " BurnStateSave header) instead of trusting the pcall result.
 ]]
 
 local Dev = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'
 local joypadKeys = require 'scripts.utilities.joypad-keys'
+local devtools = require 'scripts.utilities.devtools'
 
 local P = MemoryMap.Player
-local SOURCE = "../dev-scripts/savestates/vsavj_p1_demitri.fs"
-local DEST = "../dev-scripts/savestates/vsavj_p1_demitri_pointblank.fs"
+local SCRIPT_DIR = devtools.script_path()
+local SOURCE = SCRIPT_DIR .. "../dev-scripts/savestates/vsavj_p1_demitri.fs"
+local DEST = SCRIPT_DIR .. "../dev-scripts/savestates/vsavj_p1_demitri_pointblank.fs"
 
 local run = Dev.begin{
   title = "create a point-blank-range savestate from vsavj_p1_demitri.fs",
@@ -28,6 +41,27 @@ local run = Dev.begin{
 }
 if not run then return end
 local log = run.log
+log("# script_path() resolved to: " .. tostring(SCRIPT_DIR))
+log("# SOURCE = " .. SOURCE)
+log("# DEST   = " .. DEST)
+
+-- Independent verification that a savestate.save() call actually landed a
+-- real file on disk. Never trust pcall's return alone -- see header comment.
+local function verify_savestate_file(path)
+  local f = io.open(path, "rb")
+  if not f then return false, "file does not exist / not readable" end
+  local bytes = f:read(4)
+  local size = f:seek("end")
+  f:close()
+  if not bytes or #bytes < 4 then return false, "empty or truncated file" end
+  if bytes ~= "FB1 " then
+    return false, ("bad header (got %q, want \"FB1 \")"):format(bytes)
+  end
+  if not size or size < 64 then
+    return false, ("suspiciously small: %s bytes"):format(tostring(size))
+  end
+  return true, ("ok: %d bytes, header FB1"):format(size)
+end
 
 local keys1 = joypadKeys.discover(log, 1)
 local keys2 = joypadKeys.discover(log, 2)
@@ -74,8 +108,16 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
       done = true
       local final_dx = dx
       local ok, err = pcall(savestate.save, DEST)
-      log(("# saved to %s (dx=%d): %s"):format(DEST, final_dx, tostring(ok and "ok" or err)))
-      Dev.check(run, ok, "savestate.save succeeded")
+      log(("# savestate.save(%s) (dx=%d): pcall %s (this alone proves NOTHING -- "
+            .. "the C binding discards BurnStateSave's return value)")
+            :format(DEST, final_dx, tostring(ok and "ok" or err)))
+      Dev.check(run, ok, "savestate.save call did not error")
+
+      -- The real check: did a valid state file actually land on disk?
+      local verified, detail = verify_savestate_file(DEST)
+      log("# on-disk verification: " .. detail)
+      Dev.check(run, verified, "savestate.save actually wrote a valid file to " .. DEST)
+
       Dev.finish(run)
     end
   end
