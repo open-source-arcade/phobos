@@ -59,3 +59,9 @@ scripts/macro/**/last_recording.mis
 
 # Ghidra byte dumps: regenerable from the program image, keyed by range
 .ghidra-cache/
+
+# Raw session transcripts dropped in the checkout root. Evidence of how a
+# session went, not an artifact of it -- anything worth keeping from one
+# belongs in docs/ in the commit that found it. fbneo-rr accumulates these
+# too; ignoring rather than deleting, since the user may still be reading one.
+lastsession.txt
