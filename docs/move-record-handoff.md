@@ -126,18 +126,30 @@ struct MoveRecord {                 // 32 bytes
   plus Bulleta `0x0F` and Lilith `0x07`. Earlier drafts said no move could
   ever separate these; that was true of the sample, not the fields.
 
-  **`+0x0C` vs `+0x0D` remains unestablished** `[OPEN]` — a first pass
-  claimed 66 counterexamples, but **every one is at a high box id** where
-  past-end contamination lives, and **all 16 low-id divergences have
-  `+0x0C == +0x0D`**. That claim is withdrawn; they may well be one field
-  mirrored. Bounding the tables (open item 3) settles it.
+  **`+0x0C` vs `+0x0D` — SETTLED, they are separable** `[ROM]` — this was
+  `[OPEN]` pending "bounding the tables (open item 3)", and that is now
+  done (`box_tables_from_rom.py --bounds`; move-record-notes.md Phase 8).
+  Restricted to the 1315 records inside verified extents, 104 have
+  `+0x0C != +0x0D`. Those records are now known to sit INSIDE their tables,
+  so past-end contamination is no longer available as an explanation: the
+  counterexamples stand, and the earlier withdrawal is itself withdrawn.
 
-  Do not quote the raw survey ratios (92% / 77%). They are contaminated —
-  divergence climbs 6%→16%→32%→35% with box id, which is what running off
-  the table end looks like — and agreement rate is a property of sample
-  composition (mostly normals, where these fields agree by construction),
-  not of the fields. What counts is whether credible counterexamples
-  exist: for `+0x19`, yes; for `+0x0D`, none yet.
+  The low-id observation survives unchanged and is worth keeping: of the
+  256 in-bounds records at box id `< 0x10`, **zero** separate the two. The
+  separation appears only at higher ids, where the specials live — so this
+  says where to look, and is not a licence to quote a global ratio.
+
+  The raw survey ratios (92% / 77%) turned out to be the *uncontaminated*
+  ones. Re-run inside the verified extents they come back as 92.1% / 75.1%
+  — the unbounded window gave 47.9% / 31.1%, and it was the wider survey,
+  not the original, that was reading off the table end. Quote them only
+  with their window stated.
+
+  The deeper caution still stands and is the reason not to lead with a
+  ratio: agreement rate is a property of sample composition (mostly
+  normals, where these fields agree by construction), not of the fields.
+  What counts is whether credible counterexamples exist — for `+0x19` and
+  now `+0x0D` alike, yes.
 
 - **The always-zero region is not padding.** `+0x16`, `+0x17`, `+0x1A`,
   `+0x1F` read `0x00` on all 12 normals measured and carry `1`, `5`, `1`,

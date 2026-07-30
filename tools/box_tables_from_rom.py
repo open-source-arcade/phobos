@@ -101,6 +101,61 @@ LIVE_CONFIRMED = {0x01: 0x093EF4, 0x05: 0x09F390}
 
 NUM_ENTRIES = 16
 
+# The attack table is indexed `table_ptr + (box_id << 5)` -- 32 bytes per move
+# record (docs/move-record-handoff.md).
+RECORD_SIZE = 32
+
+# WHERE EACH ATTACK TABLE ENDS  [ROM]
+# ----------------------------------
+# Per-move records live in per-character tables whose extent was UNKNOWN, and
+# that did real damage: a survey of "936 records" was used to claim
+# +0x0C/+0x0D/+0x19 are separable fields, then half-retracted when divergence
+# was seen climbing 6% -> 16% -> 32% -> 35% with box id -- consistent with
+# reading past each table's end. "Past the table end" and "a non-normal move"
+# were indistinguishable, and both the claim and the retraction depended on
+# telling them apart.
+#
+# TWO BOUNDS, and the tighter one wins.
+#
+# 1. THE NEXT CHARACTER'S BLOCK is an upper bound. The five box tables live in
+#    one per-character block, and -- checked here for all 16, not just the two
+#    that were spot-checked before -- the attack table is the HIGHEST-ADDRESSED
+#    of the five. The directory bases are also strictly ascending in CHAR_ID
+#    order, so character N's attack table cannot reach past directory[N+1].
+#    That bound is real but loose (227 records for Demitri).
+#
+# 2. THE TERMINATOR, which tightens it enormously: the attack table is followed
+#    immediately by an OFFSET TABLE, and it is unmistakable. For all 15
+#    characters that have one, its first u16 is 0x0040 (0x0080 for Zabel) and
+#    the entries ascend by a per-character stride. That is a positively
+#    IDENTIFIED next structure, not a "this stopped looking like a record"
+#    heuristic -- which matters, because heuristics on this data are exactly
+#    what failed before.
+#
+# AN EARLIER BOUNDING ATTEMPT FAILED; DO NOT REPEAT IT. `+0x10 == 1` holds for
+# all 13 confirmed-valid records but non-conforming records are INTERLEAVED with
+# conforming ones well inside the plausible range (Morrigan ids 0x0D-0x0F,
+# 0x13). It is not a terminator. Recorded as a negative result in
+# docs/move-record-notes.md.
+#
+# GEOMETRY RANGE CHECKS ALSO FAIL, and this one was found here: rejecting
+# records whose rad_x/rad_y look too large cuts Bulleta at 0x36 and Lei-Lei at
+# 0x35, both WRONG -- the records after them are plainly still moves. Bulleta
+# has a legitimate rad_x of 0x0FFF (a full-width hitbox) and Lei-Lei one of
+# 0x0190. A "looks implausible" test on real game data mostly measures the
+# tester's imagination.
+#
+# WHAT IS ACTUALLY USED: +0x0A/+0x0B are zero in every genuine record (the
+# struct's `_zero_0A_0B`), and the following offset table's entries are large
+# enough that its bytes land nonzero there. The scan stops at the first record
+# failing that, and then CORROBORATES the stop by checking the bytes there
+# really are an ascending offset table. Both are reported.
+TERMINATOR_FIRST_VALUES = (0x0040, 0x0080)
+
+# How far past the boundary to look for corroborating ascending entries. Only
+# evidence for the report; the stop itself does not depend on it.
+TERMINATOR_PROBE_ENTRIES = 48
+
 
 def _u32(b: list[int], i: int) -> int:
     return (b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]
@@ -130,6 +185,170 @@ def all_boxes() -> dict[int, dict[str, int]]:
     return {i: boxes_for(i) for i in range(NUM_ENTRIES)}
 
 
+# ---------------------------------------------------------------------
+# Extents
+# ---------------------------------------------------------------------
+
+def _ascending_run(raw: list[int], off: int, limit: int) -> int:
+    """How many u16s from `off` ascend strictly. Evidence for the terminator."""
+    n = 0
+    prev = None
+    for i in range(limit):
+        j = off + i * 2
+        if j + 1 >= len(raw):
+            break
+        v = _u16(raw, j)
+        if prev is not None and v <= prev:
+            break
+        prev = v
+        n += 1
+    return n
+
+
+_EXTENT_CACHE: dict[int, dict] = {}
+
+
+def attack_extent(char_id: int) -> dict:
+    """Where character `char_id`'s attack table ends, and the evidence for it.
+
+    Returns start / end / extent (records) / method / evidence / cap.
+    `method` is "terminator" when the following offset table was found, and
+    "next-block" when the table runs to the next character's block with no
+    terminator in between (true for Hyper Zabel, whose block is only 24 records
+    wide and every one of them a valid record).
+    """
+    if char_id in _EXTENT_CACHE:
+        return _EXTENT_CACHE[char_id]
+
+    start = boxes_for(char_id)["attack"]
+    bases = directory_bases()
+    if char_id + 1 < NUM_ENTRIES:
+        cap = bases[char_id + 1]
+        cap_why = f"{CHAR_NAMES.get(char_id + 1, '?')}'s block at 0x{cap:06X}"
+    else:
+        # The last character has no next block. Scan a generous window; the
+        # terminator is what actually stops it, and if one is not found that is
+        # reported rather than papered over.
+        cap = start + 0x8000
+        cap_why = f"no next block (last character); scanned to 0x{cap:06X}"
+
+    raw = g.dump_data(start, cap)
+    max_records = (cap - start) // RECORD_SIZE
+
+    boundary = None
+    for i in range(max_records):
+        o = i * RECORD_SIZE
+        if raw[o + 0x0A] or raw[o + 0x0B]:
+            boundary = i
+            break
+
+    if boundary is None:
+        out = {
+            "char_id": char_id, "start": start, "extent": max_records,
+            "end": start + max_records * RECORD_SIZE,
+            "method": "next-block", "cap": cap,
+            "evidence": (f"no terminator before {cap_why}; all {max_records} "
+                         f"records structurally valid, so the block bound is "
+                         f"the extent"),
+        }
+    else:
+        end = start + boundary * RECORD_SIZE
+        first = _u16(raw, boundary * RECORD_SIZE)
+        run = _ascending_run(raw, boundary * RECORD_SIZE, TERMINATOR_PROBE_ENTRIES)
+        looks_like_table = first in TERMINATOR_FIRST_VALUES and run >= 4
+        ev = (f"offset table at 0x{end:06X} -- u16[0]=0x{first:04X}, "
+              f"{run} strictly ascending entries")
+        if not looks_like_table:
+            # Say so rather than quietly reporting the number. An unrecognised
+            # boundary is a weaker claim and the reader must be able to see that.
+            ev += ("  [WEAK: does not match the usual 0x0040/0x0080 + ascending "
+                   "shape -- treat this extent as unconfirmed]")
+        out = {
+            "char_id": char_id, "start": start, "extent": boundary, "end": end,
+            "method": "terminator" if looks_like_table else "terminator?",
+            "cap": cap, "evidence": ev,
+            "cap_note": (f"block bound would allow {max_records} "
+                         f"({cap_why}); the terminator tightens it by "
+                         f"{max_records - boundary}"),
+        }
+
+    _EXTENT_CACHE[char_id] = out
+    return out
+
+
+def all_extents() -> dict[int, dict]:
+    return {i: attack_extent(i) for i in range(NUM_ENTRIES)}
+
+
+def locate(addr: int) -> dict | None:
+    """Which character's attack table an address falls in, and whether it is in
+    bounds. Returns None when the address is in no attack table at all.
+
+    This is what turns a raw dump into a PROVENANCED one: an out-of-bounds read
+    must say so rather than return plausible-looking bytes.
+    """
+    # Narrow to one character FIRST, from the cheap tables, so a single lookup
+    # does not force all 16 extent scans.
+    bases = directory_bases()
+    owner = None
+    for char_id in range(NUM_ENTRIES):
+        start = boxes_for(char_id)["attack"]
+        cap = bases[char_id + 1] if char_id + 1 < NUM_ENTRIES else start + 0x8000
+        # Bounded above by the block cap, not by the extent -- an address past
+        # the extent but still inside this character's block is exactly the case
+        # worth warning about, and it has to be attributed to report it.
+        if start <= addr < cap:
+            owner = char_id
+            break
+    if owner is None:
+        return None
+
+    for char_id in (owner,):
+        ext = attack_extent(char_id)
+        off = addr - ext["start"]
+        box_id, within = divmod(off, RECORD_SIZE)
+        return {
+            "char_id": char_id,
+            "character": CHAR_NAMES.get(char_id, "?"),
+            "table": ext["start"],
+            "box_id": box_id,
+            "byte_in_record": within,
+            "extent": ext["extent"],
+            "in_bounds": box_id < ext["extent"],
+            "aligned": within == 0,
+            "method": ext["method"],
+            "source": "ROM",
+            "live_confirmed": char_id in LIVE_CONFIRMED,
+        }
+    return None
+
+
+def bounds_report() -> int:
+    print("Attack-table extents, derived from the ROM.\n")
+    print(f"{'char':12s} {'id':4s} {'table':9s} {'extent':>8s} {'end':9s}  method")
+    weak = 0
+    for char_id, e in sorted(all_extents().items()):
+        name = CHAR_NAMES.get(char_id, "?")
+        star = " *" if char_id in LIVE_CONFIRMED else ""
+        print(f"{name:12s} 0x{char_id:02X} 0x{e['start']:06X} "
+              f"{e['extent']:6d}   0x{e['end']:06X}  {e['method']}{star}")
+    print("\nEvidence, per character -- a bound without its evidence is a number "
+          "to be re-derived later:")
+    for char_id, e in sorted(all_extents().items()):
+        print(f"\n  {CHAR_NAMES.get(char_id, '?')} (0x{char_id:02X})")
+        print(f"    table  0x{e['start']:06X} .. 0x{e['end']:06X} "
+              f"= {e['extent']} records (box ids 0x00..0x{e['extent'] - 1:02X})")
+        print(f"    bound  {e['evidence']}")
+        if e.get("cap_note"):
+            print(f"    cap    {e['cap_note']}")
+        if "WEAK" in e["evidence"]:
+            weak += 1
+    print("\n* attack table independently confirmed against a live player struct")
+    if weak:
+        print(f"\n{weak} extent(s) rest on an unrecognised boundary -- see [WEAK] above.")
+    return 0
+
+
 def verify() -> int:
     """Cross-check derived attack tables against live-captured ground truth."""
     bad = 0
@@ -146,6 +365,54 @@ def verify() -> int:
         print(f"\n{len(LIVE_CONFIRMED)}/{len(LIVE_CONFIRMED)} match. "
               "Only 2 characters have live ground truth; the other 14 are "
               "derived by the same rule but unconfirmed against a running game.")
+
+    # -- extents ---------------------------------------------------------
+    # Each of these can actually fail, which is the point: they pin the two
+    # assumptions the bound rests on, and a box id known to be real from a live
+    # capture must land inside the extent it was measured in.
+    print("\nExtents:")
+    for char_id in range(NUM_ENTRIES):
+        e = attack_extent(char_id)
+        if e["extent"] <= 0:
+            bad += 1
+            print(f"  {CHAR_NAMES.get(char_id, '?'):12s} EMPTY extent -- derivation broken")
+        elif "WEAK" in e["evidence"]:
+            bad += 1
+            print(f"  {CHAR_NAMES.get(char_id, '?'):12s} unrecognised boundary shape")
+
+    # The attack table must be the highest-addressed of the five, or "the next
+    # block bounds it" is not a valid argument at all.
+    for char_id in range(NUM_ENTRIES):
+        b = boxes_for(char_id)
+        highest = max(b[n] for _, _, n in SLOTS)
+        if b["attack"] != highest:
+            bad += 1
+            print(f"  {CHAR_NAMES.get(char_id, '?'):12s} attack is NOT the highest "
+                  f"box table -- the block bound does not hold")
+
+    # Directory bases must ascend with CHAR_ID, for the same reason.
+    bases = directory_bases()
+    if bases != sorted(bases):
+        bad += 1
+        print("  directory bases are NOT ascending -- the block bound does not hold")
+
+    # Live ground truth: box ids captured from a running game must be in bounds.
+    # Demitri's Demon Cradle is 0x25 (docs/move-record-notes.md); the sweep has
+    # captured 0x02/0x04/0x07 for his normals.
+    LIVE_BOX_IDS = {0x01: [0x02, 0x04, 0x07, 0x25]}
+    for char_id, ids in sorted(LIVE_BOX_IDS.items()):
+        e = attack_extent(char_id)
+        for box_id in ids:
+            if box_id >= e["extent"]:
+                bad += 1
+                print(f"  {CHAR_NAMES.get(char_id, '?'):12s} live-observed box id "
+                      f"0x{box_id:02X} is OUTSIDE the derived extent "
+                      f"({e['extent']}) -- the bound is too tight")
+
+    if not bad:
+        print(f"  all {NUM_ENTRIES} extents derived; attack is the highest table "
+              f"for every character; directory bases ascend; every live-observed "
+              f"box id is in bounds.")
     return 1 if bad else 0
 
 
@@ -155,11 +422,17 @@ def main() -> int:
     ap.add_argument("--verify", action="store_true",
                     help="check derived values against live-captured ones; "
                          "exits non-zero on mismatch")
+    ap.add_argument("--bounds", action="store_true",
+                    help="where each attack table ENDS, with the evidence for "
+                         "each bound")
     ap.add_argument("--char", help="only this character (hex id, or name like Demitri)")
     a = ap.parse_args()
 
     if a.verify:
         return verify()
+
+    if a.bounds:
+        return bounds_report()
 
     want = None
     if a.char:

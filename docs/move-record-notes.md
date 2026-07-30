@@ -887,3 +887,150 @@ block (attack is the highest-addressed of the five for both characters
 checked, so the next character's block start is an upper bound), or a
 count stored alongside the directory, or cross-referencing which ids are
 ever actually observed live. **The confound remains unresolved.**
+
+---
+
+## Phase 8 -- the tables are BOUNDED, and the retraction is itself retracted `[ROM]`
+
+Run it: `python3 tools/box_tables_from_rom.py --bounds` (evidence per
+character), `--verify` (the checks that can fail).
+
+### The terminator: an offset table, not a heuristic
+
+Each attack table is followed immediately by an **offset table**, and it is
+unmistakable. For all 15 characters that have one, its first `u16` is
+`0x0040` (`0x0080` for Zabel) and the entries ascend by a per-character
+stride. Demitri's boundary at `0x094954` reads:
+
+```
+0040 0140 0240 0340 0440 0540 0640 0740   <- stride 0x100
+```
+
+and Anakaris's at `0x0A204E`:
+
+```
+0040 0070 00A0 00D0 0100 0130 0160 0190   <- stride 0x30
+```
+
+That is a **positively identified next structure**, which is what makes this
+different from every previous attempt. The scan itself stops at the first
+record with `+0x0A`/`+0x0B` nonzero (the struct's `_zero_0A_0B`, which the
+offset table's own bytes violate), and then *corroborates* the stop by
+checking the bytes there really are that ascending table. Both are reported;
+a boundary that does not match the shape is printed `[WEAK]` rather than
+quietly counted. None currently are.
+
+**What the offset table is FOR is not established.** `[OPEN]` It is
+per-character, starts at 0x40, and ascends; that is all this says.
+
+### The extents `[ROM]`
+
+| char | id | table | records | box ids | bound |
+|---|---|---|---|---|---|
+| Bulleta | 0x00 | 0x09250A | 58 | 0x00-0x39 | terminator |
+| Demitri | 0x01 | 0x093EF4 | 83 | 0x00-0x52 | terminator |
+| Gallon | 0x02 | 0x095FDE | 72 | 0x00-0x47 | terminator |
+| Victor | 0x03 | 0x097D28 | 120 | 0x00-0x77 | terminator |
+| Zabel | 0x04 | 0x09AF2A | 94 | 0x00-0x5D | terminator |
+| Morrigan | 0x05 | 0x09F390 | 100 | 0x00-0x63 | terminator |
+| Anakaris | 0x06 | 0x0A17AE | 69 | 0x00-0x44 | terminator |
+| Felicia | 0x07 | 0x0A2B70 | 113 | 0x00-0x70 | terminator |
+| Bishamon | 0x08 | 0x0A67AA | 104 | 0x00-0x67 | terminator |
+| Aulbath | 0x09 | 0x0A828C | 67 | 0x00-0x42 | terminator |
+| Sasquatch | 0x0A | 0x0A9822 | 86 | 0x00-0x55 | terminator |
+| Hyper Zabel | 0x0B | 0x0ABA74 | 24 | 0x00-0x17 | next block |
+| Q-Bee | 0x0C | 0x0AC1AE | 65 | 0x00-0x40 | terminator |
+| Lei-Lei | 0x0D | 0x0ADA24 | 72 | 0x00-0x47 | terminator |
+| Lilith | 0x0E | 0x0AED3E | 118 | 0x00-0x75 | terminator |
+| Jedah | 0x0F | 0x0B1138 | 70 | 0x00-0x45 | terminator |
+
+**Hyper Zabel is the exception and it is not a failure**: its whole block is
+only 0x300 bytes, all 24 records are structurally valid, and the next
+character's directory arrives before any terminator. The block bound *is* the
+extent there.
+
+The block bound itself now rests on two facts checked for all 16 rather than
+guessed from two: **the attack table is the highest-addressed of the five**
+for every character, and **the directory bases ascend with CHAR_ID**.
+`--verify` asserts both, so a future ROM change that breaks either is caught
+rather than silently producing wrong extents.
+
+### NEGATIVE RESULT: "does this look like a record" does not work `[ROM]`
+
+Rejecting records whose `rad_x`/`rad_y` look implausibly large cuts **Bulleta
+at 0x36 and Lei-Lei at 0x35, and both are wrong** -- the records immediately
+after them are plainly still moves. Bulleta has a legitimate `rad_x` of
+`0x0FFF` and Lei-Lei one of `0x0190`. Recorded because it is a tempting test
+and it fails quietly: a plausibility filter on real game data mostly measures
+the filter author's imagination. This joins `+0x10 == 1` (Phase 7) on the
+list of things not to retry.
+
+### The survey, re-run in bounds -- the retraction was the artifact `[ROM]`
+
+The claim was that `+0x0C`/`+0x0D`/`+0x19` are separable fields; it was half
+retracted when divergence was seen climbing 6% -> 16% -> 32% -> 35% with box
+id, "consistent with reading past each table's end". It was exactly that.
+
+|  | records | `+0x0C != +0x0D` | `+0x0C != +0x19` |
+|---|---|---|---|
+| unbounded (to the next block) | 4422 | 52.1% | 68.9% |
+| **in bounds** | **1315** | **7.9%** | **24.9%** |
+
+The in-bounds numbers reproduce the ORIGINAL survey almost exactly -- it
+reported `+0x0D` equal to `+0x0C` in 92% of records (8% divergence, measured
+7.9%) and `+0x19` equal in 77% (23% divergence, measured 24.9%). **So the
+original claim stands and the retraction is withdrawn**: `+0x0D` and `+0x19`
+are separate fields from `+0x0C`, and the runaway divergence was an artifact
+of surveying past the table ends.
+
+Divergence by box-id quartile, in bounds:
+
+```
+ids 0x00-0x1D  n=474   0C!=0D   2.5%   0C!=19  10.5%
+ids 0x1D-0x3B  n=463   0C!=0D   8.0%   0C!=19  31.3%
+ids 0x3B-0x59  n=298   0C!=0D  16.8%   0C!=19  35.6%
+ids 0x59-0x77  n=115   0C!=0D   7.8%   0C!=19  33.9%
+```
+
+**Sharpening `+0x0C` vs `+0x0D` specifically.** Across all 16 characters there
+are 256 in-bounds records at box id `< 0x10`, and **zero** of them have
+`+0x0C != +0x0D`. So the handoff doc's observation survives exactly as
+stated: low-id records never separate the two. What changes is the status of
+the 104 that do -- they are now known to sit INSIDE verified extents, so
+"past-end contamination" is no longer available as an explanation for them.
+The counterexamples stand, and `+0x0C`/`+0x0D` are separable fields; the
+separation simply only shows up at higher box ids, where the specials live.
+That is a claim about where to look, not a licence to quote a global ratio.
+
+A climb remains, but it **plateaus and then falls** instead of running away.
+That is the shape "high ids are specials, and specials break the tier
+lookup" predicts (Phase 6 showed exactly that for Demon Cradle), and it is
+not the shape reading garbage produces. The two confounds the retraction
+could not separate -- "past the table end" vs "a non-normal move" -- are now
+separated, and it was the first one doing the damage.
+
+Still `[OPEN]`: whether ES-ness is encoded as a strength byte. `+0x0C` is
+only 0/1/2 at low ids, and the `04/05/06` values live exactly where real
+ES/EX records would; that question is untouched by this and needs live
+capture of an ES move's box id, not more ROM reading.
+
+### The guard `[ROM]`
+
+`tools/ghidra_rom.py --record` now refuses to hand back plausible-looking
+bytes without saying what they are:
+
+```
+$ python3 tools/ghidra_rom.py 0x0949F4 --record
+# character : Demitri (id 0x01)
+# table     : 0x093EF4  attack / per-move properties
+# box id    : 0x58
+# extent    : 0x52 max (83 records, bound by terminator)
+# source    : ROM (table address live-confirmed)
+WARNING: 0x0949F4 is Demitri box id 0x58, PAST the verified extent (0x52).
+The bytes below are not a move record -- do not survey them as one.
+```
+
+It exits 3 on an out-of-bounds read, and warns separately when the address is
+not record-aligned (the `+0xNN` labels would not line up with the struct).
+`source` distinguishes a live-confirmed table address (Demitri, Morrigan)
+from a derived one (the other 14).

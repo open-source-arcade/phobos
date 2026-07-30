@@ -411,11 +411,57 @@ def main() -> int:
         start = int(a.start, 16)
         end = int(a.end, 16) if a.end else start + 0x20
         b = dump_data(start, end)
+
+        # PROVENANCE, and the out-of-bounds guard.
+        #
+        # A dump past a table's end returns plausible-looking bytes rather than
+        # an error, and that is not hypothetical: a survey of "936 records" was
+        # used to claim +0x0C/+0x0D/+0x19 are separable fields and then half
+        # retracted, because divergence climbed with box id in exactly the way
+        # reading past each table's end would produce. Saying which character,
+        # which box id, and whether it is IN BOUNDS is what stops that
+        # happening silently again.
+        #
+        # Imported lazily: box_tables_from_rom imports this module, and this
+        # only runs long after import.
+        prov = None
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import box_tables_from_rom as bt
+            prov = bt.locate(start)
+        except Exception as e:                    # noqa: BLE001
+            print(f"# provenance unavailable ({type(e).__name__}: {e})")
+
+        if prov:
+            src = ("ROM (table address live-confirmed)" if prov["live_confirmed"]
+                   else "ROM (table address derived, not live-confirmed)")
+            print(f"# character : {prov['character']} (id 0x{prov['char_id']:02X})")
+            print(f"# table     : 0x{prov['table']:06X}  attack / per-move properties")
+            print(f"# box id    : 0x{prov['box_id']:02X}"
+                  + ("" if prov["aligned"]
+                     else f"  (+{prov['byte_in_record']} bytes -- NOT record-aligned)"))
+            print(f"# extent    : 0x{prov['extent'] - 1:02X} max ({prov['extent']} "
+                  f"records, bound by {prov['method']})")
+            print(f"# source    : {src}")
+            if not prov["in_bounds"]:
+                print(f"WARNING: 0x{start:06X} is {prov['character']} box id "
+                      f"0x{prov['box_id']:02X}, PAST the verified extent "
+                      f"(0x{prov['extent'] - 1:02X}). The bytes below are not a "
+                      f"move record -- do not survey them as one.")
+            if not prov["aligned"]:
+                print(f"WARNING: 0x{start:06X} is {prov['byte_in_record']} bytes "
+                      f"into a record, so the +0xNN offsets below do not line up "
+                      f"with the struct fields.")
+
         for off, v in enumerate(b):
             print(f"+0x{off:02X}  0x{start+off:06X}  {v:02X}")
         if a.json:
-            Path(a.json).write_text(json.dumps({"start": start, "end": end, "bytes": b}))
-        return 0
+            out = {"start": start, "end": end, "bytes": b}
+            if prov:
+                out["provenance"] = prov
+            Path(a.json).write_text(json.dumps(out))
+        # Exit non-zero on an out-of-bounds read so a shell chain notices.
+        return 3 if (prov and not prov["in_bounds"]) else 0
 
     if not a.end:
         ap.error("end is required (or use --where/--record)")

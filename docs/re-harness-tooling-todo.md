@@ -9,7 +9,19 @@ hypotheticals.
 Read `CLAUDE.md` first. These features mostly exist to make its hardest-won
 rules **structural instead of advisory**.
 
-**Status: Feature 1 is built (`scripts/dev/timeline.lua`); 2, 3, 4 not started.**
+**Status: all four are built.** 1 `scripts/dev/timeline.lua`, 2
+`scripts/dev/tape.lua` + `tools/tape.py`, 3 `box_tables_from_rom.py --bounds`
++ the `ghidra_rom.py --record` guard, 4 `scripts/dev/situation.lua`.
+
+Two acceptance criteria remain UNVERIFIED because they need a live emulator
+run, which was deliberately not taken: that the migrated
+`investigate_move_advantage_sweep.lua` still reproduces **Demitri LP
+startup=8 atkrecov=18 hitstun=30 advantage=+12**, and that running it at two
+`MOVE_ADV_SITUATION` presets produces a documented difference in the captured
+`box_id`. Everything off-emulator is verified — `lua scripts/tests/run.lua`
+covers timeline, tape and situation, and Feature 3's claims are checked by
+`box_tables_from_rom.py --verify`.
+
 They are independent, but compose: 2 renders what 1 declares, and 4 supplies
 the phases 1 sequences. Together 1 and 2 address the stated want — *"I'd like
 to view any actions you're running and help confirm orders of operations"* —
