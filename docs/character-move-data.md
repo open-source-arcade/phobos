@@ -216,19 +216,53 @@ Where records are named, use the names.
 
 ---
 
-## 7. Uncatalogued region `[OPEN]`
+## 7. The region past Jedah's table — mapped `[ROM]`
 
-`0x0B19F8`–`0x0B9138`, past Jedah's table, holds a projectile/extra-box region
-with **29 named box records** interleaved with `Projectile_Boxes` and
-`Hurtboxes` markers — `MO_SoulFist`, `MO_ES-SoulFist-Air`, `BU_LP_Missile`,
-`SAS_LP-BigBreath`, `SAS_DF-Penguins` and others. Plus `handicap_dmg_modifier`
-(`0x0B8140`) and 12 `defense_bonus_table` rows.
+Previously `[OPEN]`. It is **not one structure**, and `0x0B9138` was never a
+boundary — it is `Jedah_table + 0x8000`, the scan cap our own tool uses for the
+last character.
 
-**This region appears in no extent table we have.** It is where a projectile's
-own boxes live, and it is annotated but uncatalogued. Extending
-`box_tables_from_rom.py` to cover it is the obvious next step.
+| range | owner | what |
+|---|---|---|
+| `0x0B19F8`–`0x0B3220` | Jedah | throw-position block |
+| `0x0B3220`–`0x0B3350` | Jedah | attack-sound table |
+| `0x0B3350`–`0x0B50FA` | **Oboro Bishamon** | complete alternate box block (directory index `0x18`) |
+| `0x0B50FA`–`0x0B7220` | 13 characters | **projectile box blocks** |
+| `0x0B7220`–`0x0B8140` | — | velocity/vector tables, not boxes |
+| `0x0B8140`– | — | `handicap_dmg_modifier`, `defense_bonus_table` |
 
----
+### Projectile boxes are per-character, same five-slot shape
+
+`SetProjectileBoxes` (`0x0546A4`) is `loadPlayerBoxes` for objects: identical
+body, but keyed on `obj+0x9C` (the owner's `CHAR_ID`) into
+`CharDirectories.PROJECTILE_BOXES` (`0x0BDA7A`). Same five slots, same swapped
+push/attack order, same 32-byte records.
+
+Verified across all 16. The annotated names land on exact 32-byte boundaries
+from the independently derived bases — `MO_SoulFist` is slot 1 off `0x0B5766`,
+`SAS_EX-BigTrap` slot 1 off `0x0B6500`, `BU_ST.HK` slot 15 off `0x0B513C`.
+
+**Three characters alias their projectile boxes to their own player attack
+table**: Demitri (`0x093EF4`), Zabel (`0x09AF2A`), Hyper Zabel (`0x0ABA74`).
+
+Four blocks are unlabelled in the annotations and are now derived: Q-Bee
+`0x0B6760`, Lei-Lei `0x0B6902`, Lilith `0x0B6F60`, Jedah `0x0B70AE`.
+
+**Record counts are NOT established.** The `+0x0A/+0x0B` terminator heuristic
+overruns into the next character's block, and unlike the player tables there is
+no throw block behind them to act as a hard bound. Do not publish counts.
+
+### So can two attack boxes be live at once?
+
+**Not within one object** — a frame carries one slot id, a record holds one
+box. **Yes across objects**: a projectile is a separate object with its own
+`+0x8C` table, and collision walks the object bucket running attack-vs-hurt per
+object. For Demitri, Zabel and Hyper Zabel that second box is drawn from *the
+same table as the player's own moves*.
+
+**How the object gets created is `[OPEN]`.** An earlier reading attributed it to
+animation frame `+0x16`; that field is the attack-sound id (see §9), so the
+spawn path is undetermined.
 
 ## 8. What is still open
 

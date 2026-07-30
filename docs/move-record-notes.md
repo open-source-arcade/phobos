@@ -2453,3 +2453,84 @@ specific worry that held publication back; it is resolved.
   per-index startup-timer table. A short forward window misses it.
 
 Neither affects the current implementation, which keys on the loader `jmp`.
+
+---
+
+## Phase 20: the region past Jedah's table, and an A/B test of our own workflow `[ROM]`
+
+Two agents, identical task, one difference: one was given
+`docs/dasm/WORKFLOW.md`, the other explicitly denied it. An oracle (the
+annotated names in the region and their spans) was fixed in writing **before**
+either reported, so it could not be tuned to fit.
+
+### The region
+
+`0x0B19F8`-`0x0B9138` is five structures, not one, and `0x0B9138` is not a
+boundary -- it is `Jedah_table + 0x8000`, our own scan cap. Full map in
+`docs/character-move-data.md` §7.
+
+The finding with the most leverage: **`--bounds`' "terminator" is the throw-
+position block**, and its address is just `THROW_POSITION[char_id]`
+(`0x0BE27A`). Verified 15/16; Hyper Zabel is the exception because his block
+lives inside Zabel's at `+0x40` -- which also explains Zabel's "0x0080 first
+entry", never a quirk, just a 32-entry header. **The extent can be read rather
+than scanned.**
+
+### The disagreement, and how it was settled
+
+Both agents decoded the same code for animation frame `+0x16`: index
+`0x0BF41A[char]`, 8-byte records, an alternate id used when `0xBC(a5)` is set,
+and values 3/4 XOR-swapped by facing. They disagreed on what the table IS:
+
+- **sound-effect table** (control), closing the old `[OPEN]` on `+0x16`
+- **object-spawn table** (workflow agent), which became step 1 of its four-step
+  answer to "can two attack boxes be live at once"
+
+Settled from the ROM rather than by preferring a source. `0x004CE2` conditionally
+adds `0x300` and jumps to `0x003316`, which computes `X(a6) - X(a3)`, clamps to
+`[0, 0x17F]` -- **383, the CPS2 screen width** -- indexes a byte table at
+`0x003366`, and ORs the byte into the high half of `d2`. That table is a
+monotonic ramp `9 -> 23`: **fifteen stereo pan positions, left to right.**
+
+**It is audio.** Object spawning does not clamp to screen width and compute a
+pan byte. The control was right.
+
+Note what the losing side overrode: the Ghidra label is
+`character_attack_sounds?`. **The question mark was doing real work.**
+
+### What the experiment says about the workflow doc
+
+Uncomfortable, and worth writing down rather than filing away:
+
+- Both agents were byte-accurate everywhere checked (12/12 and 7/7), both hit
+  6/6 on the oracle, and both independently found the throw-directory bound.
+- **The agent WITH the doc made the more consequential error**, and made it at
+  precisely the step flagged in advance as the doc's weakest -- "apply a
+  structural discriminator", which is a principle rather than a procedure.
+- The control's distinguishing behaviour was **restraint**: it refused to
+  publish projectile record counts because the terminator overruns, and it
+  graded its own cross-check as "too weak to be evidence, read the code
+  instead". Neither is in the doc.
+
+So the doc did not transfer the thing that mattered. Sections on the mechanical
+traps (image choice, address convention, read-what-exists) are cheap and worth
+keeping; the narrative sections were a retelling of that day's mistakes and did
+not generalise. Cut accordingly.
+
+**The one rule that would have prevented the error, now added:** a hedged
+annotation -- a `?` in the label -- is a hypothesis. If a conclusion depends on
+it, decode the callee. Both agents reached `0x0BF41A`; only one followed the
+call.
+
+### Dead ends, recorded so they are not re-paid
+
+- `0x0B9138` is a scan artefact, not a structure boundary.
+- `0x0B7220`-`0x0B8140` is velocity/vector tables, not boxes.
+- Oboro's throw block (`0x0B47A2`) is byte-identical to Bishamon's normal one
+  and appears to be pointed at by nothing; his sound table differs from
+  Bishamon's in **3 bytes**. Whether either is dead is `[OPEN]`.
+- Projectile attack-table record counts are **not** bounded by the
+  `+0x0A/+0x0B` heuristic -- it overruns into the next block, and there is no
+  throw block behind a projectile block to bound it. Do not publish counts.
+- What writes `CHAR_ID = 0x18` was not determined; it is neither an immediate
+  nor a bit-set on `+0x382`.
