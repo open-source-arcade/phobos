@@ -105,6 +105,17 @@ MemoryMap.Player = {
   ANIM_TIMER             = 0x020, -- byte, advances ~every displayed frame -- the per-frame driver
   ANIM_NEW_FLAG          = 0x021, -- byte, flips when a new animation begins (36/36, 100%)
 
+  -- Base of THIS character's move-data table: a numbered list of 32-byte
+  -- slots, one per attacking moment (damage, hitbox, stagger). Which slot the
+  -- current animation frame uses is the frame's own SLOT_ID byte, and the
+  -- address is base + SLOT_ID*32. Per-character; Demitri reads 0x093EF4,
+  -- Morrigan 0x09F390. Slot COUNT is per-character too and is bounded by
+  -- tools/box_tables_from_rom.py --bounds (Demitri 83, Bishamon 104); reading
+  -- past the end returns bytes that still look like a valid slot.
+  -- Long known as the "Attack Box Table Pointer" -- it is that AND the
+  -- per-move properties table; same bytes, one table. See MemoryMap.MoveRecord.
+  MOVE_DATA_TABLE        = 0x08C, -- longword, pointer into ROM
+
   -- IT IS THE GRAPHICS BANK AFTER ALL, and it is a WORD. The community label
   -- was right; the disproof was the bug. SetPlayerGraphicsBank (0x0282B8) is
   -- four instructions:
@@ -188,6 +199,13 @@ MemoryMap.Player = {
   THROW_INVULN_TIMER     = 0x143, -- byte
   CURSE_TIMER            = 0x156, -- word
   MASH_TIMER             = 0x15C, -- word
+  -- The renda ("mash a light attack repeatedly") pair. RENDA_WINDOW gates the
+  -- accumulation entirely: while it is 0 -- which is the case for any first,
+  -- isolated hit -- the accumulate site (0x0182B4) never executes and
+  -- MoveRecord.RENDA_STEP is never read. Measured: 0 fires across every
+  -- isolated hit of all six Demitri normals. See docs/move-record-notes.md.
+  RENDA_WINDOW           = 0x15E, -- byte ~= 0 opens the accumulation branch
+  RENDA_COUNTER          = 0x161, -- byte, running total RENDA_STEP is added into
   PUSHBLOCK_COUNTER      = 0x170, -- byte
   IS_TECH_HIT            = 0x171, -- byte ~= 0
   REVERSAL               = 0x174, -- byte
@@ -231,6 +249,72 @@ MemoryMap.Player = {
   PROJECTILE_INITIATING  = 0x0AC, -- byte ~= 0, adjacent to the injected-move-data trio (autoguard.lua)
 
   PROXY_BLOCK_TRIGGER    = 0x154, -- byte ~= 0: supers that force a proxy-block check (autoguard.lua)
+}
+
+-- ---------------------------------------------------------------------
+-- MoveRecord -- one entry in a character's move-data table
+-- ---------------------------------------------------------------------
+--
+-- NOT P1_BASE/P2_BASE-relative. These are offsets INSIDE one 32-byte slot of
+-- the table at Player.MOVE_DATA_TABLE, i.e.
+--
+--     slot_addr = read_long(player + MemoryMap.Player.MOVE_DATA_TABLE)
+--                 + slot_id * MemoryMap.MoveRecord.SIZE
+--
+-- where slot_id is the current animation frame's own SLOT_ID byte. One slot
+-- per attacking moment, so a multi-hit move spans several, and a move's
+-- damage can differ by 1 between them -- which sub-frame connected depends on
+-- SPACING, so any live reading must state the distance it was taken at.
+--
+-- Names here follow the repo rule: say what is CONFIRMED, and use a neutral
+-- FIELD_<offset> name for anything whose meaning is not established. A
+-- confident name on an unconfirmed field is how +0x1C spent a year being
+-- called a recovery constant. Full working notes: docs/move-record-notes.md.
+MemoryMap.MoveRecord = {
+  SIZE = 0x20, -- 32 bytes per slot
+
+  -- Geometry. Matches cps2-hitboxes.lua's long-standing layout.
+  BOX_GEOMETRY     = 0x00, -- 0x00..0x07, the attack box itself
+
+  -- Damage, confirmed against the published per-character tables for 11
+  -- single-hit normals over two characters. Published "damage" is the TOTAL,
+  -- so RED = damage - WHITE. Comparing RED to the published total directly is
+  -- what made this look like a near-miss for a long time.
+  RED_DAMAGE       = 0x08, -- byte, permanent (unrecoverable) damage
+  WHITE_DAMAGE     = 0x09, -- byte, temporary (recoverable) damage
+
+  SLOT_ID_ECHO     = 0x0A, -- byte; the animation frame's SLOT_ID also lives here
+
+  -- On NORMAL moves these three are byte-identical copies of the same 0/1/2
+  -- strength tier (LP==LK, MP==MK, HP==HK, and identical across characters).
+  -- They are genuinely separable -- counterexamples exist inside verified
+  -- table bounds -- but only at higher slot numbers, where specials live.
+  -- Treating agreement on a normals-only sample as proof of identity is the
+  -- mistake that had to be retracted once already.
+  STRENGTH_TIER_A  = 0x0C, -- byte
+  STRENGTH_TIER_B  = 0x0D, -- byte
+  STRENGTH_TIER_C  = 0x19, -- byte
+
+  FIELD_11         = 0x11, -- byte, scales with tier on normals; unidentified
+  FIELD_12         = 0x12, -- byte, ditto
+  FIELD_14         = 0x14, -- byte; 9 on Demitri's LMH specials, 0 on their ES
+  FIELD_16         = 0x16, -- byte, BOOLEAN: only 0/1 across all 1315 in-bounds
+                           -- slots. Zero on normals AND on supers, nonzero on
+                           -- specials and ES -- so it does NOT mean "special".
+  FIELD_17         = 0x17, -- byte, 48 distinct values -- a magnitude, not a flag
+  FIELD_1A         = 0x1A, -- byte, 8 distinct values
+  FIELD_1E         = 0x1E, -- byte, a BITFIELD (observed 0x08/0x10/0x20/0x30/
+                           -- 0x60/0x80/0xFF, and 0x30 == 0x10|0x20). Demitri's
+                           -- ES moves set 0x10, but 12 of 16 characters never
+                           -- set it at all, so it is not an ES marker.
+  FIELD_1F         = 0x1F, -- byte, 7 distinct values
+
+  -- DISPROVED as a general recovery constant. Its ONLY reader is 0x0182B4,
+  -- the renda accumulator, which is gated on the defender's Player.RENDA_WINDOW
+  -- already being nonzero -- so it does nothing on an isolated hit. It IS a
+  -- real per-move value (Demon Cradle reads 70, off the normals' 20/30/40
+  -- ladder). Both halves hold; neither implies the other.
+  RENDA_STEP       = 0x1C, -- byte, added to Player.RENDA_COUNTER while mashing
 }
 
 -- System-level toggles that aren't part of the per-player struct at all
