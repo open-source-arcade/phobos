@@ -2161,3 +2161,30 @@ Consequences:
 The general lesson is the one this document keeps re-learning: *"counts the
 same transition"* is not *"sees the same data"*. The clock is part of the
 measurement.
+
+### Every row now records the distance it was taken at `[MEASURED]`
+
+The conclusion above -- *"any per-move record read live must state the spacing
+it was captured at"* -- was a recommendation with nothing implementing it.
+Now `Situation`'s verify phase stamps the **measured** distance onto each
+rep's result, and the sweep gives it a column:
+
+```
+rep  spacing  startup  atkrecov  hitstun  advantage  box_id
+lp        33        8       17       30        +13    0x01
+mp        33       11       37       41         +4    0x03
+hp        33       16       59       49        -10    0x05
+# situation: point_blank_hit (declared spacing 36, measured 33/33/33)
+```
+
+**The declared number is not the measured number, at either preset**:
+`point_blank_hit` declares 36 and measures 33; `mid_range_hit` declares 60 and
+measures 57. Both off by exactly one walk step (3), because a preset's
+`spacing = N` means "at most N" and the gate fires on the first tick inside
+the bound, after which releasing the stick settles one step closer.
+
+So every table in this document written before today is labelled with a
+distance the players were not at. Going forward the log prints both, and
+`spacing` travels with the row into the NDJSON stream -- a table of results
+without its distance is not comparable to another table of results, and that
+is not a style preference: it cost two sessions and produced one retraction.

@@ -538,6 +538,18 @@ function Situation.reach(spec, opts)
         ctx.abort("situation: " .. tostring(why))
         return false
       end
+      -- Stamp the ACTUAL distance onto the rep's result, not the declared one.
+      --
+      -- A preset says `spacing = 36`, which means "at most 36"; the players
+      -- actually come to rest at 33. Everything downstream -- which active
+      -- frame connects, and so startup, hitstun and the box id -- is a
+      -- function of the real number, and this repo's own history is what
+      -- happens without it: Demitri's committed table was measured at mid
+      -- range and Morrigan's at point blank, both labelled neither, and
+      -- reconciling them cost two sessions. A measurement that cannot say how
+      -- far apart the players were is not reproducible, so every row carries
+      -- it from here on.
+      if ctx.result then ctx.result.spacing = ctx.cur.spacing end
       return true
     end,
     timeout = opts.verify_timeout or 5,

@@ -298,7 +298,12 @@ Timeline.run{
       timeout = 600 },
   }),
 
-  columns = {"rep", "startup", "atkrecov", "hitstun", "advantage",
+  -- `spacing` is the distance MEASURED at verify time, not the one declared by
+  -- the preset (which is an upper bound the players sit inside). It earns a
+  -- column because box_id and the whole advantage row are functions of it --
+  -- see move-record-notes.md, where two committed tables turned out to have
+  -- been taken at different distances that neither of them recorded.
+  columns = {"rep", "spacing", "startup", "atkrecov", "hitstun", "advantage",
              "box_id", "table_ptr", "blinks", "a3_hits", "a3_field_0x1c"},
   fmt = {
     advantage     = function(v) return ("%+d"):format(v) end,
@@ -311,8 +316,20 @@ Timeline.run{
     -- Say which situation produced these numbers. Spacing changes which
     -- sub-frame record the box_id capture lands on, so a table of results
     -- without its situation is not comparable to another table of results.
-    log(("# situation: %s (spacing %s)")
-          :format(SITUATION_NAME, tostring(SITUATION.spacing)))
+    --
+    -- Both numbers, because they are not the same number. The preset declares
+    -- an upper bound; the players come to rest one walk step inside it -- 33
+    -- against a declared 36, 57 against a declared 60. Printing only the
+    -- declared value is how a table gets labelled with a distance it was not
+    -- taken at, which is the exact confusion that made Demitri's committed
+    -- table (mid range) and Morrigan's (point blank) irreconcilable.
+    local measured = {}
+    for _, r in ipairs(results) do
+      if r.spacing then measured[#measured + 1] = tostring(r.spacing) end
+    end
+    log(("# situation: %s (declared spacing %s, measured %s)")
+          :format(SITUATION_NAME, tostring(SITUATION.spacing),
+                  #measured > 0 and table.concat(measured, "/") or "unrecorded"))
     log("# (P1 attacker, on-hit; advantage = hitstun - atkrecov)")
 
     -- Post-conditions: assert the thing that was claimed to be measured
