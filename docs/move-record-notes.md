@@ -807,3 +807,56 @@ motion+button sequence and asserts `sub_state == 0x0E`; extending its
 need checking -- a super may report a different ACTION_SUB_STATE than a
 special, and blindly reusing `0x0E` would make a successful super look
 like a failed probe.
+
+### CONFOUND: "high box id" and "past table end" are not distinguishable yet
+
+The retraction above assumed high-id records are past-table-end garbage.
+That assumption is **not established, and there is a direct counterexample**:
+Demon Cradle -- a real, live-captured, verified special -- sits at box id
+**0x25**, far above the `< 0x10` window used as "safe".
+
+Specials live at high ids. So:
+
+- The `< 0x10` window contains essentially only NORMALS. Any statement
+  derived from it ("+0x0C only takes 0/1/2") is a statement about normals,
+  not about the field's range.
+- The rising divergence rate (6% -> 16% -> 32% -> 35% by id bucket) has
+  **two competing explanations** and this data cannot separate them:
+  (a) contamination past each table's end, or (b) real structure -- normals
+  at low ids, specials/ES/EX at high ids, with these fields genuinely
+  diverging more for non-normals.
+
+Both the earlier "209 counterexamples prove separability" claim AND the
+subsequent retraction of it lean on resolving this. **Bounding the tables
+properly is not tidiness -- it is the load-bearing open question** for
+every field-identity claim in this document.
+
+### Is ES encoded as a strength byte? `[OPEN]`, weak evidence against
+
+Per the user's question (ES DP on Demitri = `623PP`, two punches + DP
+motion): is ES-ness just another value in the strength byte, rather than a
+separate mechanism?
+
+Value distribution of `+0x0C`, restricted to `< 0x10` (n=244):
+`00:75  01:69  02:100` -- exactly three values, nothing else.
+Across all ids (n=936, contaminated): `00:391 01:118 02:384 04:38 05:2
+06:2 09:1` -- the 04/05/06/09 values appear ONLY at high ids.
+
+The one confirmed non-normal record (Demon Cradle, id 0x25) reads
+`+0x0C = 02`, i.e. in the normal 0/1/2 range. So the single trustworthy
+data point argues **against** ES/EX being a distinct strength value.
+
+But n=1, and per the confound above the 04/05/06 values sit exactly where
+real ES/EX records would also sit. **Not answerable without probing an
+actual ES move and recording its box id** -- which then also yields a
+confirmed high-id record, and so helps settle the confound itself. Two
+questions, one experiment:
+
+    ES Demon Cradle = 623PP   (Demitri; two punches + DP motion)
+    EX Demon Billion = 263KK  (super; wiki demitri.json "Ex Moves")
+    EX Midnight Bliss = 263PP (super)
+
+Capture each move's box id, then read that record. If ES lands at an id
+whose `+0x0C` is 03/04, the strength-byte hypothesis is confirmed; if it
+reads 0/1/2 like everything else, ES-ness lives somewhere else -- most
+likely in the four special-only bytes.
