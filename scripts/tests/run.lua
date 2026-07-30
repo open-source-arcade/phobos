@@ -49,6 +49,7 @@ local specs = {
   "breakpoints_spec",
   "harness_spec",
   "timeline_spec",
+  "tape_spec",
   "css_grid_spec",
   "streams_spec",
   "savestate_library_spec",

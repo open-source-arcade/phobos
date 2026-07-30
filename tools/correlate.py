@@ -144,7 +144,13 @@ def cmd_diff(records, tag):
             db = json.dumps(b[i].get("d"), sort_keys=True) if i < len(b) else "(absent)"
             if da != db:
                 identical = False
-                print(f"{other}: diverges at record {i}:")
+                # Name the FRAME each side diverged on, not just the record
+                # index. The index says how far in it got; the frame is what you
+                # can go and look at, and for a tape row it is the tick the
+                # probe itself gated on.
+                fa = f"f{a[i].get('f', '?')}" if i < len(a) else "-"
+                fb = f"f{b[i].get('f', '?')}" if i < len(b) else "-"
+                print(f"{other}: diverges at record {i} ({base} {fa}, {other} {fb}):")
                 print(f"  {base}: {da}")
                 print(f"  {other}: {db}")
                 break

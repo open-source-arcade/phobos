@@ -51,6 +51,7 @@
 ]]
 
 local Dev = require 'scripts.dev.harness'
+local Tape = require 'scripts.dev.tape'
 
 local Investigate = {}
 
@@ -78,10 +79,15 @@ Investigate.read_registers = read_registers
 
 -- Stable string form of a watch row, for change detection. Sorted so the
 -- key does not depend on pairs() order.
-local function row_key(values, order)
-  local parts = {}
+--
+-- `input` participates: a tick where the probe started or stopped holding a
+-- button is a transition even when every watched address reads the same, and
+-- suppressing it would hide exactly the ordering question the tape exists to
+-- answer ("did the button go down before the state changed, or after?").
+local function row_key(values, order, input)
+  local parts = { tostring(input) }
   for i = 1, #order do
-    parts[i] = tostring(values[order[i]])
+    parts[i + 1] = tostring(values[order[i]])
   end
   return table.concat(parts, "\1")
 end
@@ -110,19 +116,34 @@ function Investigate.run(spec)
   local rows, seen_key, ticks, changes = {}, nil, 0, 0
   local values = {}          -- reused; a fresh table per tick is garbage
 
+  -- Input recording. Investigate has no phase machine, so probes drive their
+  -- own input; the wrapper is handed back on the run for them to call INSTEAD
+  -- of joypad.set. Never a global patch -- patching joypad.set before the stack
+  -- loads breaks startup outright (scripts/hitbox_fingerprint.lua:51, and
+  -- CLAUDE.md repeats it), so this is opt-in at the call site by construction.
+  local tape = Tape.open{ name = spec.name, roles = spec.roles }
+  run.tape = tape
+  run.press = function(set) return tape:press(set) end
+  run.release = function() return tape:release() end
+
   local function sample(extra)
     ticks = ticks + 1
     for _, k in ipairs(order) do
       local ok, v = pcall(spec.watch[k])
       values[k] = ok and v or nil
     end
-    local key = row_key(values, order)
+    -- Consumed, not merely read: an input label describes the tick it was
+    -- pressed on. Leaving it set would smear one press across every later tick
+    -- and make the tape claim a button was held when it was tapped.
+    local input = tape.pending_input or "-"
+    tape.pending_input = nil
+    local key = row_key(values, order, input)
     -- Change-only: identical consecutive samples say nothing, and a
     -- 600-tick run of them buries the transitions that do.
     if key ~= seen_key then
       seen_key = key
       changes = changes + 1
-      local row = { tick = ticks }
+      local row = { tick = ticks, input = input }
       for _, k in ipairs(order) do row[k] = values[k] end
       if extra then for k, v in pairs(extra) do row[k] = v end end
       rows[#rows + 1] = row
