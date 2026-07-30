@@ -325,6 +325,78 @@ H.test("dev-harness: state_path names every place it looked when a state is miss
      "the error must list the candidates, so a wrong root is visible at a glance")
 end)
 
+--[[ The two-cwd rules.
+
+  FBNeo runs a script with cwd = the script's own directory, but every callback
+  (the frameskip tick stream, where per-rep reloads live) runs with cwd = the
+  checkout root. Measured, not assumed: an offscreen probe io.open'd the same
+  spellings in both contexts, and "../dev-scripts/savestates/" works only in
+  the first while "dev-scripts/savestates/" works only in the second.
+
+  These pin the consequences: both families are probed, resolution is never
+  cached, and an explicit path that stops resolving falls back to its basename
+  instead of failing -- which is what rescues the ~26 scripts that hardcode the
+  script-dir-relative spelling.
+]]
+H.test("dev-harness: state_path finds a state under a checkout-root spelling", function()
+  local _, restore = stub_io{["dev-scripts/savestates/vsavj_p1_morrigan.fs"] = true}
+  eq(Dev.state_path("morrigan"), "dev-scripts/savestates/vsavj_p1_morrigan.fs")
+  restore()
+end)
+
+H.test("dev-harness: state_path re-probes rather than caching a resolved path", function()
+  local _, restore = stub_io{["../dev-scripts/savestates/vsavj_p1_morrigan.fs"] = true}
+  eq(Dev.state_path("morrigan"), "../dev-scripts/savestates/vsavj_p1_morrigan.fs")
+  restore()
+  -- Same call, the other cwd. A cached answer would still name the first.
+  local _, restore2 = stub_io{["dev-scripts/savestates/vsavj_p1_morrigan.fs"] = true}
+  eq(Dev.state_path("morrigan"), "dev-scripts/savestates/vsavj_p1_morrigan.fs")
+  restore2()
+end)
+
+H.test("dev-harness: an explicit path that no longer resolves falls back to its basename", function()
+  -- Exactly the shape the probes hardcode, read from the wrong cwd.
+  local _, restore = stub_io{["dev-scripts/savestates/vsavj_p1_demitri.fs"] = true}
+  eq(Dev.state_path("../dev-scripts/savestates/vsavj_p1_demitri.fs"),
+     "dev-scripts/savestates/vsavj_p1_demitri.fs")
+  restore()
+end)
+
+H.test("dev-harness: VSAV_SAVESTATE_DIR is probed ahead of every built-in root", function()
+  local realget = os.getenv
+  os.getenv = function(n)
+    if n == "VSAV_SAVESTATE_DIR" then return "/states" end
+    return realget(n)
+  end
+  local _, restore = stub_io{["/states/vsavj_p1_morrigan.fs"] = true,
+                             ["../dev-scripts/savestates/vsavj_p1_morrigan.fs"] = true}
+  eq(Dev.state_path("morrigan"), "/states/vsavj_p1_morrigan.fs")
+  restore()
+  os.getenv = realget
+end)
+
+H.test("dev-harness: load_state reports a (false, err) load as failure", function()
+  local _, restore_io = stub_io{["../dev-scripts/savestates/vsavj_p1_morrigan.fs"] = true}
+  local _, restore_ss = stub_load(function() return false, "could not load 'x'" end)
+  local path, err = Dev.load_state("morrigan")
+  restore_ss(); restore_io()
+  eq(path, nil, "a load that returned false is not a load")
+  ok(string.find(err, "could not load 'x'", 1, true) ~= nil,
+     "and the underlying reason must survive, not be replaced by a generic one")
+end)
+
+H.test("dev-harness: load_state accepts a build that returns nothing", function()
+  -- Builds predating the (ok, err) return give back no values. That is "cannot
+  -- tell us", not "failed" -- reporting it as failure would break every probe
+  -- on an older emulator.
+  local _, restore_io = stub_io{["../dev-scripts/savestates/vsavj_p1_morrigan.fs"] = true}
+  local seen, restore_ss = stub_load(function() return end)
+  local path = Dev.load_state("morrigan")
+  restore_ss(); restore_io()
+  eq(path, "../dev-scripts/savestates/vsavj_p1_morrigan.fs")
+  eq(#seen, 1, "and it must actually have attempted the load")
+end)
+
 H.test("dev-harness: begin() aborts when the savestate cannot be found at all", function()
   stub()
   set_char(1, 0x01)

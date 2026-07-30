@@ -287,9 +287,13 @@ function Timeline.run(spec)
     }
   end
 
-  -- Resolve once. Dev.begin already proved this path loads, so per-rep reloads
-  -- reuse the resolved form instead of re-probing the roots every rep.
-  local state_path = spec.savestate and Dev.state_path(spec.savestate) or nil
+  -- Deliberately NOT resolved once here. Dev.begin's load happens at script-load
+  -- time, where cwd is the script's directory; every per-rep reload happens
+  -- inside the frameskip callback, where cwd is the checkout root. A path that
+  -- resolved in the first context does not resolve in the second, and caching
+  -- it is exactly how reps 2..N silently loaded nothing and measured the tail
+  -- of rep 1. Dev.load_state re-probes at the moment of use. See the two-cwd
+  -- note in scripts/dev/harness.lua.
 
   local results = {}
   local ctx = {
@@ -361,12 +365,17 @@ function Timeline.run(spec)
       run.streams:emit(spec.name .. ".result", { results = results })
     end
 
-    local completed = 0
+    local completed, reloaded = 0, 0
     for _, r in ipairs(results) do
       if not (r.timed_out or r.abort) then completed = completed + 1 end
+      if not r.reload_failed then reloaded = reloaded + 1 end
     end
     Dev.check(run, #results == #reps, "every rep was attempted")
     Dev.check(run, completed == #results, "every rep completed (no timeouts or aborts)")
+    -- A rep whose reload failed ran from wherever the previous rep left off. It
+    -- produces numbers, and they look exactly like the others -- which is how
+    -- three drifted reps once passed for three clean ones. Assert it.
+    Dev.check(run, reloaded == #results, "every rep started from a freshly loaded savestate")
     if spec.reduce then
       local ok, err = pcall(spec.reduce, results, log, run)
       if not ok then log("# reduce error: " .. tostring(err)) end
@@ -397,12 +406,15 @@ function Timeline.run(spec)
     end
     -- Reload before the phases run, so a rep starts from the same state the
     -- previous one did rather than from wherever the previous one left off.
-    if state_path and spec.reload_between_reps ~= false then
-      local ok, err = savestate.load(state_path)
+    if spec.savestate and spec.reload_between_reps ~= false then
+      local path, err = Dev.load_state(spec.savestate)
       -- A reload that quietly did nothing leaves the rep measuring the tail of
-      -- the previous one. Never silent.
-      if ok == false then
+      -- the previous one. Never silent, and never merely logged: the rows this
+      -- rep goes on to produce are not measurements of what they claim to be,
+      -- so the rep is marked rather than reported as clean.
+      if not path then
         log(("# savestate reload FAILED for rep %d: %s"):format(i, tostring(err)))
+        ctx.result.reload_failed = err
       end
     end
     if spec.on_rep_start then spec.on_rep_start(ctx) end
