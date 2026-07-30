@@ -2291,3 +2291,73 @@ just for the one move noticed in Phase 16.
 **Safe near band across the whole roster is below 6px** (Bulleta's minimum),
 which is impractical; per-character presets driven by this table are the real
 fix. A `far` preset needs to clear 64 (Victor's maximum).
+
+---
+
+## Phase 18: adjacency is the NORM -- Phase 12 over-generalized from one example `[ROM]`
+
+Sasquatch's records are annotated (69 of them, under the **`SAS_`** prefix --
+which is why every `SA_` prefix search found nothing). Twenty-one of them name
+a *specific hit* of a multi-hit move, which is exactly the ground truth Phase 12
+lacked:
+
+```
+SAS_CloseHP      0x05  ->  SAS_CloseHP2ndHit      0x06
+SAS_FarHP        0x07  ->  SAS_FarHP2ndHit        0x08
+SAS_CloseHK      0x0D  ->  SAS_CloseHK2ndHit      0x0E
+SAS_FarHK        0x0F  ->  SAS_FarHK2ndHit        0x10
+SAS_Cr.HP        0x13  ->  SAS_Cr.HP2ndHit        0x14
+SAS_8J.HK        0x1E  ->  SAS_8J.HK2ndHit        0x1F
+SAS_9J.HK        0x26  ->  SAS_9J.HK2ndHit        0x27
+SAS_LK-BigTyphoon 0x3D ->  SAS_LK-BigTyphoon2ndHit 0x3E
+SAS_MK-BigTyphoon1st&3rdHit 0x3F -> ...2ndHit     0x40
+SAS_ES-BigBlow1stHit 0x46 -> 2ndHit 0x47 -> 3rdHit 0x48
+SAS_GC-BigTyphoon 0x4E  ->  SAS_GC-BigTyphoon2ndHit 0x4F
+```
+
+**11 of 11 second-hit records sit in the slot immediately after their base
+move.** Zero exceptions.
+
+### Correcting Phase 12
+
+Phase 12 stated: *"a move's slots are NOT contiguous and need not be near each
+other"*, and drew the conclusion that the class ordering "identifies the class
+of a FIRST hit only". That was generalized from **one** example -- Bishamon's
+`2MP` at slots `0x15` and `0x3B`.
+
+The correct statement: **consecutive hits of a multi-hit move are stored in
+adjacent slots, as the rule.** Bishamon's `2MP` is an outlier, not the pattern,
+and why it reaches `0x3B` is now a specific open question rather than an
+illustration of a general principle.
+
+This is the same error shape as the `+0x1E` ES signature and the class
+ordering: one character's arrangement published as a property of the game. The
+fix each time was the same -- find a second, independent source before
+generalizing. Here that source cost nothing; it was sitting in the annotations.
+
+### Consequence
+
+The class ordering is **less damaged** than Phase 12 implied. Since second hits
+are normally adjacent, they normally fall in the same band as their base move,
+so a band boundary is not routinely crossed by multi-hit moves. It remains true
+that the ordering is not a rule of the game -- Morrigan's super at `0x10`
+(Phase 16) settles that independently and is unaffected by this correction.
+
+### Prefix traps, recorded so they stop costing time
+
+`SAS_` (Sasquatch), `HZA_` (Hyper Zabel handlers), lowercase `Li_` (Lilith).
+Bulleta's and Demitri's record names are largely **unprefixed** (`5LP`,
+`LP_Demon_Cradle`). A search keyed on the two-letter character code misses all
+of these. **Search by address range against the known table extents**, which is
+what `box_tables_from_rom.py --inventory` now does.
+
+### Also newly known
+
+- **Hyper Zabel has 23 named animation blocks**, not 0 as Phase 11 assumed.
+- **Gallon has no `anim_table` annotation at all** -- but `anim-candidates.lua`
+  finds his table structurally, so it exists and is merely unregistered.
+- **`0x0B19F8`-`0x0B9138`** holds a projectile/extra-box region with 29 named
+  box records (`MO_SoulFist`, `BU_LP_Missile`, `SAS_DF-Penguins`, ...) plus
+  `handicap_dmg_modifier` and 12 `defense_bonus_table` rows. **It is in no
+  extent table we have** -- and it is the first place to look for whether a
+  second simultaneous attack box is possible. `[OPEN]`
