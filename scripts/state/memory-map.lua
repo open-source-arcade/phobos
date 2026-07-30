@@ -215,6 +215,20 @@ MemoryMap.Player = {
   -- is input-derived. What it actually means is OPEN -- it is a
   -- proximity-shaped mechanism driven by something that is not proximity.
   NORMAL_VARIANT_SELECT  = 0x103, -- byte, Zabel only so far
+  -- Source of NORMAL_VARIANT_SELECT: TechHit_3Inputs (0x02758C) does
+  -- `move.b 0x123(a6),d0 / andi.w #3,d0 / move.b d0,0x103(a6)`. So whatever
+  -- selects Zabel's standing-normal variant ultimately comes from here.
+  -- Unannotated and unidentified. [OPEN]
+  TECHHIT_INPUT_STATE    = 0x123, -- byte, low 2 bits feed NORMAL_VARIANT_SELECT
+  -- Punch-vs-kick discriminator on the FUSED proximity dispatch sites (Zabel's
+  -- and Lilith's dash attacks): zero selects base 0, nonzero base 6, so one
+  -- comparison serves both button groups. The non-fused sites use two separate
+  -- code sites instead and never read this.
+  NORMAL_GROUP_IS_KICK   = 0x101, -- byte. NOTE: System.CURRENT_STAGE is also
+                                  -- 0x101 but is SYSTEM_BASE-relative -- a
+                                  -- different field entirely. Qualify the base.
+  RENDA_FLAG             = 0x11A, -- byte, annotated "Renda Flag"; guards a
+                                  -- branch in the normal-attack dispatch
   PUSHBLOCK_COUNTER      = 0x170, -- byte
   IS_TECH_HIT            = 0x171, -- byte ~= 0
   REVERSAL               = 0x174, -- byte
@@ -344,6 +358,14 @@ MemoryMap.System = {
   AUTOGUARD_TOGGLE_1 = 0xFF8BB2,
   AUTOGUARD_TOGGLE_2 = 0xFF8BE2,
   CAMERA_BASE = 0xFF8280, -- + 0x20 == camera x, + 0x24 == camera y (timers.lua getHeadBoxTopXY)
+  -- Screen edges, both annotated. Recorded because they are a live TRAP when
+  -- scanning for the proximity dispatch: shared engine code compares these
+  -- against a player's distance-to-opponent with A6 = SYSTEM_BASE, producing
+  -- `cmp.w 0x246(a6),d1`-shaped matches that look exactly like a per-character
+  -- threshold check and sit above a jump table whose offsets read as a
+  -- plausible 3-word threshold table. That published a wrong roster table once.
+  CAMERA_BOTTOM_EDGE = 0xFF8242,
+  CAMERA_RIGHT_EDGE  = 0xFF8246,
   PROJECTILE_COUNT_LIMITER = 0xFFF9BE,
 }
 
@@ -542,6 +564,30 @@ MemoryMap.ExecHooks = {
 MemoryMap.AnimLoaders = {
   LOAD_CANCELABLE_ATTACK_ANIMATION = 0x027E86, -- standing normals
   LOAD_ATTACK_ANIMATION            = 0x027EB8, -- dash attacks; no cancel timers
+}
+
+-- What the CANCELABLE loader adds before falling through into the other one:
+-- two timer tables, indexed char*30 + index. Both annotated, and they are NOT
+-- the same thing -- 0xBEC5A is EX cancels specifically, so "the chain-cancel
+-- tables" (plural) is wrong shorthand for the pair.  [ANNOTATION]
+MemoryMap.CancelTimerTables = {
+  CHAIN_CANCEL_TIMERS = 0x0BE89A,
+  EX_CANCEL_TIMERS    = 0x0BEC5A,
+}
+
+-- The five per-character ANIMATION tables, indexed CHAR_ID*4. Distinct from
+-- the BOX directory at 0x0BD97A (tools/box_tables_from_rom.py owns that one).
+--
+-- Load-bearing: attacks are NOT in the main table. Bishamon's main table holds
+-- 50 animations of which exactly ONE carries an attack slot, so reading `main`
+-- and concluding a character's attacks are unfindable is a real trap that cost
+-- a detour. Read these from the DATA image -- they live below 0x100000.  [ROM]
+MemoryMap.AnimTableDirectories = {
+  MAIN       = 0x0BCE7A,
+  ATTACKS    = 0x0BCEFA,
+  HURT       = 0x0BCF7A,
+  THROW      = 0x0BCFFA,
+  PROJECTILE = 0x0BD07A,
 }
 
 -- char code -> {standing = {punch_site, kick_site}, dash = {site}}.

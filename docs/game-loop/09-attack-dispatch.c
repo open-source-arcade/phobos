@@ -15,8 +15,9 @@
 // ---------------------------------------------------------------------------
 // The two loaders. 0x027E86 FALLS THROUGH into 0x027EB8 -- the earlier entry
 // point only adds chain-cancel timer lookups first (from 0xBE89A / 0xBEC5A,
-// indexed char*30 + index). Both then index the SAME attack-animation pointer
-// array at 0xBCEFA.
+// indexed char*30 + index -- 0xBE89A is chain_cancel_timers, 0xBEC5A is
+// EX_cancel_timers, NOT two halves of one thing). Both loaders then index the
+// SAME attack-animation pointer array at 0xBCEFA.
 //
 // So the choice of entry point IS the classification, and it is how a dispatch
 // site can be told apart mechanically:
@@ -26,7 +27,10 @@
 // ---------------------------------------------------------------------------
 
 void LoadCancelableAttackAnimation(int index) {   // 0x027E86
-    add_chain_cancel_timers(index);              // 0xBE89A / 0xBEC5A
+    // TWO tables, and they are not the same thing: 0xBE89A is
+    // chain_cancel_timers, 0xBEC5A is EX_cancel_timers. Both indexed
+    // char*30 + index. [ANNOTATION]
+    add_cancel_timers(index);                    // 0xBE89A chain, 0xBEC5A EX
     /* falls through */
     LoadAttackAnimation(index);
 }
