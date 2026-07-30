@@ -24,6 +24,28 @@ derivations is `docs/game-loop.md`.
 | `08-move-record.h` | The 32-byte per-move record — what an attack *is* |
 | `09-attack-dispatch.c` | Button press → animation, including **proximity (near/far) normals** |
 
+## The link to the disassembly is checked, not asserted
+
+`docs/dasm/` holds commented listings for the routines these models came from.
+Each listing line carries a byte column, which makes it a falsifiable claim
+about the ROM rather than a note:
+
+```
+0x048612  b26e0130       cmp.w   0x130(a6), d1
+```
+
+```bash
+python3 tools/verify_dasm.py --check    # every byte column vs the program image
+```
+
+A prose cross-reference between pseudocode and disassembly rots silently -- an
+address gets typo'd, a listing gets hand-edited, a claim outlives the
+instruction it described. This one goes red instead. It also reports which
+addresses the pseudocode cites that have **no** committed listing, which is how
+you find the parts of the loop that were modelled without ever being read: as
+of writing that is 93 of 95, nearly all of them in the scheduler and main-loop
+sections inherited from an earlier session.
+
 ## Confidence tags
 
 Used throughout, and they mean what they say:

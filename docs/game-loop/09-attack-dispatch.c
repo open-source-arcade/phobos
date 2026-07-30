@@ -5,6 +5,11 @@
 //   [ANNOTATION] Ghidra label, unverified   [OPEN] not yet decoded
 // ============================================================================
 //
+// EVIDENCE: docs/dasm/attack-dispatch.asm holds the commented listings this
+// was derived from, with byte columns. The link is CHECKED, not asserted --
+// `python3 tools/verify_dasm.py --check` verifies every one of those bytes
+// against the program image, so this model cannot quietly drift from the ROM.
+//
 // NEW SECTION. Nothing in the original pseudocode covered the path between
 // "the player pressed a button" and "an attack animation is playing", which is
 // where proximity normals live. Per-character site addresses are in
