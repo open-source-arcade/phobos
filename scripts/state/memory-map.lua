@@ -206,6 +206,15 @@ MemoryMap.Player = {
   -- isolated hit of all six Demitri normals. See docs/move-record-notes.md.
   RENDA_WINDOW           = 0x15E, -- byte ~= 0 opens the accumulation branch
   RENDA_COUNTER          = 0x161, -- byte, running total RENDA_STEP is added into
+  -- Live distance to the opponent. Annotated "Distance from Opponent" and read
+  -- by the proximity-normal dispatch (see MemoryMap.ProximityDispatch) as
+  -- `cmp.w 0x130(a6),Dn` against a per-character threshold. Unsigned.
+  DISTANCE_TO_OPPONENT   = 0x130, -- word
+  -- Selects Zabel's two-slot standing-normal variant. NOT distance: written by
+  -- TechHit_3Inputs (0x02758C) as `move.b 0x123(a6),d0 / andi.w #3,d0`, so it
+  -- is input-derived. What it actually means is OPEN -- it is a
+  -- proximity-shaped mechanism driven by something that is not proximity.
+  NORMAL_VARIANT_SELECT  = 0x103, -- byte, Zabel only so far
   PUSHBLOCK_COUNTER      = 0x170, -- byte
   IS_TECH_HIT            = 0x171, -- byte ~= 0
   REVERSAL               = 0x174, -- byte
@@ -501,6 +510,63 @@ MemoryMap.ExecHooks = {
   -- overwrites d1 with the configured variant, selecting which Gloomy Puppet
   -- Show comes out. Registered with nil to unhook when disabled.
   LILITH_PUPPET_SHOW_SELECT = 0x4F4F2,
+}
+
+-- ---------------------------------------------------------------------
+-- Proximity-normal dispatch  [ROM]
+-- ---------------------------------------------------------------------
+--
+-- READ THIS BEFORE ARMING ANY OF IT. These addresses are DECODED, not
+-- OBSERVED. They are deliberately not in ExecHooks above, which means "we
+-- hooked it and watched it fire" -- nothing here has been watched. That
+-- distinction is the whole reason breakpoint-catalog.lua is a separate file
+-- from ExecHooks, and merging 15 unproven addresses into 5 proven ones would
+-- throw away the only signal that says which is which.
+--
+-- Arm them with Breakpoints/cpu.setbreak and a run that FIRES them promotes
+-- them; until then treat a silent hook as "we do not know", not as "the code
+-- never runs".
+--
+-- THE MECHANISM (decoded at 0x048612, docs/character-move-data.md §3):
+--
+--     move.b 0x102(a6), d0            ; attack strength
+--     move.w <table>(pc, d0.w), d1    ; THRESHOLD[strength]
+--     cmp.w  Player.DISTANCE_TO_OPPONENT(a6), d1
+--     bcc    +                        ; within  -> keep the CLOSE slot
+--     addq.w #1, d0                   ; beyond  -> slot+1 = the FAR variant
+--   + jmp    <one of the two loaders below>
+--
+-- The far variant is literally close_slot + 1. Which loader a site jumps to IS
+-- the classification: 0x027E86 falls through into 0x027EB8, and taking the
+-- earlier entry point is what adds the chain-cancel timers.
+MemoryMap.AnimLoaders = {
+  LOAD_CANCELABLE_ATTACK_ANIMATION = 0x027E86, -- standing normals
+  LOAD_ATTACK_ANIMATION            = 0x027EB8, -- dash attacks; no cancel timers
+}
+
+-- char code -> {standing = {punch_site, kick_site}, dash = {site}}.
+-- Thresholds live in the ROM next to each site; read them with
+-- `tools/box_tables_from_rom.py --inventory` rather than duplicating them here
+-- (this file owns addresses, the ROM owns the values).
+--
+-- Anakaris, Hyper Zabel and Oboro Bishamon are absent because they genuinely
+-- have no proximity normals -- their standing normals index the animation
+-- directly by strength. Zabel has a dash site but no standing one.
+MemoryMap.ProximityDispatch = {
+  BU = { standing = {0x02D6F0, 0x02D834} },
+  DE = { standing = {0x02FB2E, 0x02FBAC} },
+  GA = { standing = {0x0314A2, 0x031532} },
+  VI = { standing = {0x0338E4, 0x0339CE} },
+  ZA = {                                   dash = {0x0358B2} }, -- fused P+K
+  MO = { standing = {0x038994, 0x038A12} },
+  FE = { standing = {0x03EA74, 0x03EAE0} },
+  BI = { standing = {0x0410CE, 0x041164} },
+  AU = { standing = {0x043836, 0x0439B0} },
+  SA = { standing = {0x0460BE, 0x046120} },
+  QB = { standing = {0x048612, 0x0486D4} },
+  LE = { standing = {0x04AE82, 0x04AEFE} },
+  LI = { standing = {0x04D772, 0x04D7C6}, dash = {0x04D988} }, -- only char with both
+  JE = { standing = {0x05067A, 0x050716} },
 }
 
 -- ---------------------------------------------------------------------
