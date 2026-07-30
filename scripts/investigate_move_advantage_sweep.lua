@@ -31,8 +31,11 @@
   prints the plan without launching anything.
 ]]
 
-local Dev = require 'scripts.dev.harness'
+-- No 'scripts.dev.harness' require: the one thing this probe used it for
+-- directly was Dev.after_ticks for the settle gate, and that moved into
+-- Situation.reach. Timeline still owns Dev.begin/check/finish internally.
 local Timeline = require 'scripts.dev.timeline'
+local Situation = require 'scripts.dev.situation'
 local MemoryMap = require 'scripts.state.memory-map'
 
 local P = MemoryMap.Player
@@ -48,7 +51,33 @@ else
   STRENGTHS = {"lp", "mp", "hp"}
 end
 
-local function x_of(base) return memory.readword(base + P.X_POS) end
+-- THE SITUATION THIS MEASUREMENT REQUIRES, STATED RATHER THAN IMPLIED.
+--
+-- Spacing used to live as the bare constant 36 inside the close_distance gate,
+-- which made it an incidental property of the setup rather than a parameter of
+-- the experiment. It is not incidental: parking the players at minimum pushbox
+-- distance is what makes the EARLIEST active frame connect, and that is why
+-- +0x08/+0x09 read +/-1 against the wiki for some moves. Naming it means the
+-- next reader sees which spacing a number came from, and means the comparison
+-- is one command:
+--
+--     MOVE_ADV_SITUATION=mid_range_hit lemalta test --lua ...
+--
+-- Running the same measurement at two presets is the cheapest available test of
+-- both that +/-1 discrepancy and Morrigan's still-open 5HP anomaly.
+local SITUATION_NAME = os.getenv("MOVE_ADV_SITUATION") or "point_blank_hit"
+local SITUATION = Situation.preset(SITUATION_NAME, {
+  -- P1 attacks, P2 stands neutral so every hit actually connects. Character is
+  -- left to Dev.begin, which derives it from the savestate filename.
+  p1 = { grounded = true, idle = true },
+  p2 = { neutral = true },
+})
+
+-- Re-checked every tick of the measurement. Character and match phase only --
+-- the attack necessarily makes p1 attacking and p2 hurt, and pushback moves
+-- spacing, so holding those would fail by construction (see situation.lua).
+local situation_hold
+
 local function attacking(base) return memory.readbyte(base + P.IS_ATTACKING) ~= 0 end
 local function hurt(base) return memory.readbyte(base + P.BLOCKING_OR_HIT_FLAG) == 0x02 end
 local function thrown(base) return memory.readbyte(base + P.BLOCKING_OR_HIT_FLAG) == 0x06 end
@@ -62,10 +91,9 @@ local function box_id(base)
   return okb and b or nil
 end
 
-local function dx()
-  local d = x_of(P1) - x_of(P2)
-  return d < 0 and -d or d
-end
+-- x_of/dx used to live here for the close_distance gate. Both are Situation's
+-- now (Situation.spacing), which is the point of the migration: spacing is a
+-- declared parameter of the experiment, not a helper local to one probe.
 
 -- DELAY -- the same fudge constants framedata.lua uses (games.[vsav].delay),
 -- so results are directly comparable to what the live trainer would show.
@@ -117,25 +145,19 @@ Timeline.run{
   on_rep_start = function()
     freeze_ticks, prev_bid, prev_tp = 0, nil, nil
     a3_hits, a3_field_0x1c = 0, nil
+    -- Fresh per rep: the reload is exactly what can silently fail, so rep N's
+    -- hold must not inherit rep N-1's verdict.
+    situation_hold = Situation.hold(SITUATION)
   end,
 
-  phases = {
-    -- The savestate reload needs a few ticks to settle before anything read
-    -- from the player struct means anything. This is a deliberate tick count,
-    -- not a state gate, hence the explicit spelling.
-    { name = "settle",
-      until_ = Dev.after_ticks(3),
-      timeout = 60 },
-
-    { name = "close_distance",
-      hold = {"right"},
-      desc = "|p1.x - p2.x| <= 36",
-      gate_value = function(ctx)
-        return ("|dx| was %d, needed <= 36"):format(ctx.cur.dx or -1)
-      end,
-      observe = function() return { dx = dx() } end,
-      until_ = function(ctx) return (ctx.cur.dx or 999) <= 36 end,
-      timeout = 300 },
+  -- Setup is Situation's now: settle, walk to the declared spacing, then VERIFY
+  -- the situation before a single measurement tick runs. The old close_distance
+  -- phase hardcoded "hold right", which silently assumed P1 starts on the left;
+  -- Situation.reach picks the direction from the two x positions. And the
+  -- verify step is new: previously nothing checked that the setup had actually
+  -- worked, so a rep that ended up in the wrong situation was measured anyway
+  -- and surfaced, if at all, as a merely surprising number.
+  phases = Situation.followed_by(Situation.reach(SITUATION, { settle = 3 }), {
 
     { name = "attack",
       -- Hold the strength button briefly (not continuously -- a long hold
@@ -158,6 +180,18 @@ Timeline.run{
       observe = function(ctx)
         local t = ctx.phase_tick
         local r = ctx.result
+
+        -- The situation must hold THROUGH the measurement, not merely at its
+        -- start. A per-rep savestate reload that silently did nothing, or a KO
+        -- mid-move, produces a reading that currently looks identical to a
+        -- clean one -- this is what makes the difference visible.
+        if situation_hold then
+          local held, why = situation_hold.check()
+          if not held then
+            ctx.abort("situation broke: " .. tostring(why))
+            return                    -- leave ctx.cur alone; the rep is over
+          end
+        end
         local p1 = { attacking = attacking(P1), hurt = hurt(P1), hitfreeze = hitfreeze(P1) }
         local p2 = { hurt = hurt(P2), thrown = thrown(P2), hitfreeze = hitfreeze(P2) }
         local o1, o2 = ctx.prev.p1 or {}, ctx.prev.p2 or {}
@@ -233,7 +267,7 @@ Timeline.run{
         return ctx.result.atkrecov ~= nil and ctx.result.hitstun ~= nil
       end,
       timeout = 600 },
-  },
+  }),
 
   columns = {"rep", "startup", "atkrecov", "hitstun", "advantage",
              "box_id", "table_ptr", "a3_hits", "a3_field_0x1c"},
@@ -244,8 +278,22 @@ Timeline.run{
     a3_field_0x1c = function(v) return ("0x%02X"):format(v) end,
   },
 
-  reduce = function(_, log, run)
+  reduce = function(results, log, run)
+    -- Say which situation produced these numbers. Spacing changes which
+    -- sub-frame record the box_id capture lands on, so a table of results
+    -- without its situation is not comparable to another table of results.
+    log(("# situation: %s (spacing %s)")
+          :format(SITUATION_NAME, tostring(SITUATION.spacing)))
     log("# (P1 attacker, on-hit; advantage = hitstun - atkrecov)")
+
+    -- Post-conditions: assert the thing that was claimed to be measured
+    -- actually happened. A whiff that quietly produced no startup used to be
+    -- visible only as a blank cell.
+    for _, r in ipairs(results) do
+      Situation.check_post(run, r,
+        {"not_timed_out", "connected", "box_id_captured"})
+    end
+
     pcall(cpu.clearbreak, a3_handle)
     run.log("# 0x0182B4 hook cleared")
   end,
