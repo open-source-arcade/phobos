@@ -1913,3 +1913,85 @@ Every result quoted above comes from an animation that terminated normally.
 A proper block-end rule -- rather than a cap -- is the obvious next
 improvement, and would make this a roster-wide inventory instead of a
 per-character one.
+
+---
+
+## Phase 15: it is NEAR vs FAR normals, not sub-frames -- correcting today's conclusion `[ROM]`
+
+Vampire Savior has **proximity normals**: a standing normal plays a different
+move depending on how close you are. This is standard for Capcom fighters and
+well known to players; it was not accounted for anywhere in this document, and
+it explains a result we attributed to something else today.
+
+### The structure
+
+```
+Demitri, animation blocks per normal:
+  5LP   2 blocks   slot 01 red=5      |  slot 02 red=5
+  5MP   2 blocks   slot 03 red=11     |  slot 04 red=10
+  5HP   2 blocks   slots 05/06 red=14 |  slot 07 red=13
+  5LK   2 blocks   slot 08            |  slot 09
+  5MK   2 blocks   slot 0A            |  slot 0B
+  5HK   2 blocks   slot 0C            |  slot 0D
+  2LP   1 block    slot 0E
+  2MP   1 block    slot 0F
+  2HP   1 block    slot 10
+  2LK   1 block    slot 11
+  2MK   1 block    slot 12
+  2HK   1 block    slot 13
+```
+
+**Every standing normal has exactly two blocks. Every crouching normal has
+exactly one.** That is the near/far distinction, visible in the data.
+
+### What it corrects
+
+`a2621a9` measured the same three moves at two declared distances and found:
+
+```
+point_blank  lp/mp/hp -> box ids 0x01 / 0x03 / 0x05
+mid_range    lp/mp/hp -> box ids 0x02 / 0x04 / 0x07
+```
+
+and concluded *"point-blank connecting with one active sub-frame and mid range
+with the next."* **The measurement is right and reproducible; the mechanism is
+wrong.** Those are not two sub-frames of one animation -- they are the **near
+block and the far block**, two different moves. `0x01`/`0x03`/`0x05` is
+Demitri's near set and `0x02`/`0x04`/`0x07` is his far set, exactly as the
+blocks are laid out.
+
+This also disposes of the "+/-1 damage" puzzle that ran through Phases 1-9.
+Near 5MP does 11 and far 5MP does 10; near 5HP does 14 and far 5HP does 13.
+That is not a sub-frame artifact or measurement noise -- **they are different
+moves with different authored damage.** Any table that lists one number for
+"Demitri 5MP" is describing one of the two.
+
+Phase 13's claim that duplicate labels are "two sub-frame variants" is likewise
+wrong for the normals: duplicate standing-normal labels are near/far. (The
+duplicate *Chaos Flare* labels really are caster-vs-projectile, which is a
+different cause of the same symptom -- and is why "labels are not unique" is
+still the right rule.)
+
+### What this means for measuring anything
+
+**A live reading of a standing normal must say which of the two it caught**, and
+"point blank" versus "mid range" is not a fine-grained knob -- it selects a
+different move outright. The `Situation` presets that made this reproducible are
+doing more work than they were designed for: they are not controlling for a
+sub-frame, they are choosing between two moves.
+
+Crouching normals have no such split, so they are the cleaner target for any
+measurement that wants to isolate a single record.
+
+### Not clean for every character `[OPEN]`
+
+Bishamon does not show the tidy 2-and-1 split: his `5LK` and `5MK` each have
+**three** tagged blocks, while `5LP` and `5MP` have two. Either he has more
+than two proximity variants for some buttons, some tagged blocks are chain or
+follow-up frames rather than proximity variants, or his annotations are less
+precise than Demitri's. Not resolved. Demitri is the clean case and is what the
+claim above rests on.
+
+The general lesson stands regardless: **a "move" is not one animation, and the
+count of blocks per label is meaningful data rather than noise to be
+deduplicated away.**
