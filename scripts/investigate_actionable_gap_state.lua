@@ -69,6 +69,24 @@ local function rl(o) return memory.readdword(P1 + o) end
 local function x_of(b) return memory.readword(b + P.X_POS) end
 local function facing() return memory.readbyte(P1 + P.FACING) end
 
+local GameMemory = require 'scripts.utilities.game_memory'
+
+-- ROSTER, not one character. "One character's arrangement published as a
+-- property of the game" is the recurring failure in docs/move-record-notes.md
+-- -- the ES marker, the box-id class ordering and multi-hit adjacency each
+-- survived because they fit the first sample. The curve walk at 0x027DE4 is
+-- shared, strength-indexed engine code so it SHOULD generalise, which is
+-- exactly the kind of "should" that has been wrong here before.
+--
+-- Each entry reloads a different savestate mid-run. Dev.begin only checks
+-- preconditions once, at the start, so every reload re-reads CHAR_ID and
+-- reports who actually loaded -- a run that silently kept Demitri would
+-- otherwise look like confirmation on Morrigan.
+local CHARS = {
+  { state = "../dev-scripts/savestates/vsavj_p1_demitri.fs",  want = "Demitri"  },
+  { state = "../dev-scripts/savestates/vsavj_p1_morrigan.fs", want = "Morrigan" },
+}
+
 local STRENGTHS = { "lp", "mp", "hp" }
 local frameskip = require 'scripts.core.frameskip-service'
 if frameskip.registerStart then frameskip.registerStart() end
@@ -76,12 +94,39 @@ if frameskip.registerStart then frameskip.registerStart() end
 local si, phase, reload_wait = 1, "reload", 0
 local tick, rel, p2_left = 0, 0, 0
 local rows, done = {}, false
-local MAX = 500
+local MAX = 170
+
+local ci = 1
+local results = {}
 
 local function start_rep()
-  pcall(savestate.load, SAVESTATE)
+  local ch = CHARS[ci]
+  -- Dev.load_state probes the candidate roots with io.open on EVERY call and
+  -- never caches: the process has two working directories, and a path
+  -- resolved once at load time silently loads nothing from rep 2 onward --
+  -- each rep then measures the tail of the previous one while reporting
+  -- success. That is a documented failure in this repo, not a hypothetical.
+  local ok, err = Dev.load_state(ch.state)
+  if not ok then
+    log("#   savestate load FAILED: " .. tostring(err))
+  end
   reload_wait, phase, rel, rows = 3, "settling", tick, {}
-  log(("# --- %s ---"):format(STRENGTHS[si]))
+  -- Re-verify WHO loaded. Preconditions ran once, on the first savestate;
+  -- without this a failed reload reads as confirmation on a character that
+  -- was never in the match.
+  local who = GameMemory.get_character(MemoryMap.P1_BASE) or "?"
+  -- The ATTACKER matters as much as the defender for what this generalises
+  -- to. The curve is selected by MOVE_STRENGTH_RECEIVED (0x059), so varying
+  -- the defender alone would only show the mechanism is defender-independent
+  -- -- it would say nothing about whether every character's lp maps to
+  -- strength 0. Record both, and let the writeup claim only what varied.
+  local foe = GameMemory.get_character(MemoryMap.P2_BASE) or "?"
+  local agrees = (who == ch.want)
+  log(("# --- %s / %s --- (P1 = %s%s, attacker P2 = %s)")
+    :format(ch.want, STRENGTHS[si], who, agrees and "" or "  <<< MISMATCH", foe))
+  if not agrees then
+    log("#   refusing to treat this rep as evidence about " .. ch.want)
+  end
 end
 
 local function report()
@@ -128,6 +173,14 @@ local function report()
       :format(STRENGTHS[si],
               prev.pbi >= clen and ">=" or "<",
               prev.pbi >= clen and "IS" or "is NOT"))
+    results[#results + 1] = {
+      who = GameMemory.get_character(MemoryMap.P1_BASE) or "?",
+      str_name = STRENGTHS[si], strength = prev.str,
+      index = prev.pbi, curve = clen,
+      -- EXACT, not ">=": a loose comparison would pass on any overshoot and
+      -- turn a disagreement into a confirmation.
+      exact = (clen > 0 and prev.pbi == clen),
+    }
   end
 end
 
@@ -157,9 +210,24 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
   if (tick - rel) > MAX then
     report()
     si = si + 1
-    if si > #STRENGTHS then
+    if si > #STRENGTHS then si = 1; ci = ci + 1 end
+    if ci > #CHARS then
       done = true
-      Dev.check(run, #rows > 0, "samples were collected")
+      log("# --- roster summary: does index == curve length at actionable? ---")
+      local agree, total = 0, 0
+      for _, r in ipairs(results) do
+        total = total + 1
+        if r.exact then agree = agree + 1 end
+        log(("#   %-9s %-3s  strength=%d  index=%d  curve=%d  %s")
+          :format(r.who, r.str_name, r.strength, r.index, r.curve,
+                  r.exact and "EXACT" or "DISAGREES"))
+      end
+      log(("#   %d/%d reps exact"):format(agree, total))
+      Dev.check(run, total > 0, "reps produced a comparison at all")
+      -- The claim under test, stated so a second character can refute it.
+      Dev.check(run, agree == total,
+        ("actionable coincides with curve exhaustion on EVERY rep (%d/%d)")
+          :format(agree, total))
       Dev.finish(run)
     else start_rep() end
     return

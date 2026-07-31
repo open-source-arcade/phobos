@@ -3350,8 +3350,25 @@ first half is now contradicted directly -- reaching the terminal value is
 and 8/13/16 was the corrected version of a number that should not have existed
 at all.
 
-`[OPEN]` -- measured on Demitri blocking Morrigan's lp/mp/hp only. The curve
-walk is shared engine code and strength-indexed, so it should hold roster-wide,
-but "one character's arrangement published as a property of the game" is the
-recurring failure in this document. Confirm on a second character before the
-wiki is corrected.
+### Second character: confirmed, and note exactly what varied
+
+Re-run with the probe iterating a roster and re-reading `CHAR_ID` after every
+savestate reload (a silently failed reload would otherwise read as
+confirmation on a character that was never in the match):
+
+```
+  Demitri   lp/mp/hp   index 11/16/20 == curve 11/16/20   EXACT
+  Morrigan  lp/mp/hp   index 11/16/20 == curve 11/16/20   EXACT
+  6/6 reps exact
+```
+
+Identical numbers for both defenders, which is what shared strength-indexed
+engine code predicts: the curve is chosen by `MOVE_STRENGTH_RECEIVED` (`0x059`)
+and the defender's identity never enters the selection.
+
+**`[OPEN]` -- the ATTACKER did not vary.** Both savestates have P2 = Morrigan,
+so all six reps were Morrigan attacking. This establishes the mechanism is
+*defender*-independent and says nothing about whether every character's lp
+maps to strength 0. That is the remaining half of the generalisation, and it is
+the half that matters for a roster-wide claim -- do not correct the wiki's
+`0x164` text on this evidence alone.
