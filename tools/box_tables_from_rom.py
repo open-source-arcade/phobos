@@ -648,6 +648,73 @@ PUSHBACK_TABLE = 0x0285DE
 _PB_HDR = None
 
 
+def _anim_phases(char_id: int) -> dict[int, tuple[int, int, int]]:
+    """slot -> (startup, active, recovery) in raw ticks, from the animation.
+
+    A move's phases are sums of its animation frames' +0x00 durations, split
+    by which frames carry a non-zero attack slot at +0x0A -- because
+    SetPlayerAnimation (0x015092) loads that byte into the frame timer. There
+    is no move-record field for recovery; it was never in that structure.
+
+    Walks the character's ATTACKS animation table (0x0BCEFA, CHAR_ID*4), not
+    the named blocks -- naming covers 4 characters, the table covers all 16.
+    anim_table_for wants a HARDWARE address and returns 0 entries, silently,
+    if handed a Ghidra one.
+    """
+    from anim_names_from_rom import anim_table_for
+    d = g.dump_data(0x0BCEFA, 0x0BCEFA + NUM_ENTRIES * 4)
+    tbl = _u32(d, char_id * 4)
+    try:
+        ptrs = list(dict.fromkeys(anim_table_for(tbl)))
+    except Exception:
+        return {}
+    if not ptrs:
+        return {}
+    lo, hi = min(ptrs) - 0x40, max(ptrs) + 0x4000
+    anim = g.dump_data(lo, hi)
+    res: dict[int, tuple[int, int, int]] = {}
+    for pt in ptrs:
+        dur, slot = [], []
+        for i in range(64):                       # cap; frames terminate at +0x17 == 0xFF
+            fr = anim[pt + i * 24 - lo: pt + i * 24 + 24 - lo]
+            if len(fr) < 24:
+                break
+            dur.append(fr[0x00])
+            slot.append(fr[0x0A])
+            if fr[0x17] == 0xFF:
+                break
+        act = [i for i, sl in enumerate(slot) if sl]
+        if not act:
+            continue
+        f0, f1 = act[0], act[-1]
+        ph = (sum(dur[:f0]), sum(dur[f0:f1 + 1]), sum(dur[f1 + 1:]))
+        res.setdefault(slot[f0], []).append(ph)
+
+    # A slot can appear in MORE THAN ONE animation -- a move and a fragment of
+    # it, a dash version, a chain follow-up. Where those disagree there is no
+    # single answer, and picking the first one silently is how you publish a
+    # recovery of 12 for a move whose real recovery is 24. Emit only slots
+    # every animation agrees on; the caller sees nothing rather than a guess.
+    out, dropped = {}, 0
+    for slot_id, seen in res.items():
+        uniq = set(seen)
+        if len(uniq) == 1:
+            out[slot_id] = seen[0]
+        else:
+            dropped += 1
+    if dropped:
+        _AMBIGUOUS[char_id] = dropped
+    return out
+
+
+# slot -> how many characters had a slot used by animations that disagreed.
+_AMBIGUOUS: dict[int, int] = {}
+
+_CODE_FOR = {0: "BU", 1: "DE", 2: "GA", 3: "VI", 4: "ZA", 5: "MO", 6: "AN",
+             7: "FE", 8: "BI", 9: "AU", 10: "SA", 11: "HZ", 12: "QB",
+             13: "LE", 14: "LI", 15: "JE"}
+
+
 def _pushback_hdr() -> list[int]:
     global _PB_HDR
     if _PB_HDR is None:
@@ -765,6 +832,25 @@ def render_lua() -> str:
         L.append(f"    [{st}] = {{ {', '.join(str(v) for v in vals)} }},"
                  f"   -- {len(vals)} frames")
     L.append("  },")
+    L.append("")
+    L.append("  -- ATTACK RECOVERY IS NOT A MOVE-RECORD FIELD -- it is the sum")
+    L.append("  -- of the animation's own frame durations after the last active")
+    L.append("  -- frame. SetPlayerAnimation (0x015092) loads frame+0x00 into the")
+    L.append("  -- frame timer, and frames carrying an attack slot at +0x0A are")
+    L.append("  -- the active window. That is why seven strength-scaling fields")
+    L.append("  -- were searched and none encoded recovery: wrong structure.")
+    L.append("  --")
+    L.append("  -- VALIDATED 9/9 against the published Demitri frame data:")
+    L.append("  -- ACTIVE frames match EXACTLY, startup differs by a constant +1")
+    L.append("  -- and recovery by +2 (counting conventions -- the input frame,")
+    L.append("  -- and returning to neutral).")
+    L.append("  --")
+    L.append("  -- NO TABLE IS EMITTED YET, deliberately. Extracting this")
+    L.append("  -- roster-wide needs a reliable end-of-animation rule and the")
+    L.append("  -- obvious one is wrong: +0x17 == 0xFF truncates Demitri 5HP to")
+    L.append("  -- 12 frames of recovery where the named block gives 24. Shipping")
+    L.append("  -- 553 moves at that accuracy would be worse than shipping none.")
+    L.append("  -- See docs/move-record-notes.md Phase 21.")
     L.append("}")
     return "\n".join(L) + "\n"
 

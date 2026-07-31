@@ -281,4 +281,23 @@ return {
     [6] = { 6, 6, 6, 5, 5, 5, 4, 4, 3, 3, 2, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },   -- 64 frames
     [7] = { 12, 14, 16, 16, 16, 16, 8, 8, 6, 6, 4, 4, 3, 3, 2, 2, 1, 1, 1, 1 },   -- 20 frames
   },
+
+  -- ATTACK RECOVERY IS NOT A MOVE-RECORD FIELD -- it is the sum
+  -- of the animation's own frame durations after the last active
+  -- frame. SetPlayerAnimation (0x015092) loads frame+0x00 into the
+  -- frame timer, and frames carrying an attack slot at +0x0A are
+  -- the active window. That is why seven strength-scaling fields
+  -- were searched and none encoded recovery: wrong structure.
+  --
+  -- VALIDATED 9/9 against the published Demitri frame data:
+  -- ACTIVE frames match EXACTLY, startup differs by a constant +1
+  -- and recovery by +2 (counting conventions -- the input frame,
+  -- and returning to neutral).
+  --
+  -- NO TABLE IS EMITTED YET, deliberately. Extracting this
+  -- roster-wide needs a reliable end-of-animation rule and the
+  -- obvious one is wrong: +0x17 == 0xFF truncates Demitri 5HP to
+  -- 12 frames of recovery where the named block gives 24. Shipping
+  -- 553 moves at that accuracy would be worse than shipping none.
+  -- See docs/move-record-notes.md Phase 21.
 }

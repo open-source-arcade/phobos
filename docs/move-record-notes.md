@@ -2534,3 +2534,76 @@ call.
   throw block behind a projectile block to bound it. Do not publish counts.
 - What writes `CHAR_ID = 0x18` was not determined; it is neither an immediate
   nor a bit-set on `+0x382`.
+
+---
+
+## Phase 21: attack recovery found -- it was never in the move record `[ROM]`
+
+**What encodes hit/block recovery duration** has been `[OPEN]` since the
+`+0x1C` disproof, and the search kept failing because it was looking in the
+wrong structure.
+
+**It is the animation's own frame durations.** `SetPlayerAnimation`
+(`0x015092`) loads the ANIMATION FRAME's byte `+0x00` into the frame timer, so
+a move's phases are just sums over its frames, split by which of them carry a
+non-zero attack slot at `+0x0A`:
+
+```
+startup  = sum of durations BEFORE the first active frame
+active   = sum ACROSS the active frames
+recovery = sum AFTER the last active frame
+```
+
+That is why seven strength-scaling fields were surveyed and none encoded
+recovery. There was nothing to find: the 32-byte record describes *the hit*,
+the animation describes *the timing*.
+
+### Validated 9/9 against an independent source
+
+The community frame data on the wiki's Demitri page, which nobody here
+produced, against sums taken straight from the ROM:
+
+```
+move        ROM s/a/r     wiki s/a/r     delta
+5LP far     3/3/5         4/3/7          (1, 0, 2)
+5MP far     6/3/18        7/3/20         (1, 0, 2)
+5HP far     8/3/24        9/3/26         (1, 0, 2)
+5LK far     4/3/6         5/3/8          (1, 0, 2)
+5MK far     6/4/22        7/4/24         (1, 0, 2)
+5HK far     9/3/26        10/3/28        (1, 0, 2)
+5MP near    5/3/17        6/3/19         (1, 0, 2)
+5HP near    7/5/24        8/5/26         (1, 0, 2)
+5MK near    5/3/20        6/3/22         (1, 0, 2)
+```
+
+**ACTIVE frames match EXACTLY, nine times out of nine.** Startup and recovery
+differ by a *constant* `+1` and `+2` -- counting conventions (the input frame,
+and the frames returning to neutral), not error. A wrong model does not produce
+a constant offset across nine moves and two proximity variants.
+
+### What is NOT done, and why no table shipped
+
+Extracting this roster-wide needs a reliable end-of-animation rule, and the
+obvious one is wrong. Walking the ATTACKS animation table (`0x0BCEFA`) and
+stopping at `+0x17 == 0xFF` gives Demitri `5HP` a recovery of **12** where the
+named block gives **24** -- it truncates mid-animation. A run produced 553
+"unambiguous" moves at that accuracy, which is worse than producing none, so
+`--lua` deliberately emits no phase table.
+
+Two things must be settled first:
+
+1. **A real end-of-animation rule.** `+0x17` is not it. The named blocks carry
+   an explicit frame count and agree with the wiki; whatever gives that count
+   is what to find.
+2. **Slot reuse.** A slot can appear in several animations -- a move, a
+   fragment, a dash version -- and they disagree. Keying phases by slot alone
+   is ambiguous, so either key by animation or emit only slots where every
+   animation agrees (the latter is implemented and was still not enough,
+   because the truncation made disagreeing animations agree on a wrong value).
+
+### Consequence for the timeline
+
+`scripts/dev/moves-panel.lua` can project a defender but not an attacker, so
+its "stun difference" line is not frame advantage. Once phases are extractable
+the attacker's recovery becomes derivable and that line becomes real frame
+advantage -- **that is the single highest-value thing left in this document.**
