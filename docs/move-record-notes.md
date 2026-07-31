@@ -3189,3 +3189,92 @@ Consequences, none of them yet fixed:
 is to test `Status 1`, `Status 2` and `LANDED_STATE` as the separate bytes they
 are, which needs the real hit and wakeup combinations measured (this run
 contains neither: it is all blocks).
+
+---
+
+## Phase 29: +0x140 is a SUB-STATE INDEX, and the recovery machine is decoded `[ROM]`+`[MEASURED]`
+
+Prompted by MBD's 2023 note that Ghidra does not understand CPS2 jump tables.
+That is the whole reason this took four phases.
+
+### Why RecoverFromHitstun looked unreachable
+
+`0x025FBA` has no xref of ANY form: bsr.b/w, jsr.l, jmp.l, jsr/jmp (d16,PC),
+the entire Bcc family, pattern-1 tables bounded and unbounded, pattern-2
+per-character tables, and it appears zero times as a longword in either image
+view. The finder is sound -- the same code locates all six callers of
+`0x026058 Mass-Flag-Clearing`, including the `bsr.w` inside RecoverFromHitstun
+itself.
+
+The answer was a **third dispatch form** nobody had listed: `jsr (d8,PC,Xn)`
+(`0x4EBB`), as opposed to `jmp (d8,PC,Xn)` (`0x4EFB`). `tools/jump_tables.py`
+scanned only for the `jmp` form. A *calling* dispatch also means the table's
+entries are subroutines that RETURN, not tail-called states.
+
+Two independent methods agree:
+
+- **Runtime** (`scripts/investigate_recover_from_hitstun.lua`): break on
+  `0x025FBA`, read the stack top -> `0x0237D2`, with `A6` = P1 Demitri, at
+  `blockstun=0, status1=2, status2=4`.
+- **Static**: entry `[0x04]` of the table at `0x0237D6`, dispatched by
+  `jsr 0x237d6(pc,d1.w)` at `0x0237CE` -- and `0x0237D2` is precisely the
+  instruction after that `jsr`.
+
+Index `0x04` is Status 2 = Walk, which is the `status2=4` the breakpoint
+recorded. Three-way agreement.
+
+### The block-recovery state machine, end to end
+
+`Status1_2` (`0x0237C6`) reads Status 2 and dispatches:
+
+```
+  [0x00] 0x0237DC   during blockstun
+  [0x02] 0x0247F2   THE GAP -- Status 2 == 0x02, 8/13/16 ticks (Phase 26/28)
+  [0x04] 0x025FBA   RecoverFromHitstun -- the actionable transition
+  [0x06] 0x024804
+```
+
+This closes the question open since Phase 24. The gap is not an unencoded
+mystery; it is the handler at `0x0247F2`.
+
+### And that handler indexes +0x140
+
+```
+0x0247F2  move.b 0x140(a6), d0
+0x0247F6  move.w 0x247fe(pc, d0.w), d1
+0x0247FA  jmp    0x247fe(pc, d1.w)
+```
+
+**`+0x140` is a SUB-STATE INDEX into a 28-entry table at `0x0247FE`.** Both
+committed names are wrong:
+
+- `Player.WAKEUP_TIMER` -- it is not a timer. It never decrements, and it is
+  absent from the `0x02246E` ladder, because indices are not counted down.
+- `PlayerAbsolute.P1_GUARDING`/`P2_GUARDING` -- it is not a boolean.
+  `dummyState.lua` reads it as one and gets away with it only because it
+  happens to be non-zero while blocking.
+
+Every previously puzzling observation now reconciles:
+
+| observed (Phase 27) | explanation |
+|---|---|
+| holds 2 while blocking | sub-state 1 |
+| holds 4, sometimes 10, while hit | different sub-states |
+| never counts down | it is an index |
+| absent from the decrement ladder | it is an index |
+| wakeup batch writes `0x30` (`0x0249BA`) | index `0x30` = `case_24` at `0x025D4C` -- **the entry exists**, so the batch is SELECTING the wakeup handler, not setting a 48-tick duration |
+
+That last row is the one that settles it. `0x30` looked like a suspiciously
+round 48 and was chased as a duration for three phases; it is entry 24 of a
+table that really does have an entry 24.
+
+### Next
+
+The remaining question is narrow and concrete: inside `0x0247F2`'s sub-state
+handlers, what advances `+0x140` from the blocking sub-state to the one that
+dispatches to `RecoverFromHitstun`? That advance IS the 8/13/16-tick gap.
+Start at `case_1` (`0x024A22`), the sub-state observed while blocking.
+
+`[OPEN]` -- the 28-entry table's extent is bounded by the odd-target rule, not
+independently confirmed, and only sub-states 1, 2 and 5 (indices 2, 4, 10) have
+been observed live. Do not publish the whole table as a state list yet.

@@ -78,8 +78,15 @@ import ghidra_rom as G  # noqa: E402
 
 IMAGE_LO, IMAGE_HI = 0x000000, 0x100000
 
-# jmp (d8,PC,Xn) -- opcode 0100 1110 1111 1011
+# jmp (d8,PC,Xn) = 0x4EFB and jsr (d8,PC,Xn) = 0x4EBB.
+# BOTH forms exist and the jsr one is NOT optional: Status1_2 (0x0237C6)
+# dispatches Status 2 through `jsr 0x237d6(pc,d1.w)`, and scanning only for
+# jmp made RecoverFromHitstun look unreachable by any means for an entire
+# session. A calling dispatch also RETURNS, so its table entries are
+# subroutines rather than tail-called states.
 JMP_PCIDX = b"\x4e\xfb"
+JSR_PCIDX = b"\x4e\xbb"
+PCIDX_FORMS = (JMP_PCIDX, JSR_PCIDX)
 # jmp (An) -- 0100 1110 1101 0nnn ; 0x4ED0..0x4ED7
 JMP_AN = {0x4ED0 + n for n in range(8)}
 # movea.l #imm32,An -- 0010 nnn 001 111 100 -> 0x207C | (n << 9)
@@ -101,8 +108,8 @@ def load_image() -> bytes:
 
 
 def table_base_for_jmp(img: bytes, addr: int) -> int | None:
-    """Table base for a `jmp (d8,PC,Xn)` at `addr`."""
-    if img[addr : addr + 2] != JMP_PCIDX:
+    """Table base for a `jmp`/`jsr (d8,PC,Xn)` at `addr`."""
+    if img[addr : addr + 2] not in PCIDX_FORMS:
         return None
     ext_addr = addr + 2
     disp = s8(img[ext_addr + 1])
@@ -126,17 +133,16 @@ def resolve_table(img: bytes, base: int, cap: int = 64) -> list[int]:
 
 def find_dispatches(img: bytes) -> list[tuple[int, int]]:
     """(jmp_addr, table_base) for every pattern-1 dispatch."""
-    found, i = [], 0
-    while True:
-        i = img.find(JMP_PCIDX, i)
-        if i == -1:
-            break
-        if i % 2 == 0:
-            base = table_base_for_jmp(img, i)
-            if base is not None and IMAGE_LO <= base < IMAGE_HI:
-                found.append((i, base))
-        i += 2
-    return found
+    found = []
+    for form in PCIDX_FORMS:
+        i = img.find(form)
+        while i != -1:
+            if i % 2 == 0:
+                base = table_base_for_jmp(img, i)
+                if base is not None and IMAGE_LO <= base < IMAGE_HI:
+                    found.append((i, base))
+            i = img.find(form, i + 2)
+    return sorted(found)
 
 
 # `move.b (d16,A6),Dn` -- 0001 nnn 000 101 110 -> 0x1028 | (n << 9)
@@ -176,6 +182,46 @@ def find_pattern2(img: bytes) -> list[tuple[int, int, bool]]:
                 hits.append((i, imm, index_is_char_id(img, i)))
                 break
     return hits
+
+
+def xrefs(img: bytes, want: int) -> list[tuple[int, str]]:
+    """EVERY way control can reach `want`. Six forms, because missing one reads
+    exactly like the target having no callers.
+
+    That is not hypothetical: an earlier hand-rolled scan here covered bsr.b,
+    bsr.w, jsr.l and jmp.l, found nothing for RecoverFromHitstun, and the lead
+    was written off. It never checked the PC-RELATIVE forms, which are the
+    68000's most ordinary way to call something nearby.
+    """
+    out: list[tuple[int, str]] = []
+
+    # Absolute long: jsr $xxxxxxxx / jmp $xxxxxxxx
+    for op, name in ((b"\x4e\xb9", "jsr.l"), (b"\x4e\xf9", "jmp.l")):
+        pat = op + want.to_bytes(4, "big")
+        i = img.find(pat)
+        while i != -1:
+            out.append((i, name))
+            i = img.find(pat, i + 1)
+
+    for i in range(0, len(img) - 6, 2):
+        op = int.from_bytes(img[i : i + 2], "big")
+        # bsr.b / bsr.w
+        if (op >> 8) == 0x61:
+            lo = op & 0xFF
+            if lo == 0x00:
+                d = s16(int.from_bytes(img[i + 2 : i + 4], "big"))
+                if i + 2 + d == want:
+                    out.append((i, "bsr.w"))
+            elif lo != 0xFF:
+                if i + 2 + s8(lo) == want:
+                    out.append((i, "bsr.b"))
+        # PC-relative: jsr (d16,PC) = 0x4EBA, jmp (d16,PC) = 0x4EFA.
+        # Base is the EXTENSION WORD's address, i.e. i+2.
+        elif op in (0x4EBA, 0x4EFA):
+            d = s16(int.from_bytes(img[i + 2 : i + 4], "big"))
+            if i + 2 + d == want:
+                out.append((i, "jsr (d16,PC)" if op == 0x4EBA else "jmp (d16,PC)"))
+    return out
 
 
 def table_entry_bound(imm: int, all_bases: list[int]) -> int:
@@ -326,6 +372,11 @@ def main() -> int:
     if a.find:
         want = int(a.find, 16)
         hits = 0
+
+        for at, kind in xrefs(img, want):
+            hits += 1
+            print(f"0x{at:06X}  {kind:<14} {label_for(ann, at)}")
+
         for jmp_at, base in find_dispatches(img):
             for i, t in enumerate(resolve_table(img, base, a.cap)):
                 if t == want:
@@ -333,9 +384,23 @@ def main() -> int:
                     print(f"0x{want:06X} is entry [{i*2:#04x}] of the table at "
                           f"0x{base:06X}, dispatched by jmp at 0x{jmp_at:06X}"
                           f"  {label_for(ann, jmp_at)}")
+
+        sites = find_pattern2(img)
+        bases = sorted({imm for _, imm, _ in sites})
+        for site, imm, by_char in sites:
+            if not by_char:
+                continue
+            n = table_entry_bound(imm, bases)
+            for i, t in enumerate(resolve_pattern2(imm, n)):
+                if t == want:
+                    hits += 1
+                    who = ROSTER.get(i, f"id 0x{i:02X}")
+                    print(f"0x{want:06X} is the {who} entry of the "
+                          f"per-character table at 0x{imm:06X}, "
+                          f"dispatched at 0x{site:06X}  {label_for(ann, site)}")
+
         if not hits:
-            print(f"0x{want:06X} is not a pattern-1 target "
-                  f"(try --pattern2, or it is reached another way)")
+            print(f"0x{want:06X}: no xref, no pattern-1 entry, no pattern-2 entry")
         return 0
 
     if a.pattern2:

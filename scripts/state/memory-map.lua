@@ -285,24 +285,36 @@ MemoryMap.Player = {
   THROW_INVULN_TIMER     = 0x143, -- byte
   CURSE_TIMER            = 0x156, -- word
   MASH_TIMER             = 0x15C, -- word
-  -- Set to 0x30 (48) by the wakeup state batch at 0x0249BA -- the only
-  -- duration that routine writes, and the best candidate for the wakeup
-  -- timer. NOT confirmed to decrement: read against the ROM, the shared
-  -- ladder at 0x02246E services 0x147, 0x174, 0x143, 0x158, 0x1AB, 0x15E,
-  -- 0x160, 0x162 and then (gated on hitfreeze 0x5C) 0x1A4, 0x167, 0x168,
-  -- 0x182, 0x169 -- 0x140 is not among them, so something else would have to
-  -- tick it. [OPEN]
+  -- *** NOT A TIMER, AND NOT A FLAG -- a SUB-STATE INDEX. *** [ROM]
   --
-  -- *** NAME COLLISION, UNRESOLVED. *** This same byte is also declared as
-  -- PlayerAbsolute.P1_GUARDING / P2_GUARDING (0xFF8540 / 0xFF8940, see below),
-  -- and dummyState.lua reads it there as a boolean "is guarding". The Ghidra
-  -- RAM export labels it p1_guarding too -- but that is NOT independent
-  -- evidence, because many FF8xxx labels in that file were imported from this
-  -- project's own Lua (p1_hitfreeze_timer cites framedata.lua). One of the two
-  -- names is wrong and one of them is steering dummy behaviour. The cheap
-  -- decider: a byte that holds 48 and counts down after a knockdown cannot
-  -- also be non-zero throughout a block.
-  WAKEUP_TIMER           = 0x140, -- byte, 0x30 on wakeup
+  -- The Status 2 == 0x02 handler (0x0247F2), which is the block-recovery
+  -- state, uses this byte directly as a jump-table index:
+  --
+  --   0x0247F2  move.b 0x140(a6), d0
+  --   0x0247F6  move.w 0x247fe(pc, d0.w), d1
+  --   0x0247FA  jmp    0x247fe(pc, d1.w)     ; 28-entry table at 0x0247FE
+  --
+  -- Both names this byte has carried are therefore wrong, and BOTH are live:
+  -- WAKEUP_TIMER here, and PlayerAbsolute.P1_GUARDING/P2_GUARDING below, which
+  -- dummyState.lua reads as a boolean "is guarding" (it gets away with that
+  -- only because the index happens to be non-zero while blocking). The Ghidra
+  -- RAM label `p1_guarding` is not independent evidence -- many FF8xxx labels
+  -- in that export came from this project's own Lua.
+  --
+  -- Everything previously puzzling about it follows from being an index:
+  --   holds 2 blocking, 4/10 when hit   -- sub-states, measured Phase 27
+  --   never decrements                  -- indices do not count down
+  --   absent from the 0x02246E ladder   -- same reason
+  --   wakeup batch writes 0x30          -- index 0x30 IS a real entry,
+  --     (0x0249BA)                         case_24 at 0x025D4C. The batch
+  --                                        SELECTS the wakeup handler; it is
+  --                                        not a 48-tick duration. That round
+  --                                        "48" was chased for three phases.
+  --
+  -- Renamed rather than kept: a confident wrong name is how +0x1C spent a year
+  -- mislabelled as a recovery constant. See docs/move-record-notes.md Phase 29.
+  RECOVERY_SUBSTATE      = 0x140, -- byte, index into the table at 0x0247FE
+  WAKEUP_TIMER           = 0x140, -- DEPRECATED alias; remove once callers move
 
   -- The renda ("mash a light attack repeatedly") pair. RENDA_WINDOW gates the
   -- accumulation entirely: while it is 0 -- which is the case for any first,
@@ -495,12 +507,14 @@ MemoryMap.System = {
 -- ---------------------------------------------------------------------
 
 MemoryMap.PlayerAbsolute = {
-  -- COLLIDES WITH Player.WAKEUP_TIMER (0x140) -- see the note there. Both
-  -- names are live: dummyState.lua reads these as a boolean "is guarding",
-  -- while the moves panel reads the same byte as a 48-tick wakeup countdown.
-  -- They cannot both be right. Do not build on either until it is settled.
-  P1_GUARDING           = 0xFF8540, -- == P1_BASE + 0x140  [CONTESTED]
-  P2_GUARDING           = 0xFF8940, -- == P2_BASE + 0x140  [CONTESTED]
+  -- SETTLED, AND THE NAME IS WRONG. This is Player.RECOVERY_SUBSTATE (0x140),
+  -- a jump-table index into the 28-entry table at 0x0247FE -- not a boolean.
+  -- dummyState.lua reads these as "is guarding" and survives only because the
+  -- index is non-zero while blocking; it will misreport for any other
+  -- non-zero sub-state. Kept until those callers move. See the note on
+  -- RECOVERY_SUBSTATE and docs/move-record-notes.md Phase 29.
+  P1_GUARDING           = 0xFF8540, -- == P1_BASE + 0x140  [MISNAMED]
+  P2_GUARDING           = 0xFF8940, -- == P2_BASE + 0x140  [MISNAMED]
 
   P1_BLOCK_STUN_TIMER   = 0xFF8558, -- == P1_BASE + 0x158
   -- P2's block stun timer is a KNOWN INCONSISTENCY -- see MemoryMap.KNOWN_ISSUES.
