@@ -2855,6 +2855,25 @@ than scaling old numbers. Predicted: 20/30/38 -> **10/15/19**.
 
 ## Phase 24: Status 1 is an 11-STATE MACHINE, and we model one state `[ROM]`
 
+> **Correction, 2026-07-30.** The conclusion drawn at the end of this phase --
+> that the recovery window probably lives in one of the ten unmodelled states
+> -- is **wrong**, and the ten states have been named on the community wiki
+> since the KyleW era. They are Normal, Hurt-or-Block, Throw, Be Thrown, Win
+> Pose, Time Up Lose, Trigger Opponent Win-pose, Intro, Cursed, Time Up Win
+> (`vsav-wiki-clean/Vampire_Savior_Reverse_Engineering.md:429-440`). None is a
+> recovery state.
+>
+> The wiki's own `0x164` entry says why, and said it before this phase was
+> written: Status 1 **stays at 0x02** and leaves it some ticks *after* pushback
+> ends. So the window is inside state `0x02`, not beside it. Look at that
+> state's handler `0x0237C6`, which dispatches on **Status 2** -- a denser
+> 14-entry table at `0x022614`, also already named on the wiki.
+>
+> This is the CLAUDE.md opening lesson twice over: the table shape was
+> rediscovered from scratch when it was already documented, and then a
+> hypothesis was written into `memory-map.lua` as if it were a lead when the
+> disproving data was in the repo next door. Grep wide, then narrow.
+
 Asked whether a state is missing before "return to neutral". Yes -- ten of them.
 
 `BLOCKING_OR_HIT_FLAG` (`+0x05`) is treated throughout this codebase as

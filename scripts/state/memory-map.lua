@@ -73,11 +73,21 @@ MemoryMap.Player = {
 
   -- NOT A FLAG -- an 11-STATE MACHINE. [ROM]
   --
-  -- 0x02244C reads this byte and jumps through an 11-entry table at 0x02245A:
-  --   0x00 Status1_0     0x02 Status1_2  <- blocking/hit, the ONLY state this
-  --   0x04 Status1_4        codebase models    0x06 Status1_6
-  --   0x08 Status1_8     0x0A Status1_a  0x0C Status1_c  0x0E case_7
-  --   0x10 Status1_10 (Curse Timer)      0x12 Status1_12  0x14 (unnamed)
+  -- 0x02244C reads this byte and jumps through an 11-entry table at 0x02245A.
+  -- The states have been NAMED on the community wiki since the KyleW era; we
+  -- rediscovered the table shape without checking, which is the mistake the
+  -- top of CLAUDE.md is about. Ghidra label -> published meaning:
+  --
+  --   0x00 Status1_0    Normal          0x02 Status1_2   Hurt or Block
+  --   0x04 Status1_4    Throw           0x06 Status1_6   Be Thrown
+  --   0x08 Status1_8    Win Pose        0x0A Status1_a   Time Up Lose
+  --   0x0C Status1_c    Trigger Opponent Win-pose
+  --   0x0E (unlabelled) Intro           0x10 Status1_10  Cursed
+  --   0x12 Status1_12   Time Up Win     0x14 (unlabelled, unnamed anywhere)
+  --
+  -- The table has ELEVEN slots (0x00..0x14); the wiki names ten. 0x14 is
+  -- unnamed in the wiki AND unlabelled in the annotations. 0x0E is likewise
+  -- unlabelled in Ghidra but named "Intro" by the wiki.
   --
   -- This was long described here as having a "block/hit ambiguity", which
   -- framed an eleven-way state machine as a two-way one. Blocking and being
@@ -85,10 +95,17 @@ MemoryMap.Player = {
   -- 0x02020200 == waking) -- but that is one distinction inside one state,
   -- not the whole field.
   --
-  -- The ten unmodelled states are the most likely home of the recovery window
-  -- the timeline currently only ESTIMATES; see docs/move-record-notes.md
-  -- Phase 24. (dummyState.lua's is_blocking_or_hit reads this as a bare
-  -- literal: 0xFF8405 for P1, 0xFF8805 for P2.)
+  -- *** The recovery window is NOT in a sibling state. *** A previous version
+  -- of this comment said the ten unmodelled states were "the most likely home"
+  -- of the window the timeline only ESTIMATES. They are throws, win poses,
+  -- intros, curse and time-up -- none is a recovery state, and the wiki's own
+  -- 0x164 entry says Status 1 STAYS at 0x02 and leaves it some ticks after
+  -- pushback ends. So the window lives INSIDE state 0x02, and the place to
+  -- look is its handler at 0x0237C6 (which dispatches on Status 2, a denser
+  -- 14-entry table at 0x022614) rather than beside it.
+  --
+  -- (dummyState.lua's is_blocking_or_hit reads this as a bare literal:
+  -- 0xFF8405 for P1, 0xFF8805 for P2.)
   BLOCKING_OR_HIT_FLAG   = 0x005,
   CHAR_SEL_CURSOR        = 0x003, -- byte, character-select cursor position (stage-select.lua, P1 only observed)
 
@@ -249,16 +266,32 @@ MemoryMap.Player = {
   THROW_INVULN_TIMER     = 0x143, -- byte
   CURSE_TIMER            = 0x156, -- word
   MASH_TIMER             = 0x15C, -- word
+  -- Set to 0x30 (48) by the wakeup state batch at 0x0249BA -- the only
+  -- duration that routine writes, and the best candidate for the wakeup
+  -- timer. NOT confirmed to decrement: read against the ROM, the shared
+  -- ladder at 0x02246E services 0x147, 0x174, 0x143, 0x158, 0x1AB, 0x15E,
+  -- 0x160, 0x162 and then (gated on hitfreeze 0x5C) 0x1A4, 0x167, 0x168,
+  -- 0x182, 0x169 -- 0x140 is not among them, so something else would have to
+  -- tick it. [OPEN]
+  --
+  -- *** NAME COLLISION, UNRESOLVED. *** This same byte is also declared as
+  -- PlayerAbsolute.P1_GUARDING / P2_GUARDING (0xFF8540 / 0xFF8940, see below),
+  -- and dummyState.lua reads it there as a boolean "is guarding". The Ghidra
+  -- RAM export labels it p1_guarding too -- but that is NOT independent
+  -- evidence, because many FF8xxx labels in that file were imported from this
+  -- project's own Lua (p1_hitfreeze_timer cites framedata.lua). One of the two
+  -- names is wrong and one of them is steering dummy behaviour. The cheap
+  -- decider: a byte that holds 48 and counts down after a knockdown cannot
+  -- also be non-zero throughout a block.
+  WAKEUP_TIMER           = 0x140, -- byte, 0x30 on wakeup
+
   -- The renda ("mash a light attack repeatedly") pair. RENDA_WINDOW gates the
   -- accumulation entirely: while it is 0 -- which is the case for any first,
   -- isolated hit -- the accumulate site (0x0182B4) never executes and
   -- MoveRecord.RENDA_STEP is never read. Measured: 0 fires across every
   -- isolated hit of all six Demitri normals. See docs/move-record-notes.md.
-  -- Set to 0x30 (48) by the wakeup state batch at 0x0249BA -- the only
-  -- duration that routine writes, and the best candidate for the wakeup
-  -- timer. NOT confirmed to decrement: it is absent from the shared ladder
-  -- at 0x02246E, so something else would have to tick it. [OPEN]
-  WAKEUP_TIMER           = 0x140, -- byte, 0x30 on wakeup
+  -- (That measurement is immune to the run-ahead double-firing described at
+  -- ExecHooks: zero fires stays zero under any multiplier.)
   RENDA_WINDOW           = 0x15E, -- byte ~= 0 opens the accumulation branch
   RENDA_COUNTER          = 0x161, -- byte, running total RENDA_STEP is added into
   -- Live distance to the opponent. Annotated "Distance from Opponent" and read
@@ -443,8 +476,12 @@ MemoryMap.System = {
 -- ---------------------------------------------------------------------
 
 MemoryMap.PlayerAbsolute = {
-  P1_GUARDING           = 0xFF8540, -- == P1_BASE + 0x140
-  P2_GUARDING           = 0xFF8940, -- == P2_BASE + 0x140
+  -- COLLIDES WITH Player.WAKEUP_TIMER (0x140) -- see the note there. Both
+  -- names are live: dummyState.lua reads these as a boolean "is guarding",
+  -- while the moves panel reads the same byte as a 48-tick wakeup countdown.
+  -- They cannot both be right. Do not build on either until it is settled.
+  P1_GUARDING           = 0xFF8540, -- == P1_BASE + 0x140  [CONTESTED]
+  P2_GUARDING           = 0xFF8940, -- == P2_BASE + 0x140  [CONTESTED]
 
   P1_BLOCK_STUN_TIMER   = 0xFF8558, -- == P1_BASE + 0x158
   -- P2's block stun timer is a KNOWN INCONSISTENCY -- see MemoryMap.KNOWN_ISSUES.
