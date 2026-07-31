@@ -287,3 +287,54 @@ H.test("moves panel: hitfreeze alone still projects", function()
   H.assert.eq(#segs, 1, "frozen but not yet stunned is a real state")
   H.assert.eq(total, 3, "and it has a duration")
 end)
+
+-- ---------------------------------------------------------------------
+-- 5. folding and the gauge
+-- ---------------------------------------------------------------------
+
+H.test("moves panel: sections default to OPEN", function()
+  -- A panel that starts collapsed hides the finding it exists to show.
+  local ui = {}
+  local Fake = require("scripts.tests.fake-emulator")
+  local env = Fake.install()
+  H.assert.eq(MP.fold(ui, "proximity", "PROXIMITY"), true, "open unless told otherwise")
+  H.assert.eq(ui.open.proximity, true, "and the flag is recorded")
+  env.restore()
+end)
+
+H.test("moves panel: clicking a fold header toggles it", function()
+  local Fake = require("scripts.tests.fake-emulator")
+  local env = Fake.install()
+  local ui = {}
+  MP.fold(ui, "renda", "RENDA")                  -- first pass: open
+  env.imgui.click = "[-] RENDA"                  -- the caption while open
+  H.assert.eq(MP.fold(ui, "renda", "RENDA"), false, "a click closes it")
+  env.imgui.click = "[+] RENDA"                  -- the caption while closed
+  H.assert.eq(MP.fold(ui, "renda", "RENDA"), true, "and another reopens it")
+  env.restore()
+end)
+
+H.test("moves panel: the gauge puts the threshold at the midpoint", function()
+  -- The bar spans 0..threshold*2, so "|" is always dead centre and the
+  -- marker's offset from it reads as distance from the switch.
+  local g = MP.gauge(36, 36, 20)
+  H.assert.eq(#g, 20, "requested width honoured")
+  -- Cells are built 0-based and string.sub is 1-based, so the midpoint cell
+  -- (i == 10) is character 11. Asserting 10 fails against correct output.
+  H.assert.eq(g:find("O"), 11, "at exactly the threshold the marker sits on it")
+end)
+
+H.test("moves panel: the gauge marks near, far and off-scale distinctly", function()
+  local near = MP.gauge(10, 36, 20)
+  local far  = MP.gauge(60, 36, 20)
+  H.assert.eq(near:find("O") < 11, true, "well inside -> marker left of centre")
+  H.assert.eq(far:find("O") > 11, true, "well outside -> marker right of centre")
+  -- Beyond the bar's span the marker must pin to the end and CHANGE, or a
+  -- player at 200px looks identical to one at 72px.
+  H.assert.eq(MP.gauge(500, 36, 20):sub(20, 20), ">", "off-scale is marked '>'")
+end)
+
+H.test("moves panel: the gauge degrades rather than erroring", function()
+  H.assert.eq(#MP.gauge(nil, 36, 12), 12, "no distance still returns a bar")
+  H.assert.eq(#MP.gauge(10, 0, 12), 12, "a zero threshold does not divide by zero")
+end)

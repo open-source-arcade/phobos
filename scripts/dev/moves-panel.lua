@@ -308,6 +308,56 @@ function MovesPanel.bar(segs, scale)
   return table.concat(out)
 end
 
+--[[ A fold header. Returns whether the section should be drawn.
+
+  The binding has no CollapsingHeader or TreeNode -- checked against
+  fbneo-rr/src/burner/lua/lua_imgui.cpp, whose whole surface is Begin/End,
+  Button, Checkbox, Selectable, Separator, Spacing, SameLine, Text,
+  TextColored, InputText, SliderInt/Float, Image and the tile helpers. So
+  folding is a Button that toggles a flag.
+
+  Button rather than the better-looking Selectable because the fake emulator
+  can drive a Button (env.imgui.click) and stubs Selectable as always-false,
+  which would make the fold itself untestable.
+
+  Sections default to OPEN: a panel that starts collapsed hides the finding.
+]]
+function MovesPanel.fold(ui, key, label)
+  ui.open = ui.open or {}
+  if ui.open[key] == nil then ui.open[key] = true end
+  if imgui.Button(((ui.open[key] and "[-] ") or "[+] ") .. label) then
+    ui.open[key] = not ui.open[key]
+  end
+  return ui.open[key]
+end
+
+--[[ A position gauge: where `value` sits relative to `threshold`.
+
+  The bar spans 0..threshold*2 so the threshold is always at the midpoint and
+  the marker's distance from it is readable at a glance -- which is the whole
+  question for a proximity normal. ASCII only, deliberately: the default ImGui
+  font ships ASCII glyph ranges, and block-drawing characters would render as
+  boxes on the very machine this is meant to be watched on.
+]]
+function MovesPanel.gauge(value, threshold, width)
+  width = width or 20
+  if not (value and threshold) or threshold <= 0 then return string.rep("-", width) end
+  local span = threshold * 2
+  local mid = math.floor(width / 2)
+  local pos = math.floor((value / span) * width + 0.5)
+  if pos < 0 then pos = 0 end
+  local past = pos > width - 1
+  if past then pos = width - 1 end
+  local out = {}
+  for i = 0, width - 1 do
+    if i == pos then out[#out + 1] = past and ">" or "O"
+    elseif i == mid then out[#out + 1] = "|"
+    elseif i < pos then out[#out + 1] = "="
+    else out[#out + 1] = "." end
+  end
+  return table.concat(out)
+end
+
 -- ---------------------------------------------------------------------
 -- Draw
 -- ---------------------------------------------------------------------
@@ -340,30 +390,36 @@ function MovesPanel.draw(st, ui)
 
   -- 2. proximity ------------------------------------------------------
   imgui.Separator()
-  if st.distance then
-    tc(WHITE, string.format("proximity          distance to opponent: %d px", st.distance))
-  end
-  if st.thresholds then
-    for _, name in ipairs(MovesPanel.BUTTONS) do
-      local thr = st.thresholds[name]
-      local v = MovesPanel.variant(st.distance, thr)
-      if v then
-        tc(v.far and BLUE or GREEN, string.format(
-          "  %-3s thr %3d   %-4s  %3d px %s",
-          name, thr, v.far and "FAR" or "NEAR", v.margin,
-          v.far and "past" or "to go"))
-      else
-        tc(DIM, string.format("  %-3s  --", name))
+  if MovesPanel.fold(ui, "proximity", string.format(
+       "PROXIMITY   distance %d px", st.distance or 0)) then
+    if st.thresholds then
+      tc(DIM, "      near  |=== O marks you, | is the threshold ===|  far")
+      for _, name in ipairs(MovesPanel.BUTTONS) do
+        local thr = st.thresholds[name]
+        local v = MovesPanel.variant(st.distance, thr)
+        if v then
+          tc(v.far and BLUE or GREEN, string.format(
+            "  %-3s %s  thr %3d  %-4s %3d px %s",
+            name, MovesPanel.gauge(st.distance, thr, 22), thr,
+            v.far and "FAR" or "NEAR", v.margin, v.far and "past" or "to go"))
+        else
+          tc(DIM, string.format("  %-3s  --", name))
+        end
       end
+    else
+      tc(DIM, "  none -- Anakaris, Hyper Zabel and Oboro Bishamon have no")
+      tc(DIM, "  proximity normals; Zabel's only check is on his dash attack")
     end
-  else
-    tc(DIM, "  no thresholds for this character (Anakaris, Hyper Zabel and")
-    tc(DIM, "  Oboro Bishamon have no proximity normals at all)")
+    imgui.Spacing()
   end
 
   -- 3/4. active record + bounds guard ---------------------------------
   imgui.Separator()
   local r = st.record
+  local rec_open = MovesPanel.fold(ui, "record", "MOVE RECORD" ..
+    (r and r.slot and r.slot ~= 0 and string.format("   slot 0x%02X %s",
+      r.slot, st.slot_name or "") or "   (idle)"))
+  if not rec_open then r = nil end
   if r and r.slot and r.slot ~= 0 and r.addr then
     tc(WHITE, string.format("active record  slot 0x%02X  @ 0x%06X   %s",
       r.slot, r.addr, st.slot_name or ""))
@@ -385,7 +441,7 @@ function MovesPanel.draw(st, ui)
   -- 5. renda ----------------------------------------------------------
   imgui.Separator()
   local w, c = st.renda_window, st.renda_counter
-  if w then
+  if MovesPanel.fold(ui, "renda", "RENDA") and w then
     tc(w ~= 0 and HOT or DIM, string.format(
       "renda   window %-4d counter %-4d   %s", w, c or 0,
       w ~= 0 and "OPEN -- renda_step accumulates" or "closed -- renda_step inert"))
@@ -394,6 +450,8 @@ function MovesPanel.draw(st, ui)
   -- 6. projectiles ----------------------------------------------------
   imgui.Separator()
   local pr = st.projectiles or {}
+  if MovesPanel.fold(ui, "projectiles",
+       string.format("PROJECTILES   %d active", #pr)) then
   if #pr == 0 then
     tc(DIM, "projectiles  none active")
   else
@@ -406,10 +464,12 @@ function MovesPanel.draw(st, ui)
       tc(GREEN, "  player box AND projectile box live -- two boxes, two objects")
     end
   end
+  end   -- projectiles fold
 
   -- 7. projected timeline, both players at once ----------------------
   imgui.Separator()
-  tc(WHITE, "projected timeline    # live   = derived from ROM   . estimated")
+  if MovesPanel.fold(ui, "timeline", "TIMELINE") then
+  tc(DIM, "      # live (RAM)   = derived (ROM)   . estimated")
   for _, side in ipairs({ "p1", "p2" }) do
     local ps = st[side]
     if ps then
@@ -456,8 +516,11 @@ function MovesPanel.draw(st, ui)
     tc(DIM, "     unencoded/[OPEN], and the estimated tail bounds this anyway)")
   end
 
+  end   -- timeline fold
+
   -- harvest -----------------------------------------------------------
   imgui.Separator()
+  if MovesPanel.fold(ui, "harvest", "HARVEST") then
   local t = st.tally or {}
   local mism = t.mismatch or 0
   tc(mism > 0 and RED or WHITE, string.format(
@@ -473,6 +536,7 @@ function MovesPanel.draw(st, ui)
   end
   tc(DIM, "  an attack is decided once seen from both sides of its threshold;")
   tc(DIM, "  the check is threshold-free: two adjacent slots, near always closer")
+  end   -- harvest fold
 
   imgui.Separator()
   if imgui.Button("Reset harvest") then ui.reset_requested = true end
