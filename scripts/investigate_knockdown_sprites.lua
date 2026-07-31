@@ -84,6 +84,16 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
     landed = rb(P.LANDED_STATE),
     sub    = rb(0x140),
     anim   = memory.readdword(DEF + P.ANIM_FRAME_PTR),
+    -- Animation-frame bytes. +0x0B is the PURSUIT-ELIGIBILITY flag, read out
+    -- of the Pursuit routine (0x027AF4-0x027B04): it loads the OPPONENT's
+    -- animation pointer, tests +0x0B, and bails on `bpl` -- so bit 7 set
+    -- means "this frame can be pursued", with 0xFD excluded explicitly.
+    -- Undocumented in docs/animation-pipeline-decoded.md, which has +0x09 and
+    -- +0x0A but stops there.
+    a09    = (memory.readdword(DEF + P.ANIM_FRAME_PTR) ~= 0)
+             and memory.readbyte(memory.readdword(DEF + P.ANIM_FRAME_PTR) + 0x09) or 0,
+    a0b    = (memory.readdword(DEF + P.ANIM_FRAME_PTR) ~= 0)
+             and memory.readbyte(memory.readdword(DEF + P.ANIM_FRAME_PTR) + 0x0B) or 0,
     head   = rb(OFF_HEAD_ID), body = rb(OFF_BODY_ID),
     foot   = rb(OFF_FOOT_ID), push = rb(OFF_PUSH_ID),
     disarm = rb(OFF_DISARM),
@@ -106,7 +116,7 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
     end
     last = math.min(last + 4, #rows)
 
-    log("#   tick  st1 st2 land  sub   anim_ptr    head body foot push  disarm  boxes")
+    log("#   tick  st1 st2 land  sub   anim_ptr    vuln a0B  pursuable  boxes")
     local prevAnim, prevSub = nil, nil
     for i = first, last do
       local r = rows[i]
@@ -114,16 +124,18 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
       local mark = ""
       if prevSub and r.sub ~= prevSub then mark = mark .. "  <- SUB-STATE CHANGE" end
       if prevAnim and r.anim ~= prevAnim then mark = mark .. "  *new sprite*" end
-      log(("#   %4d  %3d %3d %4d  %3d   0x%08X  %4d %4d %4d %4d  %6d  %-10s%s")
+      -- "pursuable" is the game's own test: negative, and not 0xFD.
+      local pursuable = (r.a0b >= 0x80 and r.a0b ~= 0xFD) and "PURSUABLE" or "-"
+      log(("#   %4d  %3d %3d %4d  %3d   0x%08X  %4d 0x%02X %-10s %-10s%s")
         :format(r.t, r.st1, r.st2, r.landed, r.sub, r.anim,
-                r.head, r.body, r.foot, r.push, r.disarm, boxes, mark))
+                r.a09, r.a0b, pursuable, boxes, mark))
       prevAnim, prevSub = r.anim, r.sub
     end
 
     -- Per sub-state: how many ticks, how many distinct sprites, and how often
     -- a hurtbox existed. This is the correlation the phase is for.
     log("#   --- per sub-state ---")
-    log("#   sub  ticks  distinct sprites  ticks with boxes  disarm ticks")
+    log("#   sub  ticks  distinct sprites  ticks with boxes  PURSUABLE ticks")
     local by = {}
     for i = first, last do
       local r = rows[i]
@@ -132,7 +144,7 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
       b.ticks = b.ticks + 1
       if not b.anims[r.anim] then b.anims[r.anim] = true; b.nAnims = b.nAnims + 1 end
       if r.head ~= 0 or r.body ~= 0 or r.foot ~= 0 then b.boxed = b.boxed + 1 end
-      if r.disarm ~= 0 then b.dis = b.dis + 1 end
+      if r.a0b >= 0x80 and r.a0b ~= 0xFD then b.dis = b.dis + 1 end
     end
     local subs = {}
     for k in pairs(by) do subs[#subs + 1] = k end
@@ -151,6 +163,23 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
       "a knockdown sub-state (4 or 10) was actually entered")
     Dev.check(run, kdBoxGap,
       "a knockdown sub-state has ticks with NO hurtbox (the down window)")
+    -- THE CORRELATION THIS PHASE IS FOR: is the defender pursuable while
+    -- knocked down? If +0x0B is really the pursuit flag, the eligible frames
+    -- should sit inside the knockdown sub-states and not in neutral.
+    local kdPursuable, neutralPursuable = 0, 0
+    for i = first, last do
+      local r = rows[i]
+      if r.a0b >= 0x80 and r.a0b ~= 0xFD then
+        if r.sub == 4 or r.sub == 10 then kdPursuable = kdPursuable + 1
+        elseif r.st1 == 0 then neutralPursuable = neutralPursuable + 1 end
+      end
+    end
+    log(("#   pursuable ticks: %d inside knockdown sub-states, %d while neutral")
+      :format(kdPursuable, neutralPursuable))
+    Dev.check(run, kdPursuable > 0,
+      "the defender IS pursuable during the knockdown (anim +0x0B negative)")
+    Dev.check(run, neutralPursuable == 0,
+      "and is NOT pursuable while neutral - or the flag means something else")
     -- The converse, or the check above could be satisfied by a probe that
     -- simply never reads a box at all.
     local anyBoxes = false

@@ -47,6 +47,7 @@ readable from ROM without performing the move.
 |---|---|---|---|
 | `+0x0A` | **attack box id** | `00` always | varies, non-zero when active |
 | `+0x09` | vulnerability box id `[OPEN]` | `01` always | varies alongside `+0x0A` |
+| `+0x0B` | **pursuit-eligibility flag** `[ROM]` | -- | bit 7 set = this frame can be pursued (OTG); `0xFD` excluded |
 | `+0x10` | state flag | `0x7F` | `0x9F` |
 
 `+0x0A` is the same offset `cps2-hitboxes.lua` reads from `player+0x0A`, so
@@ -64,6 +65,15 @@ vuln     1  1  8  9  9  9  1
 
 **Two startup, two active, three recovery** -- frame data derived rather than
 transcribed, for any move of any character, without playing it.
+
+`+0x0B` is read straight out of `Pursuit` (`0x027ACC`), which loads the
+OPPONENT's animation pointer and does `tst.b 0x0b(a3)` / `bpl` -- so a positive
+value means not pursuable -- then excludes `0xFD` explicitly. Measured: during
+a knockdown the flag is set on 95 ticks and on 0 ticks while neutral, and
+during the rising sub-state its ticks coincide exactly (22/22) with the frames
+that carry a box. That box IS the pursuit box; see move-record-notes Phase 34.
+`[OPEN]` the byte's other values are undecoded -- only "negative or not" plus
+the `0xFD` carve-out are known, and a carve-out implies more than one bit.
 
 `[OPEN]` `+0x09` is called a vulnerability id here on the strength of varying
 alongside the attack id and being constant on movement. That is suggestive,

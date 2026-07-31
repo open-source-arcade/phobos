@@ -3625,7 +3625,57 @@ before becoming actionable. That reads as **wakeup invulnerability**, and is
 consistent with `RecoverFromHitstun` setting `THROW_INVULN_TIMER := 5`
 (Phase 29) -- a number that has looked oddly small until now.
 
-### This does NOT match the expected shape, and that is the finding
+### RESOLVED: that box is the PURSUIT box, and the flag lives in the sprite
+
+The reading below was wrong in its framing, and the correction is the finding.
+VSAV lets the attacker **pursue** (OTG) a downed opponent, and the box present
+while down is what makes that possible -- not a hurtbox that should not be
+there.
+
+**Pursuit eligibility is a per-ANIMATION-FRAME flag.** From `Pursuit`
+(`0x027ACC`), which loads the OPPONENT's animation pointer and tests a byte
+inside the frame itself:
+
+```
+0x027AF4  movea.l 0x1c(a4), a3      ; the opponent's animation pointer
+0x027AF8  tst.b   0x0b(a3)          ; frame byte +0x0B
+0x027AFC  bpl.b   return            ; POSITIVE -> not pursuable
+0x027AFE  cmpi.b  #0xFD, 0x0b(a3)
+0x027B04  beq.b   return            ; 0xFD excluded explicitly
+```
+
+So bit 7 set means "this frame can be pursued", with `0xFD` carved out. That
+byte is **not** in this project's animation-frame layout
+(`docs/animation-pipeline-decoded.md` documents `+0x09` and `+0x0A` and stops),
+and the wiki documents the pursuit machinery -- `0x18A` restriction timer,
+`0x36E` indicator, `0x0BD4FA Pursuit_Handlers`, `0x027ACC Pursuit` -- without
+this per-frame flag.
+
+Measured against the sub-states:
+
+```
+  sub   ticks   ticks with boxes   PURSUABLE ticks
+    0       5                  5                 0     <- neutral
+    4      73                 73                73     <- down, pursuable throughout
+   10      28                 22                22     <- rising
+```
+
+95 pursuable ticks inside the knockdown sub-states, **0 while neutral**. And in
+sub-state 10 the box count and the pursuable count are identical, 22 and 22 --
+box presence and pursuit eligibility coincide tick for tick.
+
+So the earlier "hurtbox gap at the end of sub-state 10" is the moment pursuit
+stops being possible, which is the mechanic rather than an anomaly. The
+eligibility ending ~6 ticks before actionable also fits
+`RecoverFromHitstun` setting `THROW_INVULN_TIMER := 5` (Phase 29).
+
+`[OPEN]` -- `+0x0B`'s other values are unread: only "negative or not" and the
+`0xFD` exclusion are decoded, and a byte with a carve-out almost certainly
+encodes more than one bit. Morrigan's own `MO_Pursuit` / `MO_ES-Pursuit`
+blocks (`0x09FD70`, `0x09FF10`) and the per-character `Pursuit_Handlers` table
+at `0x0BD4FA` are the other half of this and are untouched.
+
+### The original framing, kept because the correction came from it
 
 The expectation was: knocked down -> no hitbox for a while -> a roll with
 intermittent boxes -> wakeup. What is measured is the near-opposite: boxes for
