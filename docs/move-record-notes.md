@@ -3438,3 +3438,56 @@ which puts the tail off by one. That is the stream emitting once per displayed
 frame while the logic advances twice, i.e. the known turbo/run-ahead limit in
 `frameskip-service.lua` -- not a panel bug. It bounds this oracle's precision
 at about +/-1 and cannot explain a +5.
+
+---
+
+## Phase 32: the pushback curve lengths, all eight, from ROM `[ROM]`
+
+The timeline needed a curve length per received-strength value and only three
+were known (11/16/20, measured). Strength 3 was carried as 25 from a note, and
+4-7 were unknown and rendered as "?".
+
+Walked the table directly instead. `HitState_PushBack/HitStun` (`0x027DE4`)
+indexes a word table at `0x0285DE` by `MOVE_STRENGTH_RECEIVED * 2`, adds that
+offset to the table's own base, and walks signed bytes to a negative sentinel:
+
+```
+strength  offset   curve base   length   first bytes
+   0      0x0014   0x0285F2       11     4 4 4 4 3 3
+   1      0x0020   0x0285FE       16     3 4 4 4 5 6
+   2      0x0032   0x028610       20     4 5 6 7 8 8
+   3      0x0048   0x028626       24     10 10 10 10 10 10
+   4      0x0062   0x028640       24     0 0 0 0 0 0
+   5      0x007C   0x02865A       48     6 6 6 6 5 5
+   6      0x00AE   0x02868C       64     6 6 6 5 5 5
+   7      0x00F0   0x0286CE       20     12 14 16 16 16 16
+```
+
+Read with `tools/ghidra_rom.py`'s **data view** -- `0x0285DE` is below
+`0x100000`, where the opcode and data views differ in 1,044,428 of 1,048,576
+bytes.
+
+**Two corrections fall out.** Strength 3 is **24, not 25** -- an off-by-one
+that would have put every heavy-class countdown one frame long. And strength 4
+is a real 24-frame curve whose bytes are **all zero**: duration with no
+pushback, which a "-1 = unknown" placeholder would have hidden rather than
+flagged.
+
+Self-checking, not asserted: 0/1/2 reproduce 11/16/20, which were measured
+against the running game three for three in Phase 30. The walk is therefore
+validated by something derived the other way before any of 3-7 is believed.
+
+### Native side reads this at runtime, and Lua still cannot
+
+`fbneo-rr`'s panel now reads these from `CpsRom` -- the raw program ROM, which
+is the view the game's own data reads see -- and self-checks against 11/16/20,
+falling back to a table wholesale if it disagrees rather than mixing a
+verified source with an unverified one.
+
+Lua has no equivalent: `memory.read*` below `0x100000` returns the OPCODE view
+(`scripts/verify_threshold_rom_read.lua`), and `ReadValueAtHardwareAddress` --
+which is what that binding calls -- is subject to the same thing. So
+`scripts/state/move-data.lua`'s generated curves stay the right answer on the
+Lua side. `[OPEN]` whether the native read passes its self-check in-game has
+not been observed yet; the failure mode is a visible fallback, not a wrong
+number.
