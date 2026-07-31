@@ -173,5 +173,22 @@ imgui.register(function()
   end
 end)
 
+-- The timeline as LANES on the hires canvas, over the game itself. The ImGui
+-- panel keeps the tables and the harvest; this is the part you watch while
+-- actually playing, and it has to be readable without looking away from the
+-- characters.
+--
+-- Drawn as concurrent rows rather than one summed bar, because that is what
+-- the windows are -- see MovesPanel.lanes(). Both sides are passed every
+-- frame; the defender is whichever one has lanes.
+local TimelineCanvas = require 'scripts.dev.timeline-canvas'
+TimelineCanvas.install(function()
+  if not st then return {} end
+  return {
+    { label = "P1", model = MovesPanel.lanes(st.p1) },
+    { label = "P2", model = MovesPanel.lanes(st.p2) },
+  }
+end)
+
 print("[moves] playground loaded -- walk in and watch the proximity rows flip")
 app.run()

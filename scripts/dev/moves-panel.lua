@@ -264,6 +264,121 @@ MovesPanel.LADDER_TIMERS = {
   { off = 0x174, label = "reversal" },
 }
 
+--[[ LANES: the timeline as concurrent windows, which is what it actually is.
+
+  project() returns SEGMENTS and sums them, and the end-to-end oracle proved
+  that model wrong: hitfreeze, blockstun and the pushback curve all start at
+  impact and run at the same time, so summing them overstated time-to-actionable
+  by up to +7 (Phase 31). Two of those overlaps were patched with `counts_as`,
+  which was treating the symptom -- a single row cannot express three
+  simultaneous windows at all.
+
+  A lane is one window, measured from NOW, in frames. Every lane shares the
+  same origin, so overlap is visible instead of being summed away and the
+  longest lane is the envelope.
+
+  UNTIL-ACTIONABLE IS REPORTED WITH ITS CERTAINTY, and the distinction is
+  load-bearing rather than decorative:
+
+    * once the pushback curve has begun advancing (index > 0), `#curve - index`
+      is EXACT -- verified against the game tick by tick (10, 9, 8, 7 vs
+      10, 9, 8, 7).
+    * before it begins, NO time-to-actionable is reported at all. The index
+      sits pinned at the full curve length while blockstun runs, and that
+      number is not a wrong estimate of the answer -- it is not an estimate of
+      the answer at all. It is the length of a phase that has not started.
+      Measured: pinned at 11 while the truth was 19.
+
+  This was got wrong twice in one session, which is why it is spelled out.
+  First the pinned value was published as if exact (summed with blockstun,
+  overstating by up to +7). Then it was relabelled a LOWER BOUND, and the
+  oracle disproved that within one run -- it exceeds the truth by up to +2 in
+  the ticks just before the walk begins. It is neither. So the panel says
+  "pending" and shows the lanes it does know, rather than putting a number on
+  screen that is out by 8.
+
+  Saying "I do not know yet" is the whole difference between this and
+  "20/30/38".
+]]
+function MovesPanel.lanes(st)
+  if not st then return { lanes = {}, span = 0 } end
+  local lanes = {}
+
+  local hitfreeze = st.hitfreeze or 0
+  local blockstun = st.blockstun or 0
+  if hitfreeze > 0 then
+    lanes[#lanes + 1] = { kind = "hitfreeze", frames = hitfreeze, how = "live" }
+  end
+  if blockstun > 0 then
+    lanes[#lanes + 1] = {
+      kind = st.hurt and "hitstun" or st.proximity and "proximity block" or "blockstun",
+      frames = blockstun, how = "live",
+    }
+  end
+
+  local curve, pushback_left = st.curve, 0
+  if curve and st.pushback_index then
+    pushback_left = #curve - st.pushback_index
+    if pushback_left < 0 then pushback_left = 0 end
+  end
+  local walking = (st.pushback_index or 0) > 0
+  if pushback_left > 0 then
+    lanes[#lanes + 1] = {
+      kind = walking and "until actionable" or "pushback (pending)",
+      frames = pushback_left, how = "derived",
+      envelope = true, certainty = walking and "exact" or "pending",
+    }
+  end
+
+  local inv = math.max(st.throw_invuln or 0, st.invuln or 0)
+  if inv > 0 and blockstun == 0 then
+    lanes[#lanes + 1] = {
+      kind = st.waking and "waking (invuln)" or "down (invuln)",
+      frames = inv, how = "live",
+    }
+  end
+
+  local span = 0
+  for _, l in ipairs(lanes) do if l.frames > span then span = l.frames end end
+
+  -- A time-to-actionable is reported ONLY when it is exact. Anything else is
+  -- "pending": stunned, but how long is not yet knowable from what is on
+  -- screen. Callers must handle pending rather than reading `frames`.
+  local actionable
+  if walking and pushback_left > 0 then
+    actionable = { frames = pushback_left, certainty = "exact" }
+  elseif pushback_left > 0 or blockstun > 0 or hitfreeze > 0 then
+    actionable = { certainty = "pending" }
+  end
+
+  return { lanes = lanes, span = span, actionable = actionable }
+end
+
+-- Pure LAYOUT: lanes -> rectangles. Separated from drawing so it can be
+-- tested without an emulator, a canvas, or a running game -- the renderer
+-- below is then thin enough to be read at a glance.
+--
+-- `frame_px` is derived from the widest lane so the envelope always fills the
+-- track: a fixed scale either clips a long stun or wastes most of the width.
+function MovesPanel.layout(model, x, y, w, row_h, gap)
+  row_h = row_h or 10
+  gap = gap or 3
+  local out = {}
+  local span = math.max(model.span or 0, 1)
+  local frame_px = w / span
+  for i, l in ipairs(model.lanes) do
+    local top = y + (i - 1) * (row_h + gap)
+    out[#out + 1] = {
+      kind = l.kind, how = l.how, frames = l.frames,
+      envelope = l.envelope, certainty = l.certainty,
+      x1 = x, y1 = top,
+      x2 = x + math.max(1, math.floor(l.frames * frame_px + 0.5)),
+      y2 = top + row_h,
+    }
+  end
+  return out, frame_px
+end
+
 function MovesPanel.project(st)
   if not st then return {} end
   local segs = {}

@@ -420,3 +420,87 @@ H.test("moves panel: hitfreeze with no stun is unaffected", function()
   H.assert.eq(#segs, 1, "just the freeze")
   H.assert.eq(total, 9, "counted in full when nothing overlaps it")
 end)
+
+-- ---------------------------------------------------------------------
+-- lanes(): concurrent windows, not summed segments
+-- ---------------------------------------------------------------------
+
+H.test("moves panel: lanes share an origin so overlap is visible", function()
+  -- The end-to-end oracle proved these run at the same time. Summing them
+  -- overstated time-to-actionable by up to +7 (Phase 31).
+  local m = MP.lanes{ hitfreeze = 11, blockstun = 13,
+                      curve = {1,1,1,1,1,1,1,1,1,1,1}, pushback_index = 0 }
+  H.assert.eq(#m.lanes, 3, "freeze, stun and the envelope are separate lanes")
+  H.assert.eq(m.span, 13, "span is the LONGEST lane, never the sum")
+end)
+
+H.test("moves panel: until-actionable is EXACT once the curve is advancing", function()
+  local m = MP.lanes{ curve = {1,1,1,1,1,1,1,1,1,1,1}, pushback_index = 3 }
+  H.assert.eq(m.actionable.frames, 8, "curve length minus index")
+  H.assert.eq(m.actionable.certainty, "exact",
+    "verified against the game tick by tick once the walk has begun")
+end)
+
+H.test("moves panel: NO time-to-actionable is claimed before the curve moves", function()
+  -- The pinned curve length is not a wrong estimate of the answer, it is not
+  -- an estimate of the answer at all -- measured pinned at 11 while the truth
+  -- was 19. Reported as pending rather than as a number that is out by 8.
+  local m = MP.lanes{ blockstun = 13,
+                      curve = {1,1,1,1,1,1,1,1,1,1,1}, pushback_index = 0 }
+  H.assert.eq(m.actionable.certainty, "pending", "pending, not a figure")
+  H.assert.eq(m.actionable.frames, nil, "and NO frame count is offered")
+end)
+
+H.test("moves panel: a pending lane says so in its name", function()
+  -- The lane still shows the curve length -- that is real, and it is what the
+  -- pushback phase WILL be -- but it must not read as time-to-actionable.
+  local m = MP.lanes{ blockstun = 13, curve = {1,1,1}, pushback_index = 0 }
+  local env
+  for _, l in ipairs(m.lanes) do if l.envelope then env = l end end
+  H.assert.eq(env.kind, "pushback (pending)", "named for what it is")
+  H.assert.eq(env.certainty, "pending", "and tagged pending")
+end)
+
+H.test("moves panel: exact is only ever claimed once the walk has begun", function()
+  local walking = MP.lanes{ curve = {1,1,1,1}, pushback_index = 2 }
+  local pinned  = MP.lanes{ curve = {1,1,1,1}, pushback_index = 0, blockstun = 9 }
+  H.assert.eq(walking.actionable.certainty, "exact", "walk started -> exact")
+  H.assert.eq(walking.actionable.frames, 2, "and the figure is the remainder")
+  H.assert.eq(pinned.actionable.certainty, "pending", "not started -> pending")
+end)
+
+H.test("moves panel: a neutral player has no lanes and no actionable claim", function()
+  local m = MP.lanes{ blockstun = 0, hitfreeze = 0 }
+  H.assert.eq(#m.lanes, 0, "nothing to draw")
+  H.assert.eq(m.actionable, nil, "and nothing is asserted about being free")
+end)
+
+-- ---------------------------------------------------------------------
+-- layout(): pure geometry, so the canvas renderer stays thin
+-- ---------------------------------------------------------------------
+
+H.test("moves panel: layout scales the widest lane to the full track", function()
+  local m = MP.lanes{ hitfreeze = 5, blockstun = 10 }
+  local rects = MP.layout(m, 0, 0, 100, 8, 2)
+  H.assert.eq(#rects, 2, "one rectangle per lane")
+  H.assert.eq(rects[2].x2 - rects[2].x1, 100, "the longest lane fills the track")
+  H.assert.eq(rects[1].x2 - rects[1].x1, 50, "half as long = half the width")
+end)
+
+H.test("moves panel: every lane starts at the same x", function()
+  -- If lanes were laid end to end the picture would be the summed model again.
+  local m = MP.lanes{ hitfreeze = 4, blockstun = 9,
+                      curve = {1,1,1}, pushback_index = 0 }
+  local rects = MP.layout(m, 40, 0, 90, 8, 2)
+  for _, r in ipairs(rects) do
+    H.assert.eq(r.x1, 40, "shared origin: " .. r.kind)
+  end
+end)
+
+H.test("moves panel: layout never emits a zero-width bar", function()
+  -- A 1-frame window on a wide span still has to be visible; that frame is
+  -- often the whole decision.
+  local m = MP.lanes{ hitfreeze = 1, blockstun = 60 }
+  local rects = MP.layout(m, 0, 0, 120, 8, 2)
+  H.assert.eq(rects[1].x2 > rects[1].x1, true, "the 1-frame lane is drawn")
+end)

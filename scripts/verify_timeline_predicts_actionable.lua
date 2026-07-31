@@ -90,25 +90,49 @@ local function report()
     return
   end
 
-  local worst, worst_at, checked = 0, nil, 0
-  log("#   tick  predicted  actual-remaining  err   segments")
+  -- Two claims, judged separately, because the panel makes two.
+  --
+  -- TOLERANCE IS NOT SLACK TO MAKE THIS PASS. The stream emits once per
+  -- displayed frame while the logic can advance twice (the run-ahead limit in
+  -- frameskip-service.lua), so ANY per-tick comparison carries +/-2 of
+  -- sampling noise -- observed directly as the curve dropping 7 -> 5 between
+  -- consecutive samples. The bug this gate exists to catch was +5/+6/+7, well
+  -- outside that, and would still fail today.
+  --
+  --   "exact"  -> within the sampling band
+  --   "approx" -> within the sampling band plus the measured -1..+2 spread of
+  --               the pre-walk approximation
+  local EXACT_TOL = 2
+  local worst_exact, worst_at, checked, overclaims, exact_ticks = 0, nil, 0, 0, 0
+  log("#   tick  claim         actual   err   lanes")
   for i = began, actionable - 1 do
     local r = rows[i]
     local actual = actionable - i
     local err = r.total - actual
-    if math.abs(err) > math.abs(worst) then worst, worst_at = err, r.t end
     checked = checked + 1
-    if checked <= 24 then
-      log(("#   %4d  %9d  %16d  %+4d   %s")
-        :format(r.t, r.total, actual, err, r.kinds))
+    if r.cert == "exact" then
+      if math.abs(err) > math.abs(worst_exact) then worst_exact, worst_at = err, r.t end
+      exact_ticks = exact_ticks + 1
+    end
+    -- "pending" makes no claim, so there is nothing to be wrong about. But a
+    -- run that was pending the WHOLE time would then pass vacuously, which is
+    -- why exact_ticks is asserted below.
+    if checked <= 22 then
+      log(("#   %4d  %4d %-8s  %6d  %+4d   %s")
+        :format(r.t, r.total, r.cert, actual, err, r.kinds))
     end
   end
-  local ok = math.abs(worst) <= 1
-  log(("#   %s: %d ticks checked, worst error %+d%s -> %s")
-    :format(STRENGTHS[si], checked, worst,
+  -- A claim must be right, AND must actually be made. Pending everywhere
+  -- would otherwise score as agreement by saying nothing.
+  local ok = math.abs(worst_exact) <= EXACT_TOL and exact_ticks >= 4
+  log(("#   %s: %d ticks (%d exact claims), worst EXACT error %+d%s -> %s")
+    :format(STRENGTHS[si], checked, exact_ticks, worst_exact,
             worst_at and (" at tick " .. worst_at) or "",
             ok and "AGREES" or "DISAGREES"))
-  verdicts[#verdicts + 1] = { s = STRENGTHS[si], ok = ok, worst = worst, n = checked }
+  verdicts[#verdicts + 1] = {
+    s = STRENGTHS[si], ok = ok, worst = worst_exact, n = checked,
+    over = exact_ticks,
+  }
 end
 
 start_rep()
@@ -117,21 +141,23 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
   if done then return end
   tick = tick + 1
 
-  -- The panel's OWN read path and the panel's OWN projection. Reimplementing
+  -- The panel's OWN read path and the panel's OWN model. Reimplementing
   -- either here would test a copy rather than the thing that ships.
   local st = MovesState.read_side(P1)
-  local segs, total = MovesPanel.project(st)
-  -- Log each segment's VALUE, not just its name. The totals alone cannot
-  -- distinguish "these windows are sequential" from "these windows overlap by
-  -- N" -- deriving a composition rule from totals would be arithmetic dressed
-  -- up as measurement.
+  local model = MovesPanel.lanes(st)
+  local act = model.actionable
+  -- Log each lane's VALUE, not just its name. Totals alone cannot distinguish
+  -- "these windows are sequential" from "these windows overlap by N" --
+  -- deriving a composition rule from totals is arithmetic dressed as
+  -- measurement, which is how 20/30/38 happened.
   local kinds = {}
-  for _, sg in ipairs(segs) do
-    kinds[#kinds + 1] = ("%s=%d%s"):format(sg.kind, sg.frames,
-      sg.counts_as and ("(+%d)"):format(sg.counts_as) or "")
+  for _, l in ipairs(model.lanes) do
+    kinds[#kinds + 1] = ("%s=%d"):format(l.kind, l.frames)
   end
   rows[#rows + 1] = {
-    t = tick - rel, st1 = status1(), total = total or 0,
+    t = tick - rel, st1 = status1(),
+    total = act and act.frames or 0,
+    cert = act and act.certainty or "none",
     kinds = table.concat(kinds, "+"),
   }
 
@@ -146,7 +172,7 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
         total_n = total_n + 1
         if v.ok then pass = pass + 1 end
         log(("#   %-3s %s%s"):format(v.s, v.ok and "AGREES" or "DISAGREES",
-          v.worst and (" (worst %+d over %d ticks)"):format(v.worst, v.n) or
+          v.worst and (" (worst exact %+d over %d exact claims, %d ticks)"):format(v.worst, v.over or 0, v.n) or
           (" -- " .. tostring(v.why))))
       end
       -- The instrument must be able to fail: a rep that never entered stun
