@@ -3092,3 +3092,100 @@ being hit is exactly the block/hit distinction the codebase currently gets from
 (Phase 25), so drive it from P1 against P2 and watch P2's `+0x140`, or find a
 Morrigan knockdown. The gate is already in place, so a run that fails to knock
 down will say so instead of producing a confident wrong answer.
+
+---
+
+## Phase 28: the gap is Status 2 == 0x02, and ACTION_STATE is not a field `[MEASURED]`
+
+`scripts/investigate_actionable_gap_state.lua`. Full state vector per tick from
+impact to actionable, P1 Demitri blocking P2 Morrigan, lp/mp/hp.
+
+### Static approach first, and it ran out
+
+The annotations DO name two routines that sound exactly right, and neither had
+been looked at:
+
+- `0x025FBA RecoverFromHitstun` -- the **exit**, not the countdown. It sets
+  `THROW_INVULN_TIMER := 5`, adds 5 to `REVERSAL` (`0x174`), clears the
+  ground-roll flag, then dispatches to neutral/crouch/recovery. Worth noting on
+  its own: `move.b #5, 0x143(a6)` is independent ROM confirmation of the wiki's
+  long-published "throw invincibility ends 5 frames after recovery".
+- `0x02CF74 ?_Hit/Guard-Recovery_Conditions` -- hedged label, per WORKFLOW.md a
+  hypothesis rather than a finding.
+
+`RecoverFromHitstun` has **zero direct callers**: a scan of the entire true
+image below `0x100000` for `jsr.l`/`jmp.l`/`bsr.w`/`bsr.b` to `0x025FBA` found
+none. It is a jump-table target, and the tables hold self-relative 16-bit
+offsets, so the address never appears literally. The guard condition that
+encodes the duration is therefore not reachable by searching for the address.
+`[ROM]` -- dead end, recorded so it is not re-run.
+
+### DISPROVED: recovery is not the defender's animation
+
+Phase 21 established that *attack* startup/active/recovery are sums of
+animation frame durations, not stored constants. The obvious extension was that
+block recovery is the same. **It is not.** Through the entire blockstun window
+AND the whole gap, for all three strengths:
+
+```
+ANIM_FRAME_PTR  0x00130BB0   constant
+ANIM_TIMER      4            constant -- not advancing
+```
+
+The animation is *frozen*, and the pointer changes only on the actionable tick
+itself. Whatever counts the gap down, it is not animation playback.
+
+### The gap is spent in Status 2 == 0x02
+
+```
+        blockstun 0   actionable   gap    Status 2 during gap
+  lp        t42          t50        8      0x02
+  mp        t64          t76       12      0x02
+  hp        t52          t67       15      0x02
+```
+
+Status 1 stays `0x02` throughout (as Phase 24's correction predicted). Status 2
+enters `0x02` while blockstun is still counting, holds through the whole gap,
+and releases exactly at actionable. The wiki names Status 2 `0x02`
+**"Stand/Crouch Transition"**.
+
+So the window has a name and a state, and the remaining question is narrower
+than "what encodes recovery": it is *what counts down inside Status 2 state
+0x02*. The handler is reachable from the Status 2 table at `0x022614`.
+
+### ACTION_STATE IS NOT A FIELD -- it is a dword window over four bytes
+
+This falls straight out of the same capture and it invalidates two heuristics
+this codebase leans on. `memory.readdword(player + 0x004)` on a big-endian
+68000 spans `0x004..0x007`, which are:
+
+```
+  [0x004]  [0x005 = Status 1]  [0x006 = Status 2]  [0x007 = LANDED_STATE]
+```
+
+Verified 7/7 against independently-read `st1`/`st2` bytes in the same samples.
+So the two sentinels are compound `(status1, status2, landed)` tests:
+
+```
+  0x02020400  "currently hit"  ==  st1=2, st2=4 (Walk),                  landed=0
+  0x02020200  "waking up"      ==  st1=2, st2=2 (Stand/Crouch Transition), landed=0
+```
+
+**Both occur during an ordinary BLOCKED hit.** Observed: `0x02020400` at lp
+t49 and hp t66; `0x02020200` at mp t62 and hp t49 -- every one of them a clean
+block, no knockdown and no hitstun anywhere in the run.
+
+Consequences, none of them yet fixed:
+
+- `st.hurt` (the hitstun/blockstun label, and the gate that suppresses the
+  recovery tail) can be true while blocking.
+- `st.waking` names the `waking (invuln)` segment. It is currently saved by
+  being gated on `blockstun == 0`, and at both observed `0x02020200` ticks
+  blockstun was still non-zero -- luck, not design.
+- The comment in `memory-map.lua` describing these as ACTION_STATE *values* is
+  what made them look like an enum. They are a coincidence of adjacency.
+
+`[OPEN]` -- do not "fix" this by picking new dword constants. The right shape
+is to test `Status 1`, `Status 2` and `LANDED_STATE` as the separate bytes they
+are, which needs the real hit and wakeup combinations measured (this run
+contains neither: it is all blocks).

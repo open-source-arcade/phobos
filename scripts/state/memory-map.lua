@@ -44,12 +44,31 @@ MemoryMap.SYSTEM_BASE = 0xFF8000
 -- ---------------------------------------------------------------------
 
 MemoryMap.Player = {
-  -- Hit/action state. Read as a byte, word or dword depending on caller:
-  --   dword == 0x02020400            -> currently hit (actively in hitstun)
-  --   word  == 0x0200                -> not actively hurt
-  --   dword == 0x02020200            -> WAKING UP (getting off the floor)
-  -- The wakeup value is a DIFFERENT dword from the hit one -- 0202_02_00 vs
-  -- 0202_04_00 -- so the two are distinguishable from this field alone.
+  -- *** THIS IS NOT A DWORD FIELD. *** Reading it as one spans 0x004..0x007
+  -- on a big-endian 68000, which means every "ACTION_STATE value" in this
+  -- codebase is really a compound test over four separate bytes: [MEASURED]
+  --
+  --   [0x004]   [0x005 = BLOCKING_OR_HIT_FLAG]   [0x006 = ACTION_SUB_STATE]   [0x007 = LANDED_STATE]
+  --             (Status 1)                       (Status 2)
+  --
+  -- Verified 7/7 against independently-read Status 1 / Status 2 bytes in the
+  -- same samples (scripts/investigate_actionable_gap_state.lua, Phase 28).
+  -- So the two sentinels long documented here decompose as:
+  --
+  --   dword == 0x02020400  ->  st1=2, st2=0x04 (Walk),                    landed=0
+  --   dword == 0x02020200  ->  st1=2, st2=0x02 (Stand/Crouch Transition), landed=0
+  --
+  -- and the claim they were "distinguishable from this field alone" was
+  -- wrong: BOTH occur during an ordinary BLOCKED hit. Measured on clean
+  -- blocks with no knockdown and no hitstun anywhere in the run --
+  -- 0x02020400 at lp t49 and hp t66, 0x02020200 at mp t62 and hp t49.
+  --
+  -- Consumers currently treating these as "in hitstun" / "waking up" can
+  -- therefore false-positive while blocking. Do NOT patch this by choosing
+  -- new dword constants; test Status 1 / Status 2 / LANDED_STATE as the
+  -- separate bytes they are. That needs the real hit and wakeup combinations
+  -- measured first -- the Phase 28 run contains neither. [OPEN]
+  --
   -- Written as a batch by "Wake-Up Status" (0x024996); see
   -- docs/dasm/wakeup.asm.
   ACTION_STATE          = 0x004,
