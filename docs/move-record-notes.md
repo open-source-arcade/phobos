@@ -2766,23 +2766,33 @@ So the animation model from Phase 21 looks **right**, and Phase 22's "matches
 neither prediction" was an artefact of the measuring clock. The `+1/+2` offset
 question is still open, but for a duller reason than reel-back frames.
 
-### Why 1.937 and not 2.000
+### Why: the hook is on a bare shared `rts` `[ROM]`
 
-It is not a clean double, so it cannot simply be divided out -- something
-fires *nearly* but not exactly twice. `[OPEN]`
+`MemoryMap.ExecHooks.FRAMESKIP_NEXT_FRAME_READ` is `0x008E6A`, and that
+address is:
 
-The service hooks the frameskip routine's RETURN.
-`FrameSkip_Confirmation` (`0x008E32`, `docs/dasm/main-loop.asm` block 2) has
-**multiple exit paths** -- the early `bra.b 0x008E44 -> 0x008E6A` when a skip
-was already latched, and the fall-through when it was not. A hook placed on an
-address reachable twice per call, or on one of several returns, produces
-exactly this shape: mostly 2, occasionally 1.
+```
+0x008E6A  4e75           rts
+```
 
-That predicts the ratio should track the skip pattern, and at speed 0 (no
-skips, which is what the harness forces) it should be a *constant* 2.000. It
-measured 1.937, so either the prediction is wrong or the first/last partial
-frames of the sample window account for the difference -- 401 emissions is
-close to 2x207 = 414, short by 13.
+**One instruction, and it is a shared return.** `FrameSkip_Confirmation`
+(`0x008E32`) reaches it from at least two branches -- the `bra.b` at `0x008E44`
+when a skip was already latched, and the `beq.b` at `0x008E4A` when the
+round-start gate is closed -- and it is the tail return for that whole region
+of small routines.
+
+So the hook does not fire once per frameskip decision. **It fires once per
+routine that returns through this `rts`**, which is more than one per frame.
+That is the entire 2x, and it is a placement bug, not a property of the game.
+
+The 1.937 rather than a flat 2.000 follows: not every contributing path is
+taken every frame -- the exits are conditional on whether a skip was latched
+and whether the round-start gate is open -- so some frames contribute one
+emission and most contribute two.
+
+**A hook on a shared `rts` counts callers, not events.** That is the reusable
+lesson, and it applies to every entry in `ExecHooks`: verify the address is
+unique to the event before trusting a rate measured from it.
 
 ### Do not "fix" this by dividing by two
 
