@@ -2968,3 +2968,60 @@ region is a much louder signal than a wrong number.
 Knockdown/wakeup remains only partly modelled: the invuln countdown is exact,
 but what governs the down duration itself is `[OPEN]`, and `+0x140` (set to
 `0x30` by the wakeup batch at `0x024996`) is still not observed decrementing.
+
+---
+
+## Phase 26: block recovery re-measured on the fixed clock `[MEASURED]`
+
+`scripts/investigate_blockstun_recovery_sweep.lua`, P1 Demitri blocking P2
+Morrigan's lp/mp/hp, savestate reload between reps. **Run twice, identical
+both times** -- same gaps, same impact ticks. Deterministic, not a sample.
+
+```
+strength   block-stun timer   gap after it hits 0   impact -> actionable
+  lp             11                    8                    19
+  mp             11                   13                    24
+  hp             11                   16                    27
+```
+
+### The old numbers were 20/30/38, and halving them would have been wrong
+
+Phase 23 warned "do not fix this by dividing by two" on the theory that the
+1.937 rate was ragged. The rate turned out to be a clean 2.000 per hook firing
+(Phase 23's correction), which made halving look safe after all. It is not:
+
+```
+            published   /2 (predicted)   MEASURED
+   lp          20             10             8
+   mp          30             15            13
+   hp          38             19            16
+```
+
+Off by 2, 2 and 3. The old figure was not a clean multiple of the true one,
+because the broken clock inflated the *count of samples* while the probe's own
+phase logic -- how long it held a button, when it started looking -- was also
+denominated in those samples. Two errors, not one. **The rule stands and now
+has a measured reason: re-run the probe, never scale the number.**
+
+### Blockstun length does not scale with strength `[MEASURED]`
+
+The block-stun timer runs **11 ticks for light, medium and heavy alike**. Only
+the gap *after* it reaches zero scales (8 / 13 / 16). So "heavier attacks give
+more blockstun" is false at this level -- heavier attacks give more of whatever
+occupies the post-timer window, which is still the unidentified thing Phase 24
+was chasing. That window is inside Status 1 state `0x02`; see the correction at
+the head of Phase 24.
+
+This also means the timeline panel's two segments are measuring genuinely
+different mechanisms, and only the first is a published counter.
+
+### Method note: the probe had to be fixed before it could be re-run
+
+The first attempt at re-measuring timed out on all three reps with no error.
+Cause: the corrected stream was emitting on the run-ahead *speculative* step,
+so the probe's `joypad.set` calls were being rolled back and P2 never attacked.
+Fixed by emitting on the confirmed step (first firing per `emu.framecount()`).
+
+**Any probe that ACTS through the tick stream was silently broken by the clock
+fix until that landed, and would have failed the same way** -- a clean timeout
+with no diagnostic. If an old driving probe times out, suspect this first.

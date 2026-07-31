@@ -68,42 +68,58 @@ end
 -- on, 1.000x with it off, identical across addresses and across both
 -- memory.registerexec and cpu.setbreak.
 --
--- What this dedupe guarantees: exactly one emission per distinct value of
--- LOGICAL_FRAME_COUNTER, so durations counted in emissions are right.
+-- What this guarantees: one emission per displayed frame, on the CONFIRMED
+-- step, so a subscriber may both observe and act.
 --
--- What it does NOT guarantee [OPEN]: WHICH of the two steps you get. The
--- speculative frame runs first and reaches counter N+1; the rollback returns
--- to N; the next confirmed frame reaches N+1 again and is suppressed as a
--- duplicate. So a sample may come from the discarded speculative step rather
--- than the confirmed one. Both are real emulation of the same inputs, so
--- values agree in the ordinary case -- but anything sensitive to rollback
--- (RNG, or state written after the snapshot) could differ. The clean fix is
--- for fbneo-rr to expose its SPEC_RESIM flag to Lua so observers can skip
--- speculative steps; run.cpp:396-398 already says that is the intent.
+-- `[OPEN]` -- turbo. At game speed 0 every framecount has exactly two firings
+-- and the split is unambiguous. At speed 3 some framecounts have THREE
+-- (measured: `2 2 2 3 3 2 2`), because one RunFrame can compute a drawn tick
+-- and a skipped one, and the confirmed/speculative boundary in those frames
+-- did not resolve consistently from the trace. So under frameskip this can
+-- emit once for a frame that advanced the logic clock twice. Harnesses pin
+-- game speed 0 by default (`Dev.begin`'s `normal_speed`), which is why this
+-- is a documented limit rather than a live bug -- but do not measure a
+-- duration at turbo through this stream until it is settled.
+--
+-- The clean fix is for fbneo-rr to expose its SPEC_RESIM flag to Lua, which
+-- would make the distinction explicit instead of inferred; run.cpp:396-398
+-- already states that as the intent.
 --
 -- The dedupe cannot mask the opposite failure -- a DROPPED tick advances the
 -- counter by more than 1 and verify_tick_stream_rate.lua asserts against it.
 local last_logical_frame = nil
+local last_framecount = nil
 local current_frame_stream = Reactive.Stream.new(100)
 local frameskipServiceModule = {
   ["registerStart"] = function()
-    last_logical_frame = nil
+    last_logical_frame, last_framecount = nil, nil
     memory.registerexec(frameskip_tick_return_addr, function()
+      -- EMIT ONLY ON THE CONFIRMED STEP -- the first firing at each
+      -- emu.framecount(). Everything after it within the same displayed frame
+      -- is run-ahead speculation that RunaheadLoadState() undoes.
+      --
+      -- Measured interleaving at game speed 0
+      -- (scripts/investigate_exec_hook_rate.lua), as (framecount, counter):
+      --   (9109,141) (9109,142) (9110,142) (9110,143) (9111,143) (9111,144)
+      -- Exactly two firings per framecount, and the first carries the value
+      -- that survives the rollback.
+      --
+      -- Choosing the FIRST rather than "whenever the counter moved forward"
+      -- is the whole point, and it was not the first thing tried. Forward-only
+      -- deduping also yields a clean 1.000/tick -- but it keeps the
+      -- SPECULATIVE firing, because speculation reaches each new counter value
+      -- before the confirmed run does. That is harmless for a probe that only
+      -- OBSERVES and fatal for one that ACTS: a joypad.set or register write
+      -- made there is rolled back. investigate_blockstun_recovery_sweep.lua
+      -- went from working to timing out on all three reps, with no error.
+      local framecount = emu.framecount()
+      if framecount == last_framecount then return end
+      last_framecount = framecount
+
       local logical_frame = memory.readbyte(global_settings_base_addr + logical_frame_counter_offset)
-      -- Emit only when the clock moved FORWARD. Two distinct artefacts of
-      -- run-ahead have to be suppressed, and dropping only exact repeats
-      -- catches just the first:
-      --   delta 0        the speculative and confirmed steps landed on the
-      --                  same frame number -- a duplicate.
-      --   delta "-1"     RunaheadLoadState() restored a state from BEFORE the
-      --                  increment, so the counter genuinely goes backwards.
-      --                  Measured at game speed 3: 31 such reversals in ~400
-      --                  emissions, each showing up as a delta of 255.
-      -- `last_logical_frame` is deliberately NOT updated on a reversal: the
-      -- confirmed run will re-reach the frame we already passed, and that is
-      -- the emission we want. Forward deltas above 1 still emit, so a genuine
-      -- dropped tick stays visible to verify_tick_stream_rate.lua rather than
-      -- being silently absorbed here.
+      -- Belt and braces: the rollback can also make the counter run backwards
+      -- (measured: 31 reversals in ~400 emissions at game speed 3, each a
+      -- delta of 255 in byte arithmetic). Never emit for one.
       if last_logical_frame ~= nil then
         local delta = (logical_frame - last_logical_frame) % 256
         if delta == 0 or delta > 127 then return end

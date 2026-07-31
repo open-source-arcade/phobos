@@ -157,6 +157,72 @@ end
 Dev.check(run, ticks > 100, "the counter advanced during the ground-truth window")
 Dev.check(run, exec_hits > 0, "the registerexec hook fired at all")
 
+-- ------------------------------------------------------------------
+-- WHICH of the two firings is the confirmed one?
+--
+-- This is not academic. A stream that keeps the wrong one is fine for
+-- OBSERVING (both steps simulate the same inputs) and broken for ACTING: a
+-- joypad.set or memory write made during the speculative step is undone by
+-- RunaheadLoadState(). That is exactly how the blockstun sweep started
+-- timing out -- it drives P2's inputs from the stream.
+--
+-- From run.cpp the confirmed step comes FIRST within a displayed frame, so
+-- the expected trace is: framecount F -> counter N (confirmed), then counter
+-- N+1 (speculative); framecount F+1 -> N+1 (confirmed), N+2 (speculative).
+-- Print it rather than assume it -- the rule the service needs depends on
+-- whether emu.framecount() actually ticks once per displayed frame here.
+-- ------------------------------------------------------------------
+local function trace_at(speed, want)
+  memory.writebyte(SPEED_ADDR, speed)
+  for _ = 1, 8 do emu.frameadvance() end
+  local trace, tracing = {}, true
+  memory.registerexec(INCREMENT, function()
+    if not tracing then return end
+    trace[#trace + 1] = { fc = emu.framecount(), c = memory.readbyte(COUNTER) }
+    if #trace >= want then tracing = false end
+  end)
+  local spun = 0
+  while tracing and spun < 200 do emu.frameadvance(); spun = spun + 1 end
+  memory.registerexec(INCREMENT, nil)
+
+  run.log(("# INTERLEAVING at speed %d -- (framecount, LOGICAL_FRAME_COUNTER):"):format(speed))
+  local line = {}
+  for _, t in ipairs(trace) do line[#line + 1] = ("(%d,%d)"):format(t.fc, t.c) end
+  run.log("#   " .. table.concat(line, " "))
+
+  local per_fc, order = {}, {}
+  for _, t in ipairs(trace) do
+    if not per_fc[t.fc] then per_fc[t.fc] = 0; order[#order + 1] = t.fc end
+    per_fc[t.fc] = per_fc[t.fc] + 1
+  end
+  local counts = {}
+  for _, fc in ipairs(order) do counts[#counts + 1] = tostring(per_fc[fc]) end
+  run.log(("#   firings per framecount: %s"):format(table.concat(counts, " ")))
+  -- A skipped frame takes run.cpp's `else` branch -- ONE SpecStep, no
+  -- run-ahead, nothing rolled back. A drawn frame takes the run-ahead branch
+  -- and produces two. So a mix of 1s and 2s here is the expected shape under
+  -- frameskip, and "first firing at each framecount" stays the right rule for
+  -- both: it is the confirmed step either way.
+  local all_two, any_one = true, false
+  for _, fc in ipairs(order) do
+    if per_fc[fc] ~= 2 then all_two = false end
+    if per_fc[fc] == 1 then any_one = true end
+  end
+  return all_two, any_one
+end
+
+local all_two_0 = trace_at(0, 12)
+local all_two_3, any_one_3 = trace_at(3, 16)
+
+run.log("# RULE")
+run.log("#   The FIRST firing at each emu.framecount() is the CONFIRMED step.")
+run.log("#   The second (when there is one) is speculative and gets rolled back,")
+run.log("#   so anything WRITTEN there -- joypad.set, a register clamp -- is undone.")
+Dev.check(run, all_two_0, "speed 0: every framecount has exactly 2 firings (run-ahead pair)")
+run.log(("#   speed 3: all-pairs=%s any-singleton=%s (a singleton is a SKIPPED"):
+  format(tostring(all_two_3), tostring(any_one_3)))
+run.log("#   frame -- run.cpp's else branch runs one SpecStep and no run-ahead)")
+
 memory.writebyte(SPEED_ADDR, prior_speed)
 
 -- The instrument must prove it could have failed: if the counter never moved,
