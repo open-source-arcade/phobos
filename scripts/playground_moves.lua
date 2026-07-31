@@ -11,16 +11,19 @@
   sees the ticks that are computed but never drawn -- which for a one-frame
   startup window is the difference between catching the record and not.
 
-  THRESHOLDS ARE READ FROM THE ROM AT RUNTIME, from the same addresses the
-  dispatch itself indexes (MemoryMap.ProximityDispatch[..].tables). Nothing
-  is duplicated and nothing can drift.
+  THRESHOLDS COME FROM scripts/state/move-data.lua, NOT FROM A LIVE READ,
+  and that is a measured decision rather than a preference.
 
-  That read is also the open question this playground answers on sight.
-  Those tables live below 0x100000, where the opcode and data views of the
-  ROM differ in 1,044,428 of 1,048,576 bytes, and it was never established
-  which view a runtime memory.read* returns there. The header line prints
-  what it read: for Demitri the punch row must be 28/32/36. If it is not,
-  the fallback is a generated table -- do not paper over it.
+  Reading them live would have been better -- same bytes the dispatch uses,
+  nothing to keep in sync -- so it was tried first. It does not work: those
+  tables live below 0x100000, where a runtime memory.read* returns the
+  OPCODE view. scripts/verify_threshold_rom_read.lua reads Demitri's table
+  at 0x02FB40 in a running game and gets 23475/44916/384 where the data view
+  holds 28/32/36. Garbage, and plausible-looking garbage at that.
+
+  Re-run that probe before ever trusting a live read of this region again.
+  Everything the panel CAN read live -- the +0x8C pointer, the record bytes
+  it points at, distance, the renda fields -- still is.
 
   What to expect, from docs/character-move-data.md (Demitri, the only
   character with independently published numbers):
@@ -43,37 +46,17 @@ local mem = {
   wordsigned = memory.readwordsigned,
 }
 
--- Verified attack-table extents, so the bounds guard has something to guard
--- against. Regenerate with: tools/box_tables_from_rom.py --bounds
-local EXTENT = {
-  [0x00] = 58,  [0x01] = 83,  [0x02] = 72,  [0x03] = 120,
-  [0x04] = 94,  [0x05] = 100, [0x06] = 69,  [0x07] = 113,
-  [0x08] = 104, [0x09] = 67,  [0x0A] = 86,  [0x0B] = 24,
-  [0x0C] = 65,  [0x0D] = 72,  [0x0E] = 118, [0x0F] = 70,
-}
+-- GENERATED: tools/box_tables_from_rom.py --lua
+local MoveData = require 'scripts.state.move-data'
 
--- Two-letter code per char id, matching MemoryMap.ProximityDispatch's keys.
-local CODE = {
-  [0x00] = "BU", [0x01] = "DE", [0x02] = "GA", [0x03] = "VI",
-  [0x04] = "ZA", [0x05] = "MO", [0x06] = "AN", [0x07] = "FE",
-  [0x08] = "BI", [0x09] = "AU", [0x0A] = "SA", [0x0B] = "HZ",
-  [0x0C] = "QB", [0x0D] = "LE", [0x0E] = "LI", [0x0F] = "JE",
-}
-
--- Read one character's six thresholds out of the ROM, punches then kicks.
--- Returns nil for the three characters that genuinely have no proximity
--- normals -- an absence, not a failure.
-local function read_thresholds(char_id)
-  local entry = MemoryMap.ProximityDispatch[CODE[char_id] or ""]
-  if not entry or not entry.tables then return nil end
+-- Six thresholds for a character, punches then kicks, keyed by button name.
+-- Returns nil where a character genuinely has no proximity normals -- an
+-- absence that was decoded, not a lookup that failed.
+local function thresholds_for(char_id)
+  local row = MoveData.thresholds[char_id]
+  if not row then return nil end
   local out = {}
-  for i, tbl in ipairs(entry.tables) do
-    local base = (i == 1) and 0 or 3
-    for j = 1, 3 do
-      local ok, v = pcall(memory.readword, tbl + (j - 1) * 2)
-      if ok then out[MovesPanel.BUTTONS[base + j]] = v end
-    end
-  end
+  for i, name in ipairs(MovesPanel.BUTTONS) do out[name] = row[i] end
   return out
 end
 
@@ -84,13 +67,13 @@ local prev_attacking, latched = false, nil
 local function sample()
   local base = ui.show_p2 and MemoryMap.P2_BASE or MemoryMap.P1_BASE
   local char_id = memory.readbyte(base + 0x382)
-  local extent = EXTENT[char_id]
+  local extent = MoveData.extents[char_id]
 
   local s = {
     char_id = char_id,
-    character = select(2, pcall(GameMemory.get_character, base)) or CODE[char_id],
+    character = select(2, pcall(GameMemory.get_character, base)),
     distance = memory.readword(base + P.DISTANCE_TO_OPPONENT),
-    thresholds = read_thresholds(char_id),
+    thresholds = thresholds_for(char_id),
     extent = extent,
     renda_window = memory.readbyte(base + P.RENDA_WINDOW),
     renda_counter = memory.readbyte(base + P.RENDA_COUNTER),
@@ -102,6 +85,10 @@ local function sample()
   if ok then
     s.record = rec
     s.table_ptr = rec.table_ptr
+    -- Eight characters have their records individually named in the
+    -- annotations; show it when we have one.
+    local names = MoveData.names[char_id]
+    if names and rec.slot then s.slot_name = names[rec.slot] end
   end
 
   -- Projectile objects: 32 slots, stride 0x100, per cps2-hitboxes.lua's

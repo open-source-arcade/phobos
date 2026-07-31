@@ -639,6 +639,98 @@ def inventory_report(want: int | None, as_json: str | None) -> int:
     return 0
 
 
+LUA_OUT = Path(__file__).resolve().parent.parent / "scripts" / "state" / "move-data.lua"
+
+
+def render_lua() -> str:
+    """Emit the move data Lua can't derive for itself.
+
+    A LIVE `memory.read*` below 0x100000 returns the OPCODE view, not the
+    data view -- measured, not assumed: scripts/verify_threshold_rom_read.lua
+    reads Demitri's threshold table at 0x02FB40 in a running game and gets
+    23475/44916/384 where the data view holds 28/32/36. So a Lua panel cannot
+    read these tables itself, however much nicer that would be, and this
+    generated mirror is the alternative.
+
+    Only what cannot be read live goes here. Everything a script CAN reach at
+    runtime -- the live +0x8C pointer, the record bytes it points at, distance,
+    the renda fields -- stays a live read.
+    """
+    ext = all_extents()
+    nf = near_far_thresholds()
+    code_for = {i: c for i, c in enumerate(
+        ["BU", "DE", "GA", "VI", "ZA", "MO", "AN", "FE",
+         "BI", "AU", "SA", "HZ", "QB", "LE", "LI", "JE"])}
+
+    L = [
+        "--[[",
+        "  GENERATED FILE -- do not edit by hand.",
+        "  Regenerate with: python3 tools/box_tables_from_rom.py --lua",
+        "",
+        "  Move data that Lua cannot derive at runtime. A live memory.read*",
+        "  below 0x100000 returns the OPCODE view of the program ROM, not the",
+        "  DATA view, and these tables live there -- so reading them in-game",
+        "  yields plausible garbage rather than an error.",
+        "",
+        "  Measured, not assumed. scripts/verify_threshold_rom_read.lua reads",
+        "  Demitri's threshold table live and gets 23475/44916/384 where the",
+        "  data view holds 28/32/36. Re-run it before ever trusting a live read",
+        "  of this region again.",
+        "",
+        "  thresholds: distance in PIXELS below which the NEAR variant plays.",
+        "  The dispatch compares strictly greater, so at exactly the threshold",
+        "  you still get the near version. Order is LP MP HP LK MK HK.",
+        "",
+        "  Absent thresholds are an absence we decoded, not a gap: Anakaris and",
+        "  Hyper Zabel have no proximity normals at all, and Zabel's only",
+        "  proximity check is on his dash attack.",
+        "]]",
+        "",
+        "return {",
+        "  extents = {",
+    ]
+    for cid in sorted(ext):
+        L.append(f"    [0x{cid:02X}] = {ext[cid]['extent']},"
+                 f"   -- {CHAR_NAMES.get(cid, '?')}, table 0x{ext[cid]['start']:06X}")
+    L.append("  },")
+    L.append("")
+    L.append("  thresholds = {")
+    for cid in sorted(ext):
+        rows = nf.get(cid, [])
+        st = [r for r in rows if r.get("kind") == "standing"]
+        da = [r for r in rows if r.get("kind") == "dash"]
+        name = CHAR_NAMES.get(cid, "?")
+        if len(st) >= 2:
+            vals = list(st[0]["thresholds"]) + list(st[1]["thresholds"])
+            extra = f"   -- {name}"
+            if da:
+                extra += f" (also a dash site at 0x{da[0]['site']:06X})"
+            L.append(f"    [0x{cid:02X}] = {{ {', '.join(str(v) for v in vals)} }},{extra}")
+        elif da:
+            L.append(f"    -- {name}: dash attacks only, fused site "
+                     f"0x{da[0]['site']:06X}, "
+                     f"{'/'.join(str(x) for x in da[0]['thresholds'])}")
+        else:
+            L.append(f"    -- {name}: no proximity normals")
+    L.append("  },")
+    L.append("")
+    L.append("  -- slot -> annotated move name, for the characters that have them.")
+    L.append("  names = {")
+    for cid in sorted(ext):
+        names = record_names(cid)
+        if not names:
+            continue
+        L.append(f"    [0x{cid:02X}] = {{   -- {CHAR_NAMES.get(cid, '?')}, "
+                 f"{len(names)} named")
+        for slot in sorted(names):
+            safe = names[slot].replace('"', "'")
+            L.append(f'      [0x{slot:02X}] = "{safe}",')
+        L.append("    },")
+    L.append("  },")
+    L.append("}")
+    return "\n".join(L) + "\n"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -652,6 +744,10 @@ def main() -> int:
                     help="everything known about each character's moves: table, "
                          "extent, near/far thresholds, and every slot's data "
                          "with its annotated name where one exists")
+    ap.add_argument("--lua", action="store_true",
+                    help="regenerate scripts/state/move-data.lua -- extents, "
+                         "thresholds and annotated slot names, which Lua "
+                         "cannot read at runtime (see render_lua)")
     ap.add_argument("--json", metavar="FILE",
                     help="with --inventory, write machine-readable JSON instead")
     ap.add_argument("--char", help="only this character (hex id, or name like Demitri)")
@@ -662,6 +758,11 @@ def main() -> int:
 
     if a.bounds:
         return bounds_report()
+
+    if a.lua:
+        LUA_OUT.write_text(render_lua())
+        print(f"wrote {LUA_OUT}")
+        return 0
 
     want = None
     if a.char:
