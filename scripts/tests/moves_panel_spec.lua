@@ -338,3 +338,28 @@ H.test("moves panel: the gauge degrades rather than erroring", function()
   H.assert.eq(#MP.gauge(nil, 36, 12), 12, "no distance still returns a bar")
   H.assert.eq(#MP.gauge(10, 0, 12), 12, "a zero threshold does not divide by zero")
 end)
+
+H.test("moves panel: a knockdown is not blank -- invuln bounds the window", function()
+  -- Demitri's 2HK knocks down: no blockstun, so every other segment finds
+  -- nothing and the timeline went BLANK, which reads as "neutral, act now".
+  -- Observed live. The invuln timers run through that window and are exact.
+  local segs = MP.project{ hitfreeze = 0, blockstun = 0, throw_invuln = 34 }
+  H.assert.eq(#segs, 1, "the down window is shown, not blank")
+  H.assert.eq(segs[1].kind, "down (invuln)", "and named for what it is")
+  H.assert.eq(segs[1].how, "live", "an exact ladder countdown, not an estimate")
+end)
+
+H.test("moves panel: waking is distinguished from down", function()
+  local segs = MP.project{ blockstun = 0, throw_invuln = 12, waking = true }
+  H.assert.eq(segs[1].kind, "waking (invuln)", "wakeup has its own label")
+end)
+
+H.test("moves panel: invuln does NOT displace blockstun", function()
+  -- Invuln can overlap a normal blocked hit; it must not replace the stun
+  -- segment or a blocked hit would start reporting as a knockdown.
+  local segs = MP.project{ blockstun = 9, throw_invuln = 40, strength = 1 }
+  H.assert.eq(segs[1].kind, "blockstun", "stun still leads")
+  for _, sg in ipairs(segs) do
+    H.assert.eq(sg.kind ~= "down (invuln)", true, "and no knockdown segment")
+  end
+end)

@@ -2867,3 +2867,43 @@ dispatches on Status 2; `0x10` involves the Curse Timer.
 This also retires a mild embarrassment: `memory-map.lua` documents this field
 with a comment about its "block/hit ambiguity", which framed an 11-state
 machine as a two-way ambiguity.
+
+---
+
+## Phase 25: knockdown was BLANK on the timeline -- found by watching it `[MEASURED]`
+
+Reported from the live panel, on Demitri's `2HK`: after hitfreeze the timeline
+**goes blank**, and throw invuln is the one thing reading accurately through
+that window.
+
+**`2HK` is a knockdown.** A knockdown produces no blockstun, so every segment
+`project()` knows about finds nothing and it renders empty. **A blank timeline
+is indistinguishable from "neutral, act now"** -- the exact opposite of the
+truth, on the one occasion the defender is most helpless.
+
+### The window was never unmeasurable
+
+`THROW_INVULN` (`+0x143`) and `INVULN` (`+0x147`) run through it, and both are
+in the shared decrement ladder at `0x02246E`, so they are **exact countdowns**,
+not estimates. They were already being read and displayed as flags; nothing new
+had to be decoded. The timeline simply had no segment for the state they
+describe.
+
+They **bound** the window rather than define it -- being throw-invulnerable is
+not the same as being unable to act -- so the segment is tagged `live` for the
+number and named `down (invuln)` / `waking (invuln)` for what it actually is,
+rather than claimed as a recovery duration.
+
+A spec pins that invuln must NOT displace blockstun, since the two overlap on
+an ordinary blocked hit and a knockdown segment appearing there would be wrong.
+
+### Why this was only found by looking
+
+Nothing in the ROM says "the timeline will be blank here". It took running the
+thing and watching a specific move. **The panel's value is not only that it
+displays findings -- it exposes the shape of what is missing**, and a blank
+region is a much louder signal than a wrong number.
+
+Knockdown/wakeup remains only partly modelled: the invuln countdown is exact,
+but what governs the down duration itself is `[OPEN]`, and `+0x140` (set to
+`0x30` by the wakeup batch at `0x024996`) is still not observed decrementing.

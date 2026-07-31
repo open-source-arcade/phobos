@@ -286,6 +286,27 @@ function MovesPanel.project(st)
     end
   end
 
+  -- KNOCKDOWN. A knockdown move (Demitri's 2HK) produces no blockstun, so
+  -- everything above finds nothing and the timeline goes BLANK for the whole
+  -- down-and-wakeup window -- observed live, and a blank is indistinguishable
+  -- from "neutral, act now", which is the opposite of the truth.
+  --
+  -- The window is not unmeasurable though: THROW_INVULN (0x143) and INVULN
+  -- (0x147) run through it and are in the shared decrement ladder at
+  -- 0x02246E, so they are EXACT countdowns, not estimates. Observed reading
+  -- accurately in the panel while everything around them was blank.
+  --
+  -- They bound the window rather than define it -- being throw-invulnerable
+  -- is not the same as being unable to act -- so this is tagged `live` for
+  -- the number and named for what it actually is.
+  local inv = math.max(st.throw_invuln or 0, st.invuln or 0)
+  if inv > 0 and (st.blockstun or 0) == 0 then
+    segs[#segs + 1] = {
+      kind = st.waking and "waking (invuln)" or "down (invuln)",
+      frames = inv, how = "live",
+    }
+  end
+
   -- The gap follows STUN, not hitfreeze. A player who is merely frozen is
   -- not recovering from anything yet, and appending a recovery estimate
   -- there would invent a segment out of a pause. (Caught by a spec that
