@@ -960,10 +960,19 @@ MemoryMap.VideoHardware = {
   -- CPS2-only register block, no CPS1 equivalent.
   FRG_BASE          = 0x400000,
   OBJ_RAM           = 0x708000,  -- 1024 sprites, double-buffered by bank flip
-  -- Global sprite offsets. FBNeo applies these as nShiftX/nShiftY; anything
-  -- mapping objtap sprite-list coords to screen coords needs the pair. [ROM]
-  SPRITE_X_OFFSET   = 0x40,      -- from 0x400008
-  SPRITE_Y_OFFSET   = 0x10,      -- from 0x40000A
+  -- Global sprite offsets, read from 0x400008 / 0x40000A. FBNeo applies these
+  -- as nShiftX/nShiftY; anything mapping objtap sprite-list coords to screen
+  -- coords needs the pair. [ROM]
+  --
+  -- NESTED ON PURPOSE, AND IT MUST STAY THAT WAY. These are VALUES, not
+  -- addresses, and every consumer of this file emits a section's entries as
+  -- addresses -- gen_memory_map.py renders each one under an "offset" key with
+  -- no way to opt out, so a flat SPRITE_X_OFFSET = 0x40 publishes "there is
+  -- something at address 0x40" to the knowledge base, and annotations_sync.py
+  -- would emit a symbol there. Both parsers require `NAME = 0xHEX` and skip a
+  -- table-valued entry, so nesting is what keeps the invariant "every value in
+  -- a section is an address" true.
+  SPRITE_OFFSET     = { X = 0x40, Y = 0x10 },
 }
 
 -- ---------------------------------------------------------------------
