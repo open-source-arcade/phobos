@@ -2657,20 +2657,58 @@ This does not overturn Phase 21's decomposition: ACTIVE frames still match the
 published data exactly 9/9, which a wrong decomposition would not do. What it
 overturns is the assumption that **animation total == time until actionable**.
 
-### Confounds to eliminate before believing the numbers, in order
+### The clock confound is RULED OUT `[MEASURED]`
 
-1. **Prejump.** `AIR_STATE` flips some frames after the up input, not on it.
-   Constant, so it cannot explain the scaling, but it inflates every row.
-2. **Clock.** The probe samples the frameskip TICK stream; published frame data
-   counts DISPLAYED frames. If those differ here, every measurement is scaled
-   by that ratio -- and a roughly-2x relationship is visible in the LP row
-   (27 vs 11). This is the first thing to check and CLAUDE.md warns about
-   exactly this denominator confusion.
-3. **The attack may not be the one predicted.** The probe backs up holding
+It was the top suspect and it is wrong. `Frameskip.rates()` for the speed the
+harness actually runs at:
+
+```
+speed  skips/32  drawn/32  ticks per drawn frame
+  0        0        32          1.000     <- what the harness forces
+  7        7        25          1.280     <- the savestate's original
+```
+
+The harness sets speed 0 ("every tick is drawn"), so tick and displayed frame
+are **the same clock, 1:1**, during this measurement. Even the savestate's own
+speed 7 is only 1.28x. Neither is near what would be needed.
+
+### It is a RATIO, not an offset -- and it is close to 2
+
+```
+        measured   ROM sum   ratio      vs published   ratio
+  LP      27         11       2.45          14          1.93
+  MP      67         27       2.48          30          2.23
+  HP      83         35       2.37          38          2.18
+```
+
+The gap is not constant, but the RATIO very nearly is. That reframes the
+question: nothing is missing from the lifecycle, something is counting twice.
+
+Candidates, cheapest first:
+
+1. **The tick subscription fires more than once per logic tick.** The probe
+   counts `phase_tick` off `frameskip.get_current_frame_frameskip_data()`.
+   If that stream emits twice per computed tick, every duration in this
+   document measured through it is doubled. Testable without the game by
+   counting emissions against `LOGICAL_FRAME_COUNTER` (0x081), which the main
+   loop increments exactly once per tick at 0x008E10.
+2. **Frame durations are in units of 2 ticks.** `SetPlayerAnimation` loads
+   frame+0x00 into the timer and `Animate_Frame` decrements it once per call
+   -- if it is called on a half-rate cadence the stored value is in 2-tick
+   units and every ROM sum here is half of the real duration.
+
+Both predict the same 2x and are distinguished by check 1, which needs no
+emulator run of its own -- it can ride along on any existing probe.
+
+### Remaining confounds, none of which explain a ratio
+
+3. **Prejump.** `AIR_STATE` flips some frames after the up input. Constant, so
+   it cannot produce a ratio, though it inflates every row.
+4. **The attack may not be the one predicted.** The probe backs up holding
    LEFT, so the move that comes out is the FAR variant -- which is what the
    published figures above are -- but holding a direction into an attack can
    also select something else entirely.
-4. **`started` was tick 2-3, not 0**, so a few ticks of input buffering are
+5. **`started` was tick 2-3, not 0**, so a few ticks of input buffering are
    inside the measurement.
 
 ### What this costs the panel
