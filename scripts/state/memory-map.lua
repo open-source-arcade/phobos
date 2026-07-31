@@ -586,18 +586,31 @@ MemoryMap.Unconfirmed = {
 
   -- Read by cps2-hitboxes.lua's object `active` predicate as bare literals
   -- (rd(0xFF8004) == 0x40000, rw(0xFF8008) == 0x2, rw(0xFF800A) > 0), i.e. as
-  -- object-activity state during gameplay. Ghidra's annotation export names
-  -- this same run from the Mizuumi wiki RAM map as STAGE names --
-  -- wiki_tower_of_arrogance / wiki_deserted_cheateu / wiki_abaraya.
+  -- object-activity state during gameplay.
   --
-  -- Both readings may be correct: the meaning likely depends on WHEN the bytes
-  -- are read (stage select / match start vs. mid-match), the same way character
-  -- id 0x0B reads as Zabel in some contexts and Random Select in others -- a
-  -- real game quirk this codebase deliberately does not reconcile. Recorded
-  -- unnamed rather than adopting either meaning, and the call sites are
-  -- deliberately left as literals until the phase question is settled;
-  -- naming them now would assert one context over the other.
-  -- Surfaced by tools/annotations_xref.py.
+  -- RETRACTED 2026-07-31: THE COMPETING "STAGE NAME" READING WAS NEVER REAL.
+  -- This note used to record a conflict -- the annotations named these
+  -- wiki_tower_of_arrogance / wiki_deserted_cheateu / wiki_abaraya -- and
+  -- hypothesised a phase-dependent address like char id 0x0B (Zabel vs Random
+  -- Select). There was no second reading to reconcile. Those three labels were
+  -- FABRICATED by a bug in fbneo-rr/dev-env/annotations_sync.py: the Mizuumi
+  -- RAM section interleaves address maps with VALUE LEGENDS written in the
+  -- identical "0xNNNN | text" form, and parse_wiki_ram ingested a
+  -- "* Stage Value / Value | Result" legend as addresses, emitting each stage
+  -- id as base+value. 112 of the 441 address-like lines in that section are
+  -- legend rows; 25 fabricated entries were live in vsavj.json. Fixed by the
+  -- LEGEND_START_RE guard in that file.
+  --
+  -- Consequence for anyone reading this: the object-activity reading is the
+  -- ONLY sourced one, and the phase question that was blocking these three
+  -- from being named does not exist. Naming them still needs evidence for what
+  -- they ARE -- the call sites establish the offsets are real, not their
+  -- meaning -- but the false conflict is no longer the blocker.
+  --
+  -- The general lesson, which is the expensive one: an annotation whose only
+  -- provenance is a generated pipeline is not a second source. It looked like
+  -- independent corroboration from the wiki and it was our own parser.
+  -- Originally surfaced by tools/annotations_xref.py.
   STAGE_OR_OBJECT_STATE_1 = 0xFF8004,
   STAGE_OR_OBJECT_STATE_2 = 0xFF8008,
   STAGE_OR_OBJECT_STATE_3 = 0xFF800A,
