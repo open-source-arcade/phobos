@@ -71,8 +71,24 @@ MemoryMap.Player = {
   -- for the proxy_block / block_state / dashing checks -- same address.
   ACTION_SUB_STATE       = 0x006,
 
-  -- byte: ~= 2 blocking/hit state flag (dummyState.lua's is_blocking_or_hit
-  -- reads this as a bare literal: 0xFF8405 for P1, 0xFF8805 for P2).
+  -- NOT A FLAG -- an 11-STATE MACHINE. [ROM]
+  --
+  -- 0x02244C reads this byte and jumps through an 11-entry table at 0x02245A:
+  --   0x00 Status1_0     0x02 Status1_2  <- blocking/hit, the ONLY state this
+  --   0x04 Status1_4        codebase models    0x06 Status1_6
+  --   0x08 Status1_8     0x0A Status1_a  0x0C Status1_c  0x0E case_7
+  --   0x10 Status1_10 (Curse Timer)      0x12 Status1_12  0x14 (unnamed)
+  --
+  -- This was long described here as having a "block/hit ambiguity", which
+  -- framed an eleven-way state machine as a two-way one. Blocking and being
+  -- hit ARE both 0x02 and are separated by ACTION_STATE (0x02020400 == hit,
+  -- 0x02020200 == waking) -- but that is one distinction inside one state,
+  -- not the whole field.
+  --
+  -- The ten unmodelled states are the most likely home of the recovery window
+  -- the timeline currently only ESTIMATES; see docs/move-record-notes.md
+  -- Phase 24. (dummyState.lua's is_blocking_or_hit reads this as a bare
+  -- literal: 0xFF8405 for P1, 0xFF8805 for P2.)
   BLOCKING_OR_HIT_FLAG   = 0x005,
   CHAR_SEL_CURSOR        = 0x003, -- byte, character-select cursor position (stage-select.lua, P1 only observed)
 
