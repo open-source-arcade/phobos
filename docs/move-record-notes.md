@@ -2808,3 +2808,62 @@ LOGICAL_FRAME_COUNTER directly, which is unambiguous and free.
    14/30/38.
 3. **Audit every committed duration** in this document for whether it came
    through this stream. Several did.
+
+---
+
+## Phase 24: Status 1 is an 11-STATE MACHINE, and we model one state `[ROM]`
+
+Asked whether a state is missing before "return to neutral". Yes -- ten of them.
+
+`BLOCKING_OR_HIT_FLAG` (`+0x05`) is treated throughout this codebase as
+effectively a flag: `== 2` means blocking-or-hit, anything else does not. It is
+not a flag. It indexes an 11-entry jump table:
+
+```
+0x02244C  moveq  #0, d0
+0x02244E  move.b 0x05(a6), d0            ; Status 1
+0x022452  move.w 0x02245A(pc,d0.w), d1   ; self-relative offset table
+0x022456  jmp    0x02245A(pc,d1.w)
+```
+
+Resolved, with the Ghidra labels:
+
+```
+0x00  Status1_0                       0x0C  Status1_c
+0x02  Status1_2   <-- the ONLY one we model
+0x04  Status1_4   (Character ID)      0x0E  case_7      (Character ID)
+0x06  Status1_6   (Status 2 value)    0x10  Status1_10  (Curse Timer)
+0x08  Status1_8   (human controlled?) 0x12  Status1_12  (Character ID)
+0x0A  Status1_a                       0x14  (unnamed)
+```
+
+`0x16` resolves to the odd address `0x0225A1`, i.e. past the table -- 11 real
+entries.
+
+### Why this matters more than it looks
+
+The timeline projects a `~20/30/38` frame "until actionable" segment and marks
+it **estimated**, because what encodes it is unknown. But the player is
+presumably *in one of these ten states* during that window, and **Status 1 is
+already read every tick** by the panel.
+
+If the gap corresponds to a distinct Status 1 value, then the estimate becomes
+a live segment -- the same upgrade `hurt`/`waking` got when it turned out
+ACTION_STATE distinguishes them. That is the cheapest remaining path to
+replacing the timeline's one guessed segment with a measurement.
+
+Three of the labels already hint at their own shape: `0x04`, `0x0E` and `0x12`
+dispatch further on Character ID, so those states are per-character; `0x06`
+dispatches on Status 2; `0x10` involves the Curse Timer.
+
+### Next
+
+1. **Log Status 1 per tick through a blocked hit.** The sequence it walks
+   between impact and actionable names the missing states directly, and needs
+   no disassembly -- the panel already reads the field.
+2. Decode whichever value occupies the gap.
+3. Promote the timeline's estimated segment to `live`.
+
+This also retires a mild embarrassment: `memory-map.lua` documents this field
+with a comment about its "block/hit ambiguity", which framed an 11-state
+machine as a two-way ambiguity.
