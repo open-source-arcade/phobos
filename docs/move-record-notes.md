@@ -3372,3 +3372,69 @@ so all six reps were Morrigan attacking. This establishes the mechanism is
 maps to strength 0. That is the remaining half of the generalisation, and it is
 the half that matters for a roster-wide claim -- do not correct the wiki's
 `0x164` text on this evidence alone.
+
+---
+
+## Phase 31: the timeline's first END-TO-END test, and it FAILS `[MEASURED]`
+
+`scripts/verify_timeline_predicts_actionable.lua`. Every previous test of the
+panel was internal -- ~25 specs feed synthetic tables into `project()` and
+prove a transform, 7 more stub `memory` and prove `read_side()` reads the
+offsets it means to. **None proved the panel was TRUE.**
+
+The oracle: at each tick, the panel claims "N frames until actionable"; the
+game answers the same question by letting Status 1 leave `0x02`. They must
+agree. This runs the panel's OWN read path and OWN projection -- reimplementing
+either would test a copy rather than what ships.
+
+### Result: DISAGREES on all three strengths
+
+```
+  lp  worst +5 over 20 ticks     mp  worst +6 over 24     hp  worst +7 over 28
+```
+
+Always positive -- overstating, i.e. making the defender look more helpless
+than they are. Per-tick, with segment values:
+
+```
+  tick  predicted  actual   segments
+    33         22      17   hitfreeze=8(+0)+blockstun=11+pushback=11
+    39         15      11   hitfreeze=1(+0)+blockstun=4 +pushback=11
+    40         12      10   blockstun=2+pushback=10
+    42          8       8   pushback=8                      <- alone: EXACT
+    43          7       7   pushback=7                      <- alone: EXACT
+```
+
+### What it revealed
+
+**The pushback index does not start advancing until blockstun is nearly
+over.** Until then `#curve - index` sits pinned at the full curve length (11),
+and the panel adds blockstun on top of it. Once the curve does start moving,
+`#curve - index` is EXACTLY the frames to actionable -- confirmed ticks 39-43.
+
+That is consistent with Phase 29/30: the curve walk lives in the Status 2 ==
+`0x02` handler, and Status 2 is still `0x00` during blockstun. The walk has not
+begun yet, so the index is not yet a countdown of anything.
+
+### Why this is NOT fixed by max()
+
+The obvious repair -- treat the windows as concurrent and take the largest --
+does not work. At tick 33 pushback reads 11 and the truth is 17. No function of
+the values the panel currently reads gives 17, because the missing quantity is
+*how long until the curve starts advancing*, which nothing on screen knows.
+
+Nor is it a constant overlap: solving `blockstun + curve_len - k` gives k = 5
+at tick 33 and k = 4 at tick 39.
+
+`[OPEN]` -- the bounded question this reduces to: **what moves Status 2 from
+`0x00` to `0x02`?** That transition starts the curve walk, so the frames until
+it IS the missing term. It is a specific transition in a decoded state machine,
+not an open-ended search.
+
+### Note on the sampling
+
+`pushback` occasionally drops by 2 in one sampled tick (7 -> 5 at tick 44),
+which puts the tail off by one. That is the stream emitting once per displayed
+frame while the logic advances twice, i.e. the known turbo/run-ahead limit in
+`frameskip-service.lua` -- not a panel bug. It bounds this oracle's precision
+at about +/-1 and cannot explain a +5.

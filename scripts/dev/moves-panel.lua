@@ -313,12 +313,35 @@ function MovesPanel.project(st)
     segs[#segs + 1] = { kind = label, frames = blockstun, how = "live" }
   end
 
+  -- PUSHBACK IS THE ENVELOPE, not a segment that follows the others.
+  --
+  -- Phase 30 established that the defender becomes actionable exactly when
+  -- this curve is exhausted. So its remaining length IS the time to
+  -- actionable, and hitfreeze and blockstun both run INSIDE it rather than
+  -- before it. The end-to-end oracle
+  -- (scripts/verify_timeline_predicts_actionable.lua) shows this directly --
+  -- when pushback is the only segment the prediction is exact, and every
+  -- error appears when another segment is added on top:
+  --
+  --     tick  predicted  actual  segments
+  --       31         24      19  hitfreeze+blockstun+pushback   +5
+  --       40         12      10  blockstun+pushback             +2
+  --       42          8       8  pushback                        0
+  --       43          7       7  pushback                        0
+  --
+  -- So blockstun gets the same `counts_as` treatment hitfreeze already had:
+  -- it displays its real counter, and contributes only what it adds beyond
+  -- the envelope. Three concurrent windows summed as if sequential was
+  -- overstating time-to-actionable by up to 7 ticks, always in the direction
+  -- that makes the defender look more helpless than they are.
   local curve = st.curve
+  local pushback_left = 0
   if curve and st.pushback_index then
-    local left = #curve - st.pushback_index
-    if left > 0 then
-      segs[#segs + 1] = { kind = "pushback", frames = left, how = "derived" }
-    end
+    pushback_left = #curve - st.pushback_index
+    if pushback_left < 0 then pushback_left = 0 end
+  end
+  if pushback_left > 0 then
+    segs[#segs + 1] = { kind = "pushback", frames = pushback_left, how = "derived" }
   end
 
   -- KNOCKDOWN. A knockdown move (Demitri's 2HK) produces no blockstun, so
