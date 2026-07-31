@@ -182,3 +182,62 @@ H.test("moves panel: slot 0 is never harvested", function()
   MP.observe(t, 0x01, 20, 0)
   H.assert.eq(t.observed, nil, "the no-attack-box placeholder is not an attack")
 end)
+
+-- ---------------------------------------------------------------------
+-- 4. the projected timeline
+--
+-- The segments carry HOW WELL each is known, and that tag is the reason
+-- the function exists: a derived quantity and a measured guess rendered
+-- identically is the overclaim this project keeps retracting.
+-- ---------------------------------------------------------------------
+
+H.test("moves panel: pushback remainder is curve length minus the index", function()
+  -- The curve is walked by PUSHBACK_TIMER and ends at the first negative
+  -- byte, so what is left is exact arithmetic, not an estimate.
+  local segs = MP.project{
+    curve = { 4, 4, 4, 4, 3, 3, 3, 2, 1, 1, 1 },   -- strength 0, 11 frames
+    pushback_index = 4,
+    strength = 0,
+  }
+  H.assert.eq(segs[1].kind, "pushback", "pushback comes first with no blockstun")
+  H.assert.eq(segs[1].frames, 7, "11 - 4 = 7 frames of curve left")
+  H.assert.eq(segs[1].how, "derived", "and it is DERIVED, not estimated")
+end)
+
+H.test("moves panel: the actionable gap is tagged as an estimate", function()
+  local segs = MP.project{
+    curve = { 4, 4, 4 }, pushback_index = 0, strength = 2,
+  }
+  local last = segs[#segs]
+  H.assert.eq(last.kind, "until actionable", "the gap is projected")
+  H.assert.eq(last.how, "estimate",
+    "tagged estimate -- its mechanism is unidentified, unlike the curve")
+  H.assert.eq(last.frames, 30, "medium's measured gap")
+end)
+
+H.test("moves panel: a neutral player projects nothing", function()
+  local segs, total = MP.project{ curve = { 1, 2, 3 }, pushback_index = 3 }
+  H.assert.eq(#segs, 0, "curve exhausted and no blockstun -> no timeline")
+  H.assert.eq(total, 0, "and no total")
+  H.assert.eq(#MP.project(nil), 0, "no state at all is also empty, not an error")
+end)
+
+H.test("moves panel: blockstun precedes pushback and is live", function()
+  local segs = MP.project{
+    blockstun = 6, curve = { 1, 1, 1, 1 }, pushback_index = 1, strength = 1,
+  }
+  H.assert.eq(segs[1].kind, "blockstun", "blockstun first")
+  H.assert.eq(segs[1].how, "live", "it is a real RAM counter")
+  H.assert.eq(segs[2].frames, 3, "then 4 - 1 = 3 frames of pushback")
+end)
+
+H.test("moves panel: the bar renders each certainty with its own fill", function()
+  -- Distinct glyphs are the whole point; identical ones would let a reader
+  -- mistake the estimated tail for measured fact.
+  local segs = {
+    { kind = "blockstun", frames = 2, how = "live" },
+    { kind = "pushback",  frames = 3, how = "derived" },
+    { kind = "gap",       frames = 4, how = "estimate" },
+  }
+  H.assert.eq(MP.bar(segs, 1), "##===....", "live/derived/estimate are distinct")
+end)

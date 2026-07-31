@@ -641,6 +641,19 @@ def inventory_report(want: int | None, as_json: str | None) -> int:
 
 LUA_OUT = Path(__file__).resolve().parent.parent / "scripts" / "state" / "move-data.lua"
 
+# Pushback-curve offset table. `lea.l 0x285DE(pc),a0` at 0x027DF0, indexed by
+# the defender's Received Hit Strength (player+0x59) doubled; the u16 there is
+# SELF-RELATIVE to this base.  [ROM]
+PUSHBACK_TABLE = 0x0285DE
+_PB_HDR = None
+
+
+def _pushback_hdr() -> list[int]:
+    global _PB_HDR
+    if _PB_HDR is None:
+        _PB_HDR = g.dump_data(PUSHBACK_TABLE, PUSHBACK_TABLE + 0x20)
+    return _PB_HDR
+
 
 def render_lua() -> str:
     """Emit the move data Lua can't derive for itself.
@@ -726,6 +739,31 @@ def render_lua() -> str:
             safe = names[slot].replace('"', "'")
             L.append(f'      [0x{slot:02X}] = "{safe}",')
         L.append("    },")
+    L.append("  },")
+    L.append("")
+    L.append("  -- PUSHBACK CURVES, decoded at 0x027DE4-0x027E04:")
+    L.append("  --   curve = 0x0285DE + u16[0x0285DE + received_strength*2]")
+    L.append("  --   each byte is that frame's pushback velocity, walked by")
+    L.append("  --   Player.PUSHBACK_TIMER (0x164), and the run ENDS at the")
+    L.append("  --   first NEGATIVE byte (the `bmi` at 0x027E04).")
+    L.append("  --")
+    L.append("  -- So remaining pushback frames = #curve - current index. That is")
+    L.append("  -- a derivation, not an estimate -- unlike the gap between the")
+    L.append("  -- curve ending and the defender actually becoming actionable,")
+    L.append("  -- which is measured (20/30/38) and whose encoding is UNKNOWN.")
+    L.append("  -- Keep the two apart wherever they are displayed.")
+    L.append("  pushback_curves = {")
+    for st in range(8):
+        off = _u16(_pushback_hdr(), st * 2)
+        cur = PUSHBACK_TABLE + off
+        vals = []
+        raw = g.dump_data(cur, cur + 0x100)
+        for b in raw:
+            if b > 127:
+                break
+            vals.append(b)
+        L.append(f"    [{st}] = {{ {', '.join(str(v) for v in vals)} }},"
+                 f"   -- {len(vals)} frames")
     L.append("  },")
     L.append("}")
     return "\n".join(L) + "\n"

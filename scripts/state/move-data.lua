@@ -259,4 +259,26 @@ return {
       [0x4F] = "SAS_GC-BigTyphoon2ndHit",
     },
   },
+
+  -- PUSHBACK CURVES, decoded at 0x027DE4-0x027E04:
+  --   curve = 0x0285DE + u16[0x0285DE + received_strength*2]
+  --   each byte is that frame's pushback velocity, walked by
+  --   Player.PUSHBACK_TIMER (0x164), and the run ENDS at the
+  --   first NEGATIVE byte (the `bmi` at 0x027E04).
+  --
+  -- So remaining pushback frames = #curve - current index. That is
+  -- a derivation, not an estimate -- unlike the gap between the
+  -- curve ending and the defender actually becoming actionable,
+  -- which is measured (20/30/38) and whose encoding is UNKNOWN.
+  -- Keep the two apart wherever they are displayed.
+  pushback_curves = {
+    [0] = { 4, 4, 4, 4, 3, 3, 3, 2, 1, 1, 1 },   -- 11 frames
+    [1] = { 3, 4, 4, 4, 5, 6, 6, 5, 4, 3, 2, 1, 1, 1, 1, 1 },   -- 16 frames
+    [2] = { 4, 5, 6, 7, 8, 8, 8, 7, 6, 5, 4, 3, 2, 1, 1, 1, 1, 1, 1, 1 },   -- 20 frames
+    [3] = { 10, 10, 10, 10, 10, 10, 10, 10, 9, 9, 8, 8, 7, 7, 6, 6, 5, 4, 3, 2, 2, 1, 1, 1 },   -- 24 frames
+    [4] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },   -- 24 frames
+    [5] = { 6, 6, 6, 6, 5, 5, 5, 5, 4, 4, 3, 2, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },   -- 48 frames
+    [6] = { 6, 6, 6, 5, 5, 5, 4, 4, 3, 3, 2, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },   -- 64 frames
+    [7] = { 12, 14, 16, 16, 16, 16, 8, 8, 6, 6, 4, 4, 3, 3, 2, 2, 1, 1, 1, 1 },   -- 20 frames
+  },
 }

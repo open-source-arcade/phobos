@@ -200,6 +200,73 @@ function MovesPanel.observe(tally, key, distance, slot)
   return tally
 end
 
+--[[ Project what happens next to a player who is blocking or being hit.
+
+  Returns an ordered list of segments, each tagged with HOW WELL IT IS KNOWN.
+  That tag is the point of this function. A timeline that renders a derived
+  quantity and a guess with the same weight is exactly the overclaim this
+  project keeps having to retract, so the caller is given no way to draw one
+  without also having the label.
+
+    "live"     a counter read straight out of RAM this tick
+    "derived"  computed from ROM data -- exact, not an estimate
+    "estimate" MEASURED but unexplained; the mechanism is unidentified
+
+  The pushback remainder is genuinely derived: the curve at
+  0x0285DE + u16[strength*2] is walked by PUSHBACK_TIMER and ends at the
+  first negative byte, so frames_left = #curve - index, full stop.
+
+  The gap between the curve ending and the defender actually being able to
+  act is NOT derived. It was measured at roughly 20/30/38 frames for
+  light/medium/heavy and what encodes it is unknown -- docs/move-record-notes
+  has the disproof of the field that was once believed to. It is shown
+  because a timeline that stops at the pushback would imply you can act
+  there, which is worse than showing an honest estimate.
+]]
+MovesPanel.ACTIONABLE_GAP = { [0] = 20, [1] = 20, [2] = 30, [3] = 38 }
+
+function MovesPanel.project(st)
+  if not st then return {} end
+  local segs = {}
+
+  if (st.blockstun or 0) > 0 then
+    segs[#segs + 1] = { kind = "blockstun", frames = st.blockstun, how = "live" }
+  end
+
+  local curve = st.curve
+  if curve and st.pushback_index then
+    local left = #curve - st.pushback_index
+    if left > 0 then
+      segs[#segs + 1] = { kind = "pushback", frames = left, how = "derived" }
+    end
+  end
+
+  if #segs > 0 then
+    local gap = MovesPanel.ACTIONABLE_GAP[st.strength or 0]
+    if gap then
+      segs[#segs + 1] = { kind = "until actionable", frames = gap, how = "estimate" }
+    end
+  end
+
+  local total = 0
+  for _, sg in ipairs(segs) do total = total + sg.frames end
+  return segs, total
+end
+
+-- One row of a timeline, as text. Solid = live, hatched = derived from ROM,
+-- dotted = measured estimate. Distinct on purpose; see project().
+local FILL = { live = "#", derived = "=", estimate = "." }
+
+function MovesPanel.bar(segs, scale)
+  scale = scale or 1
+  local out = {}
+  for _, sg in ipairs(segs) do
+    out[#out + 1] = string.rep(FILL[sg.how] or "?",
+                               math.max(1, math.floor(sg.frames / scale)))
+  end
+  return table.concat(out)
+end
+
 -- ---------------------------------------------------------------------
 -- Draw
 -- ---------------------------------------------------------------------
@@ -297,6 +364,33 @@ function MovesPanel.draw(st, ui)
     if st.two_boxes then
       tc(GREEN, "  player box AND projectile box live -- two boxes, two objects")
     end
+  end
+
+  -- 7. projected timeline, both players at once ----------------------
+  imgui.Separator()
+  tc(WHITE, "projected timeline    # live   = derived from ROM   . estimated")
+  for _, side in ipairs({ "p1", "p2" }) do
+    local ps = st[side]
+    if ps then
+      local segs, total = MovesPanel.project(ps)
+      if #segs == 0 then
+        tc(DIM, string.format("  %s  neutral", side:upper()))
+      else
+        tc(WHITE, string.format("  %s  %s  %d f", side:upper(),
+          MovesPanel.bar(segs, 1), total or 0))
+        local parts = {}
+        for _, sg in ipairs(segs) do
+          parts[#parts + 1] = string.format("%s %d%s", sg.kind, sg.frames,
+            sg.how == "estimate" and "?" or "")
+        end
+        tc(DIM, "      " .. table.concat(parts, "  ->  "))
+      end
+    end
+  end
+  if st.advantage then
+    tc(st.advantage >= 0 and GREEN or RED, string.format(
+      "  frame advantage %+d   (only as good as the estimated segment)",
+      st.advantage))
   end
 
   -- harvest -----------------------------------------------------------

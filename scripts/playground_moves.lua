@@ -60,6 +60,21 @@ local function thresholds_for(char_id)
   return out
 end
 
+-- Per-player state for the projected timeline. Both players are read every
+-- tick regardless of which one the rest of the panel is focused on -- the
+-- timeline's whole value is seeing them side by side, since frame advantage
+-- is the difference between the two.
+local function read_side(base)
+  local strength = memory.readbyte(base + P.MOVE_STRENGTH_RECEIVED)
+  return {
+    blocking = memory.readbyte(base + P.BLOCKING_OR_HIT_FLAG) == 2,
+    blockstun = memory.readbyte(base + 0x158),
+    pushback_index = memory.readword(base + P.PUSHBACK_TIMER),
+    strength = strength,
+    curve = MoveData.pushback_curves[strength],
+  }
+end
+
 local ui = { show_p2 = false }
 local st, tally = nil, {}
 local prev_attacking, latched = false, nil
@@ -79,7 +94,16 @@ local function sample()
     renda_counter = memory.readbyte(base + P.RENDA_COUNTER),
     tally = tally,
     projectiles = {},
+    p1 = read_side(MemoryMap.P1_BASE),
+    p2 = read_side(MemoryMap.P2_BASE),
   }
+
+  -- Frame advantage falls straight out of the two projections: whoever is
+  -- free first is plus by the difference. It inherits the estimated segment's
+  -- uncertainty, which is why the panel says so next to it.
+  local _, t1 = MovesPanel.project(s.p1)
+  local _, t2 = MovesPanel.project(s.p2)
+  if (t1 or 0) > 0 or (t2 or 0) > 0 then s.advantage = (t2 or 0) - (t1 or 0) end
 
   local ok, rec = pcall(MovesPanel.read_record, mem, base, extent)
   if ok then
