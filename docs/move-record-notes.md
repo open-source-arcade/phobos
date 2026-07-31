@@ -2727,3 +2727,74 @@ straight into. And the first successful run reported "actionable at tick 0" for
 two of three reps because each rep ends holding UP and the next began mid-jump:
 no gate on `AIR_STATE == 0` before measuring. That is the settle-and-hope rule
 in CLAUDE.md. A `land` phase now gates it.
+
+---
+
+## Phase 23: the tick stream fires TWICE per logic tick `[MEASURED]`
+
+The ~2.4x in Phase 22 is not in the game. **It is in our instrument.**
+
+```
+401 stream emissions over 207 logical frames -> 1.937 per tick
+```
+
+`scripts/verify_tick_stream_rate.lua`. Ground truth is LOGICAL_FRAME_COUNTER
+(`0xFF8081`), which `MainGameLoop` increments exactly once per iteration at
+`0x008E10` before anything else in the frame -- so it cannot itself be
+double-counted by whatever is doubling the stream.
+
+### What this invalidates
+
+**Every duration measured through
+`frameskip.get_current_frame_frameskip_data()` is roughly doubled.** That is
+the sampling clock for the advantage sweep, the blockstun work, and Phase 22.
+
+Phase 22's numbers corrected by 1.937:
+
+```
+        measured   /1.937   ROM sum   published
+  LP      27        13.9       11        14      <- lands on the published figure
+  MP      67        34.6       27        30
+  HP      83        42.9       35        38
+```
+
+LP lands essentially exactly on its published 14. MP and HP overshoot by ~5,
+which is the right order for prejump (confound 3) plus the input-buffer ticks
+(confound 5) that were never subtracted.
+
+So the animation model from Phase 21 looks **right**, and Phase 22's "matches
+neither prediction" was an artefact of the measuring clock. The `+1/+2` offset
+question is still open, but for a duller reason than reel-back frames.
+
+### Why 1.937 and not 2.000
+
+It is not a clean double, so it cannot simply be divided out -- something
+fires *nearly* but not exactly twice. `[OPEN]`
+
+The service hooks the frameskip routine's RETURN.
+`FrameSkip_Confirmation` (`0x008E32`, `docs/dasm/main-loop.asm` block 2) has
+**multiple exit paths** -- the early `bra.b 0x008E44 -> 0x008E6A` when a skip
+was already latched, and the fall-through when it was not. A hook placed on an
+address reachable twice per call, or on one of several returns, produces
+exactly this shape: mostly 2, occasionally 1.
+
+That predicts the ratio should track the skip pattern, and at speed 0 (no
+skips, which is what the harness forces) it should be a *constant* 2.000. It
+measured 1.937, so either the prediction is wrong or the first/last partial
+frames of the sample window account for the difference -- 401 emissions is
+close to 2x207 = 414, short by 13.
+
+### Do not "fix" this by dividing by two
+
+The rate is a property of where the hook sits, not a constant of nature. The
+fix is to make the stream fire once per tick -- or to key measurements off
+LOGICAL_FRAME_COUNTER directly, which is unambiguous and free.
+
+### Next, in order
+
+1. Decode the exits of `FrameSkip_Confirmation` and find why the hook is hit
+   twice. `docs/dasm/main-loop.asm` already has the listing.
+2. Re-run Phase 22 on a corrected clock; check whether LP/MP/HP land on
+   14/30/38.
+3. **Audit every committed duration** in this document for whether it came
+   through this stream. Several did.
