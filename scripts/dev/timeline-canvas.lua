@@ -1,5 +1,5 @@
 --[[
-  The timeline, drawn on the hires overlay canvas instead of as text.
+  The timeline, drawn on the hires overlay canvas.
 
   WHY A CANVAS. The old renderer emitted one row of '#' and '.' per player and
   summed the segments into a single number. Both halves were wrong:
@@ -14,6 +14,17 @@
 
   gui.hiresbox draws in REAL SCREEN PIXELS (gui.hiresresolution), not game
   pixels, so lanes stay crisp at any window scale.
+
+  READABILITY IS NOT DECORATION HERE. The first version drew bare text over the
+  stage and was unreadable against Demitri's castle -- pale text on pale
+  masonry, and it collided with the health bars and the training HUD. VSAV
+  backgrounds are high-contrast and busy everywhere, so an overlay without its
+  own backdrop is illegible on some stages and fine on others, which is worse
+  than consistently bad. Hence: an opaque-enough panel, a border, and an origin
+  chosen to clear both the health bars above and the input display below.
+
+  Colours are {r,g,b,a} TABLES, not "#RRGGBB" strings -- the string form has no
+  alpha (gui.parsecolor), and alpha is the whole point of the backdrop.
 
   DRAWING IS DELIBERATELY THIN. MovesPanel.lanes() and MovesPanel.layout() are
   pure and specced; this file turns rectangles into boxes and nothing else. If
@@ -30,81 +41,131 @@ local MovesPanel = require 'scripts.dev.moves-panel'
 
 local TimelineCanvas = {}
 
--- Colour by certainty, matching the panel's text legend so the two agree:
--- live is bright, derived is amber, a lower bound is deliberately dimmer than
--- an exact figure. The eye should land on what is known.
-local COLOUR = {
-  live      = "#F2F4F8",
-  derived   = "#FFB03B",
-  estimate  = "#787C8A",
-  bound     = "#B0842A",   -- derived, but only a lower bound
-  invuln    = "#C695FF",
-  freeze    = "#59B0FF",
-  stun      = "#FF6B6B",
-  track     = "#1A1C22",
-  grid      = "#2E323C",
-  label     = "#9BA1AE",
+local C = {
+  backdrop = {  14,  16,  22, 232 },
+  border   = {  70,  76,  92, 255 },
+  track    = {  34,  37,  46, 255 },
+  grid     = {  52,  57,  70, 255 },
+  label    = { 155, 161, 174, 255 },
+  title    = { 205, 210, 222, 255 },
+  freeze   = {  89, 176, 255, 255 },
+  stun     = { 255, 107, 107, 255 },
+  exact    = { 255, 176,  59, 255 },
+  pending  = { 120, 124, 138, 255 },
+  invuln   = { 198, 149, 255, 255 },
+  neutral  = { 110, 190, 130, 255 },
+}
+
+-- Presentation only. The model's names are precise but long; a lane label has
+-- to fit a fixed column or it runs into the track, which is what the first
+-- screenshot showed. Keep the model's vocabulary, shorten the rendering.
+local SHORT = {
+  ["hitfreeze"]          = "freeze",
+  ["blockstun"]          = "blockstun",
+  ["hitstun"]            = "hitstun",
+  ["proximity block"]    = "prox block",
+  ["until actionable"]   = "ACTIONABLE",
+  ["pushback (pending)"] = "pushback  ?",
+  ["down (invuln)"]      = "down inv",
+  ["waking (invuln)"]    = "wake inv",
 }
 
 local function lane_colour(l)
-  if l.kind == "hitfreeze" then return COLOUR.freeze end
-  if l.kind:find("invuln") then return COLOUR.invuln end
+  if l.kind == "hitfreeze" then return C.freeze end
+  if l.kind:find("invuln") then return C.invuln end
   if l.envelope then
-    return l.certainty == "exact" and COLOUR.derived or COLOUR.bound
+    return l.certainty == "exact" and C.exact or C.pending
   end
-  if l.how == "live" then return COLOUR.stun end
-  return COLOUR[l.how] or COLOUR.live
+  return C.stun
 end
 
-TimelineCanvas.PAD_X = 8
-TimelineCanvas.LABEL_W = 92
-TimelineCanvas.ROW_H = 9
-TimelineCanvas.GAP = 3
+TimelineCanvas.PAD      = 7
+TimelineCanvas.LABEL_W  = 84
+TimelineCanvas.ROW_H    = 10
+TimelineCanvas.GAP      = 4
+TimelineCanvas.TITLE_H  = 13
+TimelineCanvas.SIDE_GAP = 7
 
--- Draw one player's lanes at `y`. Returns the y below what it drew, so the
--- caller can stack two players without either knowing the other's height.
-function TimelineCanvas.draw_player(label, model, x, y, w)
-  gui.hirestext(x, y, label, COLOUR.label)
-  y = y + 10
+-- Height a side will occupy. Measured BEFORE drawing so the backdrop can be
+-- sized to the content -- a fixed-height panel either clips a busy defender or
+-- leaves a slab of dead ink over the match.
+function TimelineCanvas.side_height(model)
+  local rows = math.max(#model.lanes, 1)
+  return TimelineCanvas.TITLE_H + rows * (TimelineCanvas.ROW_H + TimelineCanvas.GAP)
+end
+
+function TimelineCanvas.draw_side(label, model, x, y, w)
+  local rowx = x + TimelineCanvas.LABEL_W
+  local roww = w - TimelineCanvas.LABEL_W
+
+  local head = label
+  local act = model.actionable
+  if act and act.certainty == "exact" then
+    head = ("%s   actionable in %d"):format(label, act.frames)
+  elseif act then
+    -- Never a number here. The pinned curve length is not an estimate of the
+    -- answer -- measured at 11 while the truth was 19 -- so the panel says it
+    -- does not know yet rather than showing a figure that is out by 8.
+    head = label .. "   actionable in ?"
+  end
+  gui.hirestext(x, y, head, act and C.title or C.neutral)
+  y = y + TimelineCanvas.TITLE_H
+
   if #model.lanes == 0 then
-    gui.hirestext(x + TimelineCanvas.LABEL_W, y, "neutral", COLOUR.label)
+    gui.hirestext(rowx, y, "neutral", C.neutral)
     return y + TimelineCanvas.ROW_H + TimelineCanvas.GAP
   end
 
-  local track_x = x + TimelineCanvas.LABEL_W
-  local track_w = w - TimelineCanvas.LABEL_W
   local rects, frame_px = MovesPanel.layout(
-    model, track_x, y, track_w, TimelineCanvas.ROW_H, TimelineCanvas.GAP)
-
-  -- A tick grid every 5 frames, so a duration can be READ off the bar rather
-  -- than only from the number beside it.
+    model, rowx, y, roww, TimelineCanvas.ROW_H, TimelineCanvas.GAP)
   local bottom = y + #rects * (TimelineCanvas.ROW_H + TimelineCanvas.GAP)
-  for f = 0, math.max(model.span, 1), 5 do
-    local gx = track_x + math.floor(f * frame_px + 0.5)
-    gui.hiresline(gx, y - 2, gx, bottom, COLOUR.grid)
+
+  -- A tick every 5 frames, so a duration can be READ off the bar and not only
+  -- from the number beside it.
+  for f = 5, math.max(model.span, 1), 5 do
+    local gx = rowx + math.floor(f * frame_px + 0.5)
+    gui.hiresline(gx, y, gx, bottom - TimelineCanvas.GAP, C.grid)
   end
 
   for _, r in ipairs(rects) do
-    -- Track behind the bar: an empty lane still shows its extent, so a lane
-    -- that has just expired reads as "finished" rather than as "absent".
-    gui.hiresbox(track_x, r.y1, track_x + track_w, r.y2, COLOUR.track, COLOUR.track)
-    gui.hiresbox(r.x1, r.y1, r.x2, r.y2, lane_colour(r), lane_colour(r))
-    local name = r.kind
-    if r.envelope and r.certainty == "at_least" then name = ">= " .. name end
-    gui.hirestext(x, r.y1, name, lane_colour(r))
-    gui.hirestext(r.x2 + 4, r.y1, tostring(r.frames), COLOUR.label)
+    local col = lane_colour(r)
+    -- Track behind the bar, so a lane that has just expired reads as
+    -- "finished" rather than as "absent".
+    gui.hiresbox(rowx, r.y1, rowx + roww, r.y2, C.track, C.track)
+    gui.hiresbox(r.x1, r.y1, r.x2, r.y2, col, col)
+    gui.hirestext(x, r.y1 + 1, SHORT[r.kind] or r.kind, col)
+    gui.hirestext(rowx + roww + 5, r.y1 + 1, tostring(r.frames), C.label)
   end
   return bottom
 end
 
 -- `sides` is { {label=..., model=...}, ... }.
 function TimelineCanvas.draw(sides)
-  local W = select(1, gui.hiresresolution())
-  local x = TimelineCanvas.PAD_X
-  local w = W - TimelineCanvas.PAD_X * 2
-  local y = TimelineCanvas.PAD_X
-  for _, s in ipairs(sides) do
-    y = TimelineCanvas.draw_player(s.label, s.model, x, y, w) + 6
+  if not sides or #sides == 0 then return end
+  local SW, SH = gui.hiresresolution()
+
+  -- Anchored as a FRACTION of the screen, not in absolute pixels, so it lands
+  -- in the same place at any window scale. The top ~16% is health bars and the
+  -- training HUD; the bottom ~12% is the input display. Sit between them.
+  local x = math.floor(SW * 0.012)
+  local y = math.floor(SH * 0.175)
+  local w = math.floor(SW * 0.44)
+
+  local total = 0
+  for i, s in ipairs(sides) do
+    total = total + TimelineCanvas.side_height(s.model)
+    if i > 1 then total = total + TimelineCanvas.SIDE_GAP end
+  end
+
+  local P = TimelineCanvas.PAD
+  local x2 = x + w + P * 2 + 22          -- +22 for the frame-count column
+  local y2 = y + total + P * 2
+  gui.hiresbox(x, y, x2, y2, C.backdrop, C.border)
+
+  local cy = y + P
+  for i, s in ipairs(sides) do
+    if i > 1 then cy = cy + TimelineCanvas.SIDE_GAP end
+    cy = TimelineCanvas.draw_side(s.label, s.model, x + P, cy, w)
   end
 end
 
@@ -114,7 +175,7 @@ function TimelineCanvas.install(get_sides)
     local ok, err = pcall(function() TimelineCanvas.draw(get_sides()) end)
     if not ok then
       -- Never let a draw error kill the overlay silently; say it on screen.
-      gui.hirestext(8, 8, "timeline draw error: " .. tostring(err), "#FF6B6B")
+      gui.hirestext(8, 8, "timeline draw error: " .. tostring(err), C.stun)
     end
     if prev then prev() end
   end)
