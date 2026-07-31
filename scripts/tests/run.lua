@@ -63,6 +63,7 @@ local specs = {
   "pipeline_probe_spec",
   "frameskip_spec",
   "pointer_panel_spec",
+  "moves_panel_spec",
   "sprite_map_spec",
   "sprite_explorer_spec",
   "anim_observations_spec",

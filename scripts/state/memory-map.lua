@@ -242,6 +242,13 @@ MemoryMap.Player = {
   -- `move.b 0x123(a6),d0 / andi.w #3,d0 / move.b d0,0x103(a6)`. So whatever
   -- selects Zabel's standing-normal variant ultimately comes from here.
   -- Unannotated and unidentified. [OPEN]
+  -- Edge-detected input, computed at 0x02218E each tick: +0x126 is what was
+  -- PRESSED this tick, +0x128 what was released. Note the facing-left remap
+  -- documented there -- the low two attack bits are swapped through a table
+  -- at 0x0221C8 -- so a bit pattern is a stable key for "which attack" but
+  -- is NOT a reliable button LABEL without decoding that remap. [OPEN]
+  INPUT_PRESSED          = 0x126, -- word
+  INPUT_RELEASED         = 0x128, -- word
   TECHHIT_INPUT_STATE    = 0x123, -- byte, low 2 bits feed NORMAL_VARIANT_SELECT
   -- Punch-vs-kick discriminator on the FUSED proximity dispatch sites (Zabel's
   -- and Lilith's dash attacks): zero selects base 0, nonzero base 6, so one
@@ -662,21 +669,31 @@ MemoryMap.Projectile = {
 -- have no proximity normals -- their standing normals index the animation
 -- directly by strength. Zabel has a dash site but no standing one.
 MemoryMap.ProximityDispatch = {
-  BU = { standing = {0x02D6F0, 0x02D834} },
-  DE = { standing = {0x02FB2E, 0x02FBAC} },
-  GA = { standing = {0x0314A2, 0x031532} },
-  VI = { standing = {0x0338E4, 0x0339CE} },
-  ZA = {                                   dash = {0x0358B2} }, -- fused P+K
-  MO = { standing = {0x038994, 0x038A12} },
-  FE = { standing = {0x03EA74, 0x03EAE0} },
-  BI = { standing = {0x0410CE, 0x041164} },
-  AU = { standing = {0x043836, 0x0439B0} },
-  SA = { standing = {0x0460BE, 0x046120} },
-  QB = { standing = {0x048612, 0x0486D4} },
-  LE = { standing = {0x04AE82, 0x04AEFE} },
-  LI = { standing = {0x04D772, 0x04D7C6}, dash = {0x04D988} }, -- only char with both
-  JE = { standing = {0x05067A, 0x050716} },
+  -- `sites` are the dispatch code; `tables` are the 3-word L/M/H threshold
+  -- tables those sites index, inline in the ROM just after each site's jmp.
+  -- Values are NOT duplicated here -- read them from the ROM at those
+  -- addresses (scripts/playground_moves.lua does) or with
+  -- tools/box_tables_from_rom.py --inventory. This file owns addresses.
+  BU = { sites = {0x02D6F0, 0x02D834}, tables = {0x02D702, 0x02D846} },
+  DE = { sites = {0x02FB2E, 0x02FBAC}, tables = {0x02FB40, 0x02FBBE} },
+  GA = { sites = {0x0314A2, 0x031532}, tables = {0x0314B4, 0x031544} },
+  VI = { sites = {0x0338E4, 0x0339CE}, tables = {0x033914, 0x0339FE} },
+  MO = { sites = {0x038994, 0x038A12}, tables = {0x0389A6, 0x038A24} },
+  FE = { sites = {0x03EA74, 0x03EAE0}, tables = {0x03EA86, 0x03EAF2} },
+  BI = { sites = {0x0410CE, 0x041164}, tables = {0x0410E0, 0x041176} },
+  AU = { sites = {0x043836, 0x0439B0}, tables = {0x043850, 0x0439C2} },
+  SA = { sites = {0x0460BE, 0x046120}, tables = {0x0460D0, 0x046132} },
+  QB = { sites = {0x048612, 0x0486D4}, tables = {0x048624, 0x0486E6} },
+  LE = { sites = {0x04AE82, 0x04AEFE}, tables = {0x04AE94, 0x04AF10} },
+  LI = { sites = {0x04D772, 0x04D7C6}, tables = {0x04D784, 0x04D7D8},
+         dash_sites = {0x04D988}, dash_tables = {0x04D9C6} },
+  JE = { sites = {0x05067A, 0x050716}, tables = {0x05068C, 0x050728} },
+  -- Zabel's only proximity check is on his DASH attack, and it is fused:
+  -- one comparison serves punches and kicks, with NORMAL_GROUP_IS_KICK
+  -- picking the base. He has no distance-keyed standing normals.
+  ZA = { dash_sites = {0x0358B2}, dash_tables = {0x0358C8} },
 }
+
 
 -- ---------------------------------------------------------------------
 -- Character-select screen (gameState.lua)

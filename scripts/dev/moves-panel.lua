@@ -1,0 +1,330 @@
+--[[
+  ImGui panel for the move-data findings, live.
+
+  Everything decoded in docs/character-move-data.md is about state you can
+  only see while playing: how far apart the players are, which of a move's
+  two proximity variants that distance selects, which 32-byte record the
+  current animation frame landed on. As a table it is inert. Walking
+  forward and watching the near/far rows flip one at a time is the finding.
+
+  SIX SECTIONS, each pinned to something decoded:
+
+    header      live player+0x8C vs the ROM-derived table address. They must
+                agree; a disagreement is a finding about box_tables_from_rom,
+                so it is shown rather than assumed away.
+    proximity   distance to opponent, each button's threshold, NEAR/FAR, and
+                the pixels remaining before it flips.
+    record      the active slot and its named fields (memory-map.lua's
+                MemoryMap.MoveRecord), plus its annotated move name if one
+                exists -- Morrigan and Sasquatch have near-complete maps.
+    bounds      a slot id past the character's verified extent goes red.
+                "Past the table end" is otherwise completely invisible: the
+                bytes there still look like a valid record.
+    renda       RENDA_WINDOW and RENDA_COUNTER. renda_step (+0x1C) does
+                nothing on an isolated hit because its only reader sits
+                behind that window; mashing lights the counter. The
+                disproof, demonstrated instead of asserted.
+    projectiles active objects and their OWN attack tables. A player box and
+                a projectile box live together is the "two boxes, two
+                objects" answer on screen.
+
+  HARVEST. Each attack latches (input bits, distance at startup, resulting
+  slot). Thirteen characters' thresholds are ROM-derived and validated
+  against exactly three published numbers; a session of play turns that into
+  a measurement.
+
+  The check is deliberately THRESHOLD-FREE, so it cannot merely confirm the
+  number it was handed: one attack must yield at most two slots, adjacent,
+  with every near sighting closer than every far one. See observe().
+
+  Draws only. All state is passed in -- thresholds included, so the caller
+  decides whether they came from live ROM or a generated table, and the
+  maths stays testable against scripts/tests/fake-emulator.lua.
+]]
+
+local MemoryMap = require 'scripts.state.memory-map'
+
+local MovesPanel = {}
+
+local WHITE = { 220, 220, 220, 255 }
+local DIM   = { 150, 155, 160, 255 }
+local HOT   = { 255, 200,  87, 255 }   -- changed this tick
+local GREEN = { 143, 227, 136, 255 }
+local RED   = { 255, 107, 107, 255 }
+local BLUE  = { 130, 190, 255, 255 }
+
+-- Button order is the threshold table's own index order: the dispatch reads
+-- INCOMING_MOVE_STRENGTH and indexes a 3-word punch table, with the kick
+-- site adding a base of 6. Punches then kicks, light to heavy.
+MovesPanel.BUTTONS = { "LP", "MP", "HP", "LK", "MK", "HK" }
+
+local R = MemoryMap.MoveRecord
+local P = MemoryMap.Player
+
+-- Fields worth showing, in the order a reader wants them. Confirmed names
+-- first, then the FIELD_* ones -- and the distinction is deliberate: a
+-- confident name on an unconfirmed field is how +0x1C spent a year being
+-- called a recovery constant.
+MovesPanel.FIELDS = {
+  { key = "red",    off = R.RED_DAMAGE,      label = "red" },
+  { key = "white",  off = R.WHITE_DAMAGE,    label = "white" },
+  { key = "tier_a", off = R.STRENGTH_TIER_A, label = "tier" },
+  { key = "renda",  off = R.RENDA_STEP,      label = "renda_step" },
+  { key = "f16",    off = R.FIELD_16,        label = "f16" },
+  { key = "f17",    off = R.FIELD_17,        label = "f17" },
+  { key = "f1a",    off = R.FIELD_1A,        label = "f1a" },
+  { key = "f1e",    off = R.FIELD_1E,        label = "f1e" },
+  { key = "f1f",    off = R.FIELD_1F,        label = "f1f" },
+}
+
+-- ---------------------------------------------------------------------
+-- Pure logic -- no emulator, no globals
+-- ---------------------------------------------------------------------
+
+--[[ Which variant a distance selects, and how far until it flips.
+
+  The dispatch is `if distance > threshold then slot = slot + 1`, i.e. the
+  comparison is STRICTLY GREATER: at exactly the threshold you still get the
+  near version. Getting that boundary backwards would misreport every move
+  by one pixel and look right the rest of the time.
+]]
+function MovesPanel.variant(distance, threshold)
+  if not (distance and threshold) then return nil end
+  local far = distance > threshold
+  return {
+    far = far,
+    -- Pixels of movement needed to change the answer. Walking in: how many
+    -- until NEAR. Walking out: how many until FAR.
+    margin = far and (distance - threshold) or (threshold - distance + 1),
+  }
+end
+
+-- Resolve the active record from the live animation frame.
+function MovesPanel.read_record(mem, base, extent)
+  local anim = mem.dword(base + P.ANIM_FRAME_PTR)
+  local table_ptr = mem.dword(base + P.MOVE_DATA_TABLE)
+  local out = { anim_ptr = anim, table_ptr = table_ptr }
+  if not anim or anim == 0 or anim == 0xFFFFFFFF then return out end
+
+  -- The frame's own byte selects the record. Slot 0 is the no-attack-box
+  -- placeholder every non-active frame carries, so it is "not attacking",
+  -- not "record zero".
+  local slot = mem.byte(anim + 0x0A)
+  out.slot = slot
+  if not slot or slot == 0 then return out end
+  if not table_ptr or table_ptr == 0 or table_ptr == 0xFFFFFFFF then return out end
+
+  out.addr = table_ptr + slot * R.SIZE
+  out.fields = {}
+  for _, f in ipairs(MovesPanel.FIELDS) do
+    out.fields[f.key] = mem.byte(out.addr + f.off)
+  end
+  -- The bounds guard. extent is the record COUNT, so the last valid slot is
+  -- extent-1. Reading past it returns bytes that still parse as a record.
+  if extent and slot >= extent then
+    out.out_of_bounds = true
+    out.extent = extent
+  end
+  return out
+end
+
+--[[ Fold one observation into the harvest tally.
+
+  Called on an attack's startup: the raw pressed-input bits identify WHICH
+  attack (as a key, not a name), plus the distance the dispatch compared and
+  the slot it chose.
+
+  DELIBERATELY THRESHOLD-FREE AND LABEL-FREE. An earlier version keyed this
+  on a friendly button name and needed the threshold to bucket near vs far.
+  Both were guesses: the input bit layout is undecoded (the pseudocode notes
+  only that facing-left remaps the low two attack bits through a table at
+  0x0221C8), and using the threshold to classify the observation makes the
+  check partly circular -- it would confirm the number it was given.
+
+  The invariant below needs neither, and is what the dispatch actually
+  claims:
+
+      one attack yields AT MOST TWO slots;
+      they are ADJACENT (far == near + 1);
+      and every near sighting is closer than every far sighting.
+
+  A wrong threshold cannot make that pass, which is the point.
+]]
+function MovesPanel.observe(tally, key, distance, slot)
+  if not (key and distance and slot and slot ~= 0) then return tally end
+  tally.by_key = tally.by_key or {}
+  local b = tally.by_key[key]
+  if not b then b = { slots = {} }; tally.by_key[key] = b end
+
+  local s = b.slots[slot]
+  if not s then s = { n = 0, min = distance, max = distance }; b.slots[slot] = s end
+  s.n = s.n + 1
+  if distance < s.min then s.min = distance end
+  if distance > s.max then s.max = distance end
+
+  tally.observed = (tally.observed or 0) + 1
+
+  -- Sorted slot list, so "adjacent" and "ordered by distance" are checkable.
+  local ids = {}
+  for id in pairs(b.slots) do ids[#ids + 1] = id end
+  table.sort(ids)
+  b.slot_ids = ids
+
+  if #ids < 2 then
+    -- One slot seen so far proves nothing: this attack has simply never
+    -- been thrown from the other side of its threshold yet.
+    b.decided = false
+  elseif #ids > 2 then
+    b.decided, b.agrees = true, false
+    b.why = "more than two variants"
+  else
+    local lo, hi = b.slots[ids[1]], b.slots[ids[2]]
+    local adjacent = (ids[2] == ids[1] + 1)
+    local ordered = lo.max < hi.min      -- near always closer than far
+    b.decided = true
+    b.agrees = adjacent and ordered
+    b.near_slot, b.far_slot = ids[1], ids[2]
+    if not adjacent then b.why = "slots are not adjacent"
+    elseif not ordered then b.why = "far variant seen closer than a near one"
+    else b.why = nil end
+  end
+
+  tally.agree, tally.mismatch, tally.decided = 0, 0, 0
+  for _, bb in pairs(tally.by_key) do
+    if bb.decided then
+      tally.decided = tally.decided + 1
+      if bb.agrees then tally.agree = tally.agree + 1
+      else tally.mismatch = tally.mismatch + 1 end
+    end
+  end
+  return tally
+end
+
+-- ---------------------------------------------------------------------
+-- Draw
+-- ---------------------------------------------------------------------
+
+local function tc(c, s) imgui.TextColored(c[1], c[2], c[3], c[4], s) end
+
+function MovesPanel.draw(st, ui)
+  ui = ui or {}
+  imgui.SetNextWindowSize(600, 560)
+  if not imgui.Begin("VSAV move data") then imgui.End() return ui end
+
+  if not st then
+    tc(RED, "no data")
+    imgui.End()
+    return ui
+  end
+
+  -- 1. header ---------------------------------------------------------
+  tc(WHITE, string.format("%s  (id 0x%02X)", st.character or "?", st.char_id or 0))
+  if st.table_ptr and st.rom_table then
+    local ok = st.table_ptr == st.rom_table
+    tc(ok and GREEN or RED, string.format(
+      "attack table  live 0x%06X   rom 0x%06X   %s   %d slots",
+      st.table_ptr, st.rom_table, ok and "agree" or "** DISAGREE **",
+      st.extent or 0))
+  elseif st.table_ptr then
+    tc(WHITE, string.format("attack table  live 0x%06X   %d slots",
+      st.table_ptr, st.extent or 0))
+  end
+
+  -- 2. proximity ------------------------------------------------------
+  imgui.Separator()
+  if st.distance then
+    tc(WHITE, string.format("proximity          distance to opponent: %d px", st.distance))
+  end
+  if st.thresholds then
+    for _, name in ipairs(MovesPanel.BUTTONS) do
+      local thr = st.thresholds[name]
+      local v = MovesPanel.variant(st.distance, thr)
+      if v then
+        tc(v.far and BLUE or GREEN, string.format(
+          "  %-3s thr %3d   %-4s  %3d px %s",
+          name, thr, v.far and "FAR" or "NEAR", v.margin,
+          v.far and "past" or "to go"))
+      else
+        tc(DIM, string.format("  %-3s  --", name))
+      end
+    end
+  else
+    tc(DIM, "  no thresholds for this character (Anakaris, Hyper Zabel and")
+    tc(DIM, "  Oboro Bishamon have no proximity normals at all)")
+  end
+
+  -- 3/4. active record + bounds guard ---------------------------------
+  imgui.Separator()
+  local r = st.record
+  if r and r.slot and r.slot ~= 0 and r.addr then
+    tc(WHITE, string.format("active record  slot 0x%02X  @ 0x%06X   %s",
+      r.slot, r.addr, st.slot_name or ""))
+    local f = r.fields or {}
+    tc(WHITE, string.format("  red %-4d white %-4d tier %-3d renda_step %d",
+      f.red or 0, f.white or 0, f.tier_a or 0, f.renda or 0))
+    tc(DIM, string.format("  f16 %-3d f17 %-3d f1a %-3d f1e %-3d f1f %d",
+      f.f16 or 0, f.f17 or 0, f.f1a or 0, f.f1e or 0, f.f1f or 0))
+    if r.out_of_bounds then
+      tc(RED, string.format(
+        "  ** slot 0x%02X IS PAST THE VERIFIED EXTENT (%d records) **",
+        r.slot, r.extent or 0))
+      tc(RED, "  these bytes are not known to be a move record")
+    end
+  else
+    tc(DIM, "active record  -- not attacking --")
+  end
+
+  -- 5. renda ----------------------------------------------------------
+  imgui.Separator()
+  local w, c = st.renda_window, st.renda_counter
+  if w then
+    tc(w ~= 0 and HOT or DIM, string.format(
+      "renda   window %-4d counter %-4d   %s", w, c or 0,
+      w ~= 0 and "OPEN -- renda_step accumulates" or "closed -- renda_step inert"))
+  end
+
+  -- 6. projectiles ----------------------------------------------------
+  imgui.Separator()
+  local pr = st.projectiles or {}
+  if #pr == 0 then
+    tc(DIM, "projectiles  none active")
+  else
+    for _, o in ipairs(pr) do
+      tc(BLUE, string.format(
+        "projectile @0x%06X  owner id 0x%02X  attack table 0x%06X  slot 0x%02X",
+        o.base, o.owner or 0, o.table_ptr or 0, o.slot or 0))
+    end
+    if st.two_boxes then
+      tc(GREEN, "  player box AND projectile box live -- two boxes, two objects")
+    end
+  end
+
+  -- harvest -----------------------------------------------------------
+  imgui.Separator()
+  local t = st.tally or {}
+  local mism = t.mismatch or 0
+  tc(mism > 0 and RED or WHITE, string.format(
+    "harvest   %d observed   %d buttons decided   %d agree   %d MISMATCH",
+    t.observed or 0, t.decided or 0, t.agree or 0, mism))
+  if mism > 0 and t.by_key then
+    for key, b in pairs(t.by_key) do
+      if b.decided and not b.agrees then
+        tc(RED, string.format("  input 0x%02X: slots %s -- %s",
+          key, table.concat(b.slot_ids or {}, "/"), b.why or "disagrees"))
+      end
+    end
+  end
+  tc(DIM, "  an attack is decided once seen from both sides of its threshold;")
+  tc(DIM, "  the check is threshold-free: two adjacent slots, near always closer")
+
+  imgui.Separator()
+  if imgui.Button("Reset harvest") then ui.reset_requested = true end
+  imgui.SameLine()
+  local _, p2 = imgui.Checkbox("Show P2", ui.show_p2)
+  ui.show_p2 = p2
+
+  imgui.End()
+  return ui
+end
+
+return MovesPanel

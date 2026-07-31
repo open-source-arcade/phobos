@@ -1,0 +1,184 @@
+--[[
+  Spec for scripts/dev/moves-panel.lua -- the live move-data panel.
+
+  Three things are worth pinning, and all three are the kind of wrong that
+  still looks right:
+
+  1. The near/far boundary is STRICTLY GREATER (`distance > threshold`).
+     At exactly the threshold you get the NEAR version. Off by one here
+     misreports one pixel of every move's range and is invisible the rest
+     of the time.
+
+  2. The bounds guard. A slot past the table's extent still resolves to a
+     readable address holding plausible-looking bytes, so if the guard
+     silently fails nothing downstream notices.
+
+  3. The harvest mismatch counter. It is the panel's only falsifiable
+     claim, so it has to be shown going red on data that genuinely
+     disagrees -- otherwise it is a check that cannot fail, which reads
+     exactly like a passing one.
+]]
+
+local H = require("harness")
+local MP = require("scripts.dev.moves-panel")
+
+local function fake_mem(cells)
+  local function get(a) return cells[a] or 0 end
+  return { byte = get, word = get, dword = get, wordsigned = get }
+end
+
+-- ---------------------------------------------------------------------
+-- 1. the near/far boundary
+-- ---------------------------------------------------------------------
+
+H.test("moves panel: at exactly the threshold the move is still NEAR", function()
+  -- The dispatch is `if distance > threshold then slot = slot + 1`.
+  H.assert.eq(MP.variant(36, 36).far, false, "distance == threshold is near")
+  H.assert.eq(MP.variant(37, 36).far, true, "one past the threshold is far")
+  H.assert.eq(MP.variant(35, 36).far, false, "inside the threshold is near")
+end)
+
+H.test("moves panel: margin counts the pixels that would change the answer", function()
+  -- Walking out: at 35 with a threshold of 36, moving 2px reaches 37 = far.
+  H.assert.eq(MP.variant(35, 36).margin, 2, "near: pixels until it flips to far")
+  -- Walking in: at 40 with a threshold of 36, it is 4px past.
+  H.assert.eq(MP.variant(40, 36).margin, 4, "far: pixels past the threshold")
+  -- The boundary case must not report zero pixels to go, which would read
+  -- as "already flipped".
+  H.assert.eq(MP.variant(36, 36).margin, 1, "at the boundary, 1px flips it")
+end)
+
+H.test("moves panel: a character with no thresholds yields no variant", function()
+  H.assert.eq(MP.variant(30, nil), nil, "no threshold -> no answer")
+  H.assert.eq(MP.variant(nil, 36), nil, "no distance -> no answer")
+end)
+
+-- ---------------------------------------------------------------------
+-- 2. record resolution and the bounds guard
+-- ---------------------------------------------------------------------
+
+local BASE, ANIM, TBL = 0xFF8400, 0x00120000, 0x00093EF4
+
+local function record_cells(slot, fields)
+  local cells = {
+    [BASE + 0x01C] = ANIM,     -- ANIM_FRAME_PTR
+    [BASE + 0x08C] = TBL,      -- MOVE_DATA_TABLE
+    [ANIM + 0x0A]  = slot,     -- the frame's own slot selector
+  }
+  local addr = TBL + slot * 32
+  for off, v in pairs(fields or {}) do cells[addr + off] = v end
+  return cells, addr
+end
+
+H.test("moves panel: record address is table + slot*32", function()
+  local cells, addr = record_cells(3, { [0x08] = 11, [0x09] = 6, [0x1C] = 30 })
+  local r = MP.read_record(fake_mem(cells), BASE, 83)
+  H.assert.eq(r.slot, 3, "slot read from the animation frame, not the player")
+  H.assert.eq(r.addr, addr, "table + slot * 0x20")
+  H.assert.eq(r.fields.red, 11, "RED_DAMAGE")
+  H.assert.eq(r.fields.white, 6, "WHITE_DAMAGE")
+  H.assert.eq(r.fields.renda, 30, "RENDA_STEP")
+  H.assert.eq(r.out_of_bounds, nil, "slot 3 of 83 is in bounds")
+end)
+
+H.test("moves panel: slot 0 is 'not attacking', not record zero", function()
+  local cells = record_cells(0, {})
+  local r = MP.read_record(fake_mem(cells), BASE, 83)
+  H.assert.eq(r.slot, 0, "slot 0 is reported")
+  H.assert.eq(r.addr, nil, "but it resolves to no record")
+  H.assert.eq(r.fields, nil, "and no fields are read")
+end)
+
+H.test("moves panel: a slot past the extent is flagged, not silently read", function()
+  -- extent is a COUNT, so the last valid slot is extent-1. This is the
+  -- check that stops "past the table end" from looking like real data.
+  local cells = record_cells(83, { [0x08] = 99 })
+  local r = MP.read_record(fake_mem(cells), BASE, 83)
+  H.assert.eq(r.out_of_bounds, true, "slot 83 of 83 records is out of bounds")
+  H.assert.eq(r.extent, 83, "the extent is reported alongside")
+
+  -- ...and the last in-bounds slot must NOT be flagged, or the guard is
+  -- just always-on and proves nothing.
+  local ok = MP.read_record(fake_mem((record_cells(82, {}))), BASE, 83)
+  H.assert.eq(ok.out_of_bounds, nil, "slot 82 of 83 is the last valid one")
+end)
+
+H.test("moves panel: a null table pointer yields no record", function()
+  for _, sentinel in ipairs({ 0, 0xFFFFFFFF }) do
+    local cells = record_cells(3, {})
+    cells[BASE + 0x08C] = sentinel
+    local r = MP.read_record(fake_mem(cells), BASE, 83)
+    H.assert.eq(r.addr, nil,
+      ("table pointer 0x%X is absent, not dereferenced"):format(sentinel))
+  end
+end)
+
+-- ---------------------------------------------------------------------
+-- 3. the harvest, and proving it can fail
+-- ---------------------------------------------------------------------
+
+H.test("moves panel: harvest stays undecided until two slots are seen", function()
+  local t = {}
+  MP.observe(t, 0x01, 20, 0x03)
+  H.assert.eq(t.observed, 1, "the observation counted")
+  H.assert.eq(t.decided, 0, "one slot proves nothing, so nothing is decided")
+  H.assert.eq(t.agree, 0, "and nothing is claimed to agree")
+end)
+
+H.test("moves panel: two adjacent slots, near closer, agrees", function()
+  local t = {}
+  MP.observe(t, 0x01, 20, 0x03)          -- close -> slot 3
+  MP.observe(t, 0x01, 40, 0x04)          -- far   -> slot 4
+  H.assert.eq(t.decided, 1, "decided once both variants are seen")
+  H.assert.eq(t.agree, 1, "adjacent and correctly ordered by distance")
+  H.assert.eq(t.mismatch, 0, "so nothing disagrees")
+end)
+
+H.test("moves panel: THE CHECK CAN FAIL -- non-adjacent slots mismatch", function()
+  -- If this does not go red the harvest is decoration.
+  local t = {}
+  MP.observe(t, 0x04, 20, 0x05)
+  MP.observe(t, 0x04, 50, 0x09)          -- 0x09 is not 0x05 + 1
+  H.assert.eq(t.decided, 1, "still decided")
+  H.assert.eq(t.mismatch, 1, "and counted as a MISMATCH")
+  H.assert.eq(t.agree, 0, "not quietly counted as agreement")
+  H.assert.eq(t.by_key[0x04].why, "slots are not adjacent", "and it says why")
+end)
+
+H.test("moves panel: THE CHECK CAN FAIL -- far variant seen too close", function()
+  -- Adjacent slots, but the higher one showed up nearer than the lower did.
+  -- That contradicts "distance > threshold selects the higher slot", and is
+  -- the failure a merely-adjacent check would miss.
+  local t = {}
+  MP.observe(t, 0x08, 50, 0x03)          -- lower slot, but FAR away
+  MP.observe(t, 0x08, 20, 0x04)          -- higher slot, but CLOSE
+  H.assert.eq(t.mismatch, 1, "ordering violation is a mismatch")
+  H.assert.eq(t.by_key[0x08].why, "far variant seen closer than a near one",
+    "and it names the ordering, not just adjacency")
+end)
+
+H.test("moves panel: a third slot for one attack is a mismatch", function()
+  local t = {}
+  MP.observe(t, 0x02, 10, 0x01)
+  MP.observe(t, 0x02, 40, 0x02)
+  MP.observe(t, 0x02, 60, 0x07)          -- there are only ever two variants
+  H.assert.eq(t.mismatch, 1, "three variants contradicts the dispatch")
+  H.assert.eq(t.by_key[0x02].why, "more than two variants", "and says so")
+end)
+
+H.test("moves panel: attacks are tallied independently", function()
+  local t = {}
+  MP.observe(t, 0x01, 10, 0x01)
+  MP.observe(t, 0x01, 40, 0x02)          -- agrees
+  MP.observe(t, 0x10, 10, 0x0A)
+  MP.observe(t, 0x10, 60, 0x0F)          -- disagrees, not adjacent
+  H.assert.eq(t.decided, 2, "both decided")
+  H.assert.eq(t.agree, 1, "one agrees")
+  H.assert.eq(t.mismatch, 1, "one does not, and they do not cancel out")
+end)
+
+H.test("moves panel: slot 0 is never harvested", function()
+  local t = {}
+  MP.observe(t, 0x01, 20, 0)
+  H.assert.eq(t.observed, nil, "the no-attack-box placeholder is not an attack")
+end)

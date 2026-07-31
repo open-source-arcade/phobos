@@ -27,6 +27,13 @@ read_globals = {
   -- (cpu.setbreak/getregister/clearbreak). Every investigate_* script using it
   -- was reporting "accessing undefined variable cpu" as permanent noise.
   "cpu",
+  -- The ImGui binding, likewise a host global. Every panel in scripts/dev/
+  -- has been reporting it undefined since the first one was written, which
+  -- is 21 warnings on pointer-panel.lua alone -- enough noise to hide a real
+  -- one. Note the two binding quirks that luacheck cannot catch for you:
+  -- TextColored takes 0-255 components, not floats, and Checkbox returns
+  -- (changed, new_value).
+  "imgui",
 }
 
 -- Intentional project-wide bare globals (documented in globals.lua's header).
