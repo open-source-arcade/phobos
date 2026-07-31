@@ -3701,3 +3701,71 @@ gates, it is not "boxes off this frame".
 `[OPEN]` -- resolve box-ID-0 first, since it decides whether the other two
 questions are even being asked correctly. The objtap sprite capture reads what
 is actually drawn and would settle it independently of any ID convention.
+
+---
+
+## Phase 35: the pursuit mechanic, decoded `[ROM]`
+
+Following the two open threads from Phase 34.
+
+### Pursuit_Handlers (`0x0BD4FA`) -- 32 entries, char_id-indexed
+
+Referenced exactly once, from `Pursuit+0x92` (`0x027B5E`). Read through the
+DATA view; it sits below `0x100000`.
+
+Entries `0x10`-`0x1F` mirror `0x00`-`0x0F`, the same aliasing the Status 2
+per-character tables use -- **with one exception that matters**:
+
+```
+  [ 8] Bishamon   0x041684  case_8
+  [24] Oboro      0x05348E  case_16   <- its OWN handler, NOT Bishamon's
+```
+
+In the Status 2 table Oboro aliases straight to Bishamon's handler. Here it
+does not. **So the variant aliasing is not uniform across tables**, and
+"Oboro is Bishamon" cannot be assumed per-table -- it has to be read per
+table. Index 11 likewise has its own handler (`case_11`), distinct from
+Zabel's `case_4`, consistent with in-match `0x0B` being Hyper Zabel rather
+than Zabel (CLAUDE.md's phase-dependent char_id warning).
+
+### A pursuit is a SPECIAL MOVE with P/K and ES variants
+
+Morrigan's handler (`case_5`, `0x03972E`):
+
+```
+0x03972E  move.b  #0x10, 0x106(a6)   ; INCOMING_MOVE_VALUE := special allocation
+0x039734  tst.b   0x101(a6)          ; NORMAL_GROUP_IS_KICK
+0x03973A  jsr     CHAR_SPCL_StrengthAllocation-P_Check
+0x039740  jmp     CHAR_ES-SPCL_ReduceMeter
+0x039746  jsr     CHAR_SPCL_StrengthAllocation-K_Check
+```
+
+Punch and kick take different paths and both end in the ES meter reduction, so
+an ES pursuit costs meter. That accounts exactly for Morrigan's four annotated
+blocks -- `MO_Pursuit` / `MO_Pursuit2` (P/K) and `MO_ES-Pursuit` /
+`MO_ES-Pursuit2`.
+
+### `+0x0B` is binary in practice, and it corroborates a hedged label
+
+Scanned every annotated animation block whose size is a multiple of the
+24-byte frame stride -- **172 blocks, roster-wide**:
+
+```
+   0xFE (pursuable)              1   Knocked_Down?  frame 0
+   0xFD (excluded by Pursuit)    0
+   any other non-zero            0
+```
+
+And across Demitri's 111 blocks specifically, 642 of 643 frames are `0x00`.
+
+So the flag is effectively one bit with one carrier: **the knocked-down frame,
+and nothing else**. That independently corroborates Ghidra's hedged
+`Knocked_Down?` label -- the question mark can come off. It also explains the
+live measurement cleanly: a single pursuable FRAME held for many ticks is why
+95 ticks read as pursuable while only a handful of sprites appear.
+
+`[OPEN]` -- the `0xFD` carve-out is real in code and unobserved in data.
+Annotation coverage is uneven (Demitri is rich, most characters are not), so
+"172 blocks" is a bound rather than a census: `0xFD` most likely lives in an
+unannotated block, and finding it would say what a *down-but-not-pursuable*
+frame is -- a hard knockdown, or the tail of a tech roll.
