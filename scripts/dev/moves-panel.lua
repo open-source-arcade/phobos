@@ -52,6 +52,16 @@ local HOT   = { 255, 200,  87, 255 }   -- changed this tick
 local GREEN = { 143, 227, 136, 255 }
 local RED   = { 255, 107, 107, 255 }
 local BLUE  = { 130, 190, 255, 255 }
+local AMBER = { 255, 176,  59, 255 }   -- derived from ROM
+local GHOST = { 120, 124, 138, 255 }   -- estimated, deliberately faint
+local PLUM  = { 198, 149, 255, 255 }   -- wakeup / special states
+
+-- Segment colour by CERTAINTY, matching the glyph. Live is bright, derived is
+-- amber, estimated is deliberately dimmer than everything around it -- the eye
+-- should be drawn to what is known, not to the guess.
+MovesPanel.SEG_COLOUR = {
+  live = WHITE, derived = AMBER, estimate = GHOST,
+}
 
 -- Button order is the threshold table's own index order: the dispatch reads
 -- INCOMING_MOVE_STRENGTH and indexes a 3-word punch table, with the kick
@@ -490,8 +500,17 @@ function MovesPanel.draw(st, ui)
       if #segs == 0 then
         tc(DIM, string.format("  %s  neutral%s", side:upper(), tail))
       else
-        tc(ps.hurt and RED or WHITE, string.format("  %s  %s  %d f%s",
-          side:upper(), MovesPanel.bar(segs, 1), total or 0, tail))
+        tc(ps.hurt and RED or (ps.waking and PLUM or WHITE),
+          string.format("  %s%s", side:upper(), ps.waking and " (waking)" or ""))
+        imgui.SameLine()
+        -- One coloured run per segment, so certainty is visible in the bar
+        -- itself rather than only in the legend.
+        for _, sg in ipairs(segs) do
+          local sc = MovesPanel.SEG_COLOUR[sg.how] or WHITE
+          tc(sc, MovesPanel.bar({ sg }, 1))
+          imgui.SameLine()
+        end
+        tc(DIM, string.format(" %d f%s", total or 0, tail))
         local parts = {}
         for _, sg in ipairs(segs) do
           parts[#parts + 1] = string.format("%s %d%s", sg.kind, sg.frames,

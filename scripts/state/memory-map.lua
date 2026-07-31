@@ -47,6 +47,11 @@ MemoryMap.Player = {
   -- Hit/action state. Read as a byte, word or dword depending on caller:
   --   dword == 0x02020400            -> currently hit (actively in hitstun)
   --   word  == 0x0200                -> not actively hurt
+  --   dword == 0x02020200            -> WAKING UP (getting off the floor)
+  -- The wakeup value is a DIFFERENT dword from the hit one -- 0202_02_00 vs
+  -- 0202_04_00 -- so the two are distinguishable from this field alone.
+  -- Written as a batch by "Wake-Up Status" (0x024996); see
+  -- docs/dasm/wakeup.asm.
   ACTION_STATE          = 0x004,
 
   FACING                 = 0x00B, -- byte: 1 == facing right, 0 == facing left
@@ -233,6 +238,11 @@ MemoryMap.Player = {
   -- isolated hit -- the accumulate site (0x0182B4) never executes and
   -- MoveRecord.RENDA_STEP is never read. Measured: 0 fires across every
   -- isolated hit of all six Demitri normals. See docs/move-record-notes.md.
+  -- Set to 0x30 (48) by the wakeup state batch at 0x0249BA -- the only
+  -- duration that routine writes, and the best candidate for the wakeup
+  -- timer. NOT confirmed to decrement: it is absent from the shared ladder
+  -- at 0x02246E, so something else would have to tick it. [OPEN]
+  WAKEUP_TIMER           = 0x140, -- byte, 0x30 on wakeup
   RENDA_WINDOW           = 0x15E, -- byte ~= 0 opens the accumulation branch
   RENDA_COUNTER          = 0x161, -- byte, running total RENDA_STEP is added into
   -- Live distance to the opponent. Annotated "Distance from Opponent" and read

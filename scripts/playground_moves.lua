@@ -74,6 +74,10 @@ local function read_side(base)
   return {
     stunned = stunned,
     hurt = hurt,
+    -- Wakeup is its own ACTION_STATE dword, not an inference off the
+    -- ambiguous flag. Written by the state batch at 0x024996.
+    waking = memory.readdword(base + P.ACTION_STATE) == 0x02020200,
+    wakeup_timer = memory.readbyte(base + P.WAKEUP_TIMER),
     -- The automatic guard, as its own Status 2 value rather than inferred.
     proximity = memory.readbyte(base + P.ACTION_SUB_STATE)
                 == MovesPanel.PROXIMITY_BLOCK,
