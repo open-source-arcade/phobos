@@ -875,6 +875,85 @@ MemoryMap.CharSelect = {
 }
 
 -- ---------------------------------------------------------------------
+-- Video hardware registers -- work-RAM shadow copies
+--
+-- VSAV programs the CPS-A/CPS-B video registers at 0x000B84 and writes a
+-- parallel copy of every value into work RAM at SYSTEM_BASE+0x18.. -- so the
+-- video state is readable with a plain memory.readword, no hooks and no
+-- hardware access. Byte-accurate listing: docs/dasm/video-init.asm.
+-- Full derivation, the CPS1/CPS2 shared-register argument, and the CPS-1 SDK
+-- cross-reference it came from: docs/cps2-hardware-registers.md.
+--
+-- THREE THINGS TO KNOW BEFORE USING THESE.
+--
+-- 1. FRESHNESS IS UNPROVEN. The shadow<->register pairing is established by
+--    the INIT routine. Nothing here shows that the per-frame writer keeps the
+--    shadow in step, and it has not been observed live. Treat a value as the
+--    boot state until a probe says otherwise. This is exactly the shape of
+--    mistake CLAUDE.md's "measure before explaining" section is about.
+-- 2. THE SCROLL X/Y ROWS ARE INFERRED, NOT DECODED. They are written from D0,
+--    so they cannot be paired by value the way the bases and control words
+--    can; they rest on the shadow tracking CpsReg+0x16 and skipping the four
+--    CPS1-only "stars" registers. SCROLL1_X/Y are the weakest of all -- the
+--    init routine never writes the corresponding hardware register.
+-- 3. THE HARDWARE REGISTERS THEMSELVES ARE AT THE 0x804000 MIRROR, not the
+--    canonical 0x800100. Searching the ROM for 0x8001xx finds 94 byte matches
+--    and zero real ones. Do not repeat that search.
+-- ---------------------------------------------------------------------
+
+MemoryMap.Video = {
+  -- Value-paired against the hardware write. [ROM]
+  -- Layer/palette base registers hold address >> 8 (0x9000 -> 0x900000).
+  SCROLL1_BASE    = 0xFF8018,  -- CPS-A 0x02, init 0x9000 -> 0x900000
+  SCROLL2_BASE    = 0xFF801A,  -- CPS-A 0x04, init 0x9080 -> 0x908000
+  SCROLL3_BASE    = 0xFF801C,  -- CPS-A 0x06, init 0x9040 -> 0x904000
+  OTHER_BASE      = 0xFF801E,  -- CPS-A 0x08, init 0x90E0 -> 0x90E000
+                               -- the rowscroll table lives here (0x800 bytes)
+  PALETTE_BASE    = 0xFF8020,  -- CPS-A 0x0A, init 0x90C0 -> 0x90C000
+
+  -- Order-inferred, NOT value-paired -- see note 2 above. [OPEN]
+  SCROLL1_X       = 0xFF8022,  -- CPS-A 0x0C   weakest: hw reg never written at init
+  SCROLL1_Y       = 0xFF8024,  -- CPS-A 0x0E   weakest: hw reg never written at init
+  SCROLL2_X       = 0xFF8026,  -- CPS-A 0x10
+  SCROLL2_Y       = 0xFF8028,  -- CPS-A 0x12
+  SCROLL3_X       = 0xFF802A,  -- CPS-A 0x14
+  SCROLL3_Y       = 0xFF802C,  -- CPS-A 0x16
+  ROWSCROLL_OFFS  = 0xFF802E,  -- CPS-A 0x20
+
+  -- Value-paired again. [ROM]
+  VIDEOCONTROL    = 0xFF8030,  -- CPS-A 0x22, init 0x000F. bit 0 = rowscroll enable
+  -- Layer order + enables. Decode per fbneo cps_draw.cpp Cps2Layers:
+  --   bits 6-7 / 8-9 / 10-11 / 12-13 = layer id bottom -> top (0=obj, 1..3=scroll)
+  --   enable bits: 0x02 scroll1, 0x04 scroll2, 0x08 scroll3
+  -- Init value 0x1B02 is a BOOT state with only scroll1 enabled. It is NOT
+  -- VSAV's in-match layer configuration -- do not quote it as one.
+  LAYER_CONTROL   = 0xFF8032,  -- CPS-B 0x66, init 0x1B02
+  PALETTE_CONTROL = 0xFF8034,  -- CPS-B 0x70, init 0x003F = all 6 palette pages
+  OBJ_RAM_BASE    = 0xFF8036,  -- 0x400000, init 0x7080 -> 0x708000
+  RASTER_IRQ_CTRL = 0xFF80E4,  -- 0x4E, init 0x0200
+  IRQ_SCANLINE_A  = 0xFF80E6,  -- 0x50, init 0x0106 (262)
+  IRQ_SCANLINE_B  = 0xFF80E8,  -- 0x52, init 0x0106 (262)
+  -- LONGWORD, not a word like everything else here.
+  PALETTE_RAM_PTR = 0xFF80D0,  -- init 0x0090C000
+}
+
+-- Hardware-side addresses, for reference and for anyone reading the ROM.
+-- These are I/O ports, not work RAM -- Lua memory reads will NOT see them.
+MemoryMap.VideoHardware = {
+  -- The mirror VSAV actually uses. port index = addr & 0x1FF;
+  -- CpsReg index = port - 0x100 (CPS-A 0x00-0x3F, CPS-B 0x40-0x7F).
+  MIRROR_BASE       = 0x804100,
+  CANONICAL_BASE    = 0x800100,  -- never referenced by VSAV; see note 3
+  -- CPS2-only register block, no CPS1 equivalent.
+  FRG_BASE          = 0x400000,
+  OBJ_RAM           = 0x708000,  -- 1024 sprites, double-buffered by bank flip
+  -- Global sprite offsets. FBNeo applies these as nShiftX/nShiftY; anything
+  -- mapping objtap sprite-list coords to screen coords needs the pair. [ROM]
+  SPRITE_X_OFFSET   = 0x40,      -- from 0x400008
+  SPRITE_Y_OFFSET   = 0x10,      -- from 0x40000A
+}
+
+-- ---------------------------------------------------------------------
 -- Helpers
 -- ---------------------------------------------------------------------
 
