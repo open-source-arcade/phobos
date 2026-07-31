@@ -363,3 +363,38 @@ H.test("moves panel: invuln does NOT displace blockstun", function()
     H.assert.eq(sg.kind ~= "down (invuln)", true, "and no knockdown segment")
   end
 end)
+
+-- Hitfreeze overlaps blockstun; it does not precede it. Measured out of the
+-- ROM ladder (0x158 decremented at 0x022492, before the hitfreeze gate at
+-- 0x0224C4) and live: both counters fall together on 8 of 10 frozen ticks.
+H.test("moves panel: hitfreeze inside blockstun adds NOTHING to the total", function()
+  -- Stated as a DIFFERENCE rather than an absolute, so the assertion is about
+  -- the overlap alone and does not silently also pin the "until actionable"
+  -- estimate that gets appended (which is what an absolute expectation of 14
+  -- got wrong on the first attempt).
+  local _, without = MP.project{ hitfreeze = 0,  blockstun = 14 }
+  local _, with    = MP.project{ hitfreeze = 11, blockstun = 14 }
+  -- The bug this replaces summed them: 11 + 14 = 25, nearly double the truth.
+  H.assert.eq(with, without, "a freeze inside the stun changes nothing")
+end)
+
+H.test("moves panel: hitfreeze still SHOWS its real value", function()
+  local segs = MP.project{ hitfreeze = 11, blockstun = 14 }
+  H.assert.eq(segs[1].kind, "hitfreeze", "still drawn first, at impact")
+  H.assert.eq(segs[1].frames, 11, "and reports the counter it actually read")
+  H.assert.eq(segs[1].counts_as, 0, "while contributing nothing to the total")
+end)
+
+H.test("moves panel: freeze extending BEYOND stun contributes the excess", function()
+  local _, without = MP.project{ hitfreeze = 0,  blockstun = 14 }
+  local _, with    = MP.project{ hitfreeze = 20, blockstun = 14 }
+  H.assert.eq(with - without, 6, "only the 6 ticks of freeze past the stun count")
+end)
+
+H.test("moves panel: hitfreeze with no stun is unaffected", function()
+  -- A freeze on its own (attacker side, or before stun registers) is still
+  -- real waiting and must count in full.
+  local segs, total = MP.project{ hitfreeze = 9, blockstun = 0 }
+  H.assert.eq(#segs, 1, "just the freeze")
+  H.assert.eq(total, 9, "counted in full when nothing overlaps it")
+end)

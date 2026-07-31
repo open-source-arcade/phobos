@@ -264,8 +264,35 @@ function MovesPanel.project(st)
   -- it is wrong at the exact moment of impact -- which is the moment anyone
   -- is looking. investigate_move_advantage_sweep.lua subtracts these ticks
   -- explicitly for the same reason.
-  if (st.hitfreeze or 0) > 0 then
-    segs[#segs + 1] = { kind = "hitfreeze", frames = st.hitfreeze, how = "live" }
+  --
+  -- *** HITFREEZE AND BLOCKSTUN OVERLAP -- they are NOT consecutive. ***
+  -- Read out of the ROM, the shared decrement ladder services BLOCK_STUN_TIMER
+  -- (0x158) at 0x022492, BEFORE the hitfreeze gate at 0x0224C4
+  -- (`tst.b 0x5C(a6) / bne`) that skips only the cancel timers. So blockstun
+  -- counts down while the defender is still frozen. Measured live
+  -- (scripts/investigate_wakeup_and_hitfreeze.lua), Demitri blocking
+  -- Morrigan's HP -- both fall together, on 8 of the 10 frozen ticks:
+  --
+  --     tick  freeze  blockstun            tick  freeze  blockstun
+  --       34      11         14              39       5          8
+  --       35       9         12              40       3          6
+  --       36       8         11              41       2          5
+  --       37       7         10              42       1          4
+  --       38       6          9              43       0          3
+  --
+  -- Drawing them end to end and summing said 11 + 14 = 25 ticks to actionable
+  -- where the truth is ~14 -- nearly double, on every single hit. Only the
+  -- part of hitfreeze that EXTENDS BEYOND blockstun is additional waiting.
+  local hitfreeze = st.hitfreeze or 0
+  local blockstun = st.blockstun or 0
+  local freeze_beyond_stun = hitfreeze > blockstun and (hitfreeze - blockstun) or 0
+  if hitfreeze > 0 then
+    segs[#segs + 1] = {
+      kind = "hitfreeze", frames = hitfreeze, how = "live",
+      -- What it contributes to the total, as opposed to what it reads.
+      counts_as = freeze_beyond_stun,
+      overlaps = blockstun > 0 and math.min(hitfreeze, blockstun) or 0,
+    }
   end
 
   -- BLOCKING_OR_HIT_FLAG is 2 for both blocking and being hit -- an
@@ -274,8 +301,8 @@ function MovesPanel.project(st)
   local label = st.hurt and "hitstun"
              or st.proximity and "proximity block"
              or "blockstun"
-  if (st.blockstun or 0) > 0 then
-    segs[#segs + 1] = { kind = label, frames = st.blockstun, how = "live" }
+  if blockstun > 0 then
+    segs[#segs + 1] = { kind = label, frames = blockstun, how = "live" }
   end
 
   local curve = st.curve
@@ -320,8 +347,13 @@ function MovesPanel.project(st)
     end
   end
 
+  -- `counts_as` lets a segment display one number and contribute another --
+  -- currently only hitfreeze, which overlaps blockstun rather than preceding
+  -- it. Everything else contributes what it shows.
   local total = 0
-  for _, sg in ipairs(segs) do total = total + sg.frames end
+  for _, sg in ipairs(segs) do
+    total = total + (sg.counts_as or sg.frames)
+  end
   return segs, total
 end
 
@@ -333,8 +365,14 @@ function MovesPanel.bar(segs, scale)
   scale = scale or 1
   local out = {}
   for _, sg in ipairs(segs) do
-    out[#out + 1] = string.rep(FILL[sg.how] or "?",
-                               math.max(1, math.floor(sg.frames / scale)))
+    -- Draw the contribution, not the reading, so the bar's length matches the
+    -- total beside it. An overlapping hitfreeze that is entirely inside
+    -- blockstun contributes nothing and draws nothing.
+    local width = sg.counts_as or sg.frames
+    if width > 0 then
+      out[#out + 1] = string.rep(FILL[sg.how] or "?",
+                                 math.max(1, math.floor(width / scale)))
+    end
   end
   return table.concat(out)
 end

@@ -3025,3 +3025,70 @@ Fixed by emitting on the confirmed step (first firing per `emu.framecount()`).
 **Any probe that ACTS through the tick stream was silently broken by the clock
 fix until that landed, and would have failed the same way** -- a clean timeout
 with no diagnostic. If an old driving probe times out, suspect this first.
+
+---
+
+## Phase 27: hitfreeze OVERLAPS blockstun; +0x140 is neither of its names `[MEASURED]`
+
+`scripts/investigate_wakeup_and_hitfreeze.lua`. Two scenarios in one run, both
+recording raw per-tick values rather than inferring.
+
+### Q2 -- ANSWERED: the panel was double-counting hitfreeze
+
+Predicted from the ROM (`tools/m68k_english.py 0x02246E`): the shared ladder
+decrements `BLOCK_STUN_TIMER` (`0x158`) at `0x022492`, **before** the hitfreeze
+gate at `0x0224C4` (`tst.b 0x5C(a6) / bne`) which skips only the cancel timers.
+So blockstun should tick while the defender is frozen. Confirmed live -- P1
+Demitri blocking P2 Morrigan's HP, both counters falling together:
+
+```
+tick  freeze  blockstun        tick  freeze  blockstun
+  34      11         14          39       5          8
+  35       9         12          40       3          6
+  36       8         11          41       2          5
+  37       7         10          42       1          4
+  38       6          9          43       0          3
+```
+
+8 of the 10 frozen ticks. `MovesPanel.project()` was emitting `hitfreeze` and
+`blockstun` as consecutive segments and summing them: **11 + 14 = 25 ticks to
+actionable where the truth is ~14** -- nearly double, on every hit.
+
+Fixed: a segment may now carry `counts_as`, which is what it contributes to the
+total as distinct from what it displays. Hitfreeze contributes only the part
+extending *beyond* blockstun. It still shows its real counter, because that
+number is genuinely useful at the moment of impact; it just no longer inflates
+the total, and `MovesPanel.bar()` draws the contribution so the bar matches.
+Four specs, including one that fails on the old summing behaviour.
+
+### Q1 -- NOT ANSWERED, and the probe says so
+
+Intent was to settle `+0x140`'s two committed names by watching it in two
+situations that predict opposite things. It did not work, for an instructive
+reason: **the knockdown scenario never knocked anyone down.** `ACTION_STATE`
+stayed `0x02020202` and reached `0x02020200` (waking) on 0 ticks. Morrigan's
+crouching HK just traded as an ordinary hit.
+
+The probe gates on that and refuses to conclude. Without the gate the run would
+have read as a clean disproof of the wakeup timer -- no `0x30`, no countdown --
+when in fact the wakeup case was never exercised. Same failure shape as
+settle-and-hope: a confident result measured in the wrong window.
+
+What WAS observed, in these two scenarios only:
+
+```
+blocked   : +0x140 == 2   on 27 ticks
+hit/sweep : +0x140 == 4   on 57 ticks, == 10 on 23 ticks
+```
+
+It holds a small **constant** and never counts down, never approaches `0x30`.
+That is neither a 48-tick wakeup timer nor a plain guarding boolean, so both
+committed names look wrong -- but do not rename anything on this yet, because
+the decisive scenario has not run. Suggestive: `2` while blocking vs `4` while
+being hit is exactly the block/hit distinction the codebase currently gets from
+`ACTION_STATE`. `[OPEN]`
+
+**Next:** get a real knockdown. Demitri's own `2HK` is the known knockdown
+(Phase 25), so drive it from P1 against P2 and watch P2's `+0x140`, or find a
+Morrigan knockdown. The gate is already in place, so a run that fails to knock
+down will say so instead of producing a confident wrong answer.
