@@ -212,7 +212,9 @@ H.test("moves panel: the actionable gap is tagged as an estimate", function()
   H.assert.eq(last.kind, "until actionable", "the gap is projected")
   H.assert.eq(last.how, "estimate",
     "tagged estimate -- its mechanism is unidentified, unlike the curve")
-  H.assert.eq(last.frames, 30, "medium's measured gap")
+  -- 13, not the 30 this pinned before 2026-07-30: that figure was counted in
+  -- double-firing stream emissions. See ACTIONABLE_GAP's note.
+  H.assert.eq(last.frames, 13, "medium's measured gap")
 end)
 
 H.test("moves panel: a neutral player projects nothing", function()

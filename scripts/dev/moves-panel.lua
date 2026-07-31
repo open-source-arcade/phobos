@@ -227,16 +227,24 @@ end
   first negative byte, so frames_left = #curve - index, full stop.
 
   The gap between the curve ending and the defender actually being able to
-  act is NOT derived. It was measured at roughly 20/30/38 frames for
-  light/medium/heavy and what encodes it is unknown -- docs/move-record-notes
-  has the disproof of the field that was once believed to. It is shown
-  because a timeline that stops at the pushback would imply you can act
-  there, which is worse than showing an honest estimate.
+  act is NOT derived. It is measured, and what encodes it is unknown --
+  docs/move-record-notes has the disproof of the field that was once believed
+  to. It is shown because a timeline that stops at the pushback would imply
+  you can act there, which is worse than showing an honest estimate.
 ]]
--- Measured on BLOCK, light/medium/heavy. Deliberately NOT reused for a hit:
--- those were measured separately and differ, so borrowing the block figure
--- for hitstun would invent a number. A hurt player gets no estimated tail.
-MovesPanel.ACTIONABLE_GAP = { [0] = 20, [1] = 20, [2] = 30, [3] = 38 }
+-- Measured on BLOCK, light/medium/heavy, indexed by MOVE_STRENGTH_RECEIVED
+-- (0x059). Deliberately NOT reused for a hit: those were measured separately
+-- and differ, so borrowing the block figure for hitstun would invent a number.
+-- A hurt player gets no estimated tail.
+--
+-- CORRECTED 2026-07-30 from 20/30/38 to 8/13/16. The old figures were counted
+-- in frameskip-stream emissions while the stream was double-firing under
+-- run-ahead; re-measured on the fixed clock, twice, identical both times
+-- (scripts/investigate_blockstun_recovery_sweep.lua, Phase 26). Note that
+-- halving the old numbers does NOT give these -- that predicts 10/15/19 --
+-- because the probe's own phase logic was denominated in the same inflated
+-- samples. Re-run the probe; never scale these.
+MovesPanel.ACTIONABLE_GAP = { [0] = 8, [1] = 8, [2] = 13, [3] = 16 }
 
 -- Status 2 (ACTION_SUB_STATE) value for the game's automatic guard.
 MovesPanel.PROXIMITY_BLOCK = 0x0C
