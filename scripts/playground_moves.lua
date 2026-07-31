@@ -173,22 +173,20 @@ imgui.register(function()
   end
 end)
 
--- The timeline as LANES on the hires canvas, over the game itself. The ImGui
--- panel keeps the tables and the harvest; this is the part you watch while
--- actually playing, and it has to be readable without looking away from the
--- characters.
+-- The timeline lives in the ImGui panel above, NOT on a game overlay.
 --
--- Drawn as concurrent rows rather than one summed bar, because that is what
--- the windows are -- see MovesPanel.lanes(). Both sides are passed every
--- frame; the defender is whichever one has lanes.
-local TimelineCanvas = require 'scripts.dev.timeline-canvas'
-TimelineCanvas.install(function()
-  if not st then return {} end
-  return {
-    { label = "P1", model = MovesPanel.lanes(st.p1) },
-    { label = "P2", model = MovesPanel.lanes(st.p2) },
-  }
-end)
+-- It was tried as a hires-canvas overlay first (scripts/dev/timeline-canvas.lua,
+-- removed -- see git history). Two rounds of screenshots killed it: the game's
+-- own HUD occupies the space it needs, VSAV's backgrounds are busy enough that
+-- text needs its own backdrop everywhere, and gui.hirestext gave no control
+-- over alignment, so labels ran into the track and a header collided with its
+-- own first row. Each fix made it slightly less bad rather than good.
+--
+-- The ImGui panel already solves all of that: a docked, scrollable, dockable
+-- tab with a fixed-width font, no collision with the game's own drawing, and
+-- alignment guaranteed by MovesPanel.lane_row() rather than by pixel arithmetic
+-- nobody can test. The overlay's one advantage -- visible without opening a
+-- panel -- was not worth an unreadable readout.
 
 print("[moves] playground loaded -- walk in and watch the proximity rows flip")
 app.run()

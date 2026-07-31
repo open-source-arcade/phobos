@@ -530,3 +530,50 @@ H.test("moves panel: layout never emits a zero-width bar", function()
   local rects = MP.layout(m, 0, 0, 120, 8, 2)
   H.assert.eq(rects[1].x2 > rects[1].x1, true, "the 1-frame lane is drawn")
 end)
+
+-- ---------------------------------------------------------------------
+-- lane_row(): alignment is tested, not eyeballed
+-- ---------------------------------------------------------------------
+
+H.test("moves panel: lane rows are all the same width", function()
+  -- Three attempts at this by eye each shipped something misaligned and were
+  -- only caught from a screenshot afterwards. ImGui's default font is fixed
+  -- width, so identical string length means identical columns.
+  local m = MP.lanes{ stunned = true, hitfreeze = 4, blockstun = 11,
+                      curve = {1,1,1,1,1,1,1}, pushback_index = 2 }
+  local w
+  for _, l in ipairs(m.lanes) do
+    local row = MP.lane_row(l, m.span)
+    w = w or #row
+    H.assert.eq(#row, w, "every row is " .. w .. " chars: " .. l.kind)
+  end
+end)
+
+H.test("moves panel: bar length is proportional to the shared span", function()
+  local m = MP.lanes{ stunned = true, hitfreeze = 5, blockstun = 10 }
+  local half = MP.lane_row(m.lanes[1], m.span, 20)
+  local full = MP.lane_row(m.lanes[2], m.span, 20)
+  local _, half_n = half:gsub("#", "")
+  local _, full_n = full:gsub("#", "")
+  H.assert.eq(full_n, 20, "the longest lane fills the track")
+  H.assert.eq(half_n, 10, "half the frames is half the bar")
+end)
+
+H.test("moves panel: a 1-frame lane still draws a mark", function()
+  -- That frame is often the whole decision; rounding it to nothing hides it.
+  local m = MP.lanes{ stunned = true, hitfreeze = 1, blockstun = 60 }
+  local row = MP.lane_row(m.lanes[1], m.span, 20)
+  local _, n = row:gsub("#", "")
+  H.assert.eq(n, 1, "one column, not zero")
+end)
+
+H.test("moves panel: the glyph encodes certainty", function()
+  local pending = MP.lanes{ stunned = true, blockstun = 9,
+                            curve = {1,1,1}, pushback_index = 0 }
+  local exact   = MP.lanes{ stunned = true, curve = {1,1,1}, pushback_index = 1 }
+  local prow, erow
+  for _, l in ipairs(pending.lanes) do if l.envelope then prow = MP.lane_row(l, pending.span) end end
+  for _, l in ipairs(exact.lanes)   do if l.envelope then erow = MP.lane_row(l, exact.span) end end
+  H.assert.eq(prow:find("%.") ~= nil, true, "pending uses dots")
+  H.assert.eq(erow:find("=") ~= nil, true, "derived-and-exact uses '='")
+end)

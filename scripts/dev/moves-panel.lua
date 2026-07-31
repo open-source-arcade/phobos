@@ -390,6 +390,51 @@ function MovesPanel.layout(model, x, y, w, row_h, gap)
   return out, frame_px
 end
 
+--[[ One lane as an aligned monospace row.
+
+  PURE, so alignment is tested rather than eyeballed. Three attempts at this
+  by eye all shipped something misaligned -- labels running into the track,
+  a header colliding with its own first row -- and each was only caught by
+  looking at a screenshot afterwards.
+
+  ImGui's default font is fixed-width, so a single pre-formatted string
+  guarantees the columns line up. Building the row from several TextColored +
+  SameLine calls does NOT: SameLine advances by the drawn width of proportional
+  glyphs, so the bars drift apart as the numbers change.
+
+  Every lane is scaled against the SAME span (the longest lane), which is what
+  makes overlap readable: bars share an origin and a scale, so a lane that ends
+  halfway is visibly half the envelope.
+]]
+function MovesPanel.lane_row(lane, span, cols)
+  cols = cols or 34
+  span = math.max(span or 0, 1)
+  local filled = math.floor(lane.frames / span * cols + 0.5)
+  if filled < 1 then filled = 1 end
+  if filled > cols then filled = cols end
+  -- Solid for a live counter, '=' for ROM-derived, '.' for a pending window
+  -- whose length is known but whose start is not.
+  local glyph = lane.certainty == "pending" and "."
+    or (lane.how == "derived" and "=" or "#")
+  return string.format("%-11s %s%s %3d",
+    MovesPanel.SHORT_LANE[lane.kind] or lane.kind,
+    string.rep(glyph, filled), string.rep(" ", cols - filled), lane.frames)
+end
+
+-- Display names. The model's are precise but long; a lane label has to fit a
+-- fixed column or it runs into the track. Presentation only -- the model keeps
+-- its exact vocabulary.
+MovesPanel.SHORT_LANE = {
+  ["hitfreeze"]          = "freeze",
+  ["blockstun"]          = "blockstun",
+  ["hitstun"]            = "hitstun",
+  ["proximity block"]    = "prox block",
+  ["until actionable"]   = "ACTIONABLE",
+  ["pushback (pending)"] = "pushback ?",
+  ["down (invuln)"]      = "down inv",
+  ["waking (invuln)"]    = "wake inv",
+}
+
 function MovesPanel.project(st)
   if not st then return {} end
   local segs = {}
@@ -709,11 +754,11 @@ function MovesPanel.draw(st, ui)
   -- 7. projected timeline, both players at once ----------------------
   imgui.Separator()
   if MovesPanel.fold(ui, "timeline", "TIMELINE") then
-  tc(DIM, "      # live (RAM)   = derived (ROM)   . estimated")
+  tc(DIM, "      # live (RAM)   = derived (ROM)   . length known, start not")
   for _, side in ipairs({ "p1", "p2" }) do
     local ps = st[side]
     if ps then
-      local segs, total = MovesPanel.project(ps)
+      local model = MovesPanel.lanes(ps)
       local flags = {}
       if ps.proximity then flags[#flags + 1] = "auto-guard" end
       if ps.proxy_trigger then flags[#flags + 1] = "forces proxy-block" end
@@ -727,29 +772,38 @@ function MovesPanel.draw(st, ui)
       if (ps.pushblock or 0) > 0 then
         flags[#flags + 1] = ("PUSHBLOCK %d -- curve n/a"):format(ps.pushblock) end
       local tail = #flags > 0 and ("   [" .. table.concat(flags, ", ") .. "]") or ""
-      if #segs == 0 then
-        tc(DIM, string.format("  %s  neutral%s", side:upper(), tail))
+
+      -- HEADER: who, and the one number a player actually wants. Stated as
+      -- "?" whenever the pushback walk has not begun -- the pinned curve
+      -- length is not an estimate of the answer (measured at 11 while the
+      -- truth was 19), so no figure is offered rather than a wrong one.
+      local act = model.actionable
+      local head
+      if not act then
+        head = string.format("  %s   neutral", side:upper())
+      elseif act.certainty == "exact" then
+        head = string.format("  %s   actionable in %d", side:upper(), act.frames)
       else
-        tc(ps.hurt and RED or (ps.waking and PLUM or WHITE),
-          string.format("  %s%s", side:upper(), ps.waking and " (waking)" or ""))
-        imgui.SameLine()
-        -- One coloured run per segment, so certainty is visible in the bar
-        -- itself rather than only in the legend.
-        for _, sg in ipairs(segs) do
-          local sc = MovesPanel.SEG_COLOUR[sg.how] or WHITE
-          tc(sc, MovesPanel.bar({ sg }, 1))
-          imgui.SameLine()
-        end
-        tc(DIM, string.format(" %d f%s", total or 0, tail))
-        local parts = {}
-        for _, sg in ipairs(segs) do
-          parts[#parts + 1] = string.format("%s %d%s", sg.kind, sg.frames,
-            sg.how == "estimate" and "?" or "")
-        end
-        if ps.hurt then
-          parts[#parts + 1] = "then UNKNOWN (hitstun gap not measured)"
-        end
-        tc(DIM, "      " .. table.concat(parts, "  ->  "))
+        head = string.format("  %s   actionable in ?", side:upper())
+      end
+      tc(act and (ps.hurt and RED or (ps.waking and PLUM or WHITE)) or GREEN,
+         head .. (ps.waking and "  (waking)" or "") .. tail)
+
+      -- LANES, one per row, all sharing an origin and a scale. Rows rather
+      -- than one summed bar because the windows are CONCURRENT: hitfreeze,
+      -- blockstun and the pushback curve all run from impact, and summing
+      -- them overstated time-to-actionable by up to +7 (Phase 31).
+      for _, lane in ipairs(model.lanes) do
+        local col = WHITE
+        if lane.kind == "hitfreeze" then col = BLUE
+        elseif lane.kind:find("invuln") then col = PLUM
+        elseif lane.envelope then
+          col = lane.certainty == "exact" and AMBER or GHOST
+        else col = RED end
+        tc(col, "     " .. MovesPanel.lane_row(lane, model.span))
+      end
+      if ps.hurt then
+        tc(DIM, "        hitstun tail is NOT measured -- see docs Phase 28")
       end
     end
   end
