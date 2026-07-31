@@ -304,6 +304,40 @@ is 0.250 but a probe sampling once per DRAWN frame sees 0.333. Comparing
 one against the other sent a whole investigation hunting a decoding bug
 that did not exist.
 
+## An exec hook fires TWICE per frame, and it is not your address
+
+`nVidRunahead 1` is the shipped default in
+`fbneo-rr/config/fbneo-active.ini`. With it on, `run.cpp:390-403` steps every
+displayed frame **twice** -- the confirmed frame, `RunaheadSaveState()`, a
+speculative frame, then `RunaheadLoadState()` throwing it away. So **every**
+`memory.registerexec` / `cpu.setbreak` hook, at **every** address, fires
+exactly `2.000x` per logical tick, and the rollback makes
+`LOGICAL_FRAME_COUNTER` run *backwards* (deltas of 255 in byte arithmetic).
+
+This cost a full investigation and produced a **wrong root cause that got
+committed**: the frameskip hook sat on `0x008E6A`, a bare shared `rts`, which
+looks exactly like the culprit. It is not -- `0x8E6A` fires 1.000 times per
+tick. `docs/game-loop.md` had already recorded that, and the theory was
+written without reconciling against it.
+
+The airtight test is one line: hook `0x008E10`, the `addq.b #1, 0x81(a5)` that
+increments the counter, and compare hits to the counter's own delta. 600 hits
+per 300 increments. No claim about addresses survives that.
+`scripts/investigate_exec_hook_rate.lua` does this, at three game speeds,
+against two addresses and both hook APIs, with `nVidRunahead 0` as the control.
+
+Practical rules:
+
+- A hook used as a **counter** is doubled. A hook used as "did this EVER fire"
+  is safe -- zero stays zero.
+- A hook that **acts** (clamps a register, writes memory) acts twice per frame.
+  `dummyState.lua` does this.
+- Deduplicate on `LOGICAL_FRAME_COUNTER` moving *forward*, not merely changing
+  -- suppressing repeats alone leaves the rollback's backwards step.
+- Verify any rate at game speed 0 **and** a turbo setting. The harness pins
+  speed 0 by default (`normal_speed = false` opts out), which tests the one
+  regime where nothing is skipped; a first fix passed there and failed at 3.
+
 ## Don't settle-and-hope; gate on state the game publishes
 
 Twice in one session a probe used "wait N frames, then sample" and

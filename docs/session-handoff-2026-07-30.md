@@ -20,24 +20,59 @@ tick, not once.** `[MEASURED]`
     scripts/verify_tick_stream_rate.lua
 ```
 
-Root cause `[ROM]`: `MemoryMap.ExecHooks.FRAMESKIP_NEXT_FRAME_READ` is
+~~Root cause `[ROM]`: `MemoryMap.ExecHooks.FRAMESKIP_NEXT_FRAME_READ` is
 `0x008E6A`, and that address is a bare `4e75 rts` -- a **shared return**, not a
-unique routine exit. The hook fires once per routine returning through it.
+unique routine exit. The hook fires once per routine returning through it.~~
 
-**Consequences you must assume until you check:**
+**RETRACTED 2026-07-30, same day. The address was never the problem.**
+`scripts/investigate_exec_hook_rate.lua` measures `0x8E6A` at **1.000 fires
+per logical tick**. Its four converging paths (`0x8E44 bra`, `0x8E4A beq`,
+`0x8E64 beq`, fallthrough) are alternatives *within one call*, so the `rts`
+still executes once per frame. `docs/game-loop.md:97` already said so -- the
+shared-rts theory was written without reconciling against it.
 
-- Any duration in `move-record-notes.md` measured through that stream is
-  roughly doubled. That includes the advantage sweep and the blockstun work.
-- Some of those numbers reached `vsav-knowledge`. **They are public.**
-- It is *not* a clean 2.0, so you cannot divide it out. The rate depends on
-  which conditional exits were taken.
+**Real root cause `[MEASURED]`: RUN-AHEAD, in the emulator.** With
+`nVidRunahead 1` (the shipped default in `fbneo-rr/config/fbneo-active.ini`),
+`run.cpp:390-403` steps every displayed frame **twice** -- the confirmed
+frame, `RunaheadSaveState()`, a speculative frame, then `RunaheadLoadState()`
+discarding it. So *every* exec hook at *every* address fires exactly 2.000x,
+and the rolled-back step makes `LOGICAL_FRAME_COUNTER` run **backwards**.
 
-**Do not fix this by halving anything.** Either hook an address unique to the
-event, or key measurements off `LOGICAL_FRAME_COUNTER` (`0xFF8081`), which
-`MainGameLoop` increments exactly once per iteration at `0x008E10` before
-anything else in the frame.
+```
+                        nVidRunahead 1      nVidRunahead 0
+  0x8E6A (shared rts)        1.99                1.000
+  0x8E16 (loop return)       1.99                1.000
+  0x8E10 (the increment)   600 hits / 300 ticks  300 / 300
+```
+Identical for `memory.registerexec` and `cpu.setbreak`, at game speeds 0/3/6.
+Hooking `0x8E10` -- the instruction that increments the counter -- is the
+airtight form: no story about addresses explains 600 executions of an
+instruction that incremented a byte 300 times.
 
-**The reusable lesson: a hook on a shared `rts` counts callers, not events.**
+**Consequences, now wider than originally stated:**
+
+- Any duration measured through the stream is doubled -- advantage sweep,
+  blockstun work, Phase 22. Some are public in `vsav-knowledge`.
+- **This is not specific to frameskip.** Every exec-hook *count* in the
+  project is doubled while run-ahead is on, including the 585 breakpoints in
+  `scripts/state/breakpoint-catalog.lua` and `dummyState.lua`'s behavioural
+  hooks (a hook that clamps or writes now runs twice per frame).
+- A hook used only as "did this EVER fire" is unaffected -- zero stays zero.
+  The `+0x1C` disproof (`0x0182B4` fires 0 times) therefore still stands.
+- The factor is a clean **2.000**, not the 1.937 first measured, so the
+  predicted true values for 20/30/38 are **10/15/19**.
+
+**Fixed** in `frameskip-service.lua` by emitting only when
+`LOGICAL_FRAME_COUNTER` moves *forward*, which suppresses both the duplicate
+and the rollback's backwards step. Verified 1.003/tick at game speed 0 **and**
+3 (`scripts/verify_tick_stream_rate.lua`, 10/10). `[OPEN]`: the surviving
+emission may be the *speculative* step rather than the confirmed one -- both
+simulate the same inputs, but anything rollback-sensitive could differ. The
+clean fix is for `fbneo-rr` to expose its `SPEC_RESIM` flag to Lua;
+`run.cpp:396-398` says that is already the intent.
+
+**The reusable lesson: with run-ahead on, hook firings are not execution
+counts.** Verify the rate before trusting any number denominated in them.
 That applies to every `ExecHooks` entry, not just this one. Verify an address
 is unique to its event before trusting any rate measured through it.
 

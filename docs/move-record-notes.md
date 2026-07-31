@@ -2749,14 +2749,20 @@ double-counted by whatever is doubling the stream.
 `frameskip.get_current_frame_frameskip_data()` is roughly doubled.** That is
 the sampling clock for the advantage sweep, the blockstun work, and Phase 22.
 
-Phase 22's numbers corrected by 1.937:
+Phase 22's numbers, scaled -- **provisional, and a reason to re-measure rather
+than a correction to trust:**
 
 ```
-        measured   /1.937   ROM sum   published
-  LP      27        13.9       11        14      <- lands on the published figure
-  MP      67        34.6       27        30
-  HP      83        42.9       35        38
+        measured   /1.937   /2.000   ROM sum   published
+  LP      27        13.9     13.5      11        14    <- lands on the published figure
+  MP      67        34.6     33.5      27        30
+  HP      83        42.9     41.5      35        38
 ```
+
+Two divisors, because two different things were measured: the *stream* emitted
+1.937 per tick, while the underlying *hook* fires a clean 2.000 (see below).
+Those do not compose into one constant, which is precisely why these should be
+re-measured on the fixed clock instead of scaled.
 
 LP lands essentially exactly on its published 14. MP and HP overshoot by ~5,
 which is the right order for prejump (confound 3) plus the input-buffer ticks
@@ -2766,48 +2772,84 @@ So the animation model from Phase 21 looks **right**, and Phase 22's "matches
 neither prediction" was an artefact of the measuring clock. The `+1/+2` offset
 question is still open, but for a duller reason than reel-back frames.
 
-### Why: the hook is on a bare shared `rts` `[ROM]`
+### ~~Why: the hook is on a bare shared `rts`~~ -- WRONG, retracted same day
 
-`MemoryMap.ExecHooks.FRAMESKIP_NEXT_FRAME_READ` is `0x008E6A`, and that
-address is:
+The original explanation here was that `0x008E6A` is a shared `rts` and the
+hook counted callers rather than events. **It is wrong.** Measured with
+`scripts/investigate_exec_hook_rate.lua`:
 
 ```
-0x008E6A  4e75           rts
+                        nVidRunahead 1      nVidRunahead 0
+  0x8E6A (shared rts)        1.99                1.000
+  0x8E16 (loop return)       1.99                1.000
+  0x8E10 (the increment)   600 hits/300 ticks  300 hits/300 ticks
 ```
 
-**One instruction, and it is a shared return.** `FrameSkip_Confirmation`
-(`0x008E32`) reaches it from at least two branches -- the `bra.b` at `0x008E44`
-when a skip was already latched, and the `beq.b` at `0x008E4A` when the
-round-start gate is closed -- and it is the tail return for that whole region
-of small routines.
+`0x8E6A` fires **once** per logical tick. Its converging paths are
+alternatives within one call, so the `rts` executes once per frame. The theory
+was written without reconciling against `docs/game-loop.md:97`, which already
+recorded `0x8E6A` as firing once per logic tick.
 
-So the hook does not fire once per frameskip decision. **It fires once per
-routine that returns through this `rts`**, which is more than one per frame.
-That is the entire 2x, and it is a placement bug, not a property of the game.
+### Why, actually: run-ahead steps every frame twice `[MEASURED]`
 
-The 1.937 rather than a flat 2.000 follows: not every contributing path is
-taken every frame -- the exits are conditional on whether a skip was latched
-and whether the round-start gate is open -- so some frames contribute one
-emission and most contribute two.
+`fbneo-rr/config/fbneo-active.ini` ships `nVidRunahead 1`, and
+`src/burner/win32/run.cpp:390-403` then does, per displayed frame:
 
-**A hook on a shared `rts` counts callers, not events.** That is the reusable
-lesson, and it applies to every entry in `ExecHooks`: verify the address is
-unique to the event before trusting a rate measured from it.
+```c
+SpecStep(nCurrentFrame, SPEC_RENDER_AUDIO);   // the confirmed frame
+RunaheadSaveState();
+SpecStep(nCurrentFrame + 1, SPEC_DRAW | SPEC_RESIM);   // speculative
+RunaheadLoadState();                          // ...and discard it
+```
+
+Two full emulated frames per displayed frame, the second rolled back. So
+**every exec hook at every address fires exactly 2.000x**, through both
+`memory.registerexec` and `cpu.setbreak` (they share the M68K PC-changed
+callback). The rollback also makes `LOGICAL_FRAME_COUNTER` run *backwards*,
+which showed up as 31 deltas of 255 at game speed 3.
+
+Proof that closes it: hook `0x008E10`, the `addq.b #1, 0x81(a5)` that IS the
+counter. 600 hits for 300 increments. No claim about addresses survives that.
+
+### This is much wider than the frameskip stream
+
+Every exec-hook **count** in this project is doubled while run-ahead is on --
+`scripts/state/breakpoint-catalog.lua`'s 585 entries, and `dummyState.lua`'s
+behavioural hooks, which now *act* twice per frame. A hook read only as "did
+this ever fire" is safe, because zero stays zero; that is why the `+0x1C`
+disproof (`0x0182B4`, 0 fires) is unaffected.
+
+### The fix, and what it does not guarantee
+
+`frameskip-service.lua` emits only when `LOGICAL_FRAME_COUNTER` moves
+**forward**, suppressing both the duplicate (delta 0) and the rollback (delta
+"-1"). Verified 1.003/tick at game speed 0 **and** 3, 10/10
+(`scripts/verify_tick_stream_rate.lua` -- which now measures both regimes,
+because the first version of the fix passed at speed 0 and failed at speed 3).
+
+`[OPEN]`: the surviving emission may come from the **speculative** step rather
+than the confirmed one -- the speculative frame reaches N+1 first, so the
+confirmed frame's N+1 is the one suppressed. Both simulate the same inputs, so
+ordinary values agree, but anything rollback-sensitive could differ. The clean
+fix is for `fbneo-rr` to expose `SPEC_RESIM` to Lua so observers can skip
+speculative steps; `run.cpp:396-398` states that as the intent already.
 
 ### Do not "fix" this by dividing by two
 
-The rate is a property of where the hook sits, not a constant of nature. The
-fix is to make the stream fire once per tick -- or to key measurements off
-LOGICAL_FRAME_COUNTER directly, which is unambiguous and free.
+Still true, but for a different reason than first written: the factor IS a
+clean 2.000 per hook firing, yet the stream measured 1.937, so the two do not
+compose the way a single constant would. Re-measure on the fixed clock rather
+than scaling old numbers. Predicted: 20/30/38 -> **10/15/19**.
 
 ### Next, in order
 
-1. Decode the exits of `FrameSkip_Confirmation` and find why the hook is hit
-   twice. `docs/dasm/main-loop.asm` already has the listing.
-2. Re-run Phase 22 on a corrected clock; check whether LP/MP/HP land on
+1. ~~Decode the exits of `FrameSkip_Confirmation`~~ -- done, and not the cause.
+2. Re-run Phase 22 on the corrected clock; check whether LP/MP/HP land on
    14/30/38.
 3. **Audit every committed duration** in this document for whether it came
    through this stream. Several did.
+4. Report the run-ahead/`SPEC_RESIM` gap to `fbneo-rr` -- it is an emulator
+   change, and that repo has another agent working in it.
 
 ---
 
