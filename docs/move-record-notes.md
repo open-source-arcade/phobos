@@ -3769,3 +3769,66 @@ Annotation coverage is uneven (Demitri is rich, most characters are not), so
 "172 blocks" is a bound rather than a census: `0xFD` most likely lives in an
 unannotated block, and finding it would say what a *down-but-not-pursuable*
 frame is -- a hard knockdown, or the tail of a tech roll.
+
+---
+
+## Phase 36: correcting Phase 35 -- `0xFE` is widespread, `0xFD` is unused `[ROM]`
+
+Phase 35 said the pursuit flag had "one carrier: the knocked-down frame and
+nothing else". **That is wrong**, and the evidence to catch it was already on
+the page.
+
+### What went wrong
+
+That scan covered only annotated blocks whose `size` is a multiple of 24 --
+172 of them. Annotation coverage is uneven by design (Demitri rich, most
+characters thin), and the phase said so, calling 172 "a bound rather than a
+census". The headline then ignored its own caveat.
+
+Worse, **the live capture already disagreed**. Phase 34 measured 95 pursuable
+ticks across 6 and 8 distinct sprites -- plainly more than one frame. A single
+carrier held for a long time was offered to explain it, and that explanation
+fit the number while contradicting the sprite count sitting next to it.
+
+### Scanning the animation region properly
+
+Every byte in `0x100000`-`0x400000`, with two discriminators rather than a
+label list:
+
+1. the candidate's frame `+0x04` must point at a sprite-list block whose first
+   word is `0x0002` -- the documented reliable validator;
+2. it must sit in a RUN, with a neighbour 24 bytes either side that also
+   validates. Real frames come in sequences; a lone hit that satisfies (1) is
+   a coincidence.
+
+```
+  0xFE  464 frames in validated runs
+          156  (unannotated)      87  Hurt          40  ?
+           34  JE_anim_table      30  Attacks       27  LI_anim_table
+           26  Knocked_Down?      24  MO_anim_table  9  SA_anim_table
+
+  0xFD    2 frames, both inside 0x2836f8_?_offset_table
+```
+
+So pursuit eligibility is **not** one special frame. It is set across hurt and
+knockdown animation frames roster-wide -- `Hurt` and `Knocked_Down?` blocks
+plus every character's animation table -- which is what the live capture was
+showing all along.
+
+### `0xFD` is unused in shipped animation data `[MEASURED]`
+
+The only two survivors sit inside an offset table, not an animation: adjacent
+table entries that coincidentally satisfy both discriminators. There is no
+real frame carrying `0xFD`.
+
+So the `cmpi.b #0xFD` in `Pursuit` (`0x027AFE`) is **defensive against a value
+this data never contains** -- dead in practice. Recorded as a negative result:
+the "down but NOT pursuable" frame that carve-out implied does not exist, and
+looking for it again would be re-buying an answer.
+
+### The lesson, stated once
+
+A scan bounded by annotation coverage is a scan of what someone already
+labelled, not of the game. Phase 35 knew that and published the headline
+anyway. When a ROM scan and a live capture disagree about how many things
+there are, the live capture is the one that saw the game run.
