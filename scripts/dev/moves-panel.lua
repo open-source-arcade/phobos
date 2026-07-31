@@ -223,14 +223,26 @@ end
   because a timeline that stops at the pushback would imply you can act
   there, which is worse than showing an honest estimate.
 ]]
+-- Measured on BLOCK, light/medium/heavy. Deliberately NOT reused for a hit:
+-- those were measured separately and differ, so borrowing the block figure
+-- for hitstun would invent a number. A hurt player gets no estimated tail.
 MovesPanel.ACTIONABLE_GAP = { [0] = 20, [1] = 20, [2] = 30, [3] = 38 }
+
+-- Status 2 (ACTION_SUB_STATE) value for the game's automatic guard.
+MovesPanel.PROXIMITY_BLOCK = 0x0C
 
 function MovesPanel.project(st)
   if not st then return {} end
   local segs = {}
 
+  -- BLOCKING_OR_HIT_FLAG is 2 for both blocking and being hit -- an
+  -- ambiguity this file has carried for a long time. ACTION_STATE resolves
+  -- it: the dword reads 0x02020400 while actually in hitstun.
+  local label = st.hurt and "hitstun"
+             or st.proximity and "proximity block"
+             or "blockstun"
   if (st.blockstun or 0) > 0 then
-    segs[#segs + 1] = { kind = "blockstun", frames = st.blockstun, how = "live" }
+    segs[#segs + 1] = { kind = label, frames = st.blockstun, how = "live" }
   end
 
   local curve = st.curve
@@ -241,7 +253,7 @@ function MovesPanel.project(st)
     end
   end
 
-  if #segs > 0 then
+  if #segs > 0 and not st.hurt then
     local gap = MovesPanel.ACTIONABLE_GAP[st.strength or 0]
     if gap then
       segs[#segs + 1] = { kind = "until actionable", frames = gap, how = "estimate" }
@@ -373,15 +385,22 @@ function MovesPanel.draw(st, ui)
     local ps = st[side]
     if ps then
       local segs, total = MovesPanel.project(ps)
+      local flags = {}
+      if ps.proximity then flags[#flags + 1] = "auto-guard" end
+      if ps.proxy_trigger then flags[#flags + 1] = "forces proxy-block" end
+      local tail = #flags > 0 and ("   [" .. table.concat(flags, ", ") .. "]") or ""
       if #segs == 0 then
-        tc(DIM, string.format("  %s  neutral", side:upper()))
+        tc(DIM, string.format("  %s  neutral%s", side:upper(), tail))
       else
-        tc(WHITE, string.format("  %s  %s  %d f", side:upper(),
-          MovesPanel.bar(segs, 1), total or 0))
+        tc(ps.hurt and RED or WHITE, string.format("  %s  %s  %d f%s",
+          side:upper(), MovesPanel.bar(segs, 1), total or 0, tail))
         local parts = {}
         for _, sg in ipairs(segs) do
           parts[#parts + 1] = string.format("%s %d%s", sg.kind, sg.frames,
             sg.how == "estimate" and "?" or "")
+        end
+        if ps.hurt then
+          parts[#parts + 1] = "then UNKNOWN (hitstun gap not measured)"
         end
         tc(DIM, "      " .. table.concat(parts, "  ->  "))
       end

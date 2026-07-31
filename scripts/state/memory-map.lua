@@ -55,6 +55,12 @@ MemoryMap.Player = {
   -- Secondary action id, read together with/near ACTION_STATE.
   --   byte == 0x0E -> special move                byte == 0x10 -> ES move
   --   byte == 0x12 -> EX move                      byte == 0x16 -> dark force startup
+  --   byte == 0x0C -> PROXIMITY BLOCK ("Status 2 Value = C Proximity
+  --                    Block", annotated at 0x02777C / 0x02778E / 0x02C4F0 /
+  --                    0x02C514 / 0x05B0B4). This is the automatic guard the
+  --                    game applies when an attack comes out in range -- it
+  --                    is a real state, not an inference from the ambiguous
+  --                    BLOCKING_OR_HIT_FLAG.
   --   byte == 0x1A -> dark force recovery           word == 0x0606 -> jump-in attack
   -- Also exposed as bare literals 0xFF8406 (P1) / 0xFF8806 (P2) in dummyState.lua
   -- for the proxy_block / block_state / dashing checks -- same address.
@@ -394,6 +400,10 @@ MemoryMap.System = {
   -- `cmp.w 0x246(a6),d1`-shaped matches that look exactly like a per-character
   -- threshold check and sit above a jump table whose offsets read as a
   -- plausible 3-word threshold table. That published a wrong roster table once.
+  -- Auto-guard (proximity block) master disable, annotated at 0x020FB6 and
+  -- checked by Proximity_Block_Inactive (0x027694), ?_NeutralStateRoutine
+  -- (0x02766A) and 0x029CA2. Zero means auto-guard is ACTIVE.
+  AUTO_GUARD_DISABLE = 0xFF87B2,
   CAMERA_BOTTOM_EDGE = 0xFF8242,
   CAMERA_RIGHT_EDGE  = 0xFF8246,
   PROJECTILE_COUNT_LIMITER = 0xFFF9BE,

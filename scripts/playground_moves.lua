@@ -66,8 +66,18 @@ end
 -- is the difference between the two.
 local function read_side(base)
   local strength = memory.readbyte(base + P.MOVE_STRENGTH_RECEIVED)
+  -- BLOCKING_OR_HIT_FLAG is 2 for BOTH blocking and being hit; the ambiguity
+  -- is documented in memory-map.lua and has to be resolved elsewhere.
+  -- ACTION_STATE does it: the dword reads 0x02020400 while in hitstun.
+  local stunned = memory.readbyte(base + P.BLOCKING_OR_HIT_FLAG) == 2
+  local hurt = stunned and memory.readdword(base + P.ACTION_STATE) == 0x02020400
   return {
-    blocking = memory.readbyte(base + P.BLOCKING_OR_HIT_FLAG) == 2,
+    stunned = stunned,
+    hurt = hurt,
+    -- The automatic guard, as its own Status 2 value rather than inferred.
+    proximity = memory.readbyte(base + P.ACTION_SUB_STATE)
+                == MovesPanel.PROXIMITY_BLOCK,
+    proxy_trigger = memory.readbyte(base + P.PROXY_BLOCK_TRIGGER) ~= 0,
     blockstun = memory.readbyte(base + 0x158),
     pushback_index = memory.readword(base + P.PUSHBACK_TIMER),
     strength = strength,

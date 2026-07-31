@@ -241,3 +241,33 @@ H.test("moves panel: the bar renders each certainty with its own fill", function
   }
   H.assert.eq(MP.bar(segs, 1), "##===....", "live/derived/estimate are distinct")
 end)
+
+H.test("moves panel: a hurt player is labelled hitstun, not blockstun", function()
+  -- BLOCKING_OR_HIT_FLAG cannot tell these apart; ACTION_STATE can, and the
+  -- caller passes the resolved answer in.
+  local hit = MP.project{ hurt = true, blockstun = 8, strength = 1 }
+  H.assert.eq(hit[1].kind, "hitstun", "resolved as a hit")
+  local blk = MP.project{ hurt = false, blockstun = 8, strength = 1 }
+  H.assert.eq(blk[1].kind, "blockstun", "and as a block otherwise")
+end)
+
+H.test("moves panel: proximity block is its own label", function()
+  local segs = MP.project{ proximity = true, blockstun = 5, strength = 0 }
+  H.assert.eq(segs[1].kind, "proximity block",
+    "the game's automatic guard is a real Status 2 state, not an inference")
+end)
+
+H.test("moves panel: a HURT player gets NO estimated tail", function()
+  -- The ~20/30/38 gap was measured on BLOCK. Reusing it for hitstun would be
+  -- inventing a number, so a hit projects only what is actually known.
+  local hit = MP.project{ hurt = true, blockstun = 8,
+                          curve = {1,1,1,1}, pushback_index = 0, strength = 2 }
+  for _, sg in ipairs(hit) do
+    H.assert.eq(sg.how ~= "estimate", true,
+      "no estimated segment on a hit -- that gap was never measured")
+  end
+  -- ...but a block DOES get one, or the exclusion above proves nothing.
+  local blk = MP.project{ hurt = false, blockstun = 8,
+                          curve = {1,1,1,1}, pushback_index = 0, strength = 2 }
+  H.assert.eq(blk[#blk].how, "estimate", "a block still projects its gap")
+end)
