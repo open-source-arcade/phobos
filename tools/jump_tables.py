@@ -70,6 +70,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -291,9 +292,90 @@ def resolve_pattern2(imm: int, count: int = 16) -> list[int]:
     return [int.from_bytes(raw[i * 4 : i * 4 + 4], "big") for i in range(count)]
 
 
+def emit_index(img: bytes, out: Path) -> dict:
+    """Write the dispatch index other tools consume.
+
+    A SIBLING FILE, regenerated, never committed -- the same shape as
+    tools/rewrite_annotations_hw.py's vsavj-hw.json, and for the same reason.
+    Ghidra was only ever the tool the original annotation effort happened to
+    use (CLAUDE.md); resolving jump tables should not make it a standing
+    dependency of everything downstream. Consumers read this JSON and need no
+    ROM, no Ghidra and no disassembler.
+
+    Shape:
+      dispatches[]        {site, form, table, targets[]}
+      xrefs{target_hex}   [{site, table, index}]   -- the reverse index, which
+                          is the whole point: "who reaches X" is the question
+                          that had no answer for a session.
+    """
+    dispatches, xrefs_idx = [], {}
+    for site, base in find_dispatches(img):
+        form = "jsr" if img[site : site + 2] == JSR_PCIDX else "jmp"
+        targets = resolve_table(img, base)
+        if not targets:
+            continue
+        dispatches.append({
+            "site": f"{site:06X}", "form": form, "table": f"{base:06X}",
+            "targets": [f"{t:06X}" for t in targets],
+        })
+        for i, t in enumerate(targets):
+            xrefs_idx.setdefault(f"{t:06X}", []).append(
+                {"site": f"{site:06X}", "form": form,
+                 "table": f"{base:06X}", "index": i * 2})
+
+    sites2 = find_pattern2(img)
+    bases2 = sorted({imm for _, imm, _ in sites2})
+    per_char = []
+    for site, imm, by_char in sites2:
+        rec = {"site": f"{site:06X}", "table": f"{imm:06X}",
+               "char_id_indexed": by_char}
+        if by_char:
+            n = table_entry_bound(imm, bases2)
+            ents = resolve_pattern2(imm, n)
+            rec["entry_bound"] = n
+            rec["targets"] = [f"{t:06X}" for t in ents]
+            for i, t in enumerate(ents):
+                xrefs_idx.setdefault(f"{t:06X}", []).append(
+                    {"site": f"{site:06X}", "form": "char_table",
+                     "table": f"{imm:06X}", "index": i})
+        per_char.append(rec)
+
+    doc = {
+        "_generated_by": "tools/jump_tables.py --emit",
+        "_note": ("Hardware addresses. Entry counts for pattern-2 are BOUNDS "
+                  "(gap to the next known table), not confirmed lengths."),
+        "dispatches": dispatches,
+        "pattern2": per_char,
+        "xrefs": xrefs_idx,
+    }
+    out.write_text(json.dumps(doc, indent=1))
+    return doc
+
+
+def annotations_dir() -> Path:
+    """Locate the annotations directory by CONTENT, never a hardcoded path.
+
+    Same rule as tools/annotations_xref.py and lemalta: these checkouts have
+    been renamed and regrouped more than once and every hardcoded path broke.
+    """
+    env = os.environ.get("VSAV_ANNOTATIONS")
+    if env:
+        p = Path(env)
+        return p if p.is_dir() else p.parent
+    home = Path.home()
+    for root in (home / "dev" / "anita", home / "dev"):
+        if not root.is_dir():
+            continue
+        for cand in sorted(root.glob("*/annotations")):
+            if (cand / "vsavj.json").exists() or (cand / "vsavj-hw.json").exists():
+                return cand
+    raise SystemExit("no annotations/ directory found; set $VSAV_ANNOTATIONS")
+
+
 def annotations() -> dict:
+    d = annotations_dir()
     for name in ("vsavj-hw.json", "vsavj.json"):
-        p = Path("/home/nbee/dev/anita/fbneo-rr/annotations") / name
+        p = d / name
         if p.exists():
             return json.load(open(p))
     return {}
@@ -347,6 +429,8 @@ def main() -> int:
     ap.add_argument("--at")
     ap.add_argument("--find")
     ap.add_argument("--pattern2", action="store_true")
+    ap.add_argument("--emit", action="store_true",
+                    help="write the dispatch index next to the annotations")
     ap.add_argument("--resolve", action="store_true",
                     help="with --pattern2: read the per-character pointer table (DATA view)")
     ap.add_argument("--cap", type=int, default=64)
@@ -354,6 +438,15 @@ def main() -> int:
 
     img = load_image()
     ann = annotations()
+
+    if a.emit:
+        out = annotations_dir() / "vsavj-dispatch.json"
+        doc = emit_index(img, out)
+        print(f"wrote {out}")
+        print(f"  {len(doc['dispatches'])} pattern-1 dispatches")
+        print(f"  {len(doc['pattern2'])} pattern-2 sites")
+        print(f"  {len(doc['xrefs'])} distinct targets indexed")
+        return 0
 
     if a.selftest:
         return selftest(img)

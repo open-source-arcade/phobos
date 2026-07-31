@@ -174,9 +174,24 @@ simply not reached that way.
                                           jmp     (A0)
 ```
 
-`tools/jump_tables.py` resolves both — `--scan`, `--at`, `--find`,
-`--pattern2 --resolve`, and `--selftest` first. There are **1,413** pattern-1
-dispatches and **20** pattern-2 sites.
+**There are THREE forms, not two.** The PC-relative dispatch exists as both
+`jmp (d8,PC,Xn)` (`0x4EFB`) and `jsr (d8,PC,Xn)` (`0x4EBB`). Scanning only for
+`jmp` hides 308 dispatches — including the one that reaches
+`RecoverFromHitstun` — and a *calling* dispatch means its table entries are
+subroutines that return, not tail-called states.
+
+`tools/jump_tables.py` resolves all of it — `--scan`, `--at`, `--find`,
+`--pattern2 --resolve`, and `--selftest` first. **1,721** pattern-1 dispatches
+(1,413 `jmp` + 308 `jsr`), **20** pattern-2 sites, **11,651** distinct targets.
+Of those targets **6,499 have no annotation entry at all** — code entry points
+nothing else in the project knows are code.
+
+**Run `--emit` once, then ask `re_search.py` instead.** It writes
+`annotations/vsavj-dispatch.json` (a regenerated sibling, gitignored, the same
+shape as `rewrite_annotations_hw.py`'s output) and `re_search.py --addr X`
+gains a `dispatch` source answering *who reaches X* — the question Ghidra
+structurally cannot answer. Deliberately not a standing Ghidra dependency:
+consumers read the JSON and need no ROM, no Ghidra and no disassembler.
 
 Four traps, every one of which produces plausible output rather than an error:
 
