@@ -1,0 +1,181 @@
+--[[
+  Correlate the knockdown SUB-STATES with what is actually on screen.
+
+  WHY THIS IS NOT OPTIONAL. Everything established about knockdown so far is a
+  byte ladder: `+0x140` takes 4 then 10, `LANDED_STATE` walks 0-2-4-6-8, and
+  those indices select handlers named case_2 and case_5. Not one of those
+  claims has been checked against what the player sees. A self-consistent
+  numeric story with no independent witness is the exact shape of every
+  retraction in docs/move-record-notes.md.
+
+  THE SPRITES CARRY THE ANSWER, and they are a real witness rather than a
+  decoration. A knockdown is not one state: the character drops (no hurtbox
+  for a stretch), rolls (boxes come back, intermittently), then wakes up. That
+  structure is visible in the box IDs frame by frame, so if the sub-states are
+  real they should line up with it -- and if they do not, the state model is
+  wrong no matter how tidy the ladder looks.
+
+  WHAT IS READ, per tick, on the defender:
+
+    +0x140  recovery sub-state index      (Phase 29/33)
+    +0x007  LANDED_STATE, the 0-2-4-6-8 ladder
+    +0x01C  animation frame pointer       -- which sprite is up
+    +0x094  head box id     +0x095 body   -- 0 == no box
+    +0x096  foot box id     +0x097 push
+    +0x070  hit-box disarmament flag      -- the game's own "boxes off"
+
+  Printed as a SEQUENCE, not as distinct combinations. The phases are the
+  point, and a set loses the order that makes them phases.
+
+    lemalta test --alongside --lua scripts/investigate_knockdown_sprites.lua \
+      --log investigate_knockdown_sprites.log --marker KD_SPRITES_DONE --timeout 150
+]]
+
+local Dev = require 'scripts.dev.harness'
+local MemoryMap = require 'scripts.state.memory-map'
+local joypadKeys = require 'scripts.utilities.joypad-keys'
+
+local P = MemoryMap.Player
+local SAVESTATE = "../dev-scripts/savestates/vsavj_p1_demitri.fs"
+
+local run = Dev.begin{
+  title = "knockdown sub-states vs sprites and hitbox presence",
+  log = "investigate_knockdown_sprites.log",
+  marker = "KD_SPRITES_DONE",
+  savestate = SAVESTATE,
+  require = { character = { [1] = "DE" }, in_match = true },
+}
+if not run then return end
+local log = run.log
+
+local keys1 = joypadKeys.discover(log, 1)
+local keys2 = joypadKeys.discover(log, 2)
+local P1, P2 = MemoryMap.P1_BASE, MemoryMap.P2_BASE
+
+-- Defender is P2 (Morrigan): P1 Demitri drives the 2HK sweep, which is the
+-- knockdown confirmed in Phase 25.
+local DEF = P2
+
+local function rb(o) return memory.readbyte(DEF + o) end
+local function x_of(b) return memory.readword(b + P.X_POS) end
+
+local OFF_DISARM   = 0x070
+local OFF_HEAD_ID  = 0x094
+local OFF_BODY_ID  = 0x095
+local OFF_FOOT_ID  = 0x096
+local OFF_PUSH_ID  = 0x097
+
+local frameskip = require 'scripts.core.frameskip-service'
+if frameskip.registerStart then frameskip.registerStart() end
+
+local phase, reload_wait, atk_left = "settling", 3, 0
+local tick, done = 0, false
+local rows = {}
+local MAX = 320
+
+frameskip.get_current_frame_frameskip_data():subscribe(function()
+  if done then return end
+  tick = tick + 1
+
+  rows[#rows + 1] = {
+    t      = tick,
+    st1    = rb(P.BLOCKING_OR_HIT_FLAG),
+    st2    = rb(P.ACTION_SUB_STATE),
+    landed = rb(P.LANDED_STATE),
+    sub    = rb(0x140),
+    anim   = memory.readdword(DEF + P.ANIM_FRAME_PTR),
+    head   = rb(OFF_HEAD_ID), body = rb(OFF_BODY_ID),
+    foot   = rb(OFF_FOOT_ID), push = rb(OFF_PUSH_ID),
+    disarm = rb(OFF_DISARM),
+  }
+
+  if tick > MAX then
+    done = true
+    -- Print from the first tick the defender leaves neutral to a little past
+    -- the last, so the whole arc is visible in order.
+    local first, last
+    for i, r in ipairs(rows) do
+      if r.st1 ~= 0 and not first then first = i end
+      if first and r.st1 ~= 0 then last = i end
+    end
+    if not first then
+      log("#   the defender never left neutral -- no knockdown to correlate")
+      Dev.check(run, false, "a knockdown occurred")
+      Dev.finish(run)
+      return
+    end
+    last = math.min(last + 4, #rows)
+
+    log("#   tick  st1 st2 land  sub   anim_ptr    head body foot push  disarm  boxes")
+    local prevAnim, prevSub = nil, nil
+    for i = first, last do
+      local r = rows[i]
+      local boxes = (r.head ~= 0 or r.body ~= 0 or r.foot ~= 0) and "YES" or "-- none --"
+      local mark = ""
+      if prevSub and r.sub ~= prevSub then mark = mark .. "  <- SUB-STATE CHANGE" end
+      if prevAnim and r.anim ~= prevAnim then mark = mark .. "  *new sprite*" end
+      log(("#   %4d  %3d %3d %4d  %3d   0x%08X  %4d %4d %4d %4d  %6d  %-10s%s")
+        :format(r.t, r.st1, r.st2, r.landed, r.sub, r.anim,
+                r.head, r.body, r.foot, r.push, r.disarm, boxes, mark))
+      prevAnim, prevSub = r.anim, r.sub
+    end
+
+    -- Per sub-state: how many ticks, how many distinct sprites, and how often
+    -- a hurtbox existed. This is the correlation the phase is for.
+    log("#   --- per sub-state ---")
+    log("#   sub  ticks  distinct sprites  ticks with boxes  disarm ticks")
+    local by = {}
+    for i = first, last do
+      local r = rows[i]
+      local b = by[r.sub]
+      if not b then b = { ticks = 0, anims = {}, nAnims = 0, boxed = 0, dis = 0 }; by[r.sub] = b end
+      b.ticks = b.ticks + 1
+      if not b.anims[r.anim] then b.anims[r.anim] = true; b.nAnims = b.nAnims + 1 end
+      if r.head ~= 0 or r.body ~= 0 or r.foot ~= 0 then b.boxed = b.boxed + 1 end
+      if r.disarm ~= 0 then b.dis = b.dis + 1 end
+    end
+    local subs = {}
+    for k in pairs(by) do subs[#subs + 1] = k end
+    table.sort(subs)
+    local kdBoxGap = false
+    for _, k in ipairs(subs) do
+      local b = by[k]
+      log(("#   %3d  %5d  %16d  %16d  %12d")
+        :format(k, b.ticks, b.nAnims, b.boxed, b.dis))
+      -- A knockdown sub-state that spends time with NO hurtbox is the thing
+      -- worth confirming: it is what "you cannot be hit while down" means.
+      if (k == 4 or k == 10) and b.boxed < b.ticks then kdBoxGap = true end
+    end
+
+    Dev.check(run, by[4] ~= nil or by[10] ~= nil,
+      "a knockdown sub-state (4 or 10) was actually entered")
+    Dev.check(run, kdBoxGap,
+      "a knockdown sub-state has ticks with NO hurtbox (the down window)")
+    -- The converse, or the check above could be satisfied by a probe that
+    -- simply never reads a box at all.
+    local anyBoxes = false
+    for _, k in ipairs(subs) do if by[k].boxed > 0 then anyBoxes = true end end
+    Dev.check(run, anyBoxes, "boxes ARE read as present at some point")
+    Dev.finish(run)
+    return
+  end
+
+  local set = {}
+  if phase == "settling" then
+    reload_wait = reload_wait - 1
+    if reload_wait <= 0 then phase = "close" end
+  elseif phase == "close" then
+    set[keys1.right] = true; set[keys2.left] = true
+    local dx = x_of(P1) - x_of(P2)
+    if dx < 0 then dx = -dx end
+    if dx <= 34 then phase = "engage"; atk_left = 4 end
+  elseif phase == "engage" then
+    -- One sweep only: a second one mid-wakeup would overwrite the arc.
+    if atk_left > 0 then
+      set[keys1.down] = true
+      set[keys1.hk] = true
+      atk_left = atk_left - 1
+    end
+  end
+  joypad.set(set)
+end)

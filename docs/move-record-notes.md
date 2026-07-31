@@ -3558,3 +3558,96 @@ mapping is disjoint across three scenarios, which is stronger than the single
 samples that produced this document's retractions, but "one character's
 arrangement published as a property of the game" is the recurring failure here.
 Confirm on a second attacker before treating the four indices as roster-wide.
+
+### Confirmed on a second attacker, and the gate had to change
+
+Re-ran with the roles swapped -- Demitri attacking, Morrigan defending -- from
+the same savestate, so both a second attacker and a second defender:
+
+```
+  situation    MO attacking   DE attacking   agree
+  block        2              2              YES
+  hit          0              0              YES
+  knockdown    4,10           4,10           YES
+```
+
+Identical in both directions. Engine behaviour, not one character's
+arrangement.
+
+**The first attempt reported a failure that was not real.** The "did a
+knockdown happen" gate tested `ACTION_STATE == 0x02020200` -- the very sentinel
+this phase discredits. It fired **zero times** during a genuine Morrigan
+knockdown while firing during ordinary blocks, so a real knockdown scored as a
+failed scenario. Using a signal under test as the gate for testing it is
+circular, and here it was also simply wrong.
+
+Re-gated on `LANDED_STATE` depth: a different byte, a different ladder, **4 on
+a hit and 8 on a knockdown** for both attackers, plus the converse check that a
+plain hit does NOT reach that depth. Two independent bytes now agree on what a
+knockdown is; the discredited sentinel disagrees with both.
+
+---
+
+## Phase 34: correlating the knockdown sub-states with sprites and boxes `[MEASURED]`
+
+`scripts/investigate_knockdown_sprites.lua`. Demitri sweeps, Morrigan is the
+defender, and every tick records the sub-state alongside the animation pointer
+and the head/body/foot/push box IDs.
+
+The point is that the sprites are an INDEPENDENT witness. Everything about
+knockdown so far is a byte ladder, and a self-consistent numeric story with no
+outside check is the shape of this document's retractions.
+
+```
+  sub  ticks  distinct sprites  ticks with boxes
+    0      5                 1                 5
+    4     73                 6                73
+   10     28                 8                22
+```
+
+Both knockdown sub-states are real and visually distinct -- 6 and 8 different
+animation frames, not one held pose -- so the state split corresponds to
+something on screen rather than only to a jump-table index.
+
+### The hurtbox gap is at the END, not the beginning
+
+There is exactly ONE box transition in the whole arc:
+
+```
+  tick 41    sub 0 -> 4    boxes present          (73 ticks, throughout)
+  tick 137   sub 10        boxes GONE, new sprite (6 ticks)
+  tick 143   sub 0         boxes back, neutral
+```
+
+So for this knockdown the defender keeps a hurtbox for nearly the entire down
+period and loses it only for the last ~6 ticks of sub-state 10, immediately
+before becoming actionable. That reads as **wakeup invulnerability**, and is
+consistent with `RecoverFromHitstun` setting `THROW_INVULN_TIMER := 5`
+(Phase 29) -- a number that has looked oddly small until now.
+
+### This does NOT match the expected shape, and that is the finding
+
+The expectation was: knocked down -> no hitbox for a while -> a roll with
+intermittent boxes -> wakeup. What is measured is the near-opposite: boxes for
+almost all of it, one short gap at the end. Three ways that could be true, none
+yet distinguished:
+
+- **Box ID 0 may not mean "no box".** These are indices, and the attack-box
+  work established slot 0 as a placeholder rather than a real record. If
+  `0` is a legitimate hurtbox index, "boxes present" here is measuring the
+  wrong thing entirely. `docs/animation-pipeline-decoded.md` notes the
+  vulnerability box id reads `01` always, which is suggestive but not a check.
+- **A swept knockdown may not be the rolling one.** VSAV distinguishes a
+  ground roll (`+0x186` is annotated "Ground Roll Flag", read by
+  `RecoverFromHitstun`) from simply being knocked down, and this probe only
+  ever produces a sweep.
+- **OTG is real in VSAV**, so keeping a hurtbox while down may be correct and
+  the expectation wrong.
+
+`+0x070` "Hit-Box Disarmament Flag" is NOT the per-frame signal it sounds
+like: it read `1` on every tick of the run, including neutral. Whatever it
+gates, it is not "boxes off this frame".
+
+`[OPEN]` -- resolve box-ID-0 first, since it decides whether the other two
+questions are even being asked correctly. The objtap sprite capture reads what
+is actually drawn and would settle it independently of any ID convention.

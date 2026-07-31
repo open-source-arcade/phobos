@@ -59,19 +59,33 @@ local P1, P2 = MemoryMap.P1_BASE, MemoryMap.P2_BASE
 
 local function rb(base, off) return memory.readbyte(base + off) end
 local function x_of(b) return memory.readword(b + P.X_POS) end
-local function facing() return memory.readbyte(P1 + P.FACING) end
+local function facing(base) return memory.readbyte(base + P.FACING) end
 
--- Scenarios. `defender` is the side whose bytes are the finding; `drive` is
--- what the probe does each tick.
-local SCENARIOS = {
-  { name = "block",     defender = P1, attacker = 2, button = "hp",
-    crouch = false, hold_away = true },
-  { name = "hit",       defender = P1, attacker = 2, button = "hp",
-    crouch = false, hold_away = false },
-  -- Demitri's 2HK, driven by P1, so P2 is the one knocked down.
-  { name = "knockdown", defender = P2, attacker = 1, button = "hk",
-    crouch = true,  hold_away = false },
-}
+-- BOTH ROLE ASSIGNMENTS, because one attacker proves nothing about the game.
+-- Every retraction in docs/move-record-notes.md is the same shape: one
+-- character's arrangement published as a property of VSAV. The first run of
+-- this probe had Morrigan attacking in every scenario; swapping the roles
+-- gives Demitri attacking and Morrigan defending, from the same savestate.
+--
+-- If +0x140's values (0 hit / 2 block / 4,10 knockdown) are engine behaviour
+-- they hold in both directions. If they are Demitri's arrangement, they will
+-- not, and that is the finding.
+local function scenarios_for(atk, def, label)
+  return {
+    { name = label .. ":block",     attacker = atk, defender = def,
+      button = "hp", crouch = false, hold_away = true },
+    { name = label .. ":hit",       attacker = atk, defender = def,
+      button = "hp", crouch = false, hold_away = false },
+    -- The sweep. 2HK knocks down for the roster generally, and Demitri's is
+    -- the one confirmed in Phase 25.
+    { name = label .. ":knockdown", attacker = atk, defender = def,
+      button = "hk", crouch = true,  hold_away = false },
+  }
+end
+
+local SCENARIOS = {}
+for _, s in ipairs(scenarios_for(2, P1, "MOatk")) do SCENARIOS[#SCENARIOS+1] = s end
+for _, s in ipairs(scenarios_for(1, P2, "DEatk")) do SCENARIOS[#SCENARIOS+1] = s end
 
 local frameskip = require 'scripts.core.frameskip-service'
 if frameskip.registerStart then frameskip.registerStart() end
@@ -82,6 +96,7 @@ local MAX = 220
 local seen = {}      -- scenario -> key -> {count, first_tick}
 local w140 = {}      -- scenario -> value -> count
 local waking_ticks = {}
+local max_landed = {}   -- deepest LANDED_STATE reached, per scenario
 
 local function start_rep()
   Dev.load_state(SAVESTATE)
@@ -90,8 +105,9 @@ local function start_rep()
   seen[s.name] = {}
   w140[s.name] = {}
   waking_ticks[s.name] = 0
+  max_landed[s.name] = 0
   log(("# --- %s (defender = %s) ---"):format(
-    s.name, s.defender == P1 and "P1 Demitri" or "P2 Morrigan"))
+    s.name, s.defender == P1 and "P1" or "P2"))
 end
 
 local function report(s)
@@ -139,6 +155,7 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
     if v140 ~= 0 then w140[s.name][v140] = (w140[s.name][v140] or 0) + 1 end
   end
   if dword == 0x02020200 then waking_ticks[s.name] = waking_ticks[s.name] + 1 end
+  if landed > max_landed[s.name] then max_landed[s.name] = landed end
 
   if (tick - rel) > MAX then
     report(s)
@@ -148,12 +165,48 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
       log("# --- summary ---")
       -- The instrument must prove it could have failed: a knockdown scenario
       -- that never knocked anyone down looks exactly like a disproof.
-      Dev.check(run, waking_ticks["knockdown"] > 0,
-        ("the knockdown scenario ACTUALLY produced a wakeup (%d ticks)")
-          :format(waking_ticks["knockdown"] or 0))
-      local hitCombos = 0
-      for _ in pairs(seen["hit"] or {}) do hitCombos = hitCombos + 1 end
-      Dev.check(run, hitCombos > 0, "the hit scenario produced byte combinations")
+      -- Compare the +0x140 sets across the two attackers. This is the actual
+      -- question: engine behaviour, or Demitri's arrangement?
+      local function setstr(name)
+        local vals = {}
+        for v in pairs(w140[name] or {}) do vals[#vals+1] = v end
+        table.sort(vals)
+        return table.concat(vals, ",")
+      end
+      log("#   situation      MO attacking      DE attacking      agree")
+      local agree = 0
+      for _, kind in ipairs({ "block", "hit", "knockdown" }) do
+        local a, b = setstr("MOatk:" .. kind), setstr("DEatk:" .. kind)
+        local ok = (a == b)
+        if ok then agree = agree + 1 end
+        log(("#   %-12s   %-16s  %-16s  %s")
+          :format(kind, a == "" and "(none/0)" or a,
+                  b == "" and "(none/0)" or b, ok and "YES" or "NO"))
+      end
+
+      -- DID A KNOCKDOWN REALLY HAPPEN? Gate on LANDED_STATE's depth, not on
+      -- ACTION_STATE == 0x02020200. That sentinel is the one this run
+      -- discredits, and it earned that: it fired ZERO times on a genuine
+      -- Morrigan knockdown while firing during ordinary blocks. Using it as
+      -- the gate reported a real knockdown as a failure.
+      --
+      -- LANDED_STATE is a different byte and a different ladder: it reaches 4
+      -- on a hit and 6-8 on a knockdown, so "deeper than a hit" is evidence
+      -- independent of the +0x140 values under test.
+      log(("#   deepest LANDED_STATE: hit %d/%d, knockdown %d/%d (MO/DE attacking)")
+        :format(max_landed["MOatk:hit"] or 0, max_landed["DEatk:hit"] or 0,
+                max_landed["MOatk:knockdown"] or 0, max_landed["DEatk:knockdown"] or 0))
+      Dev.check(run, (max_landed["MOatk:knockdown"] or 0) >= 6,
+        "Morrigan-attacking sweep really knocked down (LANDED_STATE >= 6)")
+      Dev.check(run, (max_landed["DEatk:knockdown"] or 0) >= 6,
+        "Demitri-attacking sweep really knocked down (LANDED_STATE >= 6)")
+      -- ...and a plain hit must NOT reach that depth, or the check above is
+      -- satisfied by anything at all.
+      Dev.check(run, (max_landed["MOatk:hit"] or 9) < 6 and (max_landed["DEatk:hit"] or 9) < 6,
+        "a plain hit does NOT reach knockdown depth")
+      Dev.check(run, agree == 3,
+        ("+0x140 sets agree across BOTH attackers in all 3 situations (%d/3)")
+          :format(agree))
       Dev.finish(run)
     else start_rep() end
     return
@@ -170,7 +223,10 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
     if dx <= 34 then phase = "engage"; atk_left = 4 end
   elseif phase == "engage" then
     if s.hold_away then
-      local away = (facing() == 1) and keys1.left or keys1.right
+      -- Away is relative to the DEFENDER's own facing, not P1's - the whole
+      -- point of this run is that the defender is not always P1.
+      local dk = (s.defender == P1) and keys1 or keys2
+      local away = (facing(s.defender) == 1) and dk.left or dk.right
       if away then set[away] = true end
     end
     if atk_left <= 0 and ((tick - rel) % 26) == 0 then atk_left = 4 end
