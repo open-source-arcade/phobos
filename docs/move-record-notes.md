@@ -2577,9 +2577,32 @@ move        ROM s/a/r     wiki s/a/r     delta
 ```
 
 **ACTIVE frames match EXACTLY, nine times out of nine.** Startup and recovery
-differ by a *constant* `+1` and `+2` -- counting conventions (the input frame,
-and the frames returning to neutral), not error. A wrong model does not produce
-a constant offset across nine moves and two proximity variants.
+differ by a *constant* `+1` and `+2`. A wrong model does not produce a constant
+offset across nine moves and two proximity variants, so the decomposition is
+right.
+
+**But what the offset IS was asserted, not tested, and that was an
+overclaim.** It was written up as "counting conventions (the input frame, and
+returning to neutral)". Two explanations fit the same evidence equally well:
+
+- **(a) a counting convention** -- the published data numbers from the input
+  frame and counts two extra frames of returning to neutral that the block
+  does not contain; or
+- **(b) three REAL ticks outside the block** -- a wind-up or reel-back before
+  the animation, a transition after it -- that happen to total a constant 3.
+
+ROM cannot separate them. Demitri's `5LP` block is exactly 3 frames
+(`dur 3/3/5` = 11 ticks), frame 2 carries the `0xFF` end marker, and the next
+24 bytes are already the FAR variant's first frame -- so there is **no hidden
+fourth frame in the block**. Three ticks are missing either way; what is in
+dispute is whether they are ticks at all.
+
+`scripts/investigate_attacker_actionable.lua` separates them, because it counts
+ticks rather than rows: hold UP from the attack's first tick and watch
+`AIR_STATE` flip, borrowing the ground truth from
+`investigate_blockstun_actionable.lua` rather than inventing one. Landing on 11
+supports (a); landing on 14 supports (b); landing on neither means the model is
+wrong in a way neither covers, which would be the most useful result. `[OPEN]`
 
 ### What is NOT done, and why no table shipped
 
@@ -2607,3 +2630,62 @@ Two things must be settled first:
 its "stun difference" line is not frame advantage. Once phases are extractable
 the attacker's recovery becomes derivable and that line becomes real frame
 advantage -- **that is the single highest-value thing left in this document.**
+
+---
+
+## Phase 22: the actionable frame does NOT match the animation model `[MEASURED]`
+
+Phase 21 said a move's phases are its animation frame durations, validated 9/9
+against published frame data with a constant +1/+2 offset, and asked whether
+that offset is a counting convention or three real ticks outside the block.
+
+`scripts/investigate_attacker_actionable.lua` measures it directly: hold UP
+from the attack's first tick, watch `AIR_STATE` flip. Ground truth borrowed
+from `investigate_blockstun_actionable.lua` -- a jump cannot partially succeed.
+
+```
+        measured   ROM sum   published
+  LP      27         11        14
+  MP      67         27        30
+  HP      83         35        38
+```
+
+**Neither.** And the gap GROWS with strength -- 16, 40, 48 -- so it is not a
+constant offset and not a prejump constant either. Something scales.
+
+This does not overturn Phase 21's decomposition: ACTIVE frames still match the
+published data exactly 9/9, which a wrong decomposition would not do. What it
+overturns is the assumption that **animation total == time until actionable**.
+
+### Confounds to eliminate before believing the numbers, in order
+
+1. **Prejump.** `AIR_STATE` flips some frames after the up input, not on it.
+   Constant, so it cannot explain the scaling, but it inflates every row.
+2. **Clock.** The probe samples the frameskip TICK stream; published frame data
+   counts DISPLAYED frames. If those differ here, every measurement is scaled
+   by that ratio -- and a roughly-2x relationship is visible in the LP row
+   (27 vs 11). This is the first thing to check and CLAUDE.md warns about
+   exactly this denominator confusion.
+3. **The attack may not be the one predicted.** The probe backs up holding
+   LEFT, so the move that comes out is the FAR variant -- which is what the
+   published figures above are -- but holding a direction into an attack can
+   also select something else entirely.
+4. **`started` was tick 2-3, not 0**, so a few ticks of input buffering are
+   inside the measurement.
+
+### What this costs the panel
+
+`moves-panel.lua` still cannot project attacker recovery, and Phase 21's
+suggestion that it nearly could was premature. The decomposition is sound; the
+mapping from it to wall-clock ticks is not established. `[OPEN]`
+
+### Process note
+
+Two self-inflicted errors on this run, both previously documented in this very
+file. The first invocation passed `--log investigate_attacker_actionable.log`
+while `Timeline.run{name = "attacker_actionable"}` derives
+`attacker_actionable.log` -- the mismatch rule root-caused in Phase 9, walked
+straight into. And the first successful run reported "actionable at tick 0" for
+two of three reps because each rep ends holding UP and the next began mid-jump:
+no gate on `AIR_STATE == 0` before measuring. That is the settle-and-hope rule
+in CLAUDE.md. A `land` phase now gates it.
