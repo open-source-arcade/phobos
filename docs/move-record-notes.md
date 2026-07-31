@@ -3278,3 +3278,80 @@ Start at `case_1` (`0x024A22`), the sub-state observed while blocking.
 `[OPEN]` -- the 28-entry table's extent is bounded by the odd-target rule, not
 independently confirmed, and only sub-states 1, 2 and 5 (indices 2, 4, 10) have
 been observed live. Do not publish the whole table as a state list yet.
+
+---
+
+## Phase 30: the gap IS the pushback curve; the timeline has no estimate left `[ROM]`+`[MEASURED]`
+
+Followed the chain Phase 29 opened, one dispatch at a time.
+
+```
+Status1_2 (0x0237C6)        jsr table 0x0237D6, indexed by Status 2
+  [0x02] -> 0x0247F2        jmp table 0x0247FE, indexed by +0x140 (28 entries)
+    [0x02] -> 0x024A22      jmp table 0x024A2E, indexed by LANDED_STATE (0x007)
+      [0x02] -> 0x024A3A    the per-tick blockstun body
+```
+
+Four nested dispatches, three of them indexed by bytes `0x005`, `0x006`,
+`0x007` -- which is exactly the span the `ACTION_STATE` dword covers. Phase 28
+found that dword is really four bytes; this is why they sit together.
+
+### What advances the state
+
+```
+0x024A3A  bsr.w  0x27de4        ; HitState_PushBack/HitStun
+0x024A3E  beq.b  0x24a58        ; still going -> stay in stun
+0x024A40  addq.b #2, 0x7(a6)    ; done -> LANDED_STATE += 2, leave the sub-state
+0x024A54  bra.w  0x24ada        ; case_2, "Write the Reversal R-Frame from Guard"
+```
+
+And `HitState_PushBack/HitStun` (`0x027DE4`) is a curve walk, not a timer:
+
+```
+0x027DEA  move.b 0x59(a6), d0     ; MOVE_STRENGTH_RECEIVED
+0x027DF0  lea.l  0x285de(pc), a0  ; Pushback_Tables -> this strength's curve
+0x027DFC  move.w 0x164(a6), d0    ; PUSHBACK_TIMER = ascending index
+0x027E00  move.b (a0,d0.w), d0    ; curve[index]
+0x027E04  bmi.b  0x27e2a          ; NEGATIVE sentinel -> return "done"
+0x027E06  addq.w #1, 0x164(a6)    ; else advance and keep going
+```
+
+### Confirmed live, exactly
+
+At the last stunned tick (`scripts/investigate_actionable_gap_state.lua`):
+
+```
+  strength 0 : pushback_index 11 == curve length 11
+  strength 1 : pushback_index 16 == curve length 16
+  strength 2 : pushback_index 20 == curve length 20
+```
+
+Three for three, exact -- not "about". **The defender becomes actionable
+exactly when the pushback curve is exhausted.** There is no separate recovery
+timer, which is why four phases of looking for one found nothing.
+
+### Consequence: the timeline's last estimate is deleted
+
+`MovesPanel.project()` was emitting BOTH a `pushback` segment (`#curve -
+index`, derived and exact) AND an `until actionable` estimate. Those are the
+same window. The estimate counted it twice -- the same shape of bug as summing
+hitfreeze with blockstun, in the same direction: it made the defender look more
+helpless than they are.
+
+Removed. **Every segment on the timeline is now `live` or `derived`; none is an
+estimate.** A spec asserts that, so reintroducing one has to be deliberate.
+
+### What this does to the published claim
+
+The wiki currently says, of `0x164`: *"reaching its terminal value does NOT
+mean the defender can act again"*, with the gap given as 20/30/38 ticks. The
+first half is now contradicted directly -- reaching the terminal value is
+**exactly** when they can act again. That claim was built on the doubled clock,
+and 8/13/16 was the corrected version of a number that should not have existed
+at all.
+
+`[OPEN]` -- measured on Demitri blocking Morrigan's lp/mp/hp only. The curve
+walk is shared engine code and strength-indexed, so it should hold roster-wide,
+but "one character's arrangement published as a property of the game" is the
+recurring failure in this document. Confirm on a second character before the
+wiki is corrected.

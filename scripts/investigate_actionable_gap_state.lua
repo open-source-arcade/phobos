@@ -111,6 +111,24 @@ local function report()
   end
   log(("#   %s: distinct animation-frame changes AFTER blockstun hit 0: %d")
     :format(STRENGTHS[si], ptr_changes_after_zero))
+
+  -- THE HYPOTHESIS UNDER TEST: actionable happens when the pushback curve is
+  -- exhausted, not when a separate timer expires. Report the numbers and let
+  -- them disagree if they want; do not compute a verdict from arithmetic.
+  local MoveData = require 'scripts.state.move-data'
+  local act_i
+  for i = first, last do if rows[i].st1 ~= 2 then act_i = i break end end
+  if act_i then
+    local prev = rows[act_i - 1]
+    local curve = MoveData.pushback_curves[prev.str]
+    local clen = curve and #curve or -1
+    log(("#   %s: at the last stunned tick -- strength=%d  pushback_index=%d  curve_len=%d")
+      :format(STRENGTHS[si], prev.str, prev.pbi, clen))
+    log(("#   %s: index %s curve length  -> curve %s exhausted at actionable")
+      :format(STRENGTHS[si],
+              prev.pbi >= clen and ">=" or "<",
+              prev.pbi >= clen and "IS" or "is NOT"))
+  end
 end
 
 start_rep()
@@ -126,6 +144,14 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
     ptr = rl(P.ANIM_FRAME_PTR),
     at  = rb(P.ANIM_TIMER),
     as  = rl(P.ACTION_STATE),
+    -- PUSHBACK_TIMER is an ASCENDING INDEX into the per-strength curve at
+    -- 0x0285DE, walked by HitState_PushBack/HitStun (0x027DE4). That routine
+    -- returns "done" the moment curve[index] is negative, and its caller
+    -- (0x024A3A) then does `addq.b #2, 0x7(a6)` -- advancing LANDED_STATE out
+    -- of the stun sub-state. So if the gap is really the curve running out,
+    -- the index should reach the curve's length exactly at actionable.
+    pbi = memory.readword(P1 + P.PUSHBACK_TIMER),
+    str = rb(P.MOVE_STRENGTH_RECEIVED),
   }
 
   if (tick - rel) > MAX then

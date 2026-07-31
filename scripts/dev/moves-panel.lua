@@ -342,18 +342,32 @@ function MovesPanel.project(st)
     }
   end
 
-  -- The gap follows STUN, not hitfreeze. A player who is merely frozen is
-  -- not recovering from anything yet, and appending a recovery estimate
-  -- there would invent a segment out of a pause. (Caught by a spec that
-  -- expected one segment and got two.)
-  local stunned_at_all = (st.blockstun or 0) > 0
-    or (st.curve and (#st.curve - (st.pushback_index or 0)) > 0)
-  if stunned_at_all and not st.hurt then
-    local gap = MovesPanel.ACTIONABLE_GAP[st.strength or 0]
-    if gap then
-      segs[#segs + 1] = { kind = "until actionable", frames = gap, how = "estimate" }
-    end
-  end
+  -- *** THE "until actionable" ESTIMATE IS GONE. It was measuring the
+  -- pushback segment twice. ***
+  --
+  -- Decoded and then confirmed live (Phase 30). The Status 2 == 0x02 handler
+  -- reaches, via +0x140 and LANDED_STATE, a per-tick call to
+  -- HitState_PushBack/HitStun (0x027DE4). That routine walks the per-strength
+  -- curve at 0x0285DE with PUSHBACK_TIMER (0x164) as an ascending index and
+  -- returns "done" the moment the curve byte is negative; its caller at
+  -- 0x024A3A then does `addq.b #2, 0x7(a6)`, advancing the defender out of
+  -- the stun sub-state. So the curve running out IS the moment of becoming
+  -- actionable -- there is no separate recovery timer to estimate.
+  --
+  -- Measured at the last stunned tick, exactly, three for three:
+  --
+  --     strength 0 : pushback_index 11 == curve length 11
+  --     strength 1 : pushback_index 16 == curve length 16
+  --     strength 2 : pushback_index 20 == curve length 20
+  --
+  -- The `pushback` segment above already reports `#curve - index`, which is
+  -- therefore the frames until actionable, exact and ROM-derived. Emitting an
+  -- estimate on top of it added the same window a second time -- the same
+  -- shape of bug as summing hitfreeze with blockstun, and in the same
+  -- direction: it made the defender look more helpless than they are.
+  --
+  -- ACTIONABLE_GAP is kept only as the historical measurement; nothing reads
+  -- it. Do not reintroduce a segment from it.
 
   -- `counts_as` lets a segment display one number and contribute another --
   -- currently only hitfreeze, which overlaps blockstun rather than preceding

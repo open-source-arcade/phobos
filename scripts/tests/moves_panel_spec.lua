@@ -204,17 +204,32 @@ H.test("moves panel: pushback remainder is curve length minus the index", functi
   H.assert.eq(segs[1].how, "derived", "and it is DERIVED, not estimated")
 end)
 
-H.test("moves panel: the actionable gap is tagged as an estimate", function()
+H.test("moves panel: frames-until-actionable is DERIVED, not estimated", function()
+  -- Was "the actionable gap is tagged as an estimate", pinning a separate
+  -- `until actionable` segment of 13 frames. That segment is gone: the
+  -- defender becomes actionable exactly when the pushback curve is exhausted
+  -- (measured three for three, Phase 30), so the curve remainder IS the
+  -- answer and the estimate was counting the same window twice.
   local segs = MP.project{
     curve = { 4, 4, 4 }, pushback_index = 0, strength = 2,
   }
   local last = segs[#segs]
-  H.assert.eq(last.kind, "until actionable", "the gap is projected")
-  H.assert.eq(last.how, "estimate",
-    "tagged estimate -- its mechanism is unidentified, unlike the curve")
-  -- 13, not the 30 this pinned before 2026-07-30: that figure was counted in
-  -- double-firing stream emissions. See ACTIONABLE_GAP's note.
-  H.assert.eq(last.frames, 13, "medium's measured gap")
+  H.assert.eq(last.kind, "pushback", "the curve remainder is the projection")
+  H.assert.eq(last.how, "derived", "ROM data, not a measured guess")
+  H.assert.eq(last.frames, 3, "three curve entries left = three frames")
+end)
+
+H.test("moves panel: NO segment is an estimate any more", function()
+  -- The timeline's last unexplained mechanism. If something reintroduces an
+  -- estimate, that should be a deliberate act with evidence, not a drift.
+  local segs = MP.project{
+    hitfreeze = 4, blockstun = 8, curve = { 1, 1, 1, 1 },
+    pushback_index = 1, strength = 2, throw_invuln = 3,
+  }
+  for _, sg in ipairs(segs) do
+    H.assert.eq(sg.how ~= "estimate", true,
+      "every segment is live or derived: " .. sg.kind)
+  end
 end)
 
 H.test("moves panel: a neutral player projects nothing", function()
@@ -268,10 +283,15 @@ H.test("moves panel: a HURT player gets NO estimated tail", function()
     H.assert.eq(sg.how ~= "estimate", true,
       "no estimated segment on a hit -- that gap was never measured")
   end
-  -- ...but a block DOES get one, or the exclusion above proves nothing.
+  -- ...and a block still projects its remaining window, or the exclusion
+  -- above proves nothing -- it would pass trivially if blocks projected
+  -- nothing either. That window is now DERIVED from the curve rather than
+  -- estimated, so the discriminator is the segment's presence, not its tag.
   local blk = MP.project{ hurt = false, blockstun = 8,
                           curve = {1,1,1,1}, pushback_index = 0, strength = 2 }
-  H.assert.eq(blk[#blk].how, "estimate", "a block still projects its gap")
+  local kinds = {}
+  for _, sg in ipairs(blk) do kinds[sg.kind] = true end
+  H.assert.eq(kinds["pushback"], true, "a block still projects its gap")
 end)
 
 H.test("moves panel: hitfreeze leads the timeline", function()
