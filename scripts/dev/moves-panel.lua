@@ -316,8 +316,19 @@ function MovesPanel.lanes(st)
     }
   end
 
+  -- *** GATE ON ACTUALLY BEING IN STUN. ***
+  -- `#curve - index` is non-zero for a player standing in neutral doing
+  -- nothing: MOVE_STRENGTH_RECEIVED is 0, so `curve` is strength 0's table and
+  -- `pushback_index` is 0, giving a full curve every frame. Seen live -- both
+  -- idle players showed "pushback ? 11" while standing still.
+  --
+  -- That is the knockdown bug inverted. A blank timeline reads as "act now"
+  -- when you are helpless; a populated one reads as "you are stuck" when you
+  -- are free. Status 1 == 2 is the game's own answer to "is this player in
+  -- hit-or-block", so use it rather than inferring stun from a curve that is
+  -- always there.
   local curve, pushback_left = st.curve, 0
-  if curve and st.pushback_index then
+  if st.stunned and curve and st.pushback_index then
     pushback_left = #curve - st.pushback_index
     if pushback_left < 0 then pushback_left = 0 end
   end

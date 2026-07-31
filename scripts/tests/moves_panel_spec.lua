@@ -428,14 +428,15 @@ end)
 H.test("moves panel: lanes share an origin so overlap is visible", function()
   -- The end-to-end oracle proved these run at the same time. Summing them
   -- overstated time-to-actionable by up to +7 (Phase 31).
-  local m = MP.lanes{ hitfreeze = 11, blockstun = 13,
+  local m = MP.lanes{ stunned = true, hitfreeze = 11, blockstun = 13,
                       curve = {1,1,1,1,1,1,1,1,1,1,1}, pushback_index = 0 }
   H.assert.eq(#m.lanes, 3, "freeze, stun and the envelope are separate lanes")
   H.assert.eq(m.span, 13, "span is the LONGEST lane, never the sum")
 end)
 
 H.test("moves panel: until-actionable is EXACT once the curve is advancing", function()
-  local m = MP.lanes{ curve = {1,1,1,1,1,1,1,1,1,1,1}, pushback_index = 3 }
+  local m = MP.lanes{ stunned = true,
+                      curve = {1,1,1,1,1,1,1,1,1,1,1}, pushback_index = 3 }
   H.assert.eq(m.actionable.frames, 8, "curve length minus index")
   H.assert.eq(m.actionable.certainty, "exact",
     "verified against the game tick by tick once the walk has begun")
@@ -445,7 +446,7 @@ H.test("moves panel: NO time-to-actionable is claimed before the curve moves", f
   -- The pinned curve length is not a wrong estimate of the answer, it is not
   -- an estimate of the answer at all -- measured pinned at 11 while the truth
   -- was 19. Reported as pending rather than as a number that is out by 8.
-  local m = MP.lanes{ blockstun = 13,
+  local m = MP.lanes{ stunned = true, blockstun = 13,
                       curve = {1,1,1,1,1,1,1,1,1,1,1}, pushback_index = 0 }
   H.assert.eq(m.actionable.certainty, "pending", "pending, not a figure")
   H.assert.eq(m.actionable.frames, nil, "and NO frame count is offered")
@@ -454,7 +455,8 @@ end)
 H.test("moves panel: a pending lane says so in its name", function()
   -- The lane still shows the curve length -- that is real, and it is what the
   -- pushback phase WILL be -- but it must not read as time-to-actionable.
-  local m = MP.lanes{ blockstun = 13, curve = {1,1,1}, pushback_index = 0 }
+  local m = MP.lanes{ stunned = true, blockstun = 13,
+                      curve = {1,1,1}, pushback_index = 0 }
   local env
   for _, l in ipairs(m.lanes) do if l.envelope then env = l end end
   H.assert.eq(env.kind, "pushback (pending)", "named for what it is")
@@ -462,8 +464,9 @@ H.test("moves panel: a pending lane says so in its name", function()
 end)
 
 H.test("moves panel: exact is only ever claimed once the walk has begun", function()
-  local walking = MP.lanes{ curve = {1,1,1,1}, pushback_index = 2 }
-  local pinned  = MP.lanes{ curve = {1,1,1,1}, pushback_index = 0, blockstun = 9 }
+  local walking = MP.lanes{ stunned = true, curve = {1,1,1,1}, pushback_index = 2 }
+  local pinned  = MP.lanes{ stunned = true, curve = {1,1,1,1},
+                            pushback_index = 0, blockstun = 9 }
   H.assert.eq(walking.actionable.certainty, "exact", "walk started -> exact")
   H.assert.eq(walking.actionable.frames, 2, "and the figure is the remainder")
   H.assert.eq(pinned.actionable.certainty, "pending", "not started -> pending")
@@ -473,6 +476,29 @@ H.test("moves panel: a neutral player has no lanes and no actionable claim", fun
   local m = MP.lanes{ blockstun = 0, hitfreeze = 0 }
   H.assert.eq(#m.lanes, 0, "nothing to draw")
   H.assert.eq(m.actionable, nil, "and nothing is asserted about being free")
+end)
+
+H.test("moves panel: a NEUTRAL player with a curve still projects nothing", function()
+  -- The bug this replaces: MOVE_STRENGTH_RECEIVED is 0 in neutral, so `curve`
+  -- is strength 0's table and `pushback_index` is 0 -- a full curve, every
+  -- frame, forever. Both idle players showed "pushback ? 11" on screen while
+  -- standing still. Status 1 == 2 is the gate.
+  local m = MP.lanes{
+    stunned = false, blockstun = 0, hitfreeze = 0,
+    curve = {1,1,1,1,1,1,1,1,1,1,1}, pushback_index = 0,
+  }
+  H.assert.eq(#m.lanes, 0, "a curve alone is not evidence of being in stun")
+  H.assert.eq(m.actionable, nil, "and nothing is claimed about acting")
+end)
+
+H.test("moves panel: the stun gate does not suppress a REAL stun", function()
+  -- Or the check above would pass by projecting nothing, ever.
+  local m = MP.lanes{
+    stunned = true, blockstun = 6,
+    curve = {1,1,1,1,1,1,1,1,1,1,1}, pushback_index = 2,
+  }
+  H.assert.eq(#m.lanes >= 2, true, "stun and envelope both drawn")
+  H.assert.eq(m.actionable.certainty, "exact", "and the exact claim survives")
 end)
 
 -- ---------------------------------------------------------------------
@@ -489,7 +515,7 @@ end)
 
 H.test("moves panel: every lane starts at the same x", function()
   -- If lanes were laid end to end the picture would be the summed model again.
-  local m = MP.lanes{ hitfreeze = 4, blockstun = 9,
+  local m = MP.lanes{ stunned = true, hitfreeze = 4, blockstun = 9,
                       curve = {1,1,1}, pushback_index = 0 }
   local rects = MP.layout(m, 40, 0, 90, 8, 2)
   for _, r in ipairs(rects) do

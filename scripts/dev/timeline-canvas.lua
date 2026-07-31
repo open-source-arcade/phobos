@@ -83,7 +83,7 @@ TimelineCanvas.PAD      = 7
 TimelineCanvas.LABEL_W  = 84
 TimelineCanvas.ROW_H    = 10
 TimelineCanvas.GAP      = 4
-TimelineCanvas.TITLE_H  = 13
+TimelineCanvas.TITLE_H  = 16
 TimelineCanvas.SIDE_GAP = 7
 
 -- Height a side will occupy. Measured BEFORE drawing so the backdrop can be
@@ -148,7 +148,7 @@ function TimelineCanvas.draw(sides)
   -- in the same place at any window scale. The top ~16% is health bars and the
   -- training HUD; the bottom ~12% is the input display. Sit between them.
   local x = math.floor(SW * 0.012)
-  local y = math.floor(SH * 0.175)
+  local y = math.floor(SH * 0.21)
   local w = math.floor(SW * 0.44)
 
   local total = 0
