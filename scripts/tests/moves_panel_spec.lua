@@ -271,3 +271,19 @@ H.test("moves panel: a HURT player gets NO estimated tail", function()
                           curve = {1,1,1,1}, pushback_index = 0, strength = 2 }
   H.assert.eq(blk[#blk].how, "estimate", "a block still projects its gap")
 end)
+
+H.test("moves panel: hitfreeze leads the timeline", function()
+  -- Hitfreeze freezes BOTH players and happens before any stun, so a
+  -- timeline that omits it is wrong at the moment of impact.
+  local segs = MP.project{ hitfreeze = 4, blockstun = 8,
+                           curve = {1,1,1}, pushback_index = 0, strength = 0 }
+  H.assert.eq(segs[1].kind, "hitfreeze", "it comes first")
+  H.assert.eq(segs[1].how, "live", "and it is a real RAM counter")
+  H.assert.eq(segs[2].kind, "blockstun", "stun follows it, not the reverse")
+end)
+
+H.test("moves panel: hitfreeze alone still projects", function()
+  local segs, total = MP.project{ hitfreeze = 3 }
+  H.assert.eq(#segs, 1, "frozen but not yet stunned is a real state")
+  H.assert.eq(total, 3, "and it has a duration")
+end)

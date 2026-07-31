@@ -79,6 +79,17 @@ local function read_side(base)
                 == MovesPanel.PROXIMITY_BLOCK,
     proxy_trigger = memory.readbyte(base + P.PROXY_BLOCK_TRIGGER) ~= 0,
     blockstun = memory.readbyte(base + 0x158),
+    hitfreeze = memory.readbyte(base + P.HITFREEZE_TIMER),
+    invuln = memory.readbyte(base + P.INVULN_TIMER),
+    throw_invuln = memory.readbyte(base + P.THROW_INVULN_TIMER),
+    -- The ATTACKER's half of frame advantage. Not projectable -- attack
+    -- recovery has no known encoding -- but its cancel windows are live.
+    attacking = memory.readbyte(base + P.IS_ATTACKING) ~= 0,
+    chain = memory.readbyte(base + P.CHAIN_FLAG) ~= 0,
+    cancel = memory.readbyte(base + P.CANCEL_TIMER) ~= 0,
+    -- Pushblock uses its OWN pushback timer, so the normal curve does not
+    -- describe what is happening while this is running.
+    pushblock = memory.readword(base + P.PUSH_BLOCK_PUSHBACK_TIMER),
     pushback_index = memory.readword(base + P.PUSHBACK_TIMER),
     strength = strength,
     curve = MoveData.pushback_curves[strength],
@@ -108,12 +119,15 @@ local function sample()
     p2 = read_side(MemoryMap.P2_BASE),
   }
 
-  -- Frame advantage falls straight out of the two projections: whoever is
-  -- free first is plus by the difference. It inherits the estimated segment's
-  -- uncertainty, which is why the panel says so next to it.
+  -- NOT frame advantage. project() models a DEFENDER; an attacker who is not
+  -- in stun projects to zero, so this difference is "how much longer one side
+  -- is stuck than the other", which equals advantage only when the attacker
+  -- is already free. Real advantage needs attack recovery, and that has no
+  -- known encoding -- docs/move-record-notes.md, still [OPEN]. Labelled for
+  -- what it is rather than what it would be nice to be.
   local _, t1 = MovesPanel.project(s.p1)
   local _, t2 = MovesPanel.project(s.p2)
-  if (t1 or 0) > 0 or (t2 or 0) > 0 then s.advantage = (t2 or 0) - (t1 or 0) end
+  if (t1 or 0) > 0 or (t2 or 0) > 0 then s.stun_delta = (t2 or 0) - (t1 or 0) end
 
   local ok, rec = pcall(MovesPanel.read_record, mem, base, extent)
   if ok then

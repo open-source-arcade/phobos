@@ -231,9 +231,32 @@ MovesPanel.ACTIONABLE_GAP = { [0] = 20, [1] = 20, [2] = 30, [3] = 38 }
 -- Status 2 (ACTION_SUB_STATE) value for the game's automatic guard.
 MovesPanel.PROXIMITY_BLOCK = 0x0C
 
+--[[ Timers the shared per-tick ladder at 0x02246E decrements.
+
+  That routine walks 0x147, 0x174, 0x143, 0x158, 0x1AB, 0x15E, 0x160, 0x162
+  and decrements each if non-zero -- so every one of them is a genuine
+  COUNTDOWN and its remaining frames are exact, not estimated. Worth stating
+  because 0x164 sits right next to several of them and is NOT one: it
+  ASCENDS, indexing a pushback curve, and was documented as a countdown for
+  years before that was corrected.
+]]
+MovesPanel.LADDER_TIMERS = {
+  { off = 0x147, label = "invuln" },
+  { off = 0x143, label = "throw invuln" },
+  { off = 0x174, label = "reversal" },
+}
+
 function MovesPanel.project(st)
   if not st then return {} end
   local segs = {}
+
+  -- HITFREEZE COMES FIRST and freezes BOTH players, so a timeline that skips
+  -- it is wrong at the exact moment of impact -- which is the moment anyone
+  -- is looking. investigate_move_advantage_sweep.lua subtracts these ticks
+  -- explicitly for the same reason.
+  if (st.hitfreeze or 0) > 0 then
+    segs[#segs + 1] = { kind = "hitfreeze", frames = st.hitfreeze, how = "live" }
+  end
 
   -- BLOCKING_OR_HIT_FLAG is 2 for both blocking and being hit -- an
   -- ambiguity this file has carried for a long time. ACTION_STATE resolves
@@ -253,7 +276,13 @@ function MovesPanel.project(st)
     end
   end
 
-  if #segs > 0 and not st.hurt then
+  -- The gap follows STUN, not hitfreeze. A player who is merely frozen is
+  -- not recovering from anything yet, and appending a recovery estimate
+  -- there would invent a segment out of a pause. (Caught by a spec that
+  -- expected one segment and got two.)
+  local stunned_at_all = (st.blockstun or 0) > 0
+    or (st.curve and (#st.curve - (st.pushback_index or 0)) > 0)
+  if stunned_at_all and not st.hurt then
     local gap = MovesPanel.ACTIONABLE_GAP[st.strength or 0]
     if gap then
       segs[#segs + 1] = { kind = "until actionable", frames = gap, how = "estimate" }
@@ -388,6 +417,15 @@ function MovesPanel.draw(st, ui)
       local flags = {}
       if ps.proximity then flags[#flags + 1] = "auto-guard" end
       if ps.proxy_trigger then flags[#flags + 1] = "forces proxy-block" end
+      if ps.attacking then flags[#flags + 1] = "attacking" end
+      if ps.chain then flags[#flags + 1] = "chain window" end
+      if ps.cancel then flags[#flags + 1] = "cancel window" end
+      if (ps.invuln or 0) > 0 then
+        flags[#flags + 1] = ("invuln %d"):format(ps.invuln) end
+      if (ps.throw_invuln or 0) > 0 then
+        flags[#flags + 1] = ("throw-invuln %d"):format(ps.throw_invuln) end
+      if (ps.pushblock or 0) > 0 then
+        flags[#flags + 1] = ("PUSHBLOCK %d -- curve n/a"):format(ps.pushblock) end
       local tail = #flags > 0 and ("   [" .. table.concat(flags, ", ") .. "]") or ""
       if #segs == 0 then
         tc(DIM, string.format("  %s  neutral%s", side:upper(), tail))
@@ -406,10 +444,16 @@ function MovesPanel.draw(st, ui)
       end
     end
   end
-  if st.advantage then
-    tc(st.advantage >= 0 and GREEN or RED, string.format(
-      "  frame advantage %+d   (only as good as the estimated segment)",
-      st.advantage))
+  -- NOT labelled "frame advantage". project() models a defender only, so an
+  -- attacker who is not in stun contributes zero and this becomes advantage
+  -- only once the attacker is already free. Attack recovery has no known
+  -- encoding, so the honest name is the difference in how long each side is
+  -- stuck.
+  if st.stun_delta then
+    tc(st.stun_delta >= 0 and GREEN or RED, string.format(
+      "  stun difference %+d f   (NOT frame advantage -- attack recovery is",
+      st.stun_delta))
+    tc(DIM, "     unencoded/[OPEN], and the estimated tail bounds this anyway)")
   end
 
   -- harvest -----------------------------------------------------------
