@@ -35,6 +35,7 @@
 
 local MemoryMap  = require 'scripts.state.memory-map'
 local MovesPanel = require 'scripts.dev.moves-panel'
+local MovesState = require 'scripts.dev.moves-state'
 local GameMemory = require 'scripts.utilities.game_memory'
 
 local P = MemoryMap.Player
@@ -60,45 +61,11 @@ local function thresholds_for(char_id)
   return out
 end
 
--- Per-player state for the projected timeline. Both players are read every
--- tick regardless of which one the rest of the panel is focused on -- the
--- timeline's whole value is seeing them side by side, since frame advantage
--- is the difference between the two.
-local function read_side(base)
-  local strength = memory.readbyte(base + P.MOVE_STRENGTH_RECEIVED)
-  -- BLOCKING_OR_HIT_FLAG is 2 for BOTH blocking and being hit; the ambiguity
-  -- is documented in memory-map.lua and has to be resolved elsewhere.
-  -- ACTION_STATE does it: the dword reads 0x02020400 while in hitstun.
-  local stunned = memory.readbyte(base + P.BLOCKING_OR_HIT_FLAG) == 2
-  local hurt = stunned and memory.readdword(base + P.ACTION_STATE) == 0x02020400
-  return {
-    stunned = stunned,
-    hurt = hurt,
-    -- Wakeup is its own ACTION_STATE dword, not an inference off the
-    -- ambiguous flag. Written by the state batch at 0x024996.
-    waking = memory.readdword(base + P.ACTION_STATE) == 0x02020200,
-    wakeup_timer = memory.readbyte(base + P.WAKEUP_TIMER),
-    -- The automatic guard, as its own Status 2 value rather than inferred.
-    proximity = memory.readbyte(base + P.ACTION_SUB_STATE)
-                == MovesPanel.PROXIMITY_BLOCK,
-    proxy_trigger = memory.readbyte(base + P.PROXY_BLOCK_TRIGGER) ~= 0,
-    blockstun = memory.readbyte(base + 0x158),
-    hitfreeze = memory.readbyte(base + P.HITFREEZE_TIMER),
-    invuln = memory.readbyte(base + P.INVULN_TIMER),
-    throw_invuln = memory.readbyte(base + P.THROW_INVULN_TIMER),
-    -- The ATTACKER's half of frame advantage. Not projectable -- attack
-    -- recovery has no known encoding -- but its cancel windows are live.
-    attacking = memory.readbyte(base + P.IS_ATTACKING) ~= 0,
-    chain = memory.readbyte(base + P.CHAIN_FLAG) ~= 0,
-    cancel = memory.readbyte(base + P.CANCEL_TIMER) ~= 0,
-    -- Pushblock uses its OWN pushback timer, so the normal curve does not
-    -- describe what is happening while this is running.
-    pushblock = memory.readword(base + P.PUSH_BLOCK_PUSHBACK_TIMER),
-    pushback_index = memory.readword(base + P.PUSHBACK_TIMER),
-    strength = strength,
-    curve = MoveData.pushback_curves[strength],
-  }
-end
+-- Moved to scripts/dev/moves-state.lua so a harness can exercise the SAME
+-- read path this panel uses. It could not before: this file is an entry point
+-- ending in app.run(), so a local here is unreachable from a test, and the
+-- read path was the untested half of the panel.
+local read_side = MovesState.read_side
 
 local ui = { show_p2 = false }
 local st, tally = nil, {}

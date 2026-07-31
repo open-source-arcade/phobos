@@ -64,6 +64,7 @@ local specs = {
   "frameskip_spec",
   "pointer_panel_spec",
   "moves_panel_spec",
+  "moves_state_spec",
   "sprite_map_spec",
   "sprite_explorer_spec",
   "anim_observations_spec",
