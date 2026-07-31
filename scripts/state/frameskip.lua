@@ -33,6 +33,27 @@
   drawn -- and knowing the pattern means it can be predicted rather than
   discovered by accident.
 
+  THE CONSEQUENCE, MEASURED: the logic clock RUNS FASTER THAN THE FRAME
+  CLOCK. A skipped tick is computed in addition to the drawn one inside
+  the same emulated frame, so 0xFF8081 advances more than once per frame
+  above speed 0. Measured over 64 emulated frames via
+  fbneo-rr/dev-scripts/spec_vsav_timeline_stress.lua:
+
+      speed 0:  64 frames -> 64 ticks   (1.000)   skip flag set  0/64
+      speed 8:  64 frames -> 85 ticks   (1.328)   skip flag set 22/64
+
+  i.e. 4 ticks per 3 drawn frames at "turbo 3", and `frames +
+  skip-flagged` accounts for the tick count exactly. Anything sampling
+  once per emulated frame therefore MISSES a quarter of the game's
+  ticks at speed 8 -- which is what frameskip-service.lua exists to
+  avoid, and what fbneo-rr's C++ timeline recorder currently does not
+  (docs/vsav-timeline-recorder-findings.md over there).
+
+  Mind the denominator, per CLAUDE.md: the per-TICK skip rate at speed 8
+  is 8/32 = 0.250, but measured per emulated frame it is 22/64 = 0.344.
+  Both are right about different things; comparing one to the other is
+  what sent an earlier investigation hunting a decoding bug.
+
   Regenerate/audit with tools/frameskip_from_rom.py.
 ]]
 
