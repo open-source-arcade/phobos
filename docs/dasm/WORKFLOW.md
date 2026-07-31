@@ -47,6 +47,21 @@ thresholds in prose for years.
 
 ---
 
+### A hedged annotation is a hypothesis, not a finding
+
+If a Ghidra label ends in `?` — `character_attack_sounds?`, `VBlankHandler?` —
+someone was guessing. **If your conclusion depends on it, decode the callee.**
+
+This is not hypothetical. In a controlled test of this document, two agents
+decoded the same 8-byte record behind animation frame `+0x16`, reaching
+`0x0BF41A` (`character_attack_sounds?`). One accepted the label; the other
+overrode it as an object-spawn table and built a four-step conclusion on top.
+
+Following the call settles it in two hops: `0x004CE2` → `0x003316` computes a
+screen-X delta, clamps it to `[0, 0x17F]` (383 = the CPS2 screen width) and
+indexes a byte table that ramps monotonically 9 → 23. Fifteen stereo pan
+positions. **It is audio.** The question mark was doing real work.
+
 ## 1. Pick the right image. Getting this wrong returns plausible garbage.
 
 ```python
@@ -109,53 +124,48 @@ to 0.258.
 
 ## 4. Finding every site of a pattern
 
-Search the true image for the byte signature of the distinctive instruction:
+Search the true image for the byte signature of the distinctive instruction,
+then **apply a discriminator**, because a signature alone is not evidence.
 
-```python
-img = bytes(G.dump(0x000000, 0x100000))
-sites = [i for i in range(len(img)-4) if img[i:i+4] == bytes([0xB2,0x6E,0x01,0x30])]
-```
+The discriminator is not a judgement call. Find it mechanically:
 
-**Then apply a discriminator, because a signature alone is not evidence.**
-`cmp.w 0x130(a6),d1` matches 30 places and **12 are not what you want** — a
-camera test in shared engine code, where `A6` is `SYSTEM_BASE`, sitting above a
-`jmp (pc,d1.w)` switch whose offset entries read as a perfectly plausible
-3-word threshold table. That published a wrong per-character table.
+1. Take the handful of matches you are *sure* about.
+2. Ask what they all end with, or all reach. Usually a `jmp`/`jsr` to a
+   specific routine.
+3. Require it of every candidate.
 
-A good discriminator is *structural and unambiguous*: here, "the block ends by
-jumping to one of the two animation loaders". Nothing else does.
+Worked example: `cmp.w 0x130(a6),d1` matches 30 places and **12 are not
+proximity dispatch** — a camera test in shared engine code where `A6` is
+`SYSTEM_BASE`, sitting above a `jmp (pc,d1.w)` switch whose offset entries read
+as a plausible 3-word threshold table. All the real ones end by jumping to one
+of two animation loaders. Nothing else does. That filter is exact.
 
-Two decoding traps that will bite while doing this:
+Two decoding traps while doing this:
 
-- **Widen your register scan.** Searching only `d1` missed an entire second
-  system (Zabel's fused dash dispatch uses `d2`), and reported him as having
-  no proximity dispatch at all.
+- **Widen the register scan.** Searching only `d1` missed a whole second
+  system (Zabel's fused dash dispatch uses `d2`) and reported him as having
+  none.
 - **The PC-relative brief extension word's displacement is the LOW 8 BITS,
-  signed** — not all 16. Reading 16 bits agrees by luck wherever the high byte
-  is zero, which was every site checked first, then silently pointed `0x10000`
-  past the table on the one fused site.
-
----
+  signed** — not all 16. Reading 16 agrees by luck wherever the high byte is
+  zero, which was every site checked first.
 
 ## 5. Attributing code to a character
 
-Use the per-character anchors, which are the only one-per-character code labels:
+Use the per-character anchors — the only one-per-character code labels:
 
 ```
-<XX>_Handle_Special_Attempt   -- 16 of them, one per character, plus OB
+<XX>_Handle_Special_Attempt
 ```
 
 A site belongs to the character whose anchor is the **next one above it**.
 
 **This rule has no lower bound for the first character.** Everything from
-`0x000000` up to Bulleta's anchor — all shared engine code — gets attributed to
-her unless you also apply a discriminator. That is precisely how the wrong
-table got published.
+`0x000000` up to Bulleta's anchor — all shared engine code — is attributed to
+her unless you also apply step 4's discriminator. That is exactly how a wrong
+per-character table got published.
 
 Validate the rule before trusting it: it should place Demitri's dispatch in
 Demitri's block, and his thresholds are independently published on the wiki.
-
----
 
 ## 6. Write the listing, with byte columns
 
@@ -207,6 +217,24 @@ repo has shipped one of those before.
   end is rediscovered at full price.
 
 ---
+
+## Two behaviours that mattered more than any rule here
+
+This document was tested: two agents, same task, one given it and one denied
+it. Both were byte-accurate; both scored full marks on a pre-registered oracle.
+**The agent WITH the document made the more consequential error.**
+
+What separated them was not knowledge, it was restraint — and neither behaviour
+was in the doc until now:
+
+1. **Refuse to publish what you cannot bound.** The control declined to give
+   projectile record counts at all, because the terminator heuristic overruns
+   into the next block and nothing bounds those tables from behind. A count with
+   a caveat still gets quoted without the caveat.
+2. **Grade your own corroboration.** It ran a structural cross-check, measured
+   it against a control, found 8,384/8,445 versus 8,307/8,445 — and reported it
+   as *too weak to be evidence, read the code instead*. That is the honest call,
+   and it is the opposite of what a plausible number invites.
 
 ## The recurring failure, stated once
 
