@@ -3491,3 +3491,70 @@ which is what that binding calls -- is subject to the same thing. So
 Lua side. `[OPEN]` whether the native read passes its self-check in-game has
 not been observed yet; the failure mode is a visible fallback, not a wrong
 number.
+
+---
+
+## Phase 33: +0x140 discriminates block/hit/knockdown; both ACTION_STATE sentinels do not `[MEASURED]`
+
+`scripts/investigate_state_bytes.lua`. Three scenarios in one run, recording
+the defender's Status 1 / Status 2 / LANDED_STATE / `+0x140` every tick and
+reporting the DISTINCT combinations. The knockdown uses Demitri's `2HK`
+(Phase 25) driven by P1, so the defender there is P2 -- the previous attempt
+used Morrigan's crouching HK, which merely traded as a normal hit and would
+have read as a disproof if the probe had not gated on it.
+
+### The result, and it is disjoint
+
+```
+  scenario     +0x140 observed        0x02020400 "hit"   0x02020200 "waking"
+  block        2 only        (x27)    fires  (1 tick)    fires  (1 tick)
+  hit          0 only                 fires  (2 ticks)   fires  (2 ticks)
+  knockdown    4 (x120), 10 (x44)     never              fires  (2 ticks)
+```
+
+**Both committed sentinels are useless as discriminators.** `0x02020400`
+("currently hit") fires while BLOCKING and never fires during the knockdown.
+`0x02020200` ("waking up") fires in all three, including an ordinary block.
+Phase 28 predicted this from the dword's byte decomposition; this measures it
+across the situations the panel actually labels.
+
+**`+0x140` separates all three cleanly**, and the sets do not overlap:
+
+```
+  0  -> being hit          (index 0 -> case_0,  0x024836)
+  2  -> blocking           (index 2 -> case_1,  0x024A22)
+  4  -> knockdown          (index 4 -> case_2,  0x024B24)
+  10 -> knockdown, later   (index 0x0A -> case_5, 0x024E5C)
+```
+
+which is consistent with Phase 29: it is a sub-state INDEX into the 28-entry
+table at `0x0247FE`, and those are the handlers those indices select. Four of
+the 28 are now attached to an observed situation.
+
+That also rehabilitates half of the old `P1_GUARDING` name -- the byte really
+is 2 exactly when guarding -- while confirming the name is still wrong: it is
+an index whose value happens to be 2 there, not a boolean.
+
+### LANDED_STATE depth tracks severity
+
+```
+  block      0 -> 2
+  hit        0 -> 2 -> 4
+  knockdown  0 -> 2 -> 4 -> 6 -> 8
+```
+
+The `addq.b #2, 0x7(a6)` progression decoded in Phase 30, seen running. A
+knockdown simply goes further through the same ladder.
+
+### What this fixes
+
+`hurt` should be `+0x140 == 0` while stunned, not a dword compare, and
+`waking` needs `+0x140` in the knockdown set rather than `0x02020200`. Both
+labels currently ride on tests that fire in every situation.
+
+`[OPEN]` -- one character per role and one move per scenario: Demitri blocking
+and being hit by Morrigan's HP, Morrigan knocked down by Demitri's 2HK. The
+mapping is disjoint across three scenarios, which is stronger than the single
+samples that produced this document's retractions, but "one character's
+arrangement published as a property of the game" is the recurring failure here.
+Confirm on a second attacker before treating the four indices as roster-wide.
