@@ -1,0 +1,379 @@
+#!/usr/bin/env python3
+"""Resolve CPS2 jump tables, which Ghidra's analyzer does not understand.
+
+WHY THIS EXISTS
+    Ghidra mis-analyses both of VSAV's dispatch idioms. For the second it
+    decides the program has a global jump table, marks the data as pointers,
+    and makes a mess (MBD, 2023-12-16). The practical consequence for us is
+    that a jump-table TARGET has no xrefs at all: the table stores
+    self-relative 16-bit offsets, so the target address never appears
+    literally anywhere in the image.
+
+    That is not a theoretical gap. Trying to find what invokes
+    `0x025FBA RecoverFromHitstun` -- the routine that ends block/hit stun --
+    a scan of the entire true image below 0x100000 for jsr.l/jmp.l/bsr.w/bsr.b
+    found ZERO callers, and the search was abandoned as a dead end. It is
+    reached through pattern 1 below.
+
+THE TWO PATTERNS
+
+  1. PC-relative offset table (this file resolves it):
+
+        move.b  (d16,A6),D0
+        move.w  (d8,PC,D0.w),D1      ; D1 = 16-bit SIGNED offset from table
+        jmp     (d8,PC,D1.w)         ; target = table_base + D1
+
+     Both the `move.w` and the `jmp` name the SAME table base. Entries are
+     signed 16-bit offsets relative to that base.
+
+  2. Absolute pointer table (--pattern2 --resolve):
+
+        move.b  0x382(A6),D0         ; CHAR_ID -- checked, not assumed
+        lsl.w   #2,D0
+        movea.l #imm32,A0
+        movea.l (A0,D0.w),A0
+        jmp     (A0)
+
+     The one that confuses Ghidra worst -- it concludes the program has a
+     global jump table and marks the data as pointers. Only 20 sites, and all
+     of them are per-character handler tables in 0x0BDxxx/0x0BFxxx.
+
+     THE ENTRY COUNT IS NOT 16. Reading 16 truncates exactly at the specials.
+     The tables are 0x80 apart = 32 longwords, and ids 0x10..0x1B ALIAS to
+     their base character's handler: Dark Gallon (0x12) -> Gallon's case_2,
+     Oboro (0x18) -> Bishamon's case_8. That aliasing is the interesting part
+     and a 16-row read hides it completely.
+
+THE ADDRESSING TRAP, WHICH IS ALREADY DOCUMENTED AND STILL EASY TO GET WRONG
+    The (d8,PC,Xn) brief extension word's displacement is the LOW 8 BITS,
+    SIGNED -- not all 16. Reading 16 agrees by luck wherever the high byte is
+    zero, which is most of the early image. See docs/dasm/WORKFLOW.md §4.
+    The base is the address OF THE EXTENSION WORD, not of the opcode.
+
+WHERE A TABLE ENDS
+    Not guessed: the first entry whose target is ODD. A 68000 cannot execute
+    at an odd address, so an odd target is past the end. This reproduces the
+    independently-derived result for Status 1 -- 11 entries, with index 0x16
+    landing on the odd address 0x0225A1 (docs/move-record-notes.md Phase 24).
+    Targets outside the program image end it too.
+
+    Run --selftest to check that invariant before trusting any output.
+
+USAGE
+    tools/jump_tables.py --selftest              # validate against Status 1
+    tools/jump_tables.py --scan                  # every pattern-1 table
+    tools/jump_tables.py --at 0x022456           # resolve one dispatch
+    tools/jump_tables.py --find 0x025FBA         # which table reaches this?
+    tools/jump_tables.py --pattern2              # locate pattern-2 sites
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ghidra_rom as G  # noqa: E402
+
+IMAGE_LO, IMAGE_HI = 0x000000, 0x100000
+
+# jmp (d8,PC,Xn) -- opcode 0100 1110 1111 1011
+JMP_PCIDX = b"\x4e\xfb"
+# jmp (An) -- 0100 1110 1101 0nnn ; 0x4ED0..0x4ED7
+JMP_AN = {0x4ED0 + n for n in range(8)}
+# movea.l #imm32,An -- 0010 nnn 001 111 100 -> 0x207C | (n << 9)
+MOVEA_IMM = {0x207C | (n << 9) for n in range(8)}
+
+
+def s8(b: int) -> int:
+    return b - 0x100 if b & 0x80 else b
+
+
+def s16(v: int) -> int:
+    return v - 0x10000 if v & 0x8000 else v
+
+
+def load_image() -> bytes:
+    # TRUE / decrypted image: we are reading INSTRUCTIONS. Using the data view
+    # below 0x100000 returns different bytes entirely and would look plausible.
+    return bytes(G.dump(IMAGE_LO, IMAGE_HI))
+
+
+def table_base_for_jmp(img: bytes, addr: int) -> int | None:
+    """Table base for a `jmp (d8,PC,Xn)` at `addr`."""
+    if img[addr : addr + 2] != JMP_PCIDX:
+        return None
+    ext_addr = addr + 2
+    disp = s8(img[ext_addr + 1])
+    return ext_addr + disp
+
+
+def resolve_table(img: bytes, base: int, cap: int = 64) -> list[int]:
+    """Entries are signed 16-bit offsets from `base`. Stops at the first odd
+    or out-of-image target -- see WHERE A TABLE ENDS."""
+    out: list[int] = []
+    for i in range(cap):
+        off_at = base + i * 2
+        if off_at + 2 > len(img):
+            break
+        target = base + s16(int.from_bytes(img[off_at : off_at + 2], "big"))
+        if target % 2 or not (IMAGE_LO <= target < IMAGE_HI):
+            break
+        out.append(target)
+    return out
+
+
+def find_dispatches(img: bytes) -> list[tuple[int, int]]:
+    """(jmp_addr, table_base) for every pattern-1 dispatch."""
+    found, i = [], 0
+    while True:
+        i = img.find(JMP_PCIDX, i)
+        if i == -1:
+            break
+        if i % 2 == 0:
+            base = table_base_for_jmp(img, i)
+            if base is not None and IMAGE_LO <= base < IMAGE_HI:
+                found.append((i, base))
+        i += 2
+    return found
+
+
+# `move.b (d16,A6),Dn` -- 0001 nnn 000 101 110 -> 0x1028 | (n << 9)
+MOVE_B_A6_DISP = {0x102E | (n << 9) for n in range(8)}
+
+
+def index_is_char_id(img: bytes, site: int, window: int = 16) -> bool:
+    """Is the index register loaded from CHAR_ID (player+0x382)?
+
+    A DISCRIMINATOR, not a vibe (WORKFLOW.md §4). Without it, "these tables are
+    indexed by character" is an assumption that happens to fit the sites looked
+    at first -- which is the shape of nearly every retraction in this project.
+    Requires a `move.b 0x382(a6),Dn` within a short window before the load.
+    """
+    for k in range(site - window, site, 2):
+        if k < 0:
+            continue
+        if int.from_bytes(img[k : k + 2], "big") in MOVE_B_A6_DISP:
+            if int.from_bytes(img[k + 2 : k + 4], "big") == 0x0382:
+                return True
+    return False
+
+
+def find_pattern2(img: bytes) -> list[tuple[int, int, bool]]:
+    """(site, imm32, index_is_char_id) for `movea.l #imm32,An` .. `jmp (An)`."""
+    hits = []
+    for i in range(0, len(img) - 12, 2):
+        op = int.from_bytes(img[i : i + 2], "big")
+        if op not in MOVEA_IMM:
+            continue
+        imm = int.from_bytes(img[i + 2 : i + 6], "big")
+        if not (IMAGE_LO <= imm < 0x400000):
+            continue
+        # `jmp (An)` within a few instructions of the load.
+        for j in range(i + 6, min(i + 18, len(img) - 2), 2):
+            if int.from_bytes(img[j : j + 2], "big") in JMP_AN:
+                hits.append((i, imm, index_is_char_id(img, i)))
+                break
+    return hits
+
+
+def table_entry_bound(imm: int, all_bases: list[int]) -> int:
+    """UPPER BOUND on entry count, from the gap to the next known table.
+
+    Deliberately a bound and not a count. The gap only says where the next
+    table WE FOUND begins -- an unfound table in between would make the real
+    table shorter. Refusing to state a count we cannot bound is the rule that
+    kept a projectile-record figure out of the wiki (WORKFLOW.md).
+
+    Do NOT use 16. char_id runs past the 16 main slots -- game_memory.lua has
+    Dark Gallon at 0x12 and Oboro at 0x18 -- so a 16-row read truncates exactly
+    at the specials, which is where every previous generalisation in this
+    project died.
+    """
+    later = [b for b in all_bases if b > imm]
+    gap = (min(later) - imm) if later else 0x80
+    return max(1, min(gap // 4, 32))
+
+
+def roster() -> dict:
+    """char_id -> name, PARSED from scripts/utilities/game_memory.lua.
+
+    Not restated here. That file owns the mapping (CLAUDE.md), and a
+    hand-written copy in this repo once had Demitri and Morrigan inverted,
+    which armed one character's breakpoints while driving the other's inputs
+    for a whole run.
+
+    Caveat kept rather than resolved: char_id 0x0B is PHASE-DEPENDENT -- it is
+    Random Select on the character-select screen and Zabel in a match, and
+    game_memory.lua records the select-screen meaning. These tables are indexed
+    in-match, so treat index 11 with suspicion rather than as a name.
+    """
+    src = Path(__file__).resolve().parent.parent / "scripts/utilities/game_memory.lua"
+    names: dict[int, str] = {}
+    for line in src.read_text().splitlines():
+        line = line.strip()
+        if line.startswith("[0x") and "=" in line:
+            key, val = line.split("=", 1)
+            try:
+                idx = int(key.strip().strip("[]"), 16)
+            except ValueError:
+                continue
+            name = val.strip().strip(",").strip('"')
+            if name:
+                names[idx] = name
+    return names
+
+
+ROSTER = roster()
+
+
+def resolve_pattern2(imm: int, count: int = 16) -> list[int]:
+    """Longword pointers out of a pattern-2 table.
+
+    *** THESE TABLES ARE DATA, AND THEY LIVE BELOW 0x100000. *** They must be
+    read through the DATA view, never the instruction view -- below 0x100000
+    the two images differ in 1,044,428 of 1,048,576 bytes, and the wrong one
+    returns plausible garbage rather than an error (CLAUDE.md, WORKFLOW.md §1).
+    Every observed pattern-2 immediate so far is in 0x0BDxxx/0x0BFxxx, i.e.
+    squarely inside that range, so this is the common case and not an edge one.
+
+    16 entries by default: every table found so far is indexed by CHAR_ID
+    (player+0x382), and the roster is 16.
+    """
+    raw = bytes(G.dump_data(imm, imm + count * 4))
+    return [int.from_bytes(raw[i * 4 : i * 4 + 4], "big") for i in range(count)]
+
+
+def annotations() -> dict:
+    for name in ("vsavj-hw.json", "vsavj.json"):
+        p = Path("/home/nbee/dev/anita/fbneo-rr/annotations") / name
+        if p.exists():
+            return json.load(open(p))
+    return {}
+
+
+def label_for(ann: dict, addr: int) -> str:
+    e = ann.get(f"{addr:06X}")
+    if e and e.get("label"):
+        return e["label"]
+    for back in range(0, 0x200, 2):
+        e = ann.get(f"{addr - back:06X}")
+        if e and e.get("label"):
+            return f"{e['label']}+0x{back:X}"
+    return ""
+
+
+def selftest(img: bytes) -> int:
+    """The invariant must be shown to fail, not just to pass."""
+    ok = True
+    base = table_base_for_jmp(img, 0x022456)
+    if base != 0x02245A:
+        print(f"FAIL: Status 1 table base {base and hex(base)} != 0x02245A")
+        ok = False
+    entries = resolve_table(img, 0x02245A)
+    if len(entries) != 11:
+        print(f"FAIL: Status 1 resolved {len(entries)} entries, expected 11")
+        ok = False
+    else:
+        print(f"ok  Status 1 table at 0x02245A -> 11 entries (independently "
+              f"derived in Phase 24)")
+    # The terminator must be the documented odd address, or the stop rule is
+    # coincidence rather than a rule.
+    twelfth = 0x02245A + s16(int.from_bytes(img[0x02245A + 22 : 0x02245A + 24], "big"))
+    if twelfth % 2 == 0:
+        print(f"FAIL: entry 12 is 0x{twelfth:06X}, even -- the stop rule did not fire")
+        ok = False
+    else:
+        print(f"ok  entry 12 resolves to odd 0x{twelfth:06X}, terminating the table")
+    # Reading the displacement as 16 bits instead of 8 must give a DIFFERENT,
+    # wrong answer somewhere -- otherwise the trap is untested here.
+    wrong = 0x022458 + int.from_bytes(img[0x022458 : 0x022458 + 2], "big")
+    print(f"{'ok ' if wrong != 0x02245A else 'FAIL'} 16-bit misread gives "
+          f"0x{wrong:06X}, not 0x02245A -- the low-8-bits rule is load-bearing")
+    return 0 if ok else 1
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--scan", action="store_true")
+    ap.add_argument("--at")
+    ap.add_argument("--find")
+    ap.add_argument("--pattern2", action="store_true")
+    ap.add_argument("--resolve", action="store_true",
+                    help="with --pattern2: read the per-character pointer table (DATA view)")
+    ap.add_argument("--cap", type=int, default=64)
+    a = ap.parse_args()
+
+    img = load_image()
+    ann = annotations()
+
+    if a.selftest:
+        return selftest(img)
+
+    if a.at:
+        addr = int(a.at, 16)
+        base = table_base_for_jmp(img, addr)
+        if base is None:
+            print(f"0x{addr:06X} is not a `jmp (d8,PC,Xn)`")
+            return 1
+        print(f"dispatch 0x{addr:06X} -> table 0x{base:06X}")
+        for i, t in enumerate(resolve_table(img, base, a.cap)):
+            print(f"  [{i*2:#04x}] 0x{t:06X}  {label_for(ann, t)}")
+        return 0
+
+    if a.find:
+        want = int(a.find, 16)
+        hits = 0
+        for jmp_at, base in find_dispatches(img):
+            for i, t in enumerate(resolve_table(img, base, a.cap)):
+                if t == want:
+                    hits += 1
+                    print(f"0x{want:06X} is entry [{i*2:#04x}] of the table at "
+                          f"0x{base:06X}, dispatched by jmp at 0x{jmp_at:06X}"
+                          f"  {label_for(ann, jmp_at)}")
+        if not hits:
+            print(f"0x{want:06X} is not a pattern-1 target "
+                  f"(try --pattern2, or it is reached another way)")
+        return 0
+
+    if a.pattern2:
+        sites = find_pattern2(img)
+        bases = sorted({imm for _, imm, _ in sites})
+        for site, imm, by_char in sites:
+            flag = "char_id-indexed" if by_char else "INDEX UNVERIFIED"
+            print(f"0x{site:06X}  movea.l #0x{imm:06X},An ... jmp (An)   "
+                  f"[{flag}]  {label_for(ann, site)}")
+            if a.resolve:
+                if not by_char:
+                    print("     skipped: index register is not loaded from CHAR_ID,"
+                          " so a per-character read would be a guess")
+                    continue
+                n = table_entry_bound(imm, bases)
+                print(f"     up to {n} entries (bounded by the gap to the next"
+                      f" known table, NOT a confirmed count)")
+                for i, t in enumerate(resolve_pattern2(imm, n)):
+                    ok = IMAGE_LO <= t < 0x400000 and t % 2 == 0
+                    name = ROSTER.get(i, "")
+                    tag = name if name else f"id 0x{i:02X} (unnamed)"
+                    print(f"     {tag:<22} 0x{t:06X}"
+                          f"{'' if ok else '  <- implausible, likely past the end'}"
+                          f"  {label_for(ann, t) if ok else ''}")
+        return 0
+
+    if a.scan:
+        d = find_dispatches(img)
+        print(f"{len(d)} pattern-1 dispatches")
+        for jmp_at, base in d:
+            ents = resolve_table(img, base, a.cap)
+            print(f"  jmp 0x{jmp_at:06X}  table 0x{base:06X}  "
+                  f"{len(ents):3} entries  {label_for(ann, jmp_at)}")
+        return 0
+
+    ap.print_help()
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

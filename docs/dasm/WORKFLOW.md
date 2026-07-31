@@ -149,6 +149,54 @@ Two decoding traps while doing this:
   signed** — not all 16. Reading 16 agrees by luck wherever the high byte is
   zero, which was every site checked first.
 
+## 4b. Jump tables: why a target can have ZERO xrefs
+
+**Ghidra does not understand either of VSAV's dispatch idioms.** This is not a
+quirk of our project — it was reported by MBD in 2023 and is the main thing
+wrong with the analyzer on CPS2. Budget for it.
+
+The consequence that will bite you: **a jump-table target has no
+cross-references at all.** Searching the image for the address finds nothing,
+because the tables store *offsets*, not addresses.
+
+That already cost a session here. Looking for what invokes `0x025FBA
+RecoverFromHitstun`, a scan of the whole true image below `0x100000` for
+`jsr.l` / `jmp.l` / `bsr.w` / `bsr.b` returned **zero** callers and the lead was
+written off as a dead end. Nothing was wrong with the scan; the routine is
+simply not reached that way.
+
+```
+1.  PC-relative offset table          2.  Absolute pointer table
+    move.b  (d16,A6),D0                   move.b  0x382(A6),D0   ; CHAR_ID
+    move.w  (d8,PC,D0.w),D1               lsl.w   #2,D0
+    jmp     (d8,PC,D1.w)                  movea.l #imm32,A0
+                                          movea.l (A0,D0.w),A0
+                                          jmp     (A0)
+```
+
+`tools/jump_tables.py` resolves both — `--scan`, `--at`, `--find`,
+`--pattern2 --resolve`, and `--selftest` first. There are **1,413** pattern-1
+dispatches and **20** pattern-2 sites.
+
+Four traps, every one of which produces plausible output rather than an error:
+
+- **The `(d8,PC,Xn)` displacement is the LOW 8 BITS, signed.** Reading 16
+  agrees by luck wherever the high byte is zero. The base is the address of
+  the **extension word**, not of the opcode. Misreading it turns table
+  `0x02245A` into `0x02345A`, which still disassembles.
+- **A table ends at the first ODD target.** A 68000 cannot execute there. This
+  is a rule, not a heuristic, and it independently reproduces the Status 1
+  result: 11 entries, terminating on `0x0225A1`.
+- **Pattern-2 tables are DATA below `0x100000`.** Read them with `dump_data()`.
+  The instruction view of that region is different bytes entirely.
+- **Pattern-2 tables are NOT 16 entries.** They are `0x80` apart = 32
+  longwords, and ids `0x10`–`0x1B` alias to their base character's handler —
+  Dark Gallon (`0x12`) → Gallon's, Oboro (`0x18`) → Bishamon's. A 16-row read
+  truncates exactly at the specials, which is where nearly every generalisation
+  in this project has died. Verify the index really is `CHAR_ID` before
+  labelling rows with character names; `index_is_char_id()` is the mechanical
+  discriminator, and it reports `INDEX UNVERIFIED` rather than guessing.
+
 ## 5. Attributing code to a character
 
 Use the per-character anchors — the only one-per-character code labels:
