@@ -86,9 +86,43 @@ def save(g: dict) -> None:
     GRAPH.write_text(json.dumps(g, indent=2, sort_keys=True) + "\n")
 
 
-def ingest(path: Path, g: dict) -> int:
+def run_verdict(text: str) -> tuple[bool, str]:
+    """Did the run that produced this log actually pass its own checks?
+
+    A CAPTURE WITH NO SANITY IS NOT DATA. The probe already gates on things
+    like "a knockdown sub-state was really entered" and "the attacker really
+    left the ground" - and without this, a run where the sweep whiffed would
+    still emit a tidy EDGE list describing an interaction that never happened,
+    and it would be merged into the accumulating graph indistinguishably from a
+    good one. Poisoning a coverage artifact is worse than recording nothing,
+    because the number keeps going up.
+    """
+    m = re.search(r"SUMMARY:\s*(\d+)\s*passed,\s*(\d+)\s*failed", text)
+    if not m:
+        return False, "no SUMMARY line - the run did not finish"
+    passed, failed = int(m.group(1)), int(m.group(2))
+    if passed == 0:
+        return False, "0 checks passed - the run proved nothing"
+    if failed:
+        return False, f"{failed} check(s) failed"
+    return True, f"{passed} passed, 0 failed"
+
+
+def ingest(path: Path, g: dict, force: bool = False) -> int:
+    text = path.read_text(errors="replace")
+    ok, why = run_verdict(text)
+    print(f"run verdict: {why}")
+    if not ok and not force:
+        print("REFUSED - not merging a run that did not pass its own checks.")
+        print("           re-run it, or pass --force if you know why it failed")
+        print("           and want the edges anyway.")
+        return 0
+    if not ok:
+        print("forced: merging anyway, and recording that this run was unclean")
+        g.setdefault("unclean_runs", 0)
+        g["unclean_runs"] += 1
     n = 0
-    for line in path.read_text(errors="replace").splitlines():
+    for line in text.splitlines():
         m = re.match(r"^\s*EDGE (\d+) (\d+) (\d+) (\d+) (\d+)\s*$", line)
         if m:
             a, b, dwell, st1, landed = (int(x) for x in m.groups())
@@ -174,12 +208,14 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ingest", type=Path, help="probe log containing EDGE lines")
     ap.add_argument("--report", action="store_true")
+    ap.add_argument("--force", action="store_true",
+                    help="merge even if the run failed its own checks")
     a = ap.parse_args()
     if not a.ingest and not a.report:
         ap.error("give --ingest and/or --report")
     g = load()
     if a.ingest:
-        n = ingest(a.ingest, g)
+        n = ingest(a.ingest, g, a.force)
         save(g)
         print(f"ingested {n} edge line(s) from {a.ingest}\n")
     if a.report:
