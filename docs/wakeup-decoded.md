@@ -1,0 +1,172 @@
+# Wakeup, reconstructed from the ROM — and what a live capture says
+
+Markers as elsewhere in this repo: `[ROM]` decoded from instructions,
+`[MEASURED]` observed live, `[OPEN]` a known unknown. Nothing here is
+inference dressed as fact; where the ROM and the capture disagree, both are
+stated.
+
+Disassembly is `r2 -a m68k -e cfg.bigendian=true` over
+`.ghidra-cache/program-image-true.bin` — the **code** view, which is the only
+correct one below `0x100000`.
+
+---
+
+## 1. There are three nested state machines, not one `[ROM]`
+
+Wakeup is not a timer. It is `LANDED_STATE` (`player+0x007`) driving a
+dispatch, nested inside `MOVE_SUBSTATE` (`player+0x140`), with the sub-state
+handler containing *another* `LANDED_STATE` dispatch of its own.
+
+| dispatch | at | table | entries | reached from |
+|---|---|---|---|---|
+| A | `0x024A22` | `0x024A2E` | 4 (states 0,2,4,6) | the `0x024996` "Wake-Up Status" path |
+| B | `0x024B24` | `0x024B30` | 8 (states 0..14) | `[OPEN]` — but this is the one seen live |
+| C | `0x025D4C` | `0x025D58` | 4 (states 0,2,4,6) | inside `MOVE_SUBSTATE` handler 48 |
+
+All three are the same shape — `move.b 0x7(a6),d0 / move.w tbl(pc,d0.w),d1 /
+jmp tbl(pc,d1.w)` — indexing by the **raw byte**, so the byte is 2× the case
+index.
+
+**Table lengths were read, not assumed.** The "min offset / 2" rule gives an
+*odd* (unreachable) target for both A and B if applied naively across every
+word. Taking only the coherent ascending prefix, A is 4 entries and B is 8 —
+and in both cases the first handler begins exactly where the table ends,
+which is the check that confirms it.
+
+## 2. `0x024996` "Wake-Up Status" — what actually sets the wakeup sub-state `[ROM]`
+
+```
+024996  move.l #$02020200,$4(A6)   ACTION_STATE: +4=02 +5=02 +6=02 +7=00
+02499E  eori.b #1,$5D(A6)
+0249A4  move.b #$FF,$38(A6)        AIR_STATE = 0xFF   (airborne)
+0249AA  clr.b  $190(A6)            DARK_FORCE_ON_CRAB
+0249AE  move.b #3,$54(A6)          GET_HIT_TYPE = 3
+0249B4  move.b #0,$5A(A6)
+0249BA  move.b #$30,$140(A6)       MOVE_SUBSTATE = 48   <-- the wakeup sub-state
+0249C0  move.b #1,$117(A6)         THROW_TECH_FAILED = 1
+0249C6  clr.b  $11B(A6)
+0249CA  clr.b  $145(A6)
+0249CE  movea.w $32(A6),A4         opponent
+0249D2  move.l $10(A4),D0          opponent X
+0249D6  sub.l  $10(A6),D0          minus my X
+0249DA  asr.l  #5,D0               /32
+0249DC  move.l D0,$40(A6)          X_VELOCITY  = dx/32
+0249E0  asr.l  #7,D0
+0249E2  neg.l  D0
+0249E4  move.l D0,$48(A6)          X_ACCELERATION = -(dx/4096)
+0249E8  move.l #$00050000,$44(A6)  Y_VELOCITY = 327680 = 5.00 px/tick up
+0249F0  move.l #$FFFFB000,$4C(A6)  Y_ACCELERATION = -20480 = -0.3125
+```
+
+**This settles a standing `[OPEN]`.** `docs/handoff-scenario-pipeline.md` §5.3
+recorded: *"`+0x140 == 48`: one writer (`0x0249BA`, unlabelled), never
+observed, despite an earlier note calling it the wakeup batch."* That writer
+is inside the routine Ghidra labels **"Wake-Up Status"**. The earlier note was
+right and the handoff's doubt was misplaced — 48 *is* the wakeup sub-state.
+`[ROM]`
+
+Note what this routine does beyond setting the state: it **launches** the
+player (`AIR_STATE = 0xFF`, a 5 px/tick rise under 0.3125 gravity) with an X
+velocity proportional to the distance to the opponent. The velocity fields are
+the same four the jump table at `0x0BDB7A` writes — see
+`docs/character-move-data.md`.
+
+## 3. Machine A, phase by phase `[ROM]`
+
+```
+state 0   0x024A36   addq.b #2,$7(A6)        -> state 2, falls through
+state 2   0x024A3A   bsr.w  $27DE4           the gate (below)
+                     beq -> not done
+                     addq.b #2,$7(A6)        -> state 4
+                     $5D(A6) ^1 &1 -> $B(A6) FACING flips to the opponent
+                     bra -> state 4 handler
+state 4   0x024ADA   move.l #$02020400,$4(A6)  +6=04, +7=00 (LANDED_STATE resets)
+                     clr $117 $118 $18E $184 $170 $1AB
+                     rts                     the getup completes
+state 6   0x024AFC   subq.b #1,$26(A6)       a COUNTDOWN
+                     bne -> rts              still counting
+                     <the same clears as state 4>
+```
+
+Two durations, and they are of different kinds:
+
+- **State 2 is data-driven, not fixed.** `0x027DE4` is the pushback curve:
+  index `+0x164` into a per-received-strength table selected through
+  `0x0285DE` by `+0x59`, one signed byte added to X each tick, terminated by a
+  **negative sentinel** (`0x027E04`'s `BMI`). Its length is whatever that
+  strength's curve is. `vsav.curvelen(strength)` reads the same table.
+  The wiki already documents this routine under `+0x164`; what is new here is
+  that **`LANDED_STATE 2` is the phase that waits on it**.
+- **State 6 is a countdown on `+0x26`.** That byte is named
+  `CHARSELECT_TIMER` in `memory-map.lua`, which is a *character-select*
+  reading. In match it is the down-time counter for this phase. Phase-dependent
+  meaning, exactly like `char_id 0x0B`.
+
+## 4. What a live capture actually shows `[MEASURED]`
+
+`scripts/investigate_wakeup_frames.lua`, Demitri 2HK sweeping Morrigan, 150
+ticks after a measured 47-tick approach. **The probe validates the instrument
+before reporting any duration** — the defender must leave neutral,
+`MOVE_SUBSTATE` must move, and `LANDED_STATE` must take more than one value —
+because a capture of a scenario that did not happen produces a confident table
+of zeros. All four validations passed.
+
+```
+MOVE_SUBSTATE path : 0(11t) -> 4(73t) -> 10(27t) -> 0(39t)
+LANDED_STATE  path : 2(10t) 0(1t) 2(10t) 0(1t) 2(34t) 4(7t) 6(11t) 8(10t)
+                     0(1t) 2(25t) 0(3t) 2(37t)
+```
+
+Three things the capture says that the ROM reading did not predict:
+
+**`LANDED_STATE` reaches 8, so machine A is not the live one.** Machine A has
+four entries (0/2/4/6); a value of 8 is outside it. The eight-entry machine B
+at `0x024B24` is the one running here. `[OPEN]` what selects between them —
+the reconstruction above of states 0/2/4/6 is machine A's code and should not
+be assumed to describe machine B's identically-numbered states.
+
+**`MOVE_SUBSTATE 48 was NOT reached.** A sweep knockdown goes
+`0 → 4 → 10 → 0` and never enters the wakeup sub-state. So `0x024996` is
+reached by some *other* knockdown class — its `GET_HIT_TYPE = 3` and its
+launch velocity suggest a specific one, and the `0x024F0A` annotation
+("Reversal State for Wake-Up, Zabel, Anakaris, Aulbath, Sasquatch, DF Bell,
+Jedah") plus nine per-character equivalents suggest reversal-capable wakeups
+are a distinct path. `[OPEN]` which move class enters 48. It remains
+**never observed**, now with a known writer and known contents.
+
+**The pushback index `+0x164` stayed 0 for the whole window**, while received
+strength `+0x59` read 2 and `vsav.curvelen(2)` reports 20. So `LANDED_STATE
+2`'s 116 ticks here are *not* the pushback curve running. `[OPEN]` — either
+this knockdown class does not use the curve, or the curve runs in a window
+this capture did not isolate. `LANDED_STATE 2` also appears **before** the
+knockdown, so the field is not knockdown-exclusive and its segments must be
+correlated against `MOVE_SUBSTATE` before any of them is called "wakeup".
+
+## 5. What is established, and what is not
+
+**Established `[ROM]`:** the three dispatches and their table extents; that 48
+is the wakeup sub-state and `0x024996` writes it; the full field-write list of
+that routine including the launch kinematics; that machine A state 2 gates on
+the pushback curve and state 6 on a `+0x26` countdown; that state 4 is the
+getup completion and flips facing toward the opponent.
+
+**Established `[MEASURED]`:** the instrument can observe a knockdown; a sweep
+produces `0 → 4 → 10 → 0` and reaches `LANDED_STATE` 8; sub-state 48 is not on
+that path.
+
+**Not established `[OPEN]`:** which dispatch (A or B) serves which context;
+what enters sub-state 48; whether the pushback curve participates in a sweep
+knockdown at all; the per-character wakeup durations; and whether the nine
+per-character "Reversal State for Wake-Up" sites imply per-character wakeup
+frame counts. **No wakeup frame count is asserted here for any character**,
+because the capture that would support one has not isolated the phase yet.
+
+## 6. Next, concretely
+
+1. Correlate `LANDED_STATE` segments against `MOVE_SUBSTATE` so "the wakeup
+   window" is defined by the knockdown rather than by the whole capture.
+2. Find machine B's caller (`0x024B24`) — that is what the live path uses.
+3. Find what enters sub-state 48: hook `0x024996` and see which scenario
+   reaches it. A throw is the first thing to try, since `0x026E30` is
+   annotated "Get Thrown = Knockdown State".
+4. Only then sweep per character, using `savestate.library_load`.
