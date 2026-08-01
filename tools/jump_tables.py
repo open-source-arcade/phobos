@@ -132,6 +132,13 @@ def resolve_table(img: bytes, base: int, cap: int = 64) -> list[int]:
     return out
 
 
+# Largest gap we will accept between a table target and an address we claim
+# lives inside it, when the target is the table's last entry and therefore has
+# no natural end. Generous next to a real handler (the +0x140 cases run a few
+# hundred bytes) and far short of the ROM.
+MAX_HANDLER_SPAN = 0x1000
+
+
 def find_dispatches(img: bytes) -> list[tuple[int, int]]:
     """(jmp_addr, table_base) for every pattern-1 dispatch."""
     found = []
@@ -493,7 +500,46 @@ def main() -> int:
                           f"dispatched at 0x{site:06X}  {label_for(ann, site)}")
 
         if not hits:
-            print(f"0x{want:06X}: no xref, no pattern-1 entry, no pattern-2 entry")
+            # NOT A TABLE TARGET IS NOT THE SAME AS NOT IN A HANDLER, and the
+            # bare "no entry" reads as the latter. Chasing what increments the
+            # pursuit counter at 0x024E84, this printed "no entry" for an
+            # address sitting 0x28 bytes inside case_5 of the +0x140 dispatch --
+            # true, useless, and easy to read as "nothing dispatches here".
+            #
+            # So fall back to CONTAINMENT: the nearest table entry at or below
+            # the address, bounded by the next entry, which is the handler the
+            # address actually lives in.
+            best = None   # (target, index, base, jmp_at, end)
+            for jmp_at, base in find_dispatches(img):
+                targets = resolve_table(img, base, a.cap)
+                ordered = sorted(set(targets))
+                for i, t in enumerate(targets):
+                    if t <= want:
+                        nxt = next((u for u in ordered if u > t), None)
+                        if nxt is not None and want >= nxt:
+                            continue
+                        # The LAST entry of a table has no next target, so its
+                        # "handler" would otherwise run to the end of the ROM
+                        # and swallow any address above it. Without this bound
+                        # the fallback can never answer "nowhere": 0x3FFFF0
+                        # was reported as living 0x31CF4A bytes inside a
+                        # handler, which is a fabricated answer, not a weak one.
+                        if nxt is None and want - t > MAX_HANDLER_SPAN:
+                            continue
+                        if best is None or t > best[0]:
+                            best = (t, i, base, jmp_at, nxt)
+            if best is None:
+                print(f"0x{want:06X}: no xref, no pattern-1 entry, "
+                      f"no pattern-2 entry, and inside no known handler")
+            else:
+                t, i, base, jmp_at, nxt = best
+                end = f"0x{nxt:06X}" if nxt else "end"
+                print(f"0x{want:06X} is INSIDE entry [{i*2:#04x}] of the table "
+                      f"at 0x{base:06X} (handler 0x{t:06X}..{end}, "
+                      f"+0x{want - t:X}), dispatched by jmp at 0x{jmp_at:06X}"
+                      f"  {label_for(ann, jmp_at)}")
+                print(f"  the dispatch index [{i*2:#04x}] is the switch value, "
+                      f"not the ordinal -- entry {i} of the table")
         return 0
 
     if a.pattern2:

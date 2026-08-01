@@ -104,11 +104,41 @@ table is keyed by player-struct OFFSET -- fixed, the tool now searches both.
 incremented by `addq.b #1` at `0x024E84` and cleared at `0x027D7C`, and pursuit
 is refused once it exceeds 4 -- the shape of an infinite-prevention cap. It is
 absent from the wiki table (which jumps `0x1A4` Air Combo Vulnerability Timer
-straight to `0x1AA`) and from the annotations. `[OPEN]` what increments it: the
-site at `0x024E84` is unnamed and sits in the `+0x140` recovery-handler region,
-but the dispatch at `0x0247FE` is PC-relative word offsets (`jmp (d8,PC,Xn)`,
-opcode `0x4EFB`) rather than the longword table a first read assumed, so which
-sub-state owns it is not yet established.
+straight to `0x1AA`) and from the annotations. **`+0x1A7` is incremented by the `+0x140 == 10` handler** `[ROM]` -- the second
+knockdown sub-state, the rising/wakeup one the panel calls `KNOCKDOWN_B` and
+which measured 28 ticks over 8 sprites with a box on 22 of them.
+
+Resolving it needed the dispatch read correctly, and it is a TWO-STEP, which is
+why a first pass got nonsense out of both ROM views:
+
+```
+0x0247F2  move.b 0x140(a6), d0        ; D0 = the sub-state value, UNSCALED
+0x0247F6  move.w 0x6(pc,d0.w), d1     ; D1 = word at 0x0247FE + D0
+0x0247FA  jmp    0x247fe(pc, d1.w)    ; -> 0x0247FE + D1
+```
+
+So `0x0247FE` is a table of 29 **word offsets relative to itself**, indexed by
+the raw `+0x140` value rather than by an ordinal -- reading it as absolute
+longwords returns garbage in the data view AND in the decrypted view, which is
+what made it look like the below-`0x100000` trap when it was simply the wrong
+table shape. `tools/jump_tables.py --at 0x0247FA` resolves it; index `[0x0a]`
+(i.e. `+0x140 == 10`) is `case_5` at `0x024E5C`, and `case_6` begins at
+`0x024F60`, so `0x024E84` is `+0x28` inside it.
+
+The increment is **conditional on `+0x194 == 0`**:
+
+```
+0x024E7E  tst.b  0x194(a6)
+0x024E82  bne.b  0x024E9E          ; skip the increment
+0x024E84  addq.b #1, 0x1a7(a6)     ; the pursuit counter
+```
+
+`[OPEN]` `+0x194` and `+0x1A9` (set to 1 at `0x024E72` in the same handler) are
+undocumented in the wiki, the annotations and `memory-map.lua`. Worth noting
+the neighbourhood, though: the wiki has `0x192 | Infinite Prevention flag,
+Chaos Flare` two bytes below, and `0x1A4 | Air Combo Vulnerability Timer` sits
+beside the counter -- consistent with `+0x1A7` being a juggle/OTG loop cap, but
+that reading is inference from proximity and is not measured.
 
 Measured on a Demitri 2HK sweep
 (`scripts/investigate_knockdown_sprites.lua`): the flag alone reports pursuable
