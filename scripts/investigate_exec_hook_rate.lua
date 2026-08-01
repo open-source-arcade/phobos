@@ -158,19 +158,26 @@ Dev.check(run, ticks > 100, "the counter advanced during the ground-truth window
 Dev.check(run, exec_hits > 0, "the registerexec hook fired at all")
 
 -- ------------------------------------------------------------------
--- WHICH of the two firings is the confirmed one?
+-- What does MORE THAN ONE firing inside one emu.framecount() mean?
 --
--- This is not academic. A stream that keeps the wrong one is fine for
--- OBSERVING (both steps simulate the same inputs) and broken for ACTING: a
--- joypad.set or memory write made during the speculative step is undone by
--- RunaheadLoadState(). That is exactly how the blockstun sweep started
--- timing out -- it drives P2's inputs from the stream.
+-- The answer INVERTED on 2026-07-31 and the stakes are high either way.
 --
--- From run.cpp the confirmed step comes FIRST within a displayed frame, so
--- the expected trace is: framecount F -> counter N (confirmed), then counter
--- N+1 (speculative); framecount F+1 -> N+1 (confirmed), N+2 (speculative).
--- Print it rather than assume it -- the rule the service needs depends on
--- whether emu.framecount() actually ticks once per displayed frame here.
+-- BEFORE: run-ahead stepped each displayed frame twice and both steps reached
+-- Lua, so a second firing was the SPECULATIVE step. Keeping it was fine for
+-- OBSERVING (both steps simulate the same inputs) and broken for ACTING -- a
+-- joypad.set made there is undone by RunaheadLoadState(). That is exactly how
+-- the blockstun sweep started timing out. The rule was "keep the first".
+--
+-- NOW: fbneo-rr 74377fd75 gates every Lua hook on !SpecIsResim(), so no
+-- speculative step reaches a script at all. A second firing inside one
+-- framecount is therefore a SECOND REAL LOGIC TICK -- at turbo one displayed
+-- frame legitimately computes a drawn tick and a skipped one. "Keep the
+-- first" now DROPS it, which is the 0.909/tick and 41 gaps
+-- verify_tick_stream_rate.lua measured at speed 3.
+--
+-- So the trace below is printed rather than assumed, and the assertion is on
+-- the CURRENT contract: one firing per framecount at speed 0 (nothing
+-- speculative leaks), and a mix of 1s and 2s at turbo (real extra ticks).
 -- ------------------------------------------------------------------
 local function trace_at(speed, want)
   memory.writebyte(SPEED_ADDR, speed)
@@ -198,30 +205,37 @@ local function trace_at(speed, want)
   local counts = {}
   for _, fc in ipairs(order) do counts[#counts + 1] = tostring(per_fc[fc]) end
   run.log(("#   firings per framecount: %s"):format(table.concat(counts, " ")))
-  -- A skipped frame takes run.cpp's `else` branch -- ONE SpecStep, no
-  -- run-ahead, nothing rolled back. A drawn frame takes the run-ahead branch
-  -- and produces two. So a mix of 1s and 2s here is the expected shape under
-  -- frameskip, and "first firing at each framecount" stays the right rule for
-  -- both: it is the confirmed step either way.
-  local all_two, any_one = true, false
+  -- At speed 0 every displayed frame computes exactly one logic tick, and
+  -- speculation is gated out, so every framecount must show exactly ONE
+  -- firing. At turbo a displayed frame can compute two ticks, so a mix of 1s
+  -- and 2s is the expected shape -- and every one of those is real.
+  local all_one, any_two = true, false
   for _, fc in ipairs(order) do
-    if per_fc[fc] ~= 2 then all_two = false end
-    if per_fc[fc] == 1 then any_one = true end
+    if per_fc[fc] ~= 1 then all_one = false end
+    if per_fc[fc] >= 2 then any_two = true end
   end
-  return all_two, any_one
+  return all_one, any_two
 end
 
-local all_two_0 = trace_at(0, 12)
-local all_two_3, any_one_3 = trace_at(3, 16)
+local all_one_0 = trace_at(0, 12)
+local all_one_3, any_two_3 = trace_at(3, 16)
 
 run.log("# RULE")
-run.log("#   The FIRST firing at each emu.framecount() is the CONFIRMED step.")
-run.log("#   The second (when there is one) is speculative and gets rolled back,")
-run.log("#   so anything WRITTEN there -- joypad.set, a register clamp -- is undone.")
-Dev.check(run, all_two_0, "speed 0: every framecount has exactly 2 firings (run-ahead pair)")
-run.log(("#   speed 3: all-pairs=%s any-singleton=%s (a singleton is a SKIPPED"):
-  format(tostring(all_two_3), tostring(any_one_3)))
-run.log("#   frame -- run.cpp's else branch runs one SpecStep and no run-ahead)")
+run.log("#   Every firing is a REAL logic tick -- speculative steps are gated")
+run.log("#   out of Lua entirely (fbneo-rr 74377fd75, !SpecIsResim()).")
+run.log("#   So a framecount carrying TWO firings computed TWO ticks, and a")
+run.log("#   dedupe keyed on emu.framecount() throws the second one away.")
+Dev.check(run, all_one_0,
+  "speed 0: exactly one firing per framecount (no speculative step leaks through)")
+run.log(("#   speed 3: all-single=%s any-double=%s (a double is one displayed"):
+  format(tostring(all_one_3), tostring(any_two_3)))
+run.log("#   frame computing a drawn tick AND a skipped one -- both real)")
+-- The turbo shape is the whole reason the tick stream cannot key on
+-- framecount. If this stops being true, verify_tick_stream_rate's speed-3
+-- assertion has lost the condition it was written to catch.
+Dev.check(run, any_two_3,
+  "speed 3: at least one framecount computes two logic ticks (the case a "
+  .. "framecount dedupe would drop)")
 
 memory.writebyte(SPEED_ADDR, prior_speed)
 
@@ -236,10 +250,11 @@ Dev.check(run, t0 > 100 and t3 > 100 and t6 > 100, "the counter advanced in all 
 Dev.check(run, t3 > t0 and t6 > t3,
   ("higher speed means more logical ticks per drawn frame (%d < %d < %d)"):format(t0, t3, t6))
 
--- THE FINDING. Both addresses fire at the SAME rate, and that rate is 1.000
--- with run-ahead off and 2.000 with it on. So the rate is a property of the
--- emulator's stepping, not of where the hook sits -- which is the opposite of
--- what commit ccb59e8 concluded from the shared-rts shape of 0x8E6A.
+-- THE FINDING. Both addresses fire at the SAME rate, so the rate is a property
+-- of the emulator's stepping and not of where the hook sits -- the opposite of
+-- what commit ccb59e8 concluded from the shared-rts shape of 0x8E6A. It read
+-- 2.000 while speculative steps reached Lua and reads 1.000 now that they are
+-- gated out (fbneo-rr 74377fd75).
 local same = math.abs(old0 - new0) < 0.02
   and math.abs(old3 - new3) < 0.02 and math.abs(old6 - new6) < 0.02
 Dev.check(run, same,
@@ -250,12 +265,19 @@ Dev.check(run, new0 > 0.95 and new3 > 0.95 and new6 > 0.95,
 
 run.log("# INTERPRETATION")
 if new0 > 1.5 then
-  run.log("#   ~2.000 per tick at every address and speed. RUN-AHEAD IS ON:")
-  run.log("#   fbneo-rr steps each displayed frame twice (run.cpp:390-403) and")
-  run.log("#   discards the second via RunaheadLoadState(). Hook firings are")
-  run.log("#   not execution counts. Set nVidRunahead 0 to see 1.000.")
+  run.log("#   ~2.000 per tick at every address and speed. Speculative steps are")
+  run.log("#   REACHING LUA: fbneo-rr steps each displayed frame twice")
+  run.log("#   (run.cpp:380-393) and discards the second. Hook firings are not")
+  run.log("#   execution counts. Expected only if the !SpecIsResim() gate")
+  run.log("#   (74377fd75) is absent or regressed.")
 else
-  run.log("#   ~1.000 per tick. Run-ahead is off; hook firings ARE execution")
-  run.log("#   counts, and any 2x in a measurement is coming from elsewhere.")
+  run.log("#   ~1.000 per tick. Hook firings ARE execution counts, so any 2x in")
+  run.log("#   a measurement is coming from elsewhere.")
+  run.log("#   THIS ALONE DOES NOT SAY THE GATE WORKS -- 'run-ahead absent' and")
+  run.log("#   'run-ahead gated' both read 1.000, and an earlier version of this")
+  run.log("#   file asserted the former from exactly this number. To tell them")
+  run.log("#   apart you need emu.resim_steps() to have MOVED while")
+  run.log("#   emu.is_resim() never read true inside a hook:")
+  run.log("#   scripts/investigate_runahead_engaged.lua does that.")
 end
 Dev.finish(run)

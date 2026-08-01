@@ -680,48 +680,63 @@ MemoryMap.Match = {
 -- these was previously a bare literal at its single call site; the addresses
 -- are unchanged, only named.
 MemoryMap.ExecHooks = {
-  -- frameskip-service.lua's per-tick stream. This is the RETURN SITE in
-  -- MainGameLoop, not a site inside FrameSkip_Confirmation:
+  -- frameskip-service.lua's per-tick stream. The FIRST INSTRUCTION AFTER the
+  -- game-mode dispatch, which is where all of a tick's logic actually happens:
   --
   --   0x008E10  addq.b #1, 0x81(a5)   ; LOGICAL_FRAME_COUNTER++
   --   0x008E14  bsr.b  0x008E32       ; FrameSkip_Confirmation
-  --   0x008E16  jsr    0x014E52.l     ; <-- HOOK HERE
+  --   0x008E16  jsr    0x014E52.l     ; BufferInput      <- the OLD hook
+  --   0x008E1C  jsr    0x091564.l
+  --   0x008E22  bsr.w  0x008F3C       ; game-mode dispatch: ALL logic is here
+  --   0x008E26  jsr    0x0014B2.l     ; <-- HOOK HERE
   --
   -- MainGameLoop is a nine-instruction loop ending in `bra.b 0x008E0C`, so
-  -- 0x008E16 executes exactly once per logical frame by construction, after
-  -- the frameskip decision is made and before anything else consumes it. d1
-  -- still holds the frameskip index (0 on the paths that never load it).
+  -- every instruction in it -- 0x8E16 and 0x8E26 alike -- executes exactly
+  -- once per logical tick by construction. The rate could never have chosen
+  -- between them. WHERE IN THE TICK is what matters.
   --
-  -- This replaced 0x8E6A on 2026-07-30. Read the next paragraph before
-  -- concluding anything about WHY, because the obvious story is wrong and was
-  -- briefly committed as fact.
+  -- 0x8E16 runs BEFORE the dispatch, so a sample taken there reports the
+  -- PREVIOUS tick's state. Measured (scripts/investigate_hook_point.lua,
+  -- 200 ticks at speed 0):
   --
-  -- 0x8E6A is FrameSkip_Confirmation's `rts`, and four paths converge on it
-  -- (0x8E44 bra, 0x8E4A beq, 0x8E64 beq, fallthrough from 0x8E66). That looks
-  -- exactly like the cause of the measured ~2x emission rate, and commit
-  -- ccb59e8 said so. IT IS NOT. Measured directly
-  -- (scripts/investigate_exec_hook_rate.lua): 0x8E6A fires 1.000 times per
-  -- logical tick. The four paths are alternatives within ONE call, so the rts
-  -- still executes once per frame.
+  --   PRE(0x8E16) vs POST(0x8E26) same tick      171 of 199 agree
+  --   PRE(0x8E16) vs POST(0x8E26) previous tick  199 of 199 agree
+  --   0x8E26 / 0x8E2C / 0x8E30                   200 of 200 agree
   --
-  -- The real cause is RUN-AHEAD, in the emulator, not the address: with
-  -- `nVidRunahead 1` (fbneo-rr/config/fbneo-active.ini) run.cpp:390-403 steps
-  -- each displayed frame TWICE -- the confirmed frame, RunaheadSaveState(),
-  -- a speculative frame, then RunaheadLoadState() discarding it. Every exec
-  -- hook at any address therefore fires exactly 2.000x, and the rolled-back
-  -- state makes LOGICAL_FRAME_COUNTER run backwards. Control run with
-  -- nVidRunahead 0: every address, every game speed, both memory.registerexec
-  -- and cpu.setbreak -> 1.000.
+  -- Control: the watched byte took 12 distinct values, so "they all agree" is
+  -- a result and not an artefact of nothing moving. 0x8E26 is the earliest of
+  -- the three interchangeable post-dispatch points.
   --
-  -- So 0x8E16 is kept for precision, not as the fix -- it is unique per loop
-  -- iteration by construction, where 0x8E6A merely happens to be. The actual
-  -- fix is the LOGICAL_FRAME_COUNTER dedupe in frameskip-service.lua.
+  -- WHAT YOU GIVE UP by moving here: d1 no longer holds the frameskip index
+  -- (the dispatch clobbers it). That is not a loss -- the register read was
+  -- already documented as unreliable ("seemingly 0 on skipped frames") and
+  -- frameskip-service computes the index instead, as LOGICAL_FRAME_COUNTER &
+  -- 0x1F, which is exactly what the ROM does at 0x008E5E (`andi.w #$001F`).
   --
-  -- The transferable warning for every other entry in this table: hook counts
-  -- are NOT execution counts while run-ahead is on. Verify the rate before
-  -- trusting any number denominated in hook firings
+  -- RUN-AHEAD, and why the history here reads strangely. This hook used to
+  -- fire ~2x per tick, and two WRONG explanations were committed before the
+  -- right one: first that 0x8E6A's four converging paths caused it (they do
+  -- not -- alternatives within one call), then that `nVidRunahead 1` made
+  -- every hook everywhere fire 2.000x (true at the time). It is now fixed IN
+  -- THE EMULATOR: fbneo-rr 74377fd75 gates every Lua hook on !SpecIsResim(),
+  -- so speculative steps never reach a script.
+  --
+  -- Re-measured 2026-07-31 against fbneo-rr 43a942246, with the control that
+  -- distinguishes "gate works" from "run-ahead absent"
+  -- (scripts/investigate_runahead_engaged.lua): resim_steps moved +458 over
+  -- 240 frames (run-ahead IS engaged, nVidRunahead is now 2, not 1), the exec
+  -- hook fired 240 times, and emu.is_resim() was observed TRUE zero times
+  -- from inside the hook. scripts/investigate_exec_hook_rate.lua now reports
+  -- 1.000 per tick at speeds 0, 3 and 6, both memory.registerexec and
+  -- cpu.setbreak, against the ground truth of hooking 0x008E10 itself.
+  --
+  -- The transferable warning, inverted from what it used to say: hook counts
+  -- ARE execution counts again. Any dedupe written to suppress a speculative
+  -- firing is now dead weight, and one keyed on emu.framecount() actively
+  -- DROPS ticks -- at turbo a single displayed frame legitimately advances
+  -- the logic clock twice. Verify a rate before trusting it either way
   -- (scripts/verify_tick_stream_rate.lua).
-  FRAMESKIP_TICK_RETURN     = 0x8E16, -- frameskip-service.lua
+  MAIN_LOOP_POST_DISPATCH   = 0x8E26, -- frameskip-service.lua
 
   -- dummyState.lua set_min_pb_inputs(): the routine that reads the
   -- accumulated pushblock input count into d0. The hook clamps d0 to 0 when

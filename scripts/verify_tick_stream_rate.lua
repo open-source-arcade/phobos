@@ -15,12 +15,24 @@
   in 2-tick units is the other candidate). A ratio of 2.00 means the stream is
   the bug and a lot of measured numbers need halving.
 
-  RESULT 2026-07-30: 1.937, and the cause was NOT the hook address. See
-  scripts/investigate_exec_hook_rate.lua -- run-ahead (`nVidRunahead 1`) makes
-  fbneo-rr step every displayed frame twice and discard the second, so every
-  exec hook everywhere fires 2.000x. Fixed here by emitting only when
-  LOGICAL_FRAME_COUNTER moves forward, which also absorbs the rollback's
-  backwards steps. Now 1.003 at game speed 0 AND 3.
+  RESULT 2026-07-30: 1.937, over-firing. The cause was NOT the hook address --
+  run-ahead stepped every displayed frame twice and both steps reached Lua, so
+  every exec hook everywhere fired 2.000x (scripts/investigate_exec_hook_rate.lua).
+  Worked around by emitting once per emu.framecount().
+
+  RESULT 2026-07-31: that workaround became the opposite bug. fbneo-rr
+  74377fd75 gates Lua hooks on !SpecIsResim(), so speculation no longer reaches
+  a script and the framecount dedupe was left DROPPING one real tick every time
+  a displayed frame advanced the logic clock twice -- 0.909/tick at speed 3.
+  Fixed by emitting on every FORWARD move of LOGICAL_FRAME_COUNTER. Now 1.003
+  at game speed 0 AND 3, with zero gaps at both.
+
+  THIS CHECK HAS BEEN MADE TO FAIL ON PURPOSE, which is the only reason to
+  trust it. Re-instating the framecount dedupe reproduces the historical
+  failure exactly -- speed 3: 0.909/tick, 41 skipped ticks, worst gap 2 --
+  while speed 0 still reads a clean 1.003 with zero gaps. That last part is
+  why this bug survived so long: the regime harnesses pin by default is the
+  one regime that cannot expose it.
 
   IT MUST BE ABLE TO FAIL IN BOTH DIRECTIONS. Over-firing is the bug we found;
   the dedupe that fixes it could just as easily hide the opposite one, where a
@@ -87,24 +99,26 @@ end)
 -- exists precisely so those undrawn ticks are still observable, so a rate
 -- verified only at speed 0 has not been verified where it matters.
 local prior_speed = memory.readbyte(SPEED_ADDR)
--- speed 0 is the contract and is asserted. speed 3 is measured and REPORTED
--- but not asserted, because of a known open limit rather than a passing
--- result: emitting on the confirmed step means emitting once per displayed
--- frame, and under frameskip one displayed frame can advance the logic clock
--- twice. Measured 0.909/tick with 41 gaps, worst gap 2.
+-- BOTH regimes are now asserted. Speed 3 used to be measured-but-excused at
+-- 0.909/tick with 41 gaps, because the stream emitted once per DISPLAYED
+-- frame and under frameskip one displayed frame can advance the logic clock
+-- twice -- so the second tick was silently dropped.
 --
--- It is deliberately not "fixed" by deferring the emission until the next
--- firing (which would identify the speculative step exactly): that would
--- deliver every emission DURING the speculative step, so any subscriber that
--- acts -- joypad.set, a register clamp -- would have its writes rolled back.
--- That is the bug that silently broke the blockstun sweep. Observing every
--- turbo tick and acting correctly are in tension until fbneo-rr exposes
--- SPEC_RESIM to Lua.
+-- The excuse was that fixing it required deferring emission into the
+-- speculative step, which would roll back any subscriber that ACTS
+-- (joypad.set, a register clamp) -- the bug that silently broke the blockstun
+-- sweep. That tension was real, and it is gone: fbneo-rr 74377fd75 gates
+-- every Lua hook on !SpecIsResim(), so speculation never reaches a script and
+-- "emit on every forward tick" is now complete AND act-safe at once.
+-- Confirmed engaged rather than merely absent by
+-- scripts/investigate_runahead_engaged.lua (resim_steps +458 over 240 frames,
+-- is_resim observed TRUE zero times inside the hook).
 --
--- Harnesses pin game speed 0 by default (Dev.begin's normal_speed), so the
--- asserted path is the one they run on. Do not measure a duration at turbo
--- through this stream until this is settled.
-local function measure(speed, want, assert_rate)
+-- Asserting speed 3 is the whole point of this file. Harnesses pin speed 0 by
+-- default, which is the one regime where nothing is ever skipped -- i.e. the
+-- regime this stream is NOT needed for. A check that only runs there cannot
+-- fail for the reason it exists.
+local function measure(speed, want)
   memory.writebyte(SPEED_ADDR, speed)
   for _ = 1, 8 do emu.frameadvance() end   -- let the new regime take effect
   reset()
@@ -122,29 +136,29 @@ local function measure(speed, want, assert_rate)
   -- tick and not at all on the next averages 1.000 and is still wrong.
   Dev.check(run, repeats == 0,
     ("speed %d: no two emissions share a logical frame (got %d)"):format(speed, repeats))
-  if assert_rate then
-    Dev.check(run, ratio > 0.95 and ratio < 1.05,
-      ("speed %d: stream fires ~once per logical frame (got %.3f)"):format(speed, ratio))
-    Dev.check(run, gaps == 0,
-      ("speed %d: no logical frame passed without an emission (got %d, worst gap %d)")
-        :format(speed, gaps, worst_gap))
-  else
-    run.log(("#   speed %d NOT asserted [OPEN]: %.3f/tick, %d gaps (worst %d).")
-      :format(speed, ratio, gaps, worst_gap))
-    run.log("#   Expected while emitting once per displayed frame under frameskip.")
-    -- Still bound it: a collapse here would mean something new, not the known
-    -- limit. One emission per displayed frame cannot fall far below ~0.85.
-    Dev.check(run, ratio > 0.85,
-      ("speed %d: rate is the known limit, not a collapse (got %.3f)"):format(speed, ratio))
-  end
+  Dev.check(run, ratio > 0.95 and ratio < 1.05,
+    ("speed %d: stream fires ~once per logical frame (got %.3f)"):format(speed, ratio))
+  Dev.check(run, gaps == 0,
+    ("speed %d: no logical frame passed without an emission (got %d, worst gap %d)")
+      :format(speed, gaps, worst_gap))
   return ratio
 end
 
 run.log("# 1.00 = one emission per logical frame, the contract")
-run.log("# ~2.00 = run-ahead is stepping each frame twice and the dedupe is not")
-run.log("#         suppressing the speculative step (investigate_exec_hook_rate.lua)")
-measure(0, 400, true)    -- every tick drawn -- the contract, asserted
-measure(3, 400, false)   -- frameskip -- reported, known open limit
+run.log("# ~2.00 = a speculative step is reaching Lua (investigate_exec_hook_rate.lua)")
+run.log("# <1.00 = ticks are being DROPPED -- the turbo failure this file exists for")
+measure(0, 400)    -- every tick drawn -- the contract
+measure(3, 400)    -- frameskip -- the regime the stream exists for
+
+-- The sample point (0x8E26) is post-dispatch, where a5 is assumed to still be
+-- the global-settings base. Assumed, so asserted: a wrong base would return
+-- plausible garbage from every read above rather than fail.
+if frameskip.a5_mismatches then
+  local mismatches = frameskip.a5_mismatches()
+  run.log(("# a5 disagreed with SYSTEM_BASE %d times at the sample point"):format(mismatches))
+  Dev.check(run, mismatches == 0,
+    ("a5 is the global-settings base at 0x8E26 (got %d mismatches)"):format(mismatches))
+end
 
 memory.writebyte(SPEED_ADDR, prior_speed)
 Dev.finish(run)

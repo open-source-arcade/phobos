@@ -304,39 +304,54 @@ is 0.250 but a probe sampling once per DRAWN frame sees 0.333. Comparing
 one against the other sent a whole investigation hunting a decoding bug
 that did not exist.
 
-## An exec hook fires TWICE per frame, and it is not your address
+## Hook rates are an emulator property, and it has now flipped TWICE
 
-`nVidRunahead 1` is the shipped default in
-`fbneo-rr/config/fbneo-active.ini`. With it on, `run.cpp:390-403` steps every
-displayed frame **twice** -- the confirmed frame, `RunaheadSaveState()`, a
-speculative frame, then `RunaheadLoadState()` throwing it away. So **every**
-`memory.registerexec` / `cpu.setbreak` hook, at **every** address, fires
-exactly `2.000x` per logical tick, and the rollback makes
-`LOGICAL_FRAME_COUNTER` run *backwards* (deltas of 255 in byte arithmetic).
+**Current state (measured 2026-07-31 against fbneo-rr `43a942246`): every exec
+hook fires `1.000x` per logical tick.** Do not dedupe against run-ahead.
 
-This cost a full investigation and produced a **wrong root cause that got
-committed**: the frameskip hook sat on `0x008E6A`, a bare shared `rts`, which
-looks exactly like the culprit. It is not -- `0x8E6A` fires 1.000 times per
-tick. `docs/game-loop.md` had already recorded that, and the theory was
-written without reconciling against it.
+The history is the lesson, because this repo has now been wrong in *both*
+directions and committed each one as fact.
+
+**Wrong once:** the frameskip hook sat on `0x008E6A`, a bare shared `rts` with
+four converging paths, which looks exactly like the cause of a measured ~2x
+rate. It is not -- `0x8E6A` fires 1.000 times per tick, and `docs/game-loop.md`
+had already recorded that. The theory was written without reconciling against
+it.
+
+**Wrong twice:** the real cause was run-ahead -- `run.cpp` steps each displayed
+frame twice and throws the second away, and both steps used to reach Lua. True
+at the time, and written into three files as a standing fact. It is now **fixed
+in the emulator**: `74377fd75` gates every Lua hook on `!SpecIsResim()`, so
+speculative steps never reach a script. The workaround outlived the bug, and a
+dedupe keyed on `emu.framecount()` was left silently **dropping a real tick**
+every time one displayed frame advanced the logic clock twice (0.909/tick at
+turbo).
+
+`nVidRunahead` is also **2** now, not the `1` those files claimed.
 
 The airtight test is one line: hook `0x008E10`, the `addq.b #1, 0x81(a5)` that
-increments the counter, and compare hits to the counter's own delta. 600 hits
-per 300 increments. No claim about addresses survives that.
-`scripts/investigate_exec_hook_rate.lua` does this, at three game speeds,
-against two addresses and both hook APIs, with `nVidRunahead 0` as the control.
+increments the counter, and compare hits to the counter's own delta. No claim
+about addresses survives that. `scripts/investigate_exec_hook_rate.lua` does it
+at three game speeds, two addresses, both hook APIs.
+
+**A 1.000 rate does NOT by itself mean the gate works.** "Run-ahead absent" and
+"run-ahead gated" produce the identical number, and an earlier version of that
+probe asserted the former from exactly this reading. To separate them you need
+`emu.resim_steps()` to have *moved* while `emu.is_resim()` never read true
+inside a hook -- `scripts/investigate_runahead_engaged.lua` measures both
+(+458 resim steps over 240 frames, 0 in-hook resim observations).
 
 Practical rules:
 
-- A hook used as a **counter** is doubled. A hook used as "did this EVER fire"
-  is safe -- zero stays zero.
-- A hook that **acts** (clamps a register, writes memory) acts twice per frame.
-  `dummyState.lua` does this.
-- Deduplicate on `LOGICAL_FRAME_COUNTER` moving *forward*, not merely changing
-  -- suppressing repeats alone leaves the rollback's backwards step.
-- Verify any rate at game speed 0 **and** a turbo setting. The harness pins
-  speed 0 by default (`normal_speed = false` opts out), which tests the one
-  regime where nothing is skipped; a first fix passed there and failed at 3.
+- **Re-measure the rate before trusting any of this.** It has changed under
+  this repo twice without notice, from another repo, mid-session.
+- Verify at game speed 0 **and** a turbo setting. Speed 0 reads a clean 1.003
+  whether or not turbo ticks are being dropped, so the regime harnesses pin by
+  default is the one regime that cannot expose the bug.
+- Deduplicate on `LOGICAL_FRAME_COUNTER` moving *forward*. Never on
+  `emu.framecount()`: at turbo one displayed frame legitimately computes two
+  logic ticks and the second is real.
+- A hook used as "did this EVER fire" was always safe -- zero stays zero.
 
 ## Don't settle-and-hope; gate on state the game publishes
 

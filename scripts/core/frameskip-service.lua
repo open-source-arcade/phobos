@@ -2,13 +2,12 @@ local MemoryMap = require 'scripts.state.memory-map'
 local Reactive = require 'scripts.core.reactive'
 
 local global_settings_register_a5    = "m68000.a5"
-local register_d1                    = "m68000.d1"
 local global_settings_base_addr      = MemoryMap.SYSTEM_BASE
 local logical_frame_counter_offset   = MemoryMap.Match.LOGICAL_FRAME_COUNTER
 local animation_frame_counter_offset = MemoryMap.Match.ANIMATION_FRAME_COUNTER
 local frameskip_flag_offset          = MemoryMap.Match.FRAMESKIP_FLAG
 local last_frame_skipped_offset      = MemoryMap.Match.LAST_FRAME_SKIPPED
-local frameskip_tick_return_addr     = MemoryMap.ExecHooks.FRAMESKIP_TICK_RETURN
+local tick_sample_addr               = MemoryMap.ExecHooks.MAIN_LOOP_POST_DISPATCH
 local mod_32_bitmask                 = 0x1F
 
 local function reverse_table_and_pad(tbl)
@@ -56,106 +55,116 @@ end
 --
 -- ONE EMISSION PER TICK IS THE WHOLE CONTRACT. Every duration measured
 -- through this stream is denominated in emissions, so an extra fire inflates
--- those numbers silently -- which is what happened to a lot of published
--- numbers before 2026-07-30.
+-- those numbers silently -- and a MISSING fire shortens them, which is the
+-- failure this file shipped with until 2026-07-31.
 --
--- THE DEDUPE IS THE FIX, and it is a workaround for something outside this
--- repo. With run-ahead on (`nVidRunahead 1`, the shipped default), fbneo-rr
--- steps every displayed frame twice -- a confirmed frame, then a speculative
--- one that RunaheadLoadState() throws away (run.cpp:390-403). Exec hooks fire
--- on both, at ANY address, so hook firings are simply not execution counts.
--- Measured in scripts/investigate_exec_hook_rate.lua: 2.000x with run-ahead
--- on, 1.000x with it off, identical across addresses and across both
--- memory.registerexec and cpu.setbreak.
+-- THE HISTORY MATTERS, because the fix inverted. Run-ahead used to step every
+-- displayed frame twice and both steps reached Lua, so hooks fired 2.000x at
+-- any address and hook counts were not execution counts. This file worked
+-- around that by emitting only on the FIRST firing at each emu.framecount().
 --
--- What this guarantees: one emission per displayed frame, on the CONFIRMED
--- step, so a subscriber may both observe and act.
+-- fbneo-rr 74377fd75 fixed it at the source: every Lua hook is now gated on
+-- !SpecIsResim(), so speculative steps never reach a script at all. Measured
+-- against fbneo-rr 43a942246, with the control that separates "the gate
+-- works" from "run-ahead never ran" (scripts/investigate_runahead_engaged.lua):
 --
--- `[OPEN]` -- turbo. At game speed 0 every framecount has exactly two firings
--- and the split is unambiguous. At speed 3 some framecounts have THREE
--- (measured: `2 2 2 3 3 2 2`), because one RunFrame can compute a drawn tick
--- and a skipped one, and the confirmed/speculative boundary in those frames
--- did not resolve consistently from the trace. So under frameskip this can
--- emit once for a frame that advanced the logic clock twice. Harnesses pin
--- game speed 0 by default (`Dev.begin`'s `normal_speed`), which is why this
--- is a documented limit rather than a live bug -- but do not measure a
--- duration at turbo through this stream until it is settled.
+--   emu.resim_steps      +458 over 240 frames   -- run-ahead IS engaged
+--   exec hook 0x8E10     240 calls              -- 1.000 per frame
+--   emu.is_resim() TRUE  0 times inside the hook -- nothing speculative lands
 --
--- The clean fix is for fbneo-rr to expose its SPEC_RESIM flag to Lua, which
--- would make the distinction explicit instead of inferred; run.cpp:396-398
--- already states that as the intent.
+-- So the framecount dedupe became pure harm. It suppresses nothing, and at
+-- turbo it DROPS REAL TICKS: one displayed frame legitimately advances the
+-- logic clock twice, and keeping only the first firing throws the second
+-- away. Measured interleaving at speed 3 (investigate_exec_hook_rate.lua),
+-- as (framecount, LOGICAL_FRAME_COUNTER):
 --
--- The dedupe cannot mask the opposite failure -- a DROPPED tick advances the
--- counter by more than 1 and verify_tick_stream_rate.lua asserts against it.
+--   (9142,175) (9142,176)      <- one frame, two ticks; 176 was being lost
+--   firings per framecount: 1 1 1 1 1 2 1 1 1 1 1 1 2 1
+--
+-- That was the ~0.909 emissions/tick and 41 gaps that verify_tick_stream_rate
+-- recorded at speed 3 and declined to assert.
+--
+-- WHAT REPLACED IT: emit whenever LOGICAL_FRAME_COUNTER moves FORWARD. That
+-- rule used to be rejected here, and the reason it was rejected is now gone.
+-- It kept the speculative firing back when speculation reached Lua -- fine
+-- for a probe that observes, fatal for one that ACTS, because a joypad.set
+-- made on a rolled-back step is undone (it silently broke
+-- investigate_blockstun_recovery_sweep.lua). With the emulator-side gate
+-- there is no speculative firing left to keep, so forward-only is now both
+-- COMPLETE and ACT-SAFE. No stream split is needed.
+--
+-- The rule still cannot mask the opposite failure: a dropped tick advances
+-- the counter by more than 1, and verify_tick_stream_rate.lua asserts against
+-- that at speed 0 AND at turbo.
 local last_logical_frame = nil
-local last_framecount = nil
+-- Diagnostics, not control flow. a5 is the global-settings base for the whole
+-- game (docs/game-loop.md sec 2), but that is an assumption at a NEW hook
+-- site, and a wrong base returns plausible garbage rather than an error. Read
+-- from the known constant and COUNT disagreements instead of trusting either.
+local a5_mismatches = 0
 local current_frame_stream = Reactive.Stream.new(100)
 local frameskipServiceModule = {
   ["registerStart"] = function()
-    last_logical_frame, last_framecount = nil, nil
-    memory.registerexec(frameskip_tick_return_addr, function()
-      -- EMIT ONLY ON THE CONFIRMED STEP -- the first firing at each
-      -- emu.framecount(). Everything after it within the same displayed frame
-      -- is run-ahead speculation that RunaheadLoadState() undoes.
-      --
-      -- Measured interleaving at game speed 0
-      -- (scripts/investigate_exec_hook_rate.lua), as (framecount, counter):
-      --   (9109,141) (9109,142) (9110,142) (9110,143) (9111,143) (9111,144)
-      -- Exactly two firings per framecount, and the first carries the value
-      -- that survives the rollback.
-      --
-      -- Choosing the FIRST rather than "whenever the counter moved forward"
-      -- is the whole point, and it was not the first thing tried. Forward-only
-      -- deduping also yields a clean 1.000/tick -- but it keeps the
-      -- SPECULATIVE firing, because speculation reaches each new counter value
-      -- before the confirmed run does. That is harmless for a probe that only
-      -- OBSERVES and fatal for one that ACTS: a joypad.set or register write
-      -- made there is rolled back. investigate_blockstun_recovery_sweep.lua
-      -- went from working to timing out on all three reps, with no error.
-      local framecount = emu.framecount()
-      if framecount == last_framecount then return end
-      last_framecount = framecount
-
+    last_logical_frame, a5_mismatches = nil, 0
+    memory.registerexec(tick_sample_addr, function()
       local logical_frame = memory.readbyte(global_settings_base_addr + logical_frame_counter_offset)
-      -- Belt and braces: the rollback can also make the counter run backwards
-      -- (measured: 31 reversals in ~400 emissions at game speed 3, each a
-      -- delta of 255 in byte arithmetic). Never emit for one.
+      -- Forward-only. Also absorbs a backwards step should one ever reach us
+      -- again (a rollback moves the counter back; measured as deltas of 255 in
+      -- byte arithmetic before the emulator-side gate landed).
       if last_logical_frame ~= nil then
         local delta = (logical_frame - last_logical_frame) % 256
         if delta == 0 or delta > 127 then return end
       end
       last_logical_frame = logical_frame
-      local frameskip_index = memory.getregister(register_d1)
-      local global_settings_addr = memory.getregister(global_settings_register_a5)
+
+      local a5 = memory.getregister(global_settings_register_a5)
+      if a5 ~= global_settings_base_addr then a5_mismatches = a5_mismatches + 1 end
+
+      -- d1 is NOT read here. At the old hook (0x8E16) it still held the
+      -- frameskip index; the game-mode dispatch at 0x8E22 clobbers it, and the
+      -- read was already documented as unreliable ("seemingly 0 on skipped
+      -- frames"). The computed index is what the ROM itself computes at
+      -- 0x008E5E -- `andi.w #$001F` on the tick counter -- so it is the
+      -- authority, not a fallback.
       local calculated_frameskip_index = bitwise_and(logical_frame, mod_32_bitmask)
-      local frameskip_value = memory.readbyte(global_settings_addr + frameskip_flag_offset)
-      local last_frame_skipped_value = memory.readbyte(global_settings_addr + last_frame_skipped_offset)
+      local frameskip_value = memory.readbyte(global_settings_base_addr + frameskip_flag_offset)
+      local last_frame_skipped_value = memory.readbyte(global_settings_base_addr + last_frame_skipped_offset)
       local animation_frame_counter = memory.readbyte(global_settings_base_addr + animation_frame_counter_offset)
       current_frame_stream({
         logical_frame = logical_frame,     -- LOGICAL_FRAME_COUNTER, the ground-truth clock
-        frameskip_index = frameskip_index, -- seemingly 0 on skipped frames...
-        calculated_frameskip_index = calculated_frameskip_index, -- ...so we calculate it too
+        calculated_frameskip_index = calculated_frameskip_index,
         next_frame_will_be_skipped = frameskip_value == 0xFF,
         last_frame_was_skipped = last_frame_skipped_value == 0xFF,
         animation_frame_counter = animation_frame_counter
       })
     end)
   end,
+
+  -- How many times a5 disagreed with SYSTEM_BASE at the sample point. Should
+  -- be 0; exposed so a probe can assert it rather than assume it.
+  ["a5_mismatches"] = function() return a5_mismatches end,
+
   -- Emits an object containing data about the current logical frame.
   -- Exactly once per logical frame -- see the contract note above; if you are
   -- measuring a DURATION in emissions, verify the rate first.
+  --
+  -- Sampled AFTER the game-mode dispatch (`0x008E26`), so the values describe
+  -- the tick that just computed. The old hook site (`0x008E16`) ran before the
+  -- dispatch and reported the PREVIOUS tick -- every measurement taken through
+  -- this stream before 2026-07-31 is shifted one tick later. The shift is
+  -- uniform, so durations are unaffected; absolute alignment is.
   --
   -- `logical_frame` is LOGICAL_FRAME_COUNTER (`0xFF8081`) itself, incremented
   -- once per MainGameLoop iteration at `0x008E10`. It is a byte and wraps at
   -- 256; take differences mod 256. This is the clock to denominate durations
   -- in, rather than counting emissions and trusting the count
   --
-  -- `frameskip_index` is the value at `A5+0x81` at the time of frameskip
-  -- function return; this is `0` on skipped frames
-  -- 
-  -- `calculated_frameskip_index` is a reconstruction of what the frameskip
-  -- index should be, for use on skipped frames
-  -- 
+  -- `calculated_frameskip_index` is the frameskip pattern index for this tick,
+  -- computed as `logical_frame & 0x1F` -- the same `andi.w #$001F` the ROM
+  -- does at `0x008E5E`. (There was also a `frameskip_index` read out of d1;
+  -- it is gone. d1 does not survive the dispatch, and the value was already
+  -- documented as unreliable.)
+  --
   -- `next_frame_will_be_skipped` `true` if the next animation frame will be
   -- skipped
   -- 

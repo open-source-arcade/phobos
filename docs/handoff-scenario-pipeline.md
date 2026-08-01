@@ -37,8 +37,29 @@ recorded alongside everything else, not the sampling rate.
 
 ### Build order
 
-1. **Per-tick capture from an exec hook at `0x8E26`** — retires the 25 %
-   shortfall in §3.1 rather than documenting it.
+1. ~~**Per-tick capture from an exec hook at `0x8E26`**~~ — **DONE 2026-07-31,
+   and this item was partly wrong.** `[RETRACTED]` It framed the address move as
+   the fix for the 25 % shortfall. It is not: `0x8E16 → 0x8E26` fixes *staleness*
+   and recovers **zero** dropped ticks. Those are two independent bugs.
+
+   The shortfall was `frameskip-service.lua`'s own `emu.framecount()` dedupe,
+   not only the C++ recorder §3.1 blames. That dedupe existed to suppress
+   run-ahead's speculative firings; fbneo-rr `74377fd75` now gates them out at
+   the source (`!SpecIsResim()`), so it suppressed nothing and instead **dropped
+   one real tick** whenever a displayed frame advanced the logic clock twice.
+
+   Both are fixed. The tick stream now emits on every forward move of
+   `LOGICAL_FRAME_COUNTER`, sampled post-dispatch at `0x8E26`, and
+   `verify_tick_stream_rate.lua` **asserts speed 3** — 1.003/tick, 0 gaps, where
+   it previously measured 0.909 with 41 gaps and declined to assert. Proven able
+   to fail by re-instating the old dedupe: reproduces 0.909/41/worst-gap-2
+   exactly.
+
+   Also retired here: the claim in that file and in `verify_tick_stream_rate.lua`
+   that observing every turbo tick and acting safely are in tension "until
+   fbneo-rr exposes SPEC_RESIM to Lua". It already does, as `emu.is_resim()`.
+   With speculation gated out there is nothing left to trade off, so no stream
+   split was needed.
 2. **Dump** — a text/JSON export carrying tick, drawn flag, and the emulator
    frame it fell in. This is the seam; until it exists, every scenario needs a
    bespoke Lua probe.
@@ -100,13 +121,26 @@ dwell times in §4 stand. What is off by one is absolute alignment against
 anything sampled elsewhere, and which tick a transition is attributed to. No
 state is missed.
 
-### Run-ahead doubles every exec hook `[VERIFIED]`
+### Run-ahead doubles every exec hook `[RETRACTED 2026-07-31]`
 
-`nVidRunahead 1` is the shipped default. Every hook at every address fires
-`2.000×` per logical tick, and rollback runs `0xFF8081` **backwards**. Dedupe on
-the counter moving *forward*, not merely changing. Full account, including the
-wrong root cause that got committed first, in `memory-map.lua:682-720` and
-`CLAUDE.md`.
+**No longer true, and it was already false when this was written.** fbneo-rr
+`74377fd75` (2026-07-31 13:40) gates every Lua hook on `!SpecIsResim()`, so
+speculative steps never reach a script. Re-measured against `43a942246`:
+**1.000× per logical tick** at speeds 0/3/6, both `memory.registerexec` and
+`cpu.setbreak`, against the ground truth of hooking `0x008E10` itself.
+
+`nVidRunahead` is **2**, not the `1` stated here.
+
+Critically, 1.000 does *not* on its own prove the gate works — "run-ahead
+absent" reads the same. Confirmed engaged separately
+(`scripts/investigate_runahead_engaged.lua`): `emu.resim_steps()` **+458 over
+240 frames** while `emu.is_resim()` was observed true **0 times** inside the
+hook. Speculation happens; Lua never sees it.
+
+Consequence: any dedupe written to suppress a speculative firing is now dead
+weight, and one keyed on `emu.framecount()` actively drops ticks. Dedupe on
+`LOGICAL_FRAME_COUNTER` moving *forward*. Full account in
+`memory-map.lua`'s `ExecHooks` comment and `CLAUDE.md`.
 
 ---
 
