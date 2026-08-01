@@ -1,0 +1,369 @@
+# Handoff: the scenario pipeline
+
+**Session of 2026-07-31.** What was built, what was measured, what is still a
+theory, and how to build the next thing.
+
+Provenance markers used throughout, and they are load-bearing — several claims
+in here replaced an earlier claim that was confidently wrong:
+
+| tag | means |
+|---|---|
+| `[VERIFIED]` | measured against the running game, with a control that could have failed |
+| `[ROM]` | read out of the program image / disassembly; not observed live |
+| `[THEORY]` | consistent with evidence, not established |
+| `[OPEN]` | known unknown |
+| `[RETRACTED]` | was stated as fact here or in a commit, and is wrong |
+
+---
+
+## 1. The architecture to build
+
+A scenario is **data**, not code:
+
+```
+savestate  →  macro playback  →  per-tick capture  →  dump  →  tools
+ (setup)       (the situation)      (the data)       (text)  (assertions)
+```
+
+Every stage already exists in some form. The value is in composing them instead
+of writing a fourth input-driving mechanism — this codebase already drives
+inputs from Lua probes, from `dummyState.lua`, and from the macro editor.
+
+**The rule that shapes all of it:** never sample on the emulator's frame
+boundary. `emu.registerbefore` / `RunFrame` have no defined relationship to
+where the game is in its own loop. Sample at named points in `MainGameLoop`.
+LOGICAL and DRAWN are independent axes; drawn-ness is a *property of a tick*,
+recorded alongside everything else, not the sampling rate.
+
+### Build order
+
+1. **Per-tick capture from an exec hook at `0x8E26`** — retires the 25 %
+   shortfall in §3.1 rather than documenting it.
+2. **Dump** — a text/JSON export carrying tick, drawn flag, and the emulator
+   frame it fell in. This is the seam; until it exists, every scenario needs a
+   bespoke Lua probe.
+3. **Savestate header** — `savestate_panel.cpp` is 912 lines with the catalogue,
+   path resolution, legacy import and `doLoad()` all in an anonymous namespace.
+   Expose count / name-at / load-at. Extraction, not duplication.
+4. **Scenario binding + headless runner** — `{name, savestate, macro, frames}`.
+5. **"VSAV Lab" tab** — the interactive face of the runner: pick savestate, pick
+   macro, frames, Run, Dump.
+6. **Macro triggers** — "record until state X", "play when state Y". Much easier
+   once a scenario is data.
+
+### What this deletes
+
+`scripts/investigate_substate_battery.lua`'s walk phase, contact detection and
+per-scenario `drive()` functions. **Setup becomes a recorded macro.** The
+contact-detection bug in §5.2 stops existing rather than being fixed for a third
+time.
+
+---
+
+## 2. The game loop — where to hook `[ROM]` + `[VERIFIED]`
+
+Decoded byte for byte in [`docs/game-loop.md`](game-loop.md) §2:
+
+```
+008E0C  ST.B    $84(A5)      loop begin
+008E10  ADDQ.B  #1,$81(A5)   logic tick counter++
+008E14  BSR.B   $8E32        frameskip decision
+008E16  JSR     $14E52.L     BufferInput        <- what frameskip-service uses
+008E1C  JSR     $91564.L
+008E22  BSR.W   $8F3C        game-mode dispatch <- ALL logic is in here
+008E26  JSR     $14B2.L                         <- HOOK HERE
+008E2C  BSR.W   $8EB2        frame gate / vblank wait
+008E30  BRA.B   $8E0C        loop end
+```
+
+### `0x8E16` samples one tick stale `[VERIFIED]`
+
+`scripts/investigate_hook_point.lua`, 200 ticks at speed 0:
+
+```
+all four candidates      1.000 hits per tick after forward-dedupe
+PRE vs POST(same tick)       171 of 199
+PRE vs POST(previous tick)   199 of 199
+0x8E26 / 0x8E2C / 0x8E30     agree on 200 of 200
+```
+
+Control: the watched byte took 12 distinct values, so "they all agree" is a
+result rather than an artefact of nothing moving.
+
+**Use `0x8E26`** — earliest post-dispatch. The three post-logic points are
+interchangeable.
+
+**What that does NOT invalidate.** `frameskip-service.lua` publishes from
+`0x8E16`, so every measurement this session that went through it is shifted one
+tick later. The shift is *uniform*: durations are preserved, so the paths and
+dwell times in §4 stand. What is off by one is absolute alignment against
+anything sampled elsewhere, and which tick a transition is attributed to. No
+state is missed.
+
+### Run-ahead doubles every exec hook `[VERIFIED]`
+
+`nVidRunahead 1` is the shipped default. Every hook at every address fires
+`2.000×` per logical tick, and rollback runs `0xFF8081` **backwards**. Dedupe on
+the counter moving *forward*, not merely changing. Full account, including the
+wrong root cause that got committed first, in `memory-map.lua:682-720` and
+`CLAUDE.md`.
+
+---
+
+## 3. Findings about the tooling
+
+### 3.1 The C++ recorder misses a quarter of ticks at turbo `[VERIFIED]`
+
+`fbneo-rr/dev-scripts/spec_vsav_timeline_stress.lua`. Over 64 emulated frames:
+
+| game_speed | frames | game ticks | samples | skip-flagged |
+|---|---|---|---|---|
+| 0 | 64 | 64 | 64 | 0 |
+| 8 ("turbo 3") | 64 | **85** | **64** | 22 |
+
+`frames + skip-flagged = 86` against 85 ticks: on a flagged frame the game
+computes an extra tick that is never drawn. The rig's own default speed was
+already at 1.283 ticks/frame. **Fixed in the display** (the strip is laid out in
+game ticks — `VsavBuildTickAxis`), **open in the capture**: that is build step 1.
+
+### 3.2 Rewind and savestate loads do not move the recorder's clock `[VERIFIED]`
+
+Nothing calls `SpecSetConfirmedFrame()`. Measured: `seeked 253 -> 212, game tick
+131 -> 90, confirmed frame 253 -> 253`. The recording then stamps replayed state
+with fresh larger numbers. Visible as an amber seam in the panel; **not fixed in
+the data**. Two candidate fixes, not equivalent — see
+`fbneo-rr/docs/vsav-timeline-recorder-findings.md`.
+
+### 3.3 The panel does NOT read speculative state `[VERIFIED — negative result]`
+
+Expected to fail and did not. With `nVidRunahead 2` and run-ahead confirmed
+engaged (`emu.resim_steps()` moved 90 across 45 frames), 0 of 45 live samples
+were taken during re-simulation and the panel's tick matched the recorder's
+exactly.
+
+### 3.4 Frame-advancing specs hang headless `[VERIFIED]`
+
+Not a code regression. A script containing only `emu.frameadvance()` hangs on
+the default headless target and passes on `--target desktop`; a registered
+per-frame callback never fires either, and `emu.frame_confirmed()` reads 0.
+**Run frame-advancing specs with `--target desktop`.** Two theories killed on the
+way (the 312 MB rewind allocation; a latched `SpecIsResim`) are recorded in the
+findings doc.
+
+### 3.5 `xdotool click` is too fast for ImGui `[VERIFIED]`
+
+Press and release inside one rendered frame; the click is never observed. Use
+`mousemove` / `mousedown` / `sleep` / `mouseup`. The tool window starts unmapped
+every launch — **Alt+L** toggles it (plain `L` does nothing; it is in the
+Alt-combo branch of `run.cpp`). This rig runs ~2-4 fps under Wine/llvmpipe with
+the tool window open, so a 120-frame take takes ~30 s.
+
+---
+
+## 4. Findings about the game
+
+### 4.1 The `+0x140` sub-state machine `[ROM]`
+
+29 handlers, dispatch at `0x0247FA`, table at `0x0247FE`. **All 28 even values
+`0..54` are written by an immediate somewhere**, so every handler is reachable.
+Value 56 has no writer and aliases into another handler's body.
+
+The dispatch is TWO steps, which is why a first read got garbage out of both ROM
+views — it is the wrong table *shape*, not the wrong view:
+
+```
+move.b 0x140(a6), d0        ; the sub-state value, UNSCALED
+move.w 0x6(pc,d0.w), d1     ; D1 = word at 0x0247FE + D0
+jmp    0x247fe(pc, d1.w)    ; -> 0x0247FE + D1
+```
+
+29 **word offsets relative to the table itself**, indexed by the raw `+0x140`
+value rather than an ordinal.
+
+Writers are almost all in one contiguous `case_`-labelled block
+(`0x0238FC..0x0243A6`), so sub-states are assigned a level up, not by the
+handlers. Write-site counts are a usable proxy for generality: value `4` has 21
+writers, value `10` has exactly one.
+
+Read it with `tools/dispatch_map.py 0x0247FA`.
+
+### 4.2 `+0x140 == 10` is the AIRBORNE-HIT state `[ROM]` / `[RETRACTED]`
+
+`[RETRACTED]` — the panel calls it `KNOCKDOWN_B` and this project called it the
+"rising/wakeup phase" for a week. That was inference from one capture's sprite
+counts and the order an *aggregate* table happened to list.
+
+Its only entry point in the whole ROM is `Air_Hit+0x8` (`0x027D5A`). A sweep
+launches the defender, which is why the capture saw it.
+
+`Air_Hit` also **clears** `PURSUIT_COUNT` at `+0x2A` while the state-10 handler
+**increments** it at `+0x28` — a fresh air hit resets the pursuit allowance and
+the state that follows spends it. `[THEORY]` that this is a juggle cap; it is
+the first evidence for that reading which is not proximity in the wiki table.
+
+`[OPEN]` An attempt to confirm this live failed — see §5.1.
+
+### 4.3 The observed path `[VERIFIED]`
+
+Demitri 2HK sweeping Morrigan, per-tick, reproduced across two runs:
+
+```
+0  for  1 tick    st1=2 landed=0
+4  for 73 ticks   st1=2 landed=2      (59 on the second run)
+10 for 28 ticks   st1=2 landed=0      (23 on the second run)
+0  for  4 ticks   st1=0 landed=0      neutral
+```
+
+`0 → 4 → 10 → 0`. Note `10` comes AFTER the long down state.
+
+Coverage: **3 of 29 states, 10 %** — `docs/substate-graph.json`, and the
+denominator is the point. One character pair, one knockdown type.
+
+### 4.4 The pursuit gate is nine conditions `[ROM]`, and reads BOTH players
+
+`Pursuit` at `0x027ACC`. `a6` = pursuer, `a4 = 0x32(a6)` = the defender.
+
+| # | test | on | bails when |
+|---|---|---|---|
+| 1 | `+0x18A` OTG restriction | pursuer | non-zero |
+| 2 | `+0x111`/`+0x110` Dark Force | pursuer | mismatch |
+| 3 | `+0x190` DF on crab | pursuer | non-zero |
+| 4 | `+0x11F` K.O. flag | defender | non-zero |
+| 5 | `anim+0x0B` bit 7 | defender | clear (`bpl`) |
+| 6 | `anim+0x0B` == `0xFD` | defender | equal |
+| 7 | `+0x1A7` pursuit counter | defender | `> 4` |
+| 8 | `+0x117` Throw-Tech Failed | defender | zero |
+| 9 | TECHHIT bit 3, `&0x77` input mask, `canPlayerDoGroundedSpecialMove` | pursuer | — |
+
+`canPlayerDoGroundedSpecialMove` (`0x0290B2`) is pure **eligibility**, not input:
+`+0x038` grounded, `+0x175` not dash-attacking, `+0x171` not teching, `+0x119`
+not chaining. Only condition 9's first two parts are "is pressing".
+
+**The flag alone over-reports** `[VERIFIED]`: 95 ticks vs 78 for the
+defender-side gate; all 17 removed are closed by `+0x1A7 > 4`.
+
+**Boxless ≠ un-pursuable** `[VERIFIED]`: `+0x070` (hitbox disarmament) is set for
+106 ticks of the knockdown and the gate still says pursuable on 78 of them.
+Reaching a downed opponent with no normal hurtbox is what the mechanic is *for*.
+
+**Trap** `[VERIFIED]`: box **IDs** (`+0x094..0x097`) stay populated while `+0x070`
+suppresses drawing. A probe testing `id != 0` reports boxes on frames the player
+sees none — a first pass concluded "0 pursuable ticks with no box" on exactly
+that basis.
+
+### 4.5 Three newly named player fields
+
+All added to `scripts/state/memory-map.lua`:
+
+- **`+0x117` Throw-Tech Failed Indicator** — was in the wiki all along. Committed
+  as `[UNNAMED]` because `re_search.py --addr` searched absolutes while the wiki
+  table is keyed by player-struct *offset*. Tool fixed. Explains condition 8: a
+  pursuit only lands on someone who **failed** to tech.
+- **`+0x194 PURSUIT_EXEMPT`** `[ROM]` — one writer, gated on `CHAR_ID == 6`
+  (**Anakaris**). Its only reader skips the `+0x1A7` increment. An Anakaris
+  knockdown does not spend a pursuit.
+- **`+0x1A9 WAS_KOD`** `[ROM]` — set at `0x024E72` when the player's own K.O. flag
+  is up; read in exactly one place, a round-phase handler that writes `0x0A` to
+  `+0x3B5` (Player Notification).
+- **`+0x1A7 PURSUIT_COUNT`** `[ROM]` — `addq.b #1` at `0x024E84` (inside the
+  `+0x140 == 10` handler), cleared at `0x027D7C`, capped at 4.
+
+`[RETRACTED]` A lead that `+0x1A9`'s write inside Status 1 `[0x14]` could name
+that state — the last unnamed slot of eleven — collapsed on inspection.
+`0x026E88` onward is a **bulk clear**: `move.b d0` into ten consecutive fields
+with D0 zero. A run of stores into unrelated offsets is a reset, not a meaning.
+
+---
+
+## 5. What is still open
+
+### 5.1 The pursuer half of the pursuit gate is UNEXERCISED `[OPEN]`
+
+Implemented from ROM, never confirmed live. `flag 95 → defender gate 78 → both
+players 78` — the attacker's five conditions closed the window on **zero** ticks,
+because in a sweep-and-watch capture the attacker recovers and stands there. An
+attempt to provoke it by jumping failed: `+0x038` non-zero on 0 ticks, max 0,
+despite the offset and key name both being correct. The input did not land.
+`investigate_knockdown_sprites.lua` **fails on purpose** on this, because a
+silent zero and an unwired code path read identically.
+
+### 5.2 The scenario battery does not run `[OPEN]`
+
+`scripts/investigate_substate_battery.lua` reports 0/6. Its contact detector
+demanded 8 consecutive non-decreasing ticks and walk jitter of ±1 reset it, so it
+logged `NO CONTACT after 241 ticks (gap 32)` — and 32 *was* contact. **Not worth
+fixing**: under the new architecture the walk is a recorded macro. The scenario
+definitions and gates in it are sound and worth keeping.
+
+### 5.3 Smaller opens
+
+- The order states are visited in, beyond the one sweep path.
+- `+0x140 == 48`: one writer (`0x0249BA`, unlabelled), never observed, despite an
+  earlier note calling it the wakeup batch.
+- The 6 boxless ticks inside state 10 (22 of 28 have boxes), and whether the
+  reappearing box is the pursuit box or the normal hurtbox returning.
+- `+0x140` and `LANDED_STATE` (`+0x007`) are two parallel machines with their own
+  dispatches; how they constrain each other is unestablished.
+- Opponent `+0x50` (gates `WAS_KOD`); what notification `0x0A` renders as.
+- Status 1 state `0x14`, still the one unnamed slot of eleven.
+- `[THEORY]` A P1-vs-dummy rig probably *cannot* reach some of the 29 states —
+  Dark Force, round-end, character-specific paths. Expect coverage to plateau
+  well short of 29 and say so rather than treating it as laziness.
+
+---
+
+## 6. Tools built or fixed this session
+
+| tool | what it does |
+|---|---|
+| `tools/dispatch_map.py` | summarises every handler of a pattern-1 dispatch: extent, writes (named from `memory-map.lua`), calls (named from annotations). `--list` finds large dispatches. |
+| `tools/substate_graph.py` | accumulates observed transitions into `docs/substate-graph.json`, reconciles against ROM writers, **refuses to merge a run that failed its own checks** |
+| `tools/jump_tables.py` | `--find` now reports **containment** — the handler an address lives inside — bounded by `MAX_HANDLER_SPAN` so it can still answer "nowhere" |
+| `tools/re_search.py` | `--addr` now also searches the player-struct **offset** spelling, so wiki entries keyed by offset are findable |
+| `scripts/investigate_hook_point.lua` | which `MainGameLoop` instruction to hook (§2) |
+
+Two of those fixes exist because the tool answered confidently and the answer was
+an artefact of how it looked — `re_search` missing `0x117`, and `dispatch_map`
+labelling a mid-match handler with `FRAMESKIP_FLAG` (a System offset) because it
+parsed every constant under `0x400` from the whole file.
+
+---
+
+## 7. Feature work shipped this session (fbneo-rr)
+
+- **Bounded macro takes** — `MacroRecordStartBounded(n)`, `MacroRecordLimit()`,
+  `MacroRecordRemaining()`, plus `macro.record_frames/record_limit/record_remaining`.
+  The count is in **rows, not frames**, because run-ahead re-enters `RunFrame`.
+  `spec_macro_bounded.lua`: 15 checks, 45 rows across 170 re-simulated steps.
+- **Puppet section** on the VSAV Timeline panel — inline, not a popup. One frame
+  count arms the macro editor and this panel's capture over the same window.
+  Play/Loop restore the anchor and **scrub the take** with the cursor following
+  the macro playhead.
+- **Tick-space strip** — `VsavBuildTickAxis` in `vsav_timeline_model.h`, unit
+  tested (`spec_vsav_timeline.lua` rule 5, 36 checks). Uncaptured ticks draw as
+  dim gaps; clock breaks draw as amber seams.
+- **`gameTick` on every sample** (FILE_VERSION 4) — the independent witness that
+  makes clock desync detectable at all.
+- **`VsavPursuable()`** — one implementation shared by the live panel and the
+  recorder.
+
+---
+
+## 8. Pointers
+
+| where | what |
+|---|---|
+| [`docs/game-loop.md`](game-loop.md) | `MainGameLoop` decoded byte for byte; the frame gate; game-mode dispatch |
+| [`docs/animation-pipeline-decoded.md`](animation-pipeline-decoded.md) | animation frame layout, the pursuit gate, the sub-state map |
+| [`docs/move-record-notes.md`](move-record-notes.md) | the running phase log |
+| `docs/substate-graph.json` | accumulating coverage artifact |
+| `fbneo-rr/docs/vsav-timeline-recorder-findings.md` | the stress-test findings, with the reproduction |
+| `fbneo-rr/docs/speculation-engine-plan.md` | `SpecStep`, run-ahead, the observer tier |
+| `fbneo-rr/docs/LUA_API.md` | generated; `vsav.*`, `macro.*`, `rewind.*` |
+| `scripts/state/memory-map.lua` | **authoritative** for addresses; `ExecHooks` for hook points |
+| `fbneo-rr/annotations/vsavj-hw.json` | 16 485 Ghidra annotations, hardware-addressed |
+| `vsav-knowledge/vsav-wiki-clean/Vampire_Savior_Reverse_Engineering.md` | the community wiki; player table keyed by **offset** |
+
+**Read the RE before writing a probe.** Two findings this session were already
+documented and were rediscovered at full price — `+0x117` in the wiki, and the
+`jmp (d8,PC,Xn)` table shape in `CLAUDE.md`.
