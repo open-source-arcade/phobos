@@ -153,7 +153,29 @@ def search_wiki(pat, addr, limit):
     root = find_knowledge()
     if root is None:
         return None
-    needle = pat if addr is None else re.compile(f"{addr:06X}|{addr:X}", re.I)
+    # ALSO MATCH THE PLAYER-STRUCT OFFSET, not just the absolute address.
+    #
+    # The wiki's player table is keyed by OFFSET ("0x117 | Throw-Tech Failed
+    # Indicator"), while everything else in this project quotes absolutes. So
+    # `--addr FF8517` used to report "wiki: 0 hit(s)" for a field the wiki has
+    # documented all along -- and that is not hypothetical: it is why the
+    # pursuit gate's +0x117 was committed as "[UNNAMED]" in fbneo-rr on
+    # 2026-07-31 when its name was two greps away.
+    #
+    # P1 is 0xFF8400 and P2 0xFF8800, stride 0x400 (memory-map.lua). An address
+    # inside either struct also searches for its offset, in the 0xNNN spelling
+    # the wiki table uses.
+    if addr is None:
+        needle = pat
+    else:
+        alts = [f"{addr:06X}", f"{addr:X}"]
+        for base in (0xFF8400, 0xFF8800):
+            if base <= addr < base + 0x400:
+                off = addr - base
+                # Anchored to a line start or a table cell so a bare "0x117"
+                # does not match every address that happens to contain it.
+                alts.append(rf"(?:^|\|\s)0x{off:03X}\b")
+        needle = re.compile("|".join(alts), re.I)
     hits = []
     for md in sorted((root / "vsav-wiki-clean").glob("*.md")):
         for lineno, line in enumerate(md.read_text(errors="replace").splitlines(), 1):

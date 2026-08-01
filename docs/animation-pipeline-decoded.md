@@ -90,12 +90,27 @@ PURSUER and `a4` = `0x32(a6)`, the opponent being pursued:
 | 4 | `+0x11F` K.O. flag | defender | non-zero |
 | 5 | `anim+0x0B` bit 7 | defender | clear (`bpl`) |
 | 6 | `anim+0x0B` == `0xFD` | defender | equal |
-| 7 | `+0x1A7` **[UNNAMED]** | defender | `> 4` (`bhi`) |
-| 8 | `+0x117` **[UNNAMED]** | defender | zero (`beq`) |
+| 7 | `+0x1A7` **pursuit counter, capped at 4** | defender | `> 4` (`bhi`) |
+| 8 | `+0x117` **Throw-Tech Failed Indicator** (wiki) | defender | zero (`beq`) |
 | 9 | `+0x123` bit 3, input mask `&0x77`, `canPlayerDoGroundedSpecialMove` | pursuer | -- |
 
-Conditions 7 and 8 are **unnamed in `fbneo-rr/annotations/vsavj-hw.json` and in
-`memory-map.lua`** -- new. Measured on a Demitri 2HK sweep
+**Condition 8 was documented all along.** The wiki player table has
+`0x117 | Throw-Tech Failed Indicator`, which explains the condition: a pursuit
+only lands on someone who FAILED to tech, not on a clean recovery. It read as
+unnamed because `re_search.py --addr FF8517` searched absolutes while the wiki
+table is keyed by player-struct OFFSET -- fixed, the tool now searches both.
+
+**Condition 7 is genuinely new, and it is a COUNTER, not a phase.** `+0x1A7` is
+incremented by `addq.b #1` at `0x024E84` and cleared at `0x027D7C`, and pursuit
+is refused once it exceeds 4 -- the shape of an infinite-prevention cap. It is
+absent from the wiki table (which jumps `0x1A4` Air Combo Vulnerability Timer
+straight to `0x1AA`) and from the annotations. `[OPEN]` what increments it: the
+site at `0x024E84` is unnamed and sits in the `+0x140` recovery-handler region,
+but the dispatch at `0x0247FE` is PC-relative word offsets (`jmp (d8,PC,Xn)`,
+opcode `0x4EFB`) rather than the longword table a first read assumed, so which
+sub-state owns it is not yet established.
+
+Measured on a Demitri 2HK sweep
 (`scripts/investigate_knockdown_sprites.lua`): the flag alone reports pursuable
 on **95** ticks, the defender-side gate on **78**, and all 17 removed are closed
 by `+0x1A7 > 4`. `+0x117` and the K.O. flag never closed it in that capture.
