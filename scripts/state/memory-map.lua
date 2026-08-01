@@ -363,7 +363,25 @@ MemoryMap.Player = {
   TAUNTS_REMAINING       = 0x179, -- byte, zeroed on match start for start-button behavior
   OTG_RESTRICTION        = 0x18A, -- byte ~= 0
   DARK_FORCE_ON_CRAB     = 0x190, -- byte ~= 0. "on the crab" = Aulbath dark-force mount, name kept from source
+  -- The pursuit/OTG trio, all [ROM] out of Pursuit (0x027ACC) and its writers.
+  -- Undocumented in the wiki and in fbneo-rr/annotations; see
+  -- docs/animation-pipeline-decoded.md for the full nine-condition gate.
+  --
+  -- PURSUIT_EXEMPT is ANAKARIS-ONLY: the single site that sets it (0x02922E)
+  -- is gated on CHAR_ID == 6, and its only reader (0x024E7E) uses it to SKIP
+  -- the pursuit-counter increment. So an Anakaris knockdown in that state does
+  -- not spend one of the four pursuits.
+  PURSUIT_EXEMPT         = 0x194, -- byte, Anakaris only; set 0x02922E, tested 0x024E7E
+  -- Set to 1 by the +0x140 == 10 (wakeup) handler at 0x024E72 when this
+  -- player's own K.O. flag is up. Its ONLY reader is 0x00A668/0x00A676, a
+  -- round-phase handler that turns it into player notification 0x0A. Cleared
+  -- by the bulk per-player reset at 0x026EA0.
+  WAS_KOD                = 0x1A9, -- byte, "this player was K.O.'d"; set 0x024E72
   GROUND_SPECIAL_FLAG    = 0x19D, -- write-only, vsav-character-quirks.lua writes 0x08 here
+  -- Pursuits already spent this knockdown sequence. Incremented by the
+  -- +0x140 == 10 handler (0x024E84) unless PURSUIT_EXEMPT is set; Pursuit
+  -- refuses once it exceeds 4. Cleared at 0x027D7C.
+  PURSUIT_COUNT          = 0x1A7, -- byte, capped at 4
   TECH_HIT_TIMER         = 0x1AB, -- byte
   PUSH_BLOCK_PUSHBACK_TIMER = 0x1B0, -- word
 

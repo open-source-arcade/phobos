@@ -133,12 +133,48 @@ The increment is **conditional on `+0x194 == 0`**:
 0x024E84  addq.b #1, 0x1a7(a6)     ; the pursuit counter
 ```
 
-`[OPEN]` `+0x194` and `+0x1A9` (set to 1 at `0x024E72` in the same handler) are
-undocumented in the wiki, the annotations and `memory-map.lua`. Worth noting
-the neighbourhood, though: the wiki has `0x192 | Infinite Prevention flag,
-Chaos Flare` two bytes below, and `0x1A4 | Air Combo Vulnerability Timer` sits
-beside the counter -- consistent with `+0x1A7` being a juggle/OTG loop cap, but
-that reading is inference from proximity and is not measured.
+### `+0x194` is an ANAKARIS-ONLY pursuit exemption `[ROM]`
+
+One writer in the whole ROM, and it is character-gated:
+
+```
+0x029224  cmpi.b #6, 0x382(a6)     ; CHAR_ID == 6 (Anakaris)
+0x02922A  bne.w  return_false
+0x02922E  move.b #1, 0x194(a6)
+```
+
+Its only reader is `0x024E7E`, the test that skips the `+0x1A7` increment. So
+an Anakaris knockdown in that state **does not spend one of the four
+pursuits**. The write site sits in entry `[0x0a]` of the `LANDED_STATE`
+(`+0x007`) dispatch at `0x022FE2`. Cleared by the bulk reset at `0x026F32`.
+
+### `+0x1A9` marks "this player was K.O.'d" `[ROM]`
+
+Set to 1 at `0x024E72`, in the same `+0x140 == 10` handler, when the player's
+OWN K.O. flag is up (and the opponent is either not K.O.'d or has `+0x50`
+non-negative). Its only reader is a round-phase handler -- entry `[0x0c]` of
+the dispatch on `system+0x004` at `0x0090C2` -- which, for each player with the
+flag set, writes `0x0A` to `+0x3B5`, the field the annotations call Player
+Notification:
+
+```
+0x00A668  tst.b  0x1a9(a6)          ; and again at 0x00A676 for the other side,
+0x00A66C  beq.b  +6                 ; the two separated by exg.l a3,a6
+0x00A66E  move.b #0x0A, 0x3b5(a6)
+```
+
+Cleared by the bulk per-player reset at `0x026EA0`.
+
+**Dead end recorded.** `+0x1A9` also appears written at `0x026EA0`, which is
+inside entry `[0x14]` of the **Status 1** dispatch -- and `0x14` is the one
+slot of the eleven that neither the wiki nor the annotations names, so this
+looked like a way to name it. It is not: `0x026E88` onwards is a bulk clear,
+`move.b d0` into ten consecutive fields including `+0x140`, with D0 zero. A run
+of stores to unrelated offsets is a reset, not a meaning.
+
+All three offsets are now in `memory-map.lua` as `PURSUIT_EXEMPT`,
+`WAS_KOD` and `PURSUIT_COUNT`. `[OPEN]` what `+0x50` on the opponent is, and
+what notification `0x0A` renders as.
 
 Measured on a Demitri 2HK sweep
 (`scripts/investigate_knockdown_sprites.lua`): the flag alone reports pursuable
