@@ -349,14 +349,27 @@ a real knockdown in progress, and no point-blank savestate exists yet. That is
 the same setup problem build step 4 exists to solve — and now a rollout is the
 tool for it.
 
-`[OPEN]` **Jump startup reads 4 ticks here, not the ~9** measured from a
-neutral idle in `docs/game-loop.md` (`investigate_jump_startup_baseline.lua`,
-different method, different day). Both numbers are real; they disagree. Two
-candidates, neither measured: the savestate may not be a true neutral idle, or
-staged-record input may land a tick or two earlier than `joypad.set` through
-the harness. Worth settling before either number is used as a latency
-constant — if it is the second, it is a general fact about how rollout input
-differs from live input.
+`[RESOLVED 2026-08-01]` **The 9 was wrong, and it was wrong for a reason worth
+remembering.** `investigate_jump_startup_baseline.lua` measured duration by
+counting its own callback firings, and before the clock fix that callback ran
+about twice per logical tick — so every duration it produced came out roughly
+doubled. The identical artifact had already been caught and corrected for the
+block-stun durations (20/30/38 → 8/13/16) and this measurement was simply
+missed. Re-run on the corrected clock, denominated in `LOGICAL_FRAME_COUNTER`
+instead of emissions, the same probe reads **5**.
+
+5 (live) against 4 (rollout) is one tick of input delivery, not a
+disagreement: a staged input record applies at the start of its step, while
+`joypad.set` from inside the tick hook lands on the next tick's `BufferInput`.
+
+**And the number is per character**, so neither figure was ever "the" prejump.
+Swept across the cast (`scripts/investigate_prejump_sweep.lua`): **4 ticks for
+14 of 15, Anakaris 3** — the only exception, and faster, despite having the
+slowest jump physics in the game. The sweep also confirms the `0xBDB7A` jump
+table live for all 15, not just Demitri.
+
+The transferable warning: **any duration in this repo measured before
+2026-07-31 by counting stream emissions is suspect by a factor of ~2.**
 
 ### 5.1b The original framing, kept for context
 

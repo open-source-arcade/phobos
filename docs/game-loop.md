@@ -630,12 +630,41 @@ rel 56     AIR_STATE goes nonzero on a held jump input                       -- 
 
 The last stage could just be normal jump-startup animation rather than
 additional un-actionable time, so it was checked against a baseline: from a
-neutral idle (no prior hit), holding "up" took **9 ticks** to make
-`AIR_STATE` nonzero (`scripts/investigate_jump_startup_baseline.lua`).
-9 ≈ 8, so the jump-based signal is fully explained by ordinary jump startup
-— input was most likely already being accepted around rel 48, and the
-extra 8 ticks is just how long a jump normally takes to leave the ground,
-not remaining lockout.
+neutral idle (no prior hit), holding "up" takes **5 ticks** to make
+`AIR_STATE` nonzero **for Demitri** (`scripts/investigate_jump_startup_baseline.lua`).
+
+**Prejump is a per-character property, so one character's figure is not the
+number.** Swept across the whole cast
+(`scripts/investigate_prejump_sweep.lua`, one savestate per character via
+`savestate.library_load`, input staged through `spec.rollout`): **4 ticks for
+14 of 15 characters, and 3 for Anakaris** — the only exception, and *faster*
+than everyone else despite his jump physics being the slowest in the game.
+Those are rollout-denominated figures; the live number is one tick higher
+across the board because `joypad.set` from inside the tick hook lands on the
+following tick's `BufferInput`.
+
+`[CORRECTED 2026-08-01]` **That baseline read 9 until today, and the 9 was an
+artifact of the measuring clock.** The probe counted its own callback firings,
+and before 2026-07-31 the tick stream fired about twice per logical tick, so
+every duration it produced came out roughly doubled — the same artifact
+already caught and corrected for the block-stun durations (20/30/38 →
+8/13/16). It now counts `LOGICAL_FRAME_COUNTER` deltas, which nothing can
+inflate. Independently, driving the same jump through `spec.rollout` measures
+**4**; the one-tick difference is input delivery (a staged input record
+applies at the start of its step, `joypad.set` from inside the hook lands on
+the next tick's `BufferInput`), not a disagreement about the game.
+
+**The conclusion is unaffected, and that is not luck.** The `+8` above came off
+the same doubled clock as the `9`, so both sides of the comparison were
+inflated by the same factor: `9 ≈ 8` becomes `5 ≈ 4`. A ratio between two
+equally-inflated numbers survives; only the absolute values were wrong. So the
+jump-based signal is still fully explained by ordinary jump startup — input was
+most likely already being accepted around rel 48, and the extra ticks are just
+how long a jump takes to leave the ground, not remaining lockout.
+
+The transferable warning: **any duration in this repo measured before
+2026-07-31 by counting stream emissions is suspect by a factor of ~2.**
+Durations denominated in `LOGICAL_FRAME_COUNTER` are not.
 
 **So the actionable moment lines up with `BLOCKING_OR_HIT_FLAG` leaving
 value 2, roughly 20 ticks after the block-stun timer itself reads zero** —

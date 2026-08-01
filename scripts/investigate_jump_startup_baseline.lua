@@ -9,6 +9,27 @@
   recovery lag by however many ticks a ROUTINE jump takes to leave the
   ground. This measures that baseline directly: from neutral idle (no prior
   hit/block), hold "up" and count ticks until AIR_STATE != 0.
+
+  RESULT 2026-08-01: 5 ticks. This file previously reported 9, and the 9 was
+  an artifact of its own clock, not a fact about the game.
+
+  It used to count `run.frame` -- a counter incremented once per STREAM
+  EMISSION. Before 2026-07-31 the tick stream fired about twice per logical
+  tick (run-ahead stepped every displayed frame twice and both steps reached
+  Lua), so every duration measured this way came out roughly doubled. The same
+  artifact was already caught and corrected for the block-stun durations
+  (20/30/38 -> 8/13/16, see the wiki); this measurement was missed.
+
+  It now counts LOGICAL_FRAME_COUNTER (0xFF8081) deltas -- the game's own
+  clock, incremented once per MainGameLoop iteration at 0x008E10, which cannot
+  be inflated by how often anything samples it. Emission counting was the bug;
+  denominating in the machine's own counter is the fix that stays fixed.
+
+  Cross-check: driving the same jump through spec.rollout measures 4 ticks
+  (scripts/investigate_pursuer_gate_rollout.lua). The one-tick difference is
+  input delivery, not disagreement -- a staged input record is applied at the
+  START of the step it was staged for, while joypad.set issued from inside the
+  tick hook lands a tick later, after that tick's BufferInput has already run.
 ]]
 
 local Dev = require 'scripts.dev.harness'
@@ -30,6 +51,13 @@ local P = MemoryMap.Player
 
 local function air_state() return memory.readbyte(MemoryMap.P1_BASE + P.AIR_STATE) end
 
+-- The game's own clock. Durations are denominated in THIS, never in how many
+-- times this script's callback happened to run -- that is what produced the
+-- retracted 9.
+local TICK = MemoryMap.SYSTEM_BASE + MemoryMap.Match.LOGICAL_FRAME_COUNTER
+local function game_tick() return memory.readbyte(TICK) end
+local function ticks_between(a, b) return (b - a) % 256 end
+
 -- Let the state from savestate load settle a few ticks with no input first,
 -- confirming truly neutral/idle (not mid-animation from the load itself).
 local SETTLE_TICKS = 30
@@ -49,20 +77,34 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
     pcall(joypad.set, {})
     if run.frame >= SETTLE_TICKS then
       phase = "jump"
-      jump_start_tick = run.frame + 1
+      -- jump_start_tick is NOT predicted here. The press happens in the next
+      -- callback, and guessing "current tick + 1" is exactly the off-by-one
+      -- that turns a measurement into a wrong constant. It is recorded below,
+      -- on the tick the press is actually issued.
       log(("# tick %d: settled (AIR_STATE=%d) -- pressing UP from next tick"):format(run.frame, air_state()))
     end
   elseif phase == "jump" then
+    if not jump_start_tick then jump_start_tick = game_tick() end
     pcall(joypad.set, {[keys1.up] = true})
     if not first_air_tick and air_state() ~= 0 then
-      first_air_tick = run.frame
+      first_air_tick = game_tick()
     end
-    if first_air_tick or (run.frame - jump_start_tick) > 60 then
+    if first_air_tick or ticks_between(jump_start_tick, game_tick()) > 60 then
       done = true
       if first_air_tick then
-        log(("# jump pressed at tick %d, AIR_STATE went nonzero at tick %d -- "
-             .. "baseline jump-startup latency = %d tick(s)")
-              :format(jump_start_tick, first_air_tick, first_air_tick - jump_start_tick))
+        local latency = ticks_between(jump_start_tick, first_air_tick)
+        log(("# jump pressed at game tick %d, AIR_STATE went nonzero at game tick %d"
+             .. " -- baseline jump-startup latency = %d tick(s)")
+              :format(jump_start_tick, first_air_tick, latency))
+        log("#   Denominated in LOGICAL_FRAME_COUNTER, not in stream emissions.")
+        log("#   Measured from the tick the press is ISSUED. joypad.set from inside")
+        log("#   the tick hook lands on the following tick's BufferInput, so this")
+        log("#   includes one tick of input delivery that a staged input record")
+        log("#   does not -- which is the whole 5-vs-4 difference against the")
+        log("#   spec.rollout measurement, and not a disagreement about the game.")
+        Dev.check(run, latency > 0 and latency < 30,
+          ("latency is a plausible prejump length (%d ticks); the retracted 9 came"
+           .. " from counting emissions on a doubled clock"):format(latency))
       else
         log("# AIR_STATE never went nonzero within 60 ticks of holding UP -- jump input may not be registering")
       end
