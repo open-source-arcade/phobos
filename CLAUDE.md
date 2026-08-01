@@ -390,6 +390,13 @@ a clean result. Two habits that caught real problems today:
   return makes every toggle snap back the following frame.
 * `lemalta --target` / `--lua` are TOP-LEVEL options: they precede the
   subcommand (`lemalta --target desktop test ...`).
+* `lemalta --log` does NOT tell the script where to write. The harness writes
+  to the name hardcoded in its own `Dev.begin{log = ...}`; `--log` only says
+  which file lemalta *polls* for the marker. Pass a different name and lemalta
+  watches an empty file until it times out, collects evidence, and reports a
+  hang -- while the script ran fine and wrote its results elsewhere. Two runs
+  were diagnosed as flakes on this before the empty log gave it away. If a run
+  times out with a **zero-byte** log, check this before anything else.
 * `lemalta status` already exists (live FBNeo instances) -- it is not a
   free name for a cross-repo version command.
 
