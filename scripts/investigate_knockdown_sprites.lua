@@ -105,7 +105,15 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
     ko     = rb(0x11F),
     d1a7   = rb(0x1A7),
     d117   = rb(0x117),
-    atkotg = memory.readbyte(P1 + 0x18A),
+    -- THE PURSUER'S HALF. Five of the nine conditions read the attacker, so
+    -- pursuit is a relation between the two players and not a state the downed
+    -- one is in. canPlayerDoGroundedSpecialMove (0x0290B2) is eligibility, not
+    -- input: grounded, not dash-attacking, not teching, not chaining.
+    atkotg  = memory.readbyte(P1 + 0x18A),
+    atkair  = memory.readbyte(P1 + 0x038),
+    atkdash = memory.readbyte(P1 + 0x175),
+    atktech = memory.readbyte(P1 + 0x171),
+    atkchain= memory.readbyte(P1 + 0x119),
     head   = rb(OFF_HEAD_ID), body = rb(OFF_BODY_ID),
     foot   = rb(OFF_FOOT_ID), push = rb(OFF_PUSH_ID),
     disarm = rb(OFF_DISARM),
@@ -128,6 +136,16 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
     end
     last = math.min(last + 4, #rows)
 
+    -- One definition, used by both the per-tick listing and the summary, so
+    -- they cannot drift into disagreeing about the same frame.
+    local function gate(r)
+      local flag = (r.a0b >= 0x80 and r.a0b ~= 0xFD)
+      local def  = flag and r.ko == 0 and r.d1a7 <= 4 and r.d117 ~= 0
+      local atk  = r.atkotg == 0 and r.atkair == 0 and r.atkdash == 0
+                   and r.atktech == 0 and r.atkchain == 0
+      return flag, def, (def and atk)
+    end
+
     log("#   the pursuit gate at 0x027ACC, condition by condition")
     log("#   tick  st1 st2 land  sub   anim_ptr   a0B   ko 1A7 117  verdict    boxes")
     local prevAnim, prevSub = nil, nil
@@ -139,10 +157,9 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
       if prevAnim and r.anim ~= prevAnim then mark = mark .. "  *new sprite*" end
       -- "pursuable" is the game's own test: negative, and not 0xFD.
       -- Two verdicts side by side: the flag alone, and the game's real gate.
-      local flagOnly = (r.a0b >= 0x80 and r.a0b ~= 0xFD)
-      local realGate = flagOnly and r.ko == 0 and r.d1a7 <= 4
-                       and r.d117 ~= 0 and r.atkotg == 0
-      local verdict = realGate and "PURSUABLE" or (flagOnly and "flag-only" or "-")
+      local flagOnly, defOnly, realGate = gate(r)
+      local verdict = realGate and "PURSUABLE"
+                      or (defOnly and "def-only" or (flagOnly and "flag-only" or "-"))
       log(("#   %4d  %3d %3d %4d  %3d   0x%08X 0x%02X  %3d %3d %3d  %-10s %-10s%s")
         :format(r.t, r.st1, r.st2, r.landed, r.sub, r.anim,
                 r.a0b, r.ko, r.d1a7, r.d117, verdict, boxes, mark))
@@ -193,9 +210,7 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
     for i = first, last do
       local r = rows[i]
       local boxed = (r.head ~= 0 or r.body ~= 0 or r.foot ~= 0)
-      local flagOnly = (r.a0b >= 0x80 and r.a0b ~= 0xFD)
-      local realGate = flagOnly and r.ko == 0 and r.d1a7 <= 4
-                       and r.d117 ~= 0 and r.atkotg == 0
+      local flagOnly, defOnly, realGate = gate(r)
       if flagOnly then
         flagYes = flagYes + 1
         if not boxed then flagYesNoBox = flagYesNoBox + 1 end
@@ -219,6 +234,45 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
     log(("#   when the flag over-reports, closed by: ko=%d  +0x1A7>4=%d  +0x117==0=%d  atk_otg=%d")
       :format(closedBy.ko, closedBy.a1a7, closedBy.a117, closedBy.atkotg))
 
+    -- THE THREE-WAY NARROWING. flag -> defender gate -> both players.
+    local nFlag, nDef, nBoth = 0, 0, 0
+    local atkClosed = { otg = 0, air = 0, dash = 0, tech = 0, chain = 0 }
+    for i = first, last do
+      local r = rows[i]
+      local f, d, b = gate(r)
+      if f then nFlag = nFlag + 1 end
+      if d then
+        nDef = nDef + 1
+        if not b then
+          if r.atkotg   ~= 0 then atkClosed.otg   = atkClosed.otg   + 1 end
+          if r.atkair   ~= 0 then atkClosed.air   = atkClosed.air   + 1 end
+          if r.atkdash  ~= 0 then atkClosed.dash  = atkClosed.dash  + 1 end
+          if r.atktech  ~= 0 then atkClosed.tech  = atkClosed.tech  + 1 end
+          if r.atkchain ~= 0 then atkClosed.chain = atkClosed.chain + 1 end
+        end
+      end
+      if b then nBoth = nBoth + 1 end
+    end
+    log(("#   NARROWING: flag %d -> defender gate %d -> both players %d")
+      :format(nFlag, nDef, nBoth))
+    log(("#   attacker conditions closing it: otg=%d air=%d dash=%d tech=%d chain=%d")
+      :format(atkClosed.otg, atkClosed.air, atkClosed.dash,
+              atkClosed.tech, atkClosed.chain))
+    -- DID THE CONTROL ACTUALLY HAPPEN? "0 ticks closed by the attacker" reads
+    -- identically whether the pursuer half is unwired or the attacker simply
+    -- never left the ground. Report the raw byte so the two are distinguishable.
+    local airTicks, airMax, otgMax = 0, 0, 0
+    for i = first, last do
+      local r = rows[i]
+      if r.atkair ~= 0 then airTicks = airTicks + 1 end
+      if r.atkair > airMax then airMax = r.atkair end
+      if r.atkotg > otgMax then otgMax = r.atkotg end
+    end
+    log(("#   control: attacker +0x038 non-zero on %d ticks (max %d); +0x18A max %d")
+      :format(airTicks, airMax, otgMax))
+    Dev.check(run, airTicks > 0,
+      "the attacker really did leave the ground (or the pursuer half is untested)")
+
     -- BOX IDS ARE NOT DRAWN BOXES, and conflating them is why this probe first
     -- reported "0 pursuable ticks with no box" while a human watching the same
     -- sweep saw a defender with nothing on them. +0x070 is the game's own
@@ -228,9 +282,7 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
     local disarmed, pursuableWhileDisarmed, gateWhileDisarmed = 0, 0, 0
     for i = first, last do
       local r = rows[i]
-      local flagOnly = (r.a0b >= 0x80 and r.a0b ~= 0xFD)
-      local realGate = flagOnly and r.ko == 0 and r.d1a7 <= 4
-                       and r.d117 ~= 0 and r.atkotg == 0
+      local flagOnly, defOnly, realGate = gate(r)
       if r.disarm ~= 0 then
         disarmed = disarmed + 1
         if flagOnly then pursuableWhileDisarmed = pursuableWhileDisarmed + 1 end
@@ -286,6 +338,17 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
       set[keys1.down] = true
       set[keys1.hk] = true
       atk_left = atk_left - 1
+    else
+      -- THE CONTROL FOR THE PURSUER HALF. Five of the nine gate conditions
+      -- read the attacker, and in a plain sweep-and-watch capture not one of
+      -- them ever binds - the sweeper recovers and just stands there, so
+      -- "attacker conditions closed it 0 times" is a check that cannot fail
+      -- rather than a check that passed. Jumping puts +0x038 AIR_STATE
+      -- non-zero across part of the defender's knockdown, which is the one
+      -- condition cheap to provoke on demand. If the narrowing still reads
+      -- 78 -> 78 with the attacker airborne, the pursuer half is not wired up.
+      jump_wait = (jump_wait or 0) + 1
+      if jump_wait > 8 and jump_wait <= 40 then set[keys1.up] = true end
     end
   end
   joypad.set(set)
