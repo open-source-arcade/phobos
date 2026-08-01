@@ -275,3 +275,122 @@ spawn path is undetermined.
   express it, but the projectile region above is where to look.
 - Gallon has no `anim_table` annotation; `anim-candidates.lua` found his table
   structurally, so it exists and is merely unregistered.
+
+---
+
+## Jump kinematics: the per-character table at `0x000BDB7A` `[ROM]` + `[VERIFIED]`
+
+`Jump_StartUp` (`0x027A34`) is where a jump's whole trajectory is chosen. It
+indexes one table by character id and copies four longwords into the player
+struct; everything after that is integration.
+
+```
+027A64  MOVE.B $382(A6),D0        ; character id
+027A68  EXT.W  D0
+027A6A  MOVE.W D0,D2
+027A6C  ADD.W  D0,D0
+027A6E  ADD.W  D2,D0              ; id * 3
+027A70  LSL.W  #4,D0              ; id * 48
+027A72  ADD.W  D1,D0              ; + 0x00 / 0x10 / 0x20
+027A74  MOVEA.L #$000BDB7A,A0
+027A7A  LEA    (A0,D0.W),A0
+027A7E  MOVE.L (A0)+,D0           ; -> +0x40  X velocity
+027A80  MOVE.L (A0)+,D1           ; -> +0x48  X acceleration
+027A82  MOVE.L (A0)+,$44(A6)      ;    +0x44  Y velocity
+027A86  MOVE.L (A0),$4C(A6)       ;    +0x4C  Y acceleration
+027A8A  TST.B  $0B(A6)            ; facing
+027A90  NEG.L  D0 / NEG.L D1      ; mirror BOTH X fields, neither Y field
+```
+
+**48 bytes per character, three 16-byte entries** — neutral / forward / back,
+picked by `D1` (`0x00`/`0x10`/`0x20`) from the direction bits at `+0x123`, or
+from `+0x20B` on the CPU-controlled path.
+
+Two traps. The table's **word order is not the memory order**: it reads
+`{X vel, X accel, Y vel, Y accel}` and stores to `+0x40 / +0x48 / +0x44 /
++0x4C`. And the table lives below `0x100000`, so it must be read through the
+**data** view — `dump(..., view="data")` or `dump_data()`. The opcode view
+returns entirely different, entirely plausible bytes there.
+
+Units are fixed point, **65536 = one pixel**.
+
+`[VERIFIED]` — not merely decoded. `scripts/investigate_jump_table_verify.lua`
+drives a neutral and a forward jump through `spec.rollout` and compares all
+four fields at the takeoff tick against the ROM row for Demitri (`char_id` 1
+read live, not assumed). **8 of 8 values matched**, which confirms the base
+address, the 48-byte stride, the 16-byte sub-entry, the word→offset interleave
+and the char-id mapping simultaneously — any one of them wrong yields a
+plausible number that is not the observed one.
+
+### Anakaris does not jump, he floats `[ROM]`
+
+Character id 6 is the outlier on every axis, and it is not a small difference:
+
+- **Rise velocity 2.69 px/tick** against a 6.6–13.0 range for everyone else.
+- **Gravity −0.059 px/tick²** against −0.31 to −0.72 — roughly a fifth.
+- **Zero X acceleration** on forward and back jumps. Every other character has
+  ±1280, i.e. air drift that bleeds off horizontal speed. Anakaris has none,
+  so his horizontal velocity is constant for the whole arc.
+
+He is the only character with any of those properties. This is the same
+character the codebase already treats as special elsewhere — `PURSUIT_EXEMPT`
+(`+0x194`) has exactly one writer and it is gated on `CHAR_ID == 6`.
+
+`[OPEN]` **Slot 11 duplicates slot 4 byte for byte.** `char_id` `0x0B` is
+"Random Select" on the character-select screen (`game_memory.lua`), and VSAV
+has 15 playable characters for 16 slots, so a placeholder is the obvious
+reading — but it is a guess, and slot 11 has not been observed in a match.
+
+| id | character | entry | X vel | X accel | Y vel | Y accel | Y vel px | Y accel px |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| 0 | Bulleta | neutral | 0 | 0 | 442368 | -20480 | 6.75 | -0.312 |
+| 0 | Bulleta | forward | 262144 | -1280 | 434176 | -20480 | 6.62 | -0.312 |
+| 0 | Bulleta | back | -229376 | 1280 | 450560 | -20480 | 6.88 | -0.312 |
+| 1 | Demitri | neutral | 0 | 0 | 507904 | -24576 | 7.75 | -0.375 |
+| 1 | Demitri | forward | 262144 | -1280 | 516096 | -24576 | 7.88 | -0.375 |
+| 1 | Demitri | back | -278528 | 1280 | 524288 | -24576 | 8.00 | -0.375 |
+| 2 | Gallon | neutral | 0 | 0 | 688128 | -36864 | 10.50 | -0.562 |
+| 2 | Gallon | forward | 303104 | -1280 | 704512 | -36864 | 10.75 | -0.562 |
+| 2 | Gallon | back | -311296 | 1280 | 720896 | -36864 | 11.00 | -0.562 |
+| 3 | Victor | neutral | 0 | 0 | 524288 | -23040 | 8.00 | -0.352 |
+| 3 | Victor | forward | 229376 | -1280 | 524288 | -24576 | 8.00 | -0.375 |
+| 3 | Victor | back | -237568 | 1280 | 532480 | -23552 | 8.12 | -0.359 |
+| 4 | Zabel | neutral | 0 | 0 | 606208 | -31744 | 9.25 | -0.484 |
+| 4 | Zabel | forward | 217088 | -1280 | 614400 | -31744 | 9.38 | -0.484 |
+| 4 | Zabel | back | -225280 | 1280 | 622592 | -31744 | 9.50 | -0.484 |
+| 5 | Morrigan | neutral | 0 | 0 | 516096 | -26112 | 7.88 | -0.398 |
+| 5 | Morrigan | forward | 270336 | -1280 | 524288 | -26112 | 8.00 | -0.398 |
+| 5 | Morrigan | back | -278528 | 1280 | 532480 | -26112 | 8.12 | -0.398 |
+| 6 | Anakaris | neutral | 0 | 0 | 176128 | -3840 | 2.69 | -0.059 |
+| 6 | Anakaris | forward | 163840 | 0 | 229376 | -5120 | 3.50 | -0.078 |
+| 6 | Anakaris | back | -163840 | 0 | 229376 | -5120 | 3.50 | -0.078 |
+| 7 | Felicia | neutral | 0 | 0 | 851968 | -47104 | 13.00 | -0.719 |
+| 7 | Felicia | forward | 327680 | -1280 | 868352 | -47104 | 13.25 | -0.719 |
+| 7 | Felicia | back | -360448 | 1280 | 884736 | -47104 | 13.50 | -0.719 |
+| 8 | Bishamon | neutral | 0 | 0 | 540672 | -25600 | 8.25 | -0.391 |
+| 8 | Bishamon | forward | 184320 | -1280 | 544768 | -25600 | 8.31 | -0.391 |
+| 8 | Bishamon | back | -221184 | 1280 | 548864 | -25600 | 8.38 | -0.391 |
+| 9 | Aulbath | neutral | 0 | 0 | 581632 | -26624 | 8.88 | -0.406 |
+| 9 | Aulbath | forward | 286720 | -1280 | 573440 | -27648 | 8.75 | -0.422 |
+| 9 | Aulbath | back | -303104 | 1280 | 581632 | -27648 | 8.88 | -0.422 |
+| 10 | Sasquatch | neutral | 0 | 0 | 614400 | -32000 | 9.38 | -0.488 |
+| 10 | Sasquatch | forward | 253952 | -1280 | 622592 | -32000 | 9.50 | -0.488 |
+| 10 | Sasquatch | back | -270336 | 1280 | 630784 | -32000 | 9.62 | -0.488 |
+| 11 | Random Select | neutral | 0 | 0 | 606208 | -31744 | 9.25 | -0.484 |
+| 11 | Random Select | forward | 217088 | -1280 | 614400 | -31744 | 9.38 | -0.484 |
+| 11 | Random Select | back | -225280 | 1280 | 622592 | -31744 | 9.50 | -0.484 |
+| 12 | Q-Bee | neutral | 0 | 0 | 557056 | -24576 | 8.50 | -0.375 |
+| 12 | Q-Bee | forward | 262144 | -1280 | 532480 | -24576 | 8.12 | -0.375 |
+| 12 | Q-Bee | back | -163840 | 1280 | 565248 | -24576 | 8.62 | -0.375 |
+| 13 | Lei-Lei | neutral | 0 | 0 | 507904 | -24576 | 7.75 | -0.375 |
+| 13 | Lei-Lei | forward | 262144 | -1280 | 516096 | -24576 | 7.88 | -0.375 |
+| 13 | Lei-Lei | back | -278528 | 1280 | 524288 | -24576 | 8.00 | -0.375 |
+| 14 | Lilith | neutral | 0 | 0 | 516096 | -26112 | 7.88 | -0.398 |
+| 14 | Lilith | forward | 270336 | -1280 | 524288 | -26112 | 8.00 | -0.398 |
+| 14 | Lilith | back | -278528 | 1280 | 532480 | -26112 | 8.12 | -0.398 |
+| 15 | Jedah | neutral | 0 | 0 | 540672 | -21504 | 8.25 | -0.328 |
+| 15 | Jedah | forward | 327680 | -1280 | 516096 | -21504 | 7.88 | -0.328 |
+| 15 | Jedah | back | -262144 | 1280 | 548864 | -21504 | 8.38 | -0.328 |
+
+Re-derive with `python3 tools/ghidra_rom.py --data 0xBDB7A 0xBDE7A`, or read it
+straight out of `investigate_jump_table_verify.lua`'s header.

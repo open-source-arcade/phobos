@@ -295,11 +295,63 @@ def _ensure_image(quiet: bool = True) -> bool:
     return True
 
 
+# CPS2 encrypts only the first megabyte, and it encrypts INSTRUCTION FETCHES.
+# So below this line the 68000 sees two different images: code and PC-relative
+# reads get the decrypted bytes, reads through an address register get the raw
+# ROM. 1,044,428 of the first 1,048,576 bytes differ between them. Above it the
+# two agree except for the single word AT the boundary.
+CPS2_OPCODE_ONLY_BELOW = 0x100000
+
+
+class AmbiguousView(ValueError):
+    """A read below 0x100000 that did not say whether it wants code or data."""
+
+
 def dump(start: int, end: int, refresh: bool = False,
-         quiet: bool = True) -> list[int]:
-    """Bytes in [start, end). Cached; a dump is a pure function of the image."""
+         quiet: bool = True, view: str | None = None) -> list[int]:
+    """Bytes in [start, end). Cached; a dump is a pure function of the image.
+
+    `view` is REQUIRED below 0x100000 and ignored above it:
+
+        view="code"  the decrypted/opcode image - disassembly, instruction
+                     fetches, and PC-relative tables (the operand travels
+                     with the instruction, so it decrypts with it).
+        view="data"  the raw ROM as byte-swapped words - any table the running
+                     game reaches through an address register.
+
+    Refusing to guess is the whole point. Both views return plausible-looking
+    bytes, so picking the wrong one does not fail - it returns garbage that
+    reads as data and gets published. That cost this project a full
+    investigation once (the per-character tables at 0xBCE7A came back as
+    noise), and docs/game-loop.md carried it as an open hazard the tool "has
+    no way to warn you" about. Now it does.
+    """
     if end <= start:
         raise ValueError(f"empty range 0x{start:X}..0x{end:X}")
+
+    if start < CPS2_OPCODE_ONLY_BELOW:
+        if view is None:
+            raise AmbiguousView(
+                f"0x{start:X}..0x{end:X} lies below 0x{CPS2_OPCODE_ONLY_BELOW:X}, "
+                "where the opcode and data views of this ROM are different "
+                "images (1,044,428 of the first 1,048,576 bytes differ).\n"
+                "  Say which you want:\n"
+                '    dump(start, end, view="code")   disassembly, instruction '
+                "fetches, PC-relative tables\n"
+                '    dump(start, end, view="data")   a table the game reaches '
+                "through an address register\n"
+                "  (or call dump_data() directly for the data view).\n"
+                "  Guessing is not safe here: both views return plausible bytes, "
+                "so the wrong one is silently wrong rather than an error."
+            )
+        if view not in ("code", "data"):
+            raise ValueError(f'view must be "code" or "data", got {view!r}')
+        if view == "data":
+            if end > CPS2_OPCODE_ONLY_BELOW:
+                raise ValueError(
+                    f"0x{start:X}..0x{end:X} straddles 0x{CPS2_OPCODE_ONLY_BELOW:X}; "
+                    "split it, the two halves need different views")
+            return dump_data(start, end)
     cached = _cache_path(start, end)
     if cached.exists() and not refresh:
         return json.loads(cached.read_text())["bytes"]
@@ -385,6 +437,15 @@ def main() -> int:
     ap.add_argument("end", nargs="?", help="end address (exclusive), hex")
     ap.add_argument("--json", help="also write the raw dump here")
     ap.add_argument("--refresh", action="store_true", help="ignore the cache")
+    ap.add_argument("--code", action="store_true",
+                    help="read the OPCODE view -- disassembly, instruction "
+                         "fetches, PC-relative tables. Required below "
+                         "0x100000, where the two views are different images.")
+    ap.add_argument("--data", action="store_true",
+                    help="read the DATA view -- any table the running game "
+                         "reaches through an address register. Required below "
+                         "0x100000. Above it the views agree and neither flag "
+                         "is needed.")
     ap.add_argument("--where", action="store_true",
                     help="just report which Ghidra install/project resolved")
     ap.add_argument("--record", action="store_true",
@@ -473,7 +534,16 @@ def main() -> int:
         ap.error("end is required (or use --where/--record)")
     start, end = int(a.start, 16), int(a.end, 16)
     try:
-        b = dump(start, end, refresh=a.refresh, quiet=False)
+        if a.code and a.data:
+            ap.error('--code and --data are mutually exclusive')
+        view = 'code' if a.code else 'data' if a.data else None
+        try:
+            b = dump(start, end, refresh=a.refresh, quiet=False, view=view)
+        except AmbiguousView as e:
+            # A refusal is the tool working, not crashing: print the guidance
+            # rather than a traceback that buries it.
+            print(f"ghidra_rom: {e}", file=sys.stderr)
+            return 2
     except GhidraNotFound as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

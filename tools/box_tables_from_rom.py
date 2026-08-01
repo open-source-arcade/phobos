@@ -493,7 +493,7 @@ def near_far_thresholds() -> dict[int, list[dict]]:
     0x100000 the data view is a different set of bytes entirely.
     """
     from ghidra_rom import dump as _true_dump
-    img = bytes(_true_dump(0x000000, 0x100000))
+    img = bytes(_true_dump(0x000000, 0x100000, view="code"))
     code_for = {c: i for i, c in enumerate(
         ["BU", "DE", "GA", "VI", "ZA", "MO", "AN", "FE",
          "BI", "AU", "SA", "HZ", "QB", "LE", "LI", "JE"])}

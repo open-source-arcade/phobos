@@ -46,11 +46,14 @@ matches the decrypted image in code regions and the raw image in data regions
 (46,290 of `0..0x60000` differ from decrypted, 346,153 from raw), which is
 what "hand-assembled artifact" means and is why it is right in both places.
 
-`[OPEN]` `ghidra_rom.dump()` returns whichever flat image is cached as
-`program-image-true.bin`. If that file is an mbdcps2 *decryption*, every
-data-table read below `0x100000` through it is garbage that will look like
-plausible bytes. Nothing in the repo currently reads there, but the tool has
-no way to warn you.
+`[RESOLVED 2026-07-31]` `ghidra_rom.dump()` used to return whichever flat
+image was cached, so a data-table read below `0x100000` came back as garbage
+that looked like plausible bytes -- and the tool had no way to warn you. It
+does now: **`dump()` refuses a read below `0x100000` unless the caller says
+`view="code"` or `view="data"`**, raising `AmbiguousView` with both options
+named. The CLI takes `--code` / `--data`. Above `0x100000` the views agree and
+no flag is needed. The silent-wrong-answer path no longer exists; you get a
+stop instead.
 
 ---
 

@@ -447,6 +447,13 @@ Two separate corrections are involved, and they are independent:
    `0x100000`" and a spot check found the boundary word. State the range you
    actually compared.
 
+**The tool now refuses to guess.** `dump()` raises `AmbiguousView` for any
+read below `0x100000` that does not say `view="code"` or `view="data"`; the
+CLI takes `--code` / `--data`. Above `0x100000` the views agree and no flag is
+needed. This replaced a documented hazard that "the tool has no way to warn
+you" about -- the wrong view returns plausible bytes, so it was silently wrong
+rather than an error, which is how the `0xBCE7A` tables came back as noise.
+
 Practical rule: **the disassembler's view is the wrong view for a data
 table below `0x100000`.** The tables at `0xBCE7A`/`0xBCEFA`/`0xBCF7A`/
 `0xBCFFA`/`0xBD07A` all live there.

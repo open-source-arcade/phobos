@@ -42,7 +42,10 @@ LUA = Path(__file__).resolve().parent.parent / "scripts" / "state" / "frameskip.
 
 
 def read_table(refresh: bool = False) -> list[int]:
-    b = dump(BASE, BASE + COUNT * 4, refresh=refresh)
+    # view="code": this table is read PC-relative (0x008E56
+    # MOVE.L 0x8E6C(PC,D0.W)), so it decrypts along with the
+    # instruction that fetches it -- the opcode view is correct here.
+    b = dump(BASE, BASE + COUNT * 4, refresh=refresh, view="code")
     return [u32(b, BASE, BASE + i * 4) for i in range(COUNT)]
 
 

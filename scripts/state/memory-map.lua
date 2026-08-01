@@ -227,6 +227,27 @@ MemoryMap.Player = {
 
   AIR_STATE              = 0x038, -- byte, ~= 0 means airborne
 
+  -- Airborne kinematics, all signed longwords in a fixed-point unit where
+  -- 65536 = one pixel (Demitri's neutral jump is 507904 = 7.75 px/tick up).
+  --
+  -- `Jump_StartUp` (0x027A34) writes all four at takeoff from a per-character
+  -- table at 0x000BDB7A -- 48 bytes per character, three 16-byte entries
+  -- selected by direction (neutral / forward / back). The table's word order
+  -- is NOT the memory order: it reads {X vel, X accel, Y vel, Y accel} and
+  -- stores them to +0x40 / +0x48 / +0x44 / +0x4C. Both X fields are negated
+  -- when the player faces left (`TST.B 0x0B(A6)`); neither Y field is.
+  --
+  -- [VERIFIED] against the running game, not just decoded:
+  -- scripts/investigate_jump_table_verify.lua drives a neutral and a forward
+  -- jump through spec.rollout and compares all four at the takeoff tick.
+  -- Demitri (char_id 1): neutral {0, 0, 507904, -24576}, forward
+  -- {262144, -1280, 516096, -24576}. 8 of 8 matched. See
+  -- docs/character-move-data.md for the whole 16-character table.
+  X_VELOCITY             = 0x040, -- signed long, negated when facing left
+  Y_VELOCITY             = 0x044, -- signed long, positive is UP
+  X_ACCELERATION         = 0x048, -- signed long, negated when facing left
+  Y_ACCELERATION         = 0x04C, -- signed long, negative is gravity
+
   -- !! P1/P2 SYMMETRY IS NOT CONFIRMED -- overclaimed once already, corrected
   -- here rather than left. "Confirmed general" originally meant only: two
   -- DIFFERENT characters' handlers (AN_SPCL_SpellOfTurningIn,
