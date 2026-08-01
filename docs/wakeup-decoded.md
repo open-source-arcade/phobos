@@ -125,7 +125,7 @@ at `0x024B24` is the one running here. `[OPEN]` what selects between them —
 the reconstruction above of states 0/2/4/6 is machine A's code and should not
 be assumed to describe machine B's identically-numbered states.
 
-**`MOVE_SUBSTATE 48 was NOT reached.** A sweep knockdown goes
+**`MOVE_SUBSTATE 48 was NOT reached** — and §7 now explains why from the ROM.** A sweep knockdown goes
 `0 → 4 → 10 → 0` and never enters the wakeup sub-state. So `0x024996` is
 reached by some *other* knockdown class — its `GET_HIT_TYPE = 3` and its
 launch velocity suggest a specific one, and the `0x024F0A` annotation
@@ -170,3 +170,65 @@ because the capture that would support one has not isolated the phase yet.
    reaches it. A throw is the first thing to try, since `0x026E30` is
    annotated "Get Thrown = Knockdown State".
 4. Only then sweep per character, using `savestate.library_load`.
+
+
+---
+
+## 7. What enters sub-state 48: nothing does `[ROM]` + `[MEASURED]`
+
+Traced rather than guessed, and the answer is that the state is **unreachable
+in normal play**.
+
+**One reference reaches `0x024996`.** A whole-image scan for absolute
+`JSR`/`JMP`, 16-bit and 8-bit relative branches found exactly one:
+
+```
+02495E  tst.b  $17A(A6)
+024962  bne.w  $24996        <- the only way in
+```
+
+So entry is gated on a single byte, `player+0x17A`, being non-zero. That field
+is **not in `memory-map.lua`, not in the wiki, and carries no annotation.**
+
+**Nothing sets it.** Everything that touches `+0x17A` anywhere in
+`0x000000..0x100000`:
+
+| site | instruction | what it is |
+|---|---|---|
+| `0x02495E` | `tst.b $17A(A6)` | the gate above |
+| `0x041AF6` | `tst.b $17A(A4)` | a read of the **opponent's** copy |
+| `0x026E4C` | `move.b D0,$17A(A6)` | inside a bulk clear — see below |
+
+The only store sits in a run of **14+ consecutive `move.b D0,<offset>(A6)`**
+into unrelated fields (`+0x39, +0xA0, +0x144, +0x145, +0x117, +0x115, +0x11B,
++0xB3, +0x11F, +0x180, +0x173, +0x17A, +0x11E, +0x14E, +0x158, +0x1AB, +0x170,
++0x184`). That is a reset, not a meaning — the same pattern this project already
+retracted a conclusion over at `0x026E88`, which is inside this same run.
+
+Checked and excluded, so the negative is not an artefact of one search shape:
+
+- no word/long write covers the byte (the only `disp 0x0179` hits are
+  `move.w D7,$179(A7)` — the **stack** pointer, not a player struct);
+- no absolute-long write to `0xFF857A` (P1) or `0xFF897A` (P2) exists — 0 hits
+  each.
+
+**Live, with a control that proves the instrument.**
+`scripts/investigate_wakeup_entry.lua` hooks `0x024996` and drives five
+knockdown candidates — throw with HP, throw with HK, sweep, standing HP,
+repeated crouching HK. **0 firings.** A second hook on the sub-state dispatch
+`0x0247FA` fired **157** times in the same run, so "the hook never fired" and
+"hooks do not work here" are distinguishable, and this is the former.
+
+Note that a rollout cannot be used for this: `spec.rollout` steps with
+`SPEC_RESIM` and every Lua hook is gated on `!SpecIsResim()`, so hooks are
+silent inside one. This probe drives input live.
+
+**Conclusion.** `MOVE_SUBSTATE 48` is dead code as far as the disassembly and
+this rig can show: its gate byte is never written non-zero, and the routine is
+never entered. The handoff's "never observed" was correct, and the reason is
+structural rather than a matter of not having tried the right move.
+
+`[OPEN]` The residual gap, stated rather than glossed: a write through an
+indexed or register-indirect mode with a runtime-computed pointer would be
+invisible to both scans. `+0x17A` being absent from every naming source is
+consistent with a vestigial field, but that is not proof.
