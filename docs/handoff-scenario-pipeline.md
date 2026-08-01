@@ -60,6 +60,10 @@ recorded alongside everything else, not the sampling rate.
    fbneo-rr exposes SPEC_RESIM to Lua". It already does, as `emu.is_resim()`.
    With speculation gated out there is nothing left to trade off, so no stream
    split was needed.
+
+1b. **`spec.rollout`** — **NEW 2026-07-31**, and it changes what steps 4-6 are
+   for. See §9.
+
 2. **Dump** — a text/JSON export carrying tick, drawn flag, and the emulator
    frame it fell in. This is the seam; until it exists, every scenario needs a
    bespoke Lua probe.
@@ -89,10 +93,10 @@ Decoded byte for byte in [`docs/game-loop.md`](game-loop.md) §2:
 008E0C  ST.B    $84(A5)      loop begin
 008E10  ADDQ.B  #1,$81(A5)   logic tick counter++
 008E14  BSR.B   $8E32        frameskip decision
-008E16  JSR     $14E52.L     BufferInput        <- what frameskip-service uses
+008E16  JSR     $14E52.L     BufferInput        <- the OLD hook, one tick stale
 008E1C  JSR     $91564.L
 008E22  BSR.W   $8F3C        game-mode dispatch <- ALL logic is in here
-008E26  JSR     $14B2.L                         <- HOOK HERE
+008E26  JSR     $14B2.L                         <- frameskip-service hooks HERE
 008E2C  BSR.W   $8EB2        frame gate / vblank wait
 008E30  BRA.B   $8E0C        loop end
 ```
@@ -114,8 +118,8 @@ result rather than an artefact of nothing moving.
 **Use `0x8E26`** — earliest post-dispatch. The three post-logic points are
 interchangeable.
 
-**What that does NOT invalidate.** `frameskip-service.lua` publishes from
-`0x8E16`, so every measurement this session that went through it is shifted one
+**What that does NOT invalidate.** `frameskip-service.lua` published from
+`0x8E16` until 2026-07-31, so every measurement taken before that is shifted one
 tick later. The shift is *uniform*: durations are preserved, so the paths and
 dwell times in §4 stand. What is off by one is absolute alignment against
 anything sampled elsewhere, and which tick a transition is attributed to. No
@@ -401,3 +405,70 @@ parsed every constant under `0x400` from the whole file.
 **Read the RE before writing a probe.** Two findings this session were already
 documented and were rediscovered at full price — `+0x117` in the wiki, and the
 `jmp (d8,PC,Xn)` table shape in `CLAUDE.md`.
+
+---
+
+## 9. `spec.rollout` — peek at future frame states `[VERIFIED]`
+
+**New 2026-07-31** (fbneo-rr `6376908f`). The emulator can now be asked what
+happens next, under input you choose, and put back exactly as it was.
+
+```lua
+local r = spec.rollout{
+  steps  = 60,                                   -- 1..spec.max_steps() (200)
+  watch  = { {addr = P1 + 0x140, size = 1} },    -- read after every step
+  inputs = { {p1 = {dir = 2, buttons = {true}}}, ... },   -- optional, per step
+}
+r.rows[s][w]   -- watch order
+r.restored     -- hash_before == hash_after
+```
+
+**This is not prediction.** A re-simulation under identical input is bit-exact,
+so the emulator is its own oracle. `inputs` takes the same row shape as
+`macro.set_row`; omit it to hold whatever is pressed.
+
+### Why it exists in C++
+
+`emu.frameadvance()` yields the script coroutine, and a script cannot yield out
+of a memory or exec hook — those run inside the M68K core. So a Lua-driven
+rollout is unaskable from the one place worth asking it: *from this tick, what
+happens next?* With the loop in C++ the script never yields, so `spec.rollout`
+is callable from anywhere, including inside a hook.
+
+### What it costs you
+
+**No closed-loop control.** The whole input plan is fixed before the first step,
+so input cannot react to what the rollout sees. That is the price of the rollout
+being an atomic pure function rather than a mode the machine sits in. To react,
+run another rollout from a later anchor.
+
+**Watches are addresses, not expressions.** Derived values — the nine-condition
+pursuit gate, say — are computed in Lua from raw fields afterwards.
+
+### Why it is safe to call mid-run
+
+Steps carry `SPEC_RESIM`, and every observer in the build already skips
+re-simulated steps: Lua memory and exec hooks, frame callbacks, rewind capture,
+the VSAV recorder. `SpecStep` also declines to advance the confirmed-frame
+counter for them. So a rollout is invisible by construction, not by remembering
+to check.
+
+One non-obvious hazard, fixed: staging input onto frames ahead of the confirmed
+one **outlives a state restore**. Offline nothing writes the input ring per
+frame, so a staged record would be applied to a real frame later — the machine
+byte-identical, the input not. The rollout saves and restores every record it
+touches.
+
+### What to point it at first
+
+**§5.1, the unexercised pursuer half of the pursuit gate.** It is `[OPEN]` only
+because driving inputs and hoping never provoked it. A rollout forces the
+question: set the input, step, read the gate. Same for §5.3's "which of the 29
+sub-states are reachable" — that is a search, and `spec.rollout` is the move
+generator.
+
+Verified by `scripts/verify_rollout.lua` (13 checks). Tick counter climbed 59 of
+59 steps; hash `932438073 → 932438073` with the confirmed frame unmoved; two
+rollouts from one anchor byte-identical; mashing LP diverged on 59 of 60 steps.
+Negative control: 10 real frames move the hash, so `restored` is a result rather
+than a tautology.
