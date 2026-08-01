@@ -94,6 +94,18 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
              and memory.readbyte(memory.readdword(DEF + P.ANIM_FRAME_PTR) + 0x09) or 0,
     a0b    = (memory.readdword(DEF + P.ANIM_FRAME_PTR) ~= 0)
              and memory.readbyte(memory.readdword(DEF + P.ANIM_FRAME_PTR) + 0x0B) or 0,
+    -- THE REST OF THE PURSUIT GATE, read straight off 0x027ACC. The flag at
+    -- anim+0x0B is only condition SIX of nine; treating it as the whole test
+    -- is what made a panel light up "pursuable" while the defender had no
+    -- hurtbox at all. Defender-side conditions:
+    --   +0x11F  K.O. flag          must be 0     (0x027AEE bne -> bail)
+    --   +0x1A7  [UNNAMED]          must be <= 4  (0x027B06 bhi -> bail)
+    --   +0x117  [UNNAMED]          must be ~= 0  (0x027B0E beq -> bail)
+    -- and on the ATTACKER, +0x18A OTG_RESTRICTION must be 0 (0x027ACC bne).
+    ko     = rb(0x11F),
+    d1a7   = rb(0x1A7),
+    d117   = rb(0x117),
+    atkotg = memory.readbyte(P1 + 0x18A),
     head   = rb(OFF_HEAD_ID), body = rb(OFF_BODY_ID),
     foot   = rb(OFF_FOOT_ID), push = rb(OFF_PUSH_ID),
     disarm = rb(OFF_DISARM),
@@ -116,7 +128,8 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
     end
     last = math.min(last + 4, #rows)
 
-    log("#   tick  st1 st2 land  sub   anim_ptr    vuln a0B  pursuable  boxes")
+    log("#   the pursuit gate at 0x027ACC, condition by condition")
+    log("#   tick  st1 st2 land  sub   anim_ptr   a0B   ko 1A7 117  verdict    boxes")
     local prevAnim, prevSub = nil, nil
     for i = first, last do
       local r = rows[i]
@@ -125,10 +138,14 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
       if prevSub and r.sub ~= prevSub then mark = mark .. "  <- SUB-STATE CHANGE" end
       if prevAnim and r.anim ~= prevAnim then mark = mark .. "  *new sprite*" end
       -- "pursuable" is the game's own test: negative, and not 0xFD.
-      local pursuable = (r.a0b >= 0x80 and r.a0b ~= 0xFD) and "PURSUABLE" or "-"
-      log(("#   %4d  %3d %3d %4d  %3d   0x%08X  %4d 0x%02X %-10s %-10s%s")
+      -- Two verdicts side by side: the flag alone, and the game's real gate.
+      local flagOnly = (r.a0b >= 0x80 and r.a0b ~= 0xFD)
+      local realGate = flagOnly and r.ko == 0 and r.d1a7 <= 4
+                       and r.d117 ~= 0 and r.atkotg == 0
+      local verdict = realGate and "PURSUABLE" or (flagOnly and "flag-only" or "-")
+      log(("#   %4d  %3d %3d %4d  %3d   0x%08X 0x%02X  %3d %3d %3d  %-10s %-10s%s")
         :format(r.t, r.st1, r.st2, r.landed, r.sub, r.anim,
-                r.a09, r.a0b, pursuable, boxes, mark))
+                r.a0b, r.ko, r.d1a7, r.d117, verdict, boxes, mark))
       prevAnim, prevSub = r.anim, r.sub
     end
 
@@ -166,6 +183,71 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
     -- THE CORRELATION THIS PHASE IS FOR: is the defender pursuable while
     -- knocked down? If +0x0B is really the pursuit flag, the eligible frames
     -- should sit inside the knockdown sub-states and not in neutral.
+    -- THE QUESTION THIS RUN EXISTS TO ANSWER. The panel lights a pink band on
+    -- the flag alone and it fires while the defender is boxless, which is what
+    -- a human watching a sweep reported. So: how often does the flag say yes
+    -- while the REAL gate says no, and does the real gate line up with the
+    -- frames that actually have a box?
+    local flagYes, gateYes, flagYesNoBox, gateYesNoBox = 0, 0, 0, 0
+    local closedBy = { ko = 0, a1a7 = 0, a117 = 0, atkotg = 0 }
+    for i = first, last do
+      local r = rows[i]
+      local boxed = (r.head ~= 0 or r.body ~= 0 or r.foot ~= 0)
+      local flagOnly = (r.a0b >= 0x80 and r.a0b ~= 0xFD)
+      local realGate = flagOnly and r.ko == 0 and r.d1a7 <= 4
+                       and r.d117 ~= 0 and r.atkotg == 0
+      if flagOnly then
+        flagYes = flagYes + 1
+        if not boxed then flagYesNoBox = flagYesNoBox + 1 end
+        -- Which condition is doing the work when the flag over-reports?
+        if not realGate then
+          if r.ko ~= 0 then closedBy.ko = closedBy.ko + 1 end
+          if r.d1a7 > 4 then closedBy.a1a7 = closedBy.a1a7 + 1 end
+          if r.d117 == 0 then closedBy.a117 = closedBy.a117 + 1 end
+          if r.atkotg ~= 0 then closedBy.atkotg = closedBy.atkotg + 1 end
+        end
+      end
+      if realGate then
+        gateYes = gateYes + 1
+        if not boxed then gateYesNoBox = gateYesNoBox + 1 end
+      end
+    end
+    log(("#   flag alone says pursuable on %d ticks (%d of them with NO box)")
+      :format(flagYes, flagYesNoBox))
+    log(("#   the real gate says pursuable on %d ticks (%d of them with NO box)")
+      :format(gateYes, gateYesNoBox))
+    log(("#   when the flag over-reports, closed by: ko=%d  +0x1A7>4=%d  +0x117==0=%d  atk_otg=%d")
+      :format(closedBy.ko, closedBy.a1a7, closedBy.a117, closedBy.atkotg))
+
+    -- BOX IDS ARE NOT DRAWN BOXES, and conflating them is why this probe first
+    -- reported "0 pursuable ticks with no box" while a human watching the same
+    -- sweep saw a defender with nothing on them. +0x070 is the game's own
+    -- hitbox-disarmament flag: the ids stay populated and the boxes are
+    -- suppressed. So "has a box id" and "is actually vulnerable" are different
+    -- questions, and only the second one is what the pink band claims.
+    local disarmed, pursuableWhileDisarmed, gateWhileDisarmed = 0, 0, 0
+    for i = first, last do
+      local r = rows[i]
+      local flagOnly = (r.a0b >= 0x80 and r.a0b ~= 0xFD)
+      local realGate = flagOnly and r.ko == 0 and r.d1a7 <= 4
+                       and r.d117 ~= 0 and r.atkotg == 0
+      if r.disarm ~= 0 then
+        disarmed = disarmed + 1
+        if flagOnly then pursuableWhileDisarmed = pursuableWhileDisarmed + 1 end
+        if realGate then gateWhileDisarmed = gateWhileDisarmed + 1 end
+      end
+    end
+    log(("#   hitboxes DISARMED (+0x070 ~= 0) on %d ticks"):format(disarmed))
+    log(("#   flag says pursuable on %d of those; the real gate on %d")
+      :format(pursuableWhileDisarmed, gateWhileDisarmed))
+    Dev.check(run, flagYes > gateYes,
+      "the flag alone over-reports vs the real gate (the reported bug)")
+    -- Stated as a measurement, not a pass/fail: whether the real gate removes
+    -- boxless ticks depends on whether this capture CONTAINED any, and a check
+    -- that silently passes on a capture with none is worse than no check.
+    log(("#   boxless-and-pursuable ticks: flag %d, real gate %d")
+      :format(flagYesNoBox, gateYesNoBox))
+
     local kdPursuable, neutralPursuable = 0, 0
     for i = first, last do
       local r = rows[i]

@@ -47,7 +47,7 @@ readable from ROM without performing the move.
 |---|---|---|---|
 | `+0x0A` | **attack box id** | `00` always | varies, non-zero when active |
 | `+0x09` | vulnerability box id `[OPEN]` | `01` always | varies alongside `+0x0A` |
-| `+0x0B` | **pursuit-eligibility flag** `[ROM]` | -- | bit 7 set = this frame can be pursued (OTG); `0xFD` excluded |
+| `+0x0B` | **pursuit-eligibility flag** `[ROM]` | -- | bit 7 set = this frame *may* be pursued; `0xFD` excluded. NOT the whole test -- see below |
 | `+0x10` | state flag | `0x7F` | `0x9F` |
 
 `+0x0A` is the same offset `cps2-hitboxes.lua` reads from `player+0x0A`, so
@@ -74,6 +74,48 @@ during the rising sub-state its ticks coincide exactly (22/22) with the frames
 that carry a box. That box IS the pursuit box; see move-record-notes Phase 34.
 `[OPEN]` the byte's other values are undecoded -- only "negative or not" plus
 the `0xFD` carve-out are known, and a carve-out implies more than one bit.
+
+### `+0x0B` IS CONDITION 6 OF 9, not the test `[MEASURED]`
+
+**Corrects an over-claim on this page.** Treating the flag as "is this frame
+pursuable" is what made fbneo-rr's timeline panel light a band over frames that
+are not. The full gate in `Pursuit` (`0x027ACC`), in order, with `a6` = the
+PURSUER and `a4` = `0x32(a6)`, the opponent being pursued:
+
+| # | test | on | bails when |
+|---|---|---|---|
+| 1 | `+0x18A` OTG restriction timer | pursuer | non-zero |
+| 2 | `+0x111` / `+0x110` Dark Force | pursuer | mismatch |
+| 3 | `+0x190` Dark Force on crab | pursuer | non-zero |
+| 4 | `+0x11F` K.O. flag | defender | non-zero |
+| 5 | `anim+0x0B` bit 7 | defender | clear (`bpl`) |
+| 6 | `anim+0x0B` == `0xFD` | defender | equal |
+| 7 | `+0x1A7` **[UNNAMED]** | defender | `> 4` (`bhi`) |
+| 8 | `+0x117` **[UNNAMED]** | defender | zero (`beq`) |
+| 9 | `+0x123` bit 3, input mask `&0x77`, `canPlayerDoGroundedSpecialMove` | pursuer | -- |
+
+Conditions 7 and 8 are **unnamed in `fbneo-rr/annotations/vsavj-hw.json` and in
+`memory-map.lua`** -- new. Measured on a Demitri 2HK sweep
+(`scripts/investigate_knockdown_sprites.lua`): the flag alone reports pursuable
+on **95** ticks, the defender-side gate on **78**, and all 17 removed are closed
+by `+0x1A7 > 4`. `+0x117` and the K.O. flag never closed it in that capture.
+
+Condition 9 is the pursuer *performing* a pursuit, not the defender being
+vulnerable, so a "can be pursued" indicator should stop at 8.
+
+### Pursuit is not a hurtbox question `[MEASURED]`
+
+A knockdown looks boxless on screen and it is: `+0x070`, the hitbox-disarmament
+flag, is set for **106** of the ticks in that capture, and the gate still says
+pursuable on **78** of them. That is not a contradiction -- reaching a downed
+opponent who has no normal hurtbox is exactly what the mechanic is for.
+
+Two traps this closes. **Box IDs are not drawn boxes**: `+0x094..0x097` stay
+populated while `+0x070` suppresses them, so a probe testing "id != 0" reports
+boxes on frames the player sees none, and a first pass at this concluded there
+were "0 pursuable ticks with no box" on precisely that basis. And **"no box
+therefore not pursuable" is invalid** -- an indicator built to track box
+presence would be a different, wrong thing.
 
 `[OPEN]` `+0x09` is called a vulnerability id here on the strength of varying
 alongside the attack id and being constant on movement. That is suggestive,
