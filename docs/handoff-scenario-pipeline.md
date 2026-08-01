@@ -315,7 +315,44 @@ with D0 zero. A run of stores into unrelated offsets is a reset, not a meaning.
 
 ## 5. What is still open
 
-### 5.1 The pursuer half of the pursuit gate is UNEXERCISED `[OPEN]`
+### 5.1 The pursuer half of the pursuit gate — HALF RESOLVED `[VERIFIED 2026-07-31]`
+
+**The blocker was the probe, not the game.** `scripts/investigate_pursuer_gate_rollout.lua`,
+via `spec.rollout`:
+
+```
+CONTROL (no input):  AIR_STATE non-zero on  0 of 90 ticks
+HOLDING UP:          AIR_STATE non-zero on 81 of 90 ticks, first at step 4
+same input plan twice: identical
+```
+
+So `+0x038` moves the instant input is actually delivered. The old
+"non-zero on 0 ticks, max 0" was input delivery failing, and everything below
+about "the input did not land" is explained. `spec.rollout` stages through the
+frame's own input record — the path macro playback uses — so that explanation
+is no longer available to a failing run.
+
+**What is still open**, stated narrowly so it does not get over-claimed: this
+shows the pursuer-side condition is *drivable*. It does **not** yet show the
+pursuer side CLOSING a window the defender side had opened, because that needs
+a real knockdown in progress, and no point-blank savestate exists yet. That is
+the same setup problem build step 4 exists to solve — and now a rollout is the
+tool for it.
+
+`[OPEN]` **Jump startup reads 4 ticks here, not the ~9** measured from a
+neutral idle in `docs/game-loop.md` (`investigate_jump_startup_baseline.lua`,
+different method, different day). Both numbers are real; they disagree. Two
+candidates, neither measured: the savestate may not be a true neutral idle, or
+staged-record input may land a tick or two earlier than `joypad.set` through
+the harness. Worth settling before either number is used as a latency
+constant — if it is the second, it is a general fact about how rollout input
+differs from live input.
+
+### 5.1b The original framing, kept for context
+
+**Superseded by §5.1 — read that first.** The last sentence here ("the input did
+not land") turned out to be the whole story, so do not read this as evidence
+about VSAV.
 
 Implemented from ROM, never confirmed live. `flag 95 → defender gate 78 → both
 players 78` — the attacker's five conditions closed the window on **zero** ticks,
