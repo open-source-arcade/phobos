@@ -105,7 +105,10 @@ def s16(v: int) -> int:
 def load_image() -> bytes:
     # TRUE / decrypted image: we are reading INSTRUCTIONS. Using the data view
     # below 0x100000 returns different bytes entirely and would look plausible.
-    return bytes(G.dump(IMAGE_LO, IMAGE_HI))
+    # view="code": this scans for `jmp (d8,PC,Xn)` dispatch shapes,
+    # i.e. instructions. The data view of this range is a different
+    # image entirely and would yield nothing but false positives.
+    return bytes(G.dump(IMAGE_LO, IMAGE_HI, view="code"))
 
 
 def table_base_for_jmp(img: bytes, addr: int) -> int | None:

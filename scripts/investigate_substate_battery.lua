@@ -1,3 +1,15 @@
+-- SUPERSEDED 2026-07-31 by scripts/scenario_substate_battery.lua.
+--
+-- This file reports 0/6 and the cause is its contact detector, not its
+-- scenarios: it demanded 8 consecutive non-decreasing ticks and walk jitter of
+-- +/-1 reset it, so it logged "NO CONTACT after 241 ticks (gap 32)" when 32
+-- WAS contact. The scenario definitions and gates were always sound and have
+-- been ported unchanged onto spec.rollout, where approach distance is MEASURED
+-- by a throwaway rollout instead of detected live. The port passes 5/5.
+--
+-- Kept only as the record of what the old approach looked like. Do not fix it;
+-- fix the port.
+
 --[[
   PHASE 2: walk the +0x140 sub-state machine through several scenarios, not one.
 

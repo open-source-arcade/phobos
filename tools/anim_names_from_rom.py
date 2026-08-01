@@ -805,7 +805,12 @@ def cmd_write_banks() -> int:
     a single coincidental collision.
     """
     dump, _u8, u16, _u32 = _rom()
-    b = dump(BANK_TABLE, BANK_TABLE + BANK_COUNT * 2)
+    # view="code" PRESERVES the behaviour this tool had before dump() started
+    # refusing to guess below 0x100000 -- it always got the opcode view here,
+    # and its output is the trusted source for the animation names. Stated
+    # rather than silently kept: which view is CORRECT for this table has not
+    # been independently checked, only which one it has been using.
+    b = dump(BANK_TABLE, BANK_TABLE + BANK_COUNT * 2, view="code")
     rows = []
     for i in range(BANK_COUNT):
         w = u16(b, BANK_TABLE, BANK_TABLE + i * 2)

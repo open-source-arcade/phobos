@@ -81,7 +81,7 @@ def check_listings() -> tuple[int, int, list[str]]:
                 problems.append(f"{path.name}: 0x{addr:06X} is outside the program ROM")
                 bad += 1
                 continue
-            got = bytes(g.dump(addr, addr + len(want)))
+            got = bytes(g.dump(addr, addr + len(want), view="code"))
             if got == want:
                 ok += 1
             else:

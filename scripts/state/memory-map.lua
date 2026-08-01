@@ -138,6 +138,23 @@ MemoryMap.Player = {
   LANDED_STATE           = 0x007, -- byte == 4 on landing (dummyNeutral.lua is_jumping(), adjacent to ACTION_SUB_STATE)
   ROLL_DIRECTION         = 0x00A, -- byte, write-only: 0x01 toward, 0xFF away, 0x00 none (rolling.lua, resolved to PlayerRoles.dummy_num())
 
+  -- The 29-handler sub-state machine: dispatch at 0x0247FA, jump table at
+  -- 0x0247FE, indexed by this byte UNSCALED (word offsets relative to the
+  -- table itself, not by ordinal). All 28 even values 0..54 are written by an
+  -- immediate somewhere, so every handler is reachable; 56 has no writer and
+  -- aliases into another handler's body. Writers cluster in one contiguous
+  -- case_-labelled block (0x0238FC..0x0243A6), so sub-states are assigned a
+  -- level up rather than by the handlers.
+  --
+  -- Value 10 is the AIRBORNE-HIT state -- its only entry point in the whole
+  -- ROM is Air_Hit+0x8 (0x027D5A). It was called the "rising/wakeup phase"
+  -- here for a week; that was inference from one capture's sprite counts.
+  --
+  -- DISTINCT from ACTION_SUB_STATE (+0x006), which is a different machine
+  -- with its own dispatch. How the two constrain each other is unestablished.
+  -- Read it with tools/dispatch_map.py 0x0247FA.
+  MOVE_SUBSTATE          = 0x140, -- byte, the 0x0247FA dispatch
+
   X_POS                  = 0x010, -- word. MEASURED: range 117 on a walk, 0 on
                                   -- a jump and 0 standing still
                                   -- (investigate_position_fields.lua).
