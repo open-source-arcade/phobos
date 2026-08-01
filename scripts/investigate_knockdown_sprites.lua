@@ -168,6 +168,47 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
 
     -- Per sub-state: how many ticks, how many distinct sprites, and how often
     -- a hurtbox existed. This is the correlation the phase is for.
+    -- THE PATH, IN ORDER. The per-sub-state table below is an AGGREGATE and
+    -- carries no sequence, which is what let "+0x140 == 10 is the rising
+    -- phase" stand for a week on nothing but sprite counts and the order the
+    -- aggregate happened to list. The ROM says 10's only entry point is
+    -- Air_Hit. Totals cannot tell you a path; this can.
+    --
+    -- Dwell is in TICKS, from the frameskip stream, not frames - a state that
+    -- lasts one tick is invisible to anything sampling per drawn frame, and at
+    -- turbo that is a quarter of them.
+    local path = {}
+    do
+      local prev = nil
+      for i = first, last do
+        local r = rows[i]
+        if prev == nil or r.sub ~= prev then
+          path[#path + 1] = { sub = r.sub, ticks = 1, at = i - first,
+                              st1 = r.st1, landed = r.landed, anim = r.anim }
+          prev = r.sub
+        else
+          path[#path].ticks = path[#path].ticks + 1
+        end
+      end
+    end
+    log("#   --- the PATH, in order ---")
+    for i, seg in ipairs(path) do
+      log(("#   %2d. +0x140 = %-3d for %4d tick(s)   at +%-4d  st1=%d landed=%d")
+        :format(i, seg.sub, seg.ticks, seg.at, seg.st1, seg.landed))
+    end
+    -- Machine-readable, for tools/substate_graph.py to accumulate across runs.
+    -- One line per observed transition; the tool attributes each to a ROM
+    -- writer site and reports which of the 28 states remain unseen.
+    for i = 2, #path do
+      log(("EDGE %d %d %d %d %d"):format(
+        path[i - 1].sub, path[i].sub, path[i - 1].ticks,
+        path[i].st1, path[i].landed))
+    end
+    if #path > 0 then
+      log(("EDGE_TERMINAL %d %d %d %d"):format(
+        path[#path].sub, path[#path].ticks, path[#path].st1, path[#path].landed))
+    end
+
     log("#   --- per sub-state ---")
     log("#   sub  ticks  distinct sprites  ticks with boxes  PURSUABLE ticks")
     local by = {}
