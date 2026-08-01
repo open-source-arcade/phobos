@@ -468,3 +468,52 @@ ranges.
   Ghidra looks right -- but that is three addresses, not a proof, and
   Lei-Lei, Lilith and Jedah's tables are up there too.
 - The idle animation reportedly has more sprite slots than the explorer shows.
+
+
+## The `+0x140` sub-state machine, mapped from ROM `[ROM]`
+
+Four of the 29 handlers had ever been seen live (0, 2, 4, 10), because
+observing one means producing the state that reaches it -- and you cannot drive
+the game into a state you cannot name. The ROM is not circular, so
+`tools/dispatch_map.py 0x0247FA` reads all of them instead.
+
+**All 28 even values 0..54 are written by an immediate somewhere**, so every
+handler is reachable; the machine is far bigger than the four states a sweep
+happens to visit. Value 56 (`[0x38]`) has no immediate writer and its target
+aliases into another handler's body.
+
+Nearly every writer lives in one contiguous block, `0x0238FC..0x0243A6`, which
+is itself a `case_`-labelled dispatch -- so the sub-state is assigned by a
+state machine one level up, not by the handlers themselves. Only six handlers
+set their own successor: `0 -> 14`, `16 -> 14`, and `30`, `36`, `52 -> 4`.
+
+Write-site counts are a usable proxy for how general a state is:
+
+| value | writer sites | note |
+|---|---|---|
+| `4` | **21** | by far the most-entered; the common knockdown state |
+| `0`, `32` | 7 each | |
+| `14` | 5 | |
+| `10` | **1** -- `Air_Hit+0x8` (`0x027D5A`) | |
+| `48` | 1 -- `0x0249BA` (the wakeup batch) | |
+| everything else | 1-2 | |
+
+### This corrects the phase labels `[CORRECTION]`
+
+The panel calls `+0x140 == 10` `KNOCKDOWN_B` and this page has described it as
+the rising/wakeup phase. That was inference from a single capture -- sprite
+count, box presence, and the order the aggregate table happened to list. The
+ROM says its **only** entry point is `Air_Hit+0x8`, so it is an
+**airborne-hit** state. A sweep launches the defender, which is why the capture
+saw it; it is not evidence that 10 means "rising".
+
+`Air_Hit` also **clears `PURSUIT_COUNT`** at `+0x2A` (`0x027D7C`), while the
+sub-state 10 handler increments it at `+0x28` (`0x024E84`). So a fresh air hit
+resets the pursuit allowance and the state that follows spends it -- consistent
+with a juggle cap, and the first evidence for that reading that is not
+proximity in the wiki table.
+
+`[OPEN]` what `48` is: it has a single writer (`0x0249BA`, unlabelled) and has
+never been observed live, despite being the value an earlier note called the
+wakeup batch. `[OPEN]` the ORDER states are visited in -- the per-sub-state
+table this was compared against is an aggregate and carries no sequence.
