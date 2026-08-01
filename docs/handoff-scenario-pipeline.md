@@ -64,17 +64,27 @@ recorded alongside everything else, not the sampling rate.
 1b. **`spec.rollout`** — **NEW 2026-07-31**, and it changes what steps 4-6 are
    for. See §9.
 
-2. **Dump** — a text/JSON export carrying tick, drawn flag, and the emulator
-   frame it fell in. This is the seam; until it exists, every scenario needs a
-   bespoke Lua probe.
-3. **Savestate header** — `savestate_panel.cpp` is 912 lines with the catalogue,
-   path resolution, legacy import and `doLoad()` all in an anonymous namespace.
-   Expose count / name-at / load-at. Extraction, not duplication.
-4. **Scenario binding + headless runner** — `{name, savestate, macro, frames}`.
-5. **"VSAV Lab" tab** — the interactive face of the runner: pick savestate, pick
-   macro, frames, Run, Dump.
-6. **Macro triggers** — "record until state X", "play when state Y". Much easier
-   once a scenario is data.
+2. **Dump** — ~~a text/JSON export~~ **DEMOTED, and partly done.** This was
+   framed as *the seam everything waits on*. It is not any more: `spec.rollout`
+   hands back structured rows directly, so a scenario no longer needs a bespoke
+   probe to get data out. What survives is *persistence* — the VSAV Lab's Dump
+   button writes the `{"f","run","t","d"}` NDJSON that `tools/correlate.py`
+   already reads, and `Scenario.emit_edges` writes the `EDGE` lines
+   `tools/substate_graph.py` already parses. Neither is a new format, which was
+   the actual requirement.
+3. ✅ **Savestate catalogue** — `savestate_library.h`, `savestate.library()` /
+   `library_load()`. Extraction: `ensureResolvedForCurrentGame()` lifted out of
+   `SavestatePanelDraw()`, same `s_entries`, same `doLoad()`. Uncovered a real
+   bug — `s_libDir` was relative and FBNeo chdirs to a script's folder, so the
+   catalogue listed 20 entries and called every blob missing. Absolute now.
+4. ✅ **Scenario binding + headless runner** — `scripts/dev/scenario.lua`. The
+   battery goes **0/6 → 5/5**. Approach is measured by a throwaway rollout
+   instead of detected live, so there is no detector left to mis-tune.
+5. ✅ **"VSAV Lab" tab** — `vsav_lab_panel.cpp`. Pick a catalogued state (shows
+   who is in it), set a horizon, Run, Dump. Change-only rows.
+6. ✅ **Macro triggers** — `scripts/dev/macro-triggers.lua`. Edge-triggered, and
+   the tick bound is mandatory so "the condition never happened" is a reported
+   outcome rather than a hang.
 
 ### What this deletes
 
