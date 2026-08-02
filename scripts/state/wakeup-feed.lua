@@ -96,16 +96,27 @@ function WakeupFeed.publish()
   return true
 end
 
--- Attach to the tick clock. MAIN_LOOP_POST_DISPATCH is the point at which the
--- tick's logic has already run, so a sample taken here is this tick's state
--- rather than the previous one's (memory-map.lua explains the 199-of-199
--- measurement behind that).
+-- Attach to the tick clock, THROUGH THE FRAMESKIP SERVICE.
+--
+-- NOT memory.registerexec, which stores ONE function per address and would
+-- silently replace the frameskip service's hook on MAIN_LOOP_POST_DISPATCH --
+-- the app's entire tick clock. (fbneo-rr now also ships memory.hookexec, which
+-- shares an address properly and returns an unsubscribe; either would be safe.
+-- This rides the service because that is where the frameskip data comes from
+-- and because scripts/dev/recorder.lua already does.)
+--
+-- The service hooks 0x008E26, which is POST-dispatch: the tick's logic has
+-- already run, so a sample taken here is this tick's state rather than the
+-- previous one's.
+--
+-- Returns an unsubscribe function, or nil when there is nothing to attach to.
 function WakeupFeed.attach()
-  if type(memory) ~= "table" or not memory.registerexec then return false end
-  memory.registerexec(MemoryMap.ExecHooks.MAIN_LOOP_POST_DISPATCH, function()
+  if type(vsav) ~= "table" or not vsav.publishlanes then return nil end
+  local frameskip = require 'scripts.core.frameskip-service'
+  if not (frameskip and frameskip.get_current_frame_frameskip_data) then return nil end
+  return frameskip.get_current_frame_frameskip_data():subscribe(function()
     WakeupFeed.publish()
   end)
-  return true
 end
 
 return WakeupFeed

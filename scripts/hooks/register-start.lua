@@ -30,11 +30,23 @@ local stageSelectModule      = require 'scripts.ui.stage-select'
 local frameDataModule        = require 'scripts.trainers.framedata'
 local cps2HitboxModule       = require 'scripts.state.cps2-hitboxes'
 local macroLuaModule          = require 'scripts.vendor.macro'
+local wakeupFeed              = require 'scripts.state.wakeup-feed'
 
 return function()
 	globals.modules.frameskipService.registerStart()
 	rawStateServiceModule.registerStart()
 	playerStateServiceModule.registerStart()
+
+	-- The wakeup model, published to fbneo-rr's timeline panel (Alt+L). It
+	-- subscribes to the frameskip service above rather than hooking the tick
+	-- address itself -- the Lua hook table holds ONE function per address, so a
+	-- second registerexec on MAIN_LOOP_POST_DISPATCH would replace the service
+	-- that everything else here depends on.
+	--
+	-- Returns nil on a build without the vsav.* bridge, which is the normal
+	-- case for stock FBNeo; the panel then keeps drawing its own block model and
+	-- nothing else notices.
+	wakeupFeed.attach()
 
 	-- state-events.lua's delta subjects must exist before any tracker
 	-- subscribes to them.
