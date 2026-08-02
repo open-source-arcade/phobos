@@ -380,3 +380,43 @@ actionable at tick N": the animation length on the no-tech branch
 one bounce can occur, and knockdown-machine states 6-14. `0x024BDE` is the
 single site that returns `+0x007` to 0, so it is the anchor to measure the
 whole span against.
+
+
+---
+
+## 10. The no-tech animation: identified, and it does NOT set the duration `[VERIFIED]`
+
+`scripts/verify_knockdown_animation.lua`, Demitri 2HK on Morrigan.
+
+**The branch is confirmed live.** At the landing tick `+0x117` reads **1**, so
+the no-tech path at `0x024BBE` is the one that runs — the scenario's premise,
+measured rather than assumed.
+
+**The resolution chain is exact:**
+
+```
++0x54 = 73  ->  HIT_TYPE_ANIM[73] = 9   (table 0x028D00)
+            ->  +1 = anim id 10
+            ->  hurt table 0x17AEA2      (0x0BCF7A[5*4], Morrigan)
+            ->  block 0x17BFF8
+live +0x1C at the landing tick           = 0x17BFF8      exact
+```
+
+**But the animation does not govern how long the branch lasts.** The block is
+2 frames / 6 ticks and the pointer stayed inside it for **18** ticks —
+`18 / 6 = 3.00` cycles exactly, against `3.60` for the excluding-terminator
+sum. Two consequences:
+
+- Frame flag `0x40` is a **loop-back**, not an end-of-animation marker.
+- The **terminator frame's duration counts** (6, not 5) — the whole-cycle
+  division settles a question that reasoning about `Animate_Frame` could not.
+
+So the no-tech animation cycles while the state machine waits on something
+else. `[OPEN]` what ends it — states 6-14, or a timer. The probe asserts the
+whole-cycle relationship rather than a length, so a future change that makes
+the animation authoritative will fail here instead of passing quietly.
+
+**Where this leaves the Demitri-sweeps-Morrigan timeline:** airborne is solved
+and verified to the tick (45 = 34 launch + 11 bounce, §9). The grounded phase
+is not: the animation is a 6-tick loop and something else decides when it
+stops. `0x024BDE` is still the single site that returns `+0x007` to 0.
