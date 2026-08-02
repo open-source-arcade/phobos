@@ -1,0 +1,79 @@
+{
+  "_README": [
+    "Names WE established, merged into the Ghidra annotation export so the",
+    "fbneo-rr debugger's code comments show them.",
+    "",
+    "WHY THIS FILE EXISTS. Reading the annotations is gate 1 in CLAUDE.md -- the",
+    "most repeated rule in this project, because rediscovering documented RE is",
+    "its most expensive habit. But we were a pure CONSUMER of that database:",
+    "everything we decoded lived in phobos docs and never went back, so the next",
+    "session's grep could not find it and the debugger kept showing Ghidra's",
+    "auto-generated labels. All eleven per-character roll handlers read as",
+    "'case_0'..'case_10'.",
+    "",
+    "annotations/vsavj.json is a Ghidra export, gitignored and regenerable, so",
+    "editing it directly is overwritten on the next export. This overlay is",
+    "version-controlled here and merged by tools/rewrite_annotations_hw.py when",
+    "it produces vsavj-hw.json, which is what consumers read.",
+    "",
+    "KEYS ARE HARDWARE ADDRESSES, not Ghidra's. The rewrite converts the export",
+    "first and applies this afterwards, so what you write here is what you would",
+    "type into the debugger.",
+    "",
+    "'override': true is required to replace a name Ghidra already has. It is",
+    "deliberate friction -- an accidental clobber of upstream RE is exactly the",
+    "kind of silent loss this project has paid for before -- and the tool reports",
+    "added vs overridden counts on every run.",
+    "",
+    "Every entry should cite where it came from, so a reader can check it rather",
+    "than trust it."
+  ],
+
+  "0x027D52": {
+    "label": "Enter_Downed_State",
+    "comment": "Sets MOVE_SUBSTATE (+0x140) = 10, the DOWNED/getup state. Its move.l #0x02020200,0x4(a6) writes FOUR bytes and the last IS LANDED_STATE, so the next machine enters at phase 0. Ghidra called this Air_Hit, which is where it is reached FROM, not what it does -- that name misled two separate sessions into calling sub-state 10 an air-hit reaction. MEASURED: the defender is in it with AIR_STATE == 0, on the ground, 26-56 ticks. See phobos docs/wakeup-decoded.md #11.",
+    "override": true,
+    "source": "phobos docs/dasm/roll.asm, docs/wakeup-decoded.md #11"
+  },
+
+  "0x024E5C": {
+    "label": "Downed_Getup_Dispatch",
+    "comment": "MOVE_SUBSTATE 10 handler. Increments PURSUIT_COUNT, then dispatches PER CHARACTER through Roll_Handlers (0x0BD47A, CHAR_ID*4). This is where roll-vs-getup is decided. Ghidra label was the auto-generated case_5.",
+    "override": true,
+    "source": "phobos docs/dasm/roll.asm"
+  },
+
+  "0x024EA4": {
+    "label": "Roll_Handler_Animation_Shared",
+    "comment": "ANIMATION-kind roll handler, shared by five characters (Zabel, Anakaris, Aulbath, Sasquatch, Jedah; slot 11 is Random Select, not a fighter). Phase 4 arms NO timer; phase 6 does X_POS += X_VELOCITY each tick and exits when ANIM_NEW_FLAG goes negative -- so the slide lasts exactly ONE animation cycle, ending at the first frame flagged 0x40 (loop, duration counts) or 0x80 (stop, duration does not). MEASURED: 24 ticks for all but Zabel, who is 20.",
+    "override": true,
+    "source": "phobos docs/wakeup-decoded.md #13-15"
+  },
+
+  "0x039112": { "label": "Roll_Handler_Morrigan",  "comment": "TIMER-kind roll handler. Phase 4 arms +0x26 = 0x18 and phase 6 counts it down: a FIXED 24-tick slide. MEASURED 24.", "override": true, "source": "phobos docs/dasm/roll.asm" },
+  "0x04DB5A": { "label": "Roll_Handler_Lilith",    "comment": "TIMER-kind roll handler, same shape as Morrigan's. MEASURED slide 24.", "override": true, "source": "phobos docs/wakeup-decoded.md #15" },
+  "0x042F2E": { "label": "Roll_Handler_Bishamon",  "comment": "Roll handler. MEASURED slide 28 -- the only value that is neither 20 nor 24. The ROM extractor could not read this handler; the number comes from a live per-tick capture.", "override": true, "source": "phobos docs/wakeup-decoded.md #15" },
+  "0x02DE24": { "label": "Roll_Handler_Bulleta",   "comment": "Roll handler. Live capture never entered slide phase 6 at the expected row; slide length OPEN.", "override": true, "source": "phobos docs/wakeup-decoded.md #15" },
+  "0x03103E": { "label": "Roll_Handler_Demitri",   "comment": "Roll handler. Live capture never entered slide phase 6; slide length OPEN.", "override": true, "source": "phobos docs/wakeup-decoded.md #15" },
+  "0x0334A2": { "label": "Roll_Handler_Gallon",    "comment": "Roll handler. Live capture never entered slide phase 6; slide length OPEN.", "override": true, "source": "phobos docs/wakeup-decoded.md #15" },
+  "0x035A0A": { "label": "Roll_Handler_Victor",    "comment": "Roll handler. Live capture gave a short late reading (4 ticks, entered at row 165 not 141) that is probably not a slide; OPEN.", "override": true, "source": "phobos docs/wakeup-decoded.md #15" },
+  "0x04086C": { "label": "Roll_Handler_Felicia",   "comment": "Roll handler. Live capture gave a short late reading (3 ticks, entered at row 157) that is probably not a slide; OPEN.", "override": true, "source": "phobos docs/wakeup-decoded.md #15" },
+  "0x04A6FA": { "label": "Roll_Handler_QBee",      "comment": "Roll handler. Live capture never entered slide phase 6; slide length OPEN.", "override": true, "source": "phobos docs/wakeup-decoded.md #15" },
+  "0x04D0A2": { "label": "Roll_Handler_LeiLei",    "comment": "Roll handler. Live capture never entered slide phase 6; slide length OPEN.", "override": true, "source": "phobos docs/wakeup-decoded.md #15" },
+
+  "0x03919A": {
+    "label": "Morrigan_Roll_Arm_Slide_Timer",
+    "comment": "move.b #0x18, 0x26(a6) -- arms the 24-tick roll slide. This literal IS the timer-kind slide length; the animation-kind handler has no equivalent instruction, which is how the two kinds were told apart.",
+    "source": "phobos docs/dasm/roll.asm"
+  },
+
+  "0x028BE0": { "label": "RollDownTime_Table_NoRoll", "comment": "Knockdown down-time by GET_HIT_TYPE, selected by GroundRollCheck (0x027D1A) when no roll is armed. MEASURED 10 for hit type 73.", "source": "phobos docs/wakeup-decoded.md #11" },
+  "0x028C40": { "label": "RollDownTime_Table_RollA",  "comment": "Down-time table for a rolling defender, branch A (ROLL_FACING_NORM). MEASURED 9 for hit type 73.", "source": "phobos docs/wakeup-decoded.md #11" },
+  "0x028CA0": { "label": "RollDownTime_Table_RollB",  "comment": "Down-time table for a rolling defender, branch B. Also 9 for hit type 73, so a run against that hit cannot distinguish it from table A.", "source": "phobos docs/wakeup-decoded.md #11" },
+
+  "0x008E10": {
+    "label": "Tick_Counter_Increment",
+    "comment": "addq.b #1, 0x81(a5) -- increments LOGICAL_FRAME_COUNTER. Hooking here and comparing hit count against the counter's own delta is the airtight test for exec-hook rate; no claim about hook addresses survives it. The counter is a BYTE and wraps, so any recording longer than ~4s must handle that.",
+    "source": "phobos docs/harness.md, scripts/probes/engine/investigate_exec_hook_rate.lua"
+  }
+}

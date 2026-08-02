@@ -190,6 +190,28 @@ later turn.
 Findings about **the game** get published too, and which artifact you pick
 decides whether anything reaches anyone. → `docs/publishing.md`
 
+**Name it in the annotations too.** Gate 1 says read the annotations first; this
+is the other half, and it was missing for a long time. We consumed 16,489
+annotations and contributed nothing back, so every routine this project decoded
+still showed in the debugger under Ghidra's auto-generated label — all eleven
+per-character roll handlers read as `case_0`..`case_10`, and `0x027D52` carried
+the name `Air_Hit`, which misled two separate sessions.
+
+`annotations/vsavj.json` is a gitignored Ghidra export, so edits there are lost
+on the next re-import. Add the name to **`annotations-overlay.json`** here
+instead — hardware-keyed, version-controlled — and regenerate:
+
+```bash
+python3 tools/rewrite_annotations_hw.py          # merges the overlay
+python3 tools/rewrite_annotations_hw.py --check  # runs inside check_all
+```
+
+Replacing a name Ghidra already has needs `"override": true` — deliberate
+friction, so upstream RE is never clobbered as a side effect. Every entry cites
+its source. Bare hex in a comment is expanded to friendly names on the way out
+(`+0x26` → `+0x26 (CHARSELECT_TIMER / DOWN_TIMER)`), and **every** claimant of a
+phase-dependent address is listed rather than one being picked.
+
 ---
 
 ## Layout and conventions

@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -70,6 +71,138 @@ def convert(src: dict[int, dict]) -> tuple[dict[str, dict], list[tuple[int, int]
             continue
         out[key] = v
     return out, collisions
+
+
+OVERLAY_PATH = Path(__file__).resolve().parent.parent / "annotations-overlay.json"
+MEMORY_MAP   = Path(__file__).resolve().parent.parent / "scripts" / "state" / "memory-map.lua"
+
+
+def player_offsets() -> dict[int, str]:
+    """Player-struct offset -> field name(s), read from the authoritative map.
+
+    Parsed, never restated: memory-map.lua owns these, and a second copy here
+    would drift exactly the way the duplicated char_id table did.
+
+    ALL claimants are rendered, joined by " / ", NOT the first one. An earlier
+    version took first-wins and produced "+0x26 (CHARSELECT_TIMER)" inside a
+    roll handler, where that byte is the DOWN_TIMER -- the same address means
+    different things in different phases, and picking one silently asserts a
+    phase the comment never claimed. That is the exact trap CLAUDE.md warns
+    about, reproduced by the tool meant to make things clearer.
+    """
+    names: dict[int, list[str]] = {}
+    if not MEMORY_MAP.is_file():
+        return {}
+    in_player = False
+    for line in MEMORY_MAP.read_text(encoding="utf-8", errors="replace").splitlines():
+        if re.match(r"\s*(MemoryMap\.)?Player\s*=\s*{", line):
+            in_player = True
+            continue
+        if in_player and re.match(r"\s*}", line):
+            break
+        if in_player:
+            m = re.match(r"\s*([A-Z][A-Z0-9_]*)\s*=\s*(0x[0-9A-Fa-f]+)\s*,", line)
+            if m:
+                names.setdefault(int(m.group(2), 16), []).append(m.group(1))
+    return {off: " / ".join(v) for off, v in names.items()}
+
+
+def interpolate(text: str, labels: dict[int, str], offsets: dict[int, str]) -> str:
+    """Annotate raw hex in a comment with the friendly name it refers to.
+
+        "+0x26 counts down"        -> "+0x26 (DOWN_TIMER) counts down"
+        "through 0x0BD47A"         -> "through 0x0BD47A (Roll_Handlers)"
+
+    The SOURCE json keeps the bare hex -- it stays machine-readable and
+    diffable, and a renamed field does not require touching every comment.
+    Expansion happens here, on the way into the debugger's view.
+
+    Skips anything already followed by a parenthesis, so re-running is a
+    no-op rather than nesting "(X) (X)".
+    """
+    def sub_addr(m: re.Match) -> str:
+        raw, tail = m.group(0), text[m.end():m.end() + 2]
+        if tail.startswith(" ("):
+            return raw
+        name = labels.get(int(m.group(1), 16))
+        return f"{raw} ({name})" if name else raw
+
+    def sub_off(m: re.Match) -> str:
+        raw = m.group(0)
+        if text[m.end():m.end() + 2].startswith(" ("):
+            return raw
+        name = offsets.get(int(m.group(1), 16))
+        if not name:
+            return raw
+        # Don't echo a name the sentence just used: "MOVE_SUBSTATE (+0x140)"
+        # should not become "MOVE_SUBSTATE (+0x140 (MOVE_SUBSTATE))".
+        before = text[max(0, m.start() - 40):m.start()]
+        if any(n and n in before for n in name.split(" / ")):
+            return raw
+        return f"{raw} ({name})"
+
+    text = re.sub(r"\b(0x[0-9A-Fa-f]{5,6})\b", sub_addr, text)
+    return re.sub(r"\+(0x[0-9A-Fa-f]{1,3})\b", sub_off, text)
+
+
+def apply_overlay(converted: dict[str, dict]) -> dict[str, int]:
+    """Merge phobos-owned names over the Ghidra export, and interpolate.
+
+    Returns counts so the caller can REPORT what happened. A silent merge is
+    how upstream RE gets clobbered without anyone noticing.
+    """
+    stats = {"added": 0, "overridden": 0, "refused": 0, "interpolated": 0}
+    if not OVERLAY_PATH.is_file():
+        return stats
+
+    overlay = json.loads(OVERLAY_PATH.read_text(encoding="utf-8"))
+    overlay.pop("_README", None)
+
+    # Labels available for interpolation: Ghidra's, plus everything the overlay
+    # is about to name. Built before merging so an overlay comment can refer to
+    # another overlay entry.
+    labels: dict[int, str] = {}
+    for k, v in converted.items():
+        lbl = (v or {}).get("label", "")
+        if lbl and not lbl.startswith(("FUN_", "LAB_", "DAT_", "case_", "?")):
+            labels[int(k, 16)] = lbl
+    for k, v in overlay.items():
+        labels[int(k, 16)] = v["label"]
+    offsets = player_offsets()
+
+    for key, entry in overlay.items():
+        addr = int(key, 16)
+        # convert() keys are BARE uppercase hex ("027D52"), not "0x027D52".
+        # Getting this wrong does not error -- every lookup simply misses, so
+        # every entry reads as "added", nothing overrides, and the file grows a
+        # parallel set of keys in a second format that no consumer looks up.
+        norm = f"{addr:06X}"
+        existing = converted.get(norm) or {}
+        had_real_name = bool(existing.get("label", "")) and not existing["label"].startswith(
+            ("FUN_", "LAB_", "DAT_", "case_", "?"))
+
+        if had_real_name and not entry.get("override"):
+            # Deliberate friction: replacing an upstream name is a decision,
+            # not a side effect of adding a comment.
+            print(f"  REFUSED 0x{addr:06X}: Ghidra already calls it "
+                  f"'{existing['label']}'; set \"override\": true to replace it",
+                  file=sys.stderr)
+            stats["refused"] += 1
+            continue
+
+        comment = interpolate(entry.get("comment", ""), labels, offsets)
+        if comment != entry.get("comment", ""):
+            stats["interpolated"] += 1
+        converted[norm] = {
+            **existing,
+            "label": entry["label"],
+            "comment": comment,
+            "phobos_overlay": True,
+            "source": entry.get("source", ""),
+        }
+        stats["overridden" if had_real_name else "added"] += 1
+
+    return stats
 
 
 def main() -> int:
@@ -105,6 +238,8 @@ def main() -> int:
         sys.exit(f"rewrite_annotations_hw: {len(bad)} address(es) fail the "
                  f"true_addr/ghidra_addr round-trip -- not writing")
 
+    overlay_stats = apply_overlay(converted)
+
     out_path = src_path.with_name("vsavj-hw.json")
     new_text = json.dumps(converted, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
 
@@ -122,6 +257,8 @@ def main() -> int:
     print(f"  {shifted} shift to a different hardware address, "
          f"{len(src) - shifted} are identity")
     print(f"  0 collisions, 0 round-trip mismatches")
+    print(f"  overlay: {overlay_stats['added']} added, {overlay_stats['overridden']} overridden, "
+          f"{overlay_stats['refused']} refused, {overlay_stats['interpolated']} interpolated")
 
     if args.dry_run:
         print(f"(dry run: would write {out_path})")
