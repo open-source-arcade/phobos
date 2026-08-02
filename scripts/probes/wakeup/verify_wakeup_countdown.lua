@@ -28,7 +28,7 @@
 
     VSAV_ROLL_CHAR=bulleta lemalta test --alongside \
       --lua scripts/probes/wakeup/verify_wakeup_countdown.lua \
-      --log wakeup_countdown-bulleta.log --marker COUNTDOWN_DONE --timeout 300
+      --log wakeup_countdown-bulleta-roll.log --marker COUNTDOWN_DONE --timeout 300
 ]]
 local Dev         = require 'scripts.dev.harness'
 local MemoryMap   = require 'scripts.state.memory-map'
@@ -48,7 +48,11 @@ if slug == "" then slug = "unknown" end
 
 local run = Dev.begin{
   title = "the mid-slide countdown, checked on every tick",
-  log = "wakeup_countdown-" .. slug .. ".log", marker = "COUNTDOWN_DONE",
+  -- THE MODE IS IN THE FILENAME. Without it the get-up run overwrites the roll
+  -- run's log and .ndjson for the same character -- which is exactly the
+  -- mistake record_animation_roll made across the cast, one level down: there
+  -- the character was missing from the name, here the mode was.
+  log = ("wakeup_countdown-%s-%s.log"):format(slug, mode), marker = "COUNTDOWN_DONE",
   savestate = want,
   streams = true,
   require = { in_match = true },

@@ -435,7 +435,7 @@ WakeupRom.DECODED = {
     kind = "anim-or-timer", slide_state = 2, roll_next_state = 2, n_phases = 3,
     recovery_state = 4,
     multi_segment = false,
-    getup_state = 2,
+    getup_state = 4,
     recovery_anim_driven = true, getup_anim_driven = true,
     chars = {
       [13] = { -- Lei-Lei

@@ -187,11 +187,17 @@ tick clock. What is left:
    What a pass would need first is a savestate for each; everything downstream
    (`VSAV_ROLL_CHAR=<slug>`) already takes a character by name.
 
-3. **Give the recovery and get-up the same treatment as the slide.** The slide
-   is now predicted from ROM for every character; the phases either side of it
-   are still read from animation blocks without a live check per character. The
-   `LANDED_STATE` tables in §17 already show the recovery durations — they are
-   measured but not yet asserted against ROM.
+3. ~~Give the recovery and get-up the same treatment as the slide~~ —
+   **done**, all fifteen, both paths, 0 wrong (`wakeup-decoded.md`, "The
+   recovery and the get-up, measured like the slide"). What is left from it:
+
+   - **`+0x23` is undecoded**, and it gates Q-Bee's recovery and four
+     characters' get-ups. Those phases withhold rather than claim. Decoding it
+     would complete the countdown for the last five.
+   - **Felicia's second hop.** Her roll is two ballistic segments with a re-arm
+     between them; the model says `roll (multi-segment)` and offers no figure.
+     The second segment's remainder is derivable exactly like the first's —
+     what is missing is how the segments chain.
 4. **`0x02020400`'s meaning is still unsettled** (§5 below).
 
 ## 5. Wrong, unknown, or easy to get wrong

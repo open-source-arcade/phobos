@@ -367,11 +367,29 @@ def roll_paths(idx, p0):
         pc = nxt
     targets["fall"] = pc
 
+    # WHERE EACH PATH LEAVES LANDED_STATE, accumulated properly.
+    #
+    # The prologue and the branch BOTH execute, so their `addq`s ADD: Lei-Lei's
+    # phase 0 adds 2 before the branch and her no-roll branch adds 2 again, so
+    # she gets up in phase 4. Taking only the branch's delta said 2, and the
+    # probe then watched a phase she never enters -- reporting "0 phases
+    # checked" rather than a wrong number, which is the only reason it showed.
+    #
+    # A `move.b` OVERRIDES rather than adds (Victor's no-roll writes 6
+    # outright), and phase 0 is entered at LANDED_STATE 0, so that is the base.
+    base = pre["landed_set"] if pre["landed_set"] is not None else (pre["landed_delta"] or 0)
+
     out = {}
     for key, addr in targets.items():
         st = walk(idx, addr)
-        if st["landed_delta"] is None and st["landed_set"] is None:
-            st["landed_delta"], st["landed_set"] = pre["landed_delta"], pre["landed_set"]
+        if st["landed_set"] is not None:
+            st["next_state"] = st["landed_set"]
+        elif st["landed_delta"] is not None:
+            st["next_state"] = base + st["landed_delta"]
+        elif pre["landed_set"] is not None or pre["landed_delta"] is not None:
+            st["next_state"] = base
+        else:
+            st["next_state"] = None
         if st["anim"] is not None:
             out[st["anim"]] = st
     return out
@@ -548,7 +566,7 @@ def extract(handler, char_ids):
 
     # Which LANDED_STATE the roll path hands off to, and therefore which phase
     # runs the slide. Phase 0 is entered at LANDED_STATE 0.
-    nxt = roll["landed_set"] if roll["landed_set"] is not None else roll["landed_delta"]
+    nxt = roll["next_state"]
     if nxt is None:
         return {"undecoded": "roll path sets no next LANDED_STATE"}
 
@@ -677,12 +695,7 @@ def extract(handler, char_ids):
     # recovery. Phase 0's no-roll branch says so: most characters advance to
     # phase 2, but Victor writes `move.b #6, 0x7(a6)` and gets up in phase 6.
     # Hardcoding 2 checked a phase he never enters and found nothing to measure.
-    getup_state = None
-    if getup is not None:
-        if getup["landed_set"] is not None:
-            getup_state = getup["landed_set"]
-        elif getup["landed_delta"] is not None:
-            getup_state = getup["landed_delta"]      # from phase 0
+    getup_state = getup["next_state"] if getup is not None else None
 
     recovery_anim_driven = tests_anim(recovery_state)
     getup_anim_driven = tests_anim(getup_state)

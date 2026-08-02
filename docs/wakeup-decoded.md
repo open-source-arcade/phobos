@@ -1437,3 +1437,67 @@ known independently.
 Report windows and their box ids; do not report a hit count. The records support
 the animated-hitbox reading for contiguous runs and give no way to count hits in
 general.
+
+### The recovery and the get-up, measured like the slide `[MEASURED]`
+
+`[MEASURED]` 2026-08-02, `scripts/probes/wakeup/verify_wakeup_countdown.lua`,
+which now walks **every** contiguous `LANDED_STATE` run in the downed machine.
+`VSAV_WAKEUP_MODE=getup` withholds P1's mashing to reach the no-roll branch.
+
+**Roll — slide + recovery, all fifteen, 0 wrong**
+
+| char | slide | recovery | | char | slide | recovery |
+|---|---|---|---|---|---|---|
+| Zabel | 20 in 6 | 16 in 2 | | Bulleta | 24 in 4 | 5 in 6 |
+| Morrigan | 24 in 6 | 21 in 2 | | Demitri | 24 in 4 | *none* |
+| Anakaris | 24 in 6 | 20 in 2 | | Gallon | 21 in 4 | 9 in 2 |
+| Aulbath | 24 in 6 | 7 in 2 | | Victor | 24 in 4 | 4 in 6 |
+| Sasquatch | 24 in 6 | 21 in 2 | | Felicia | 13 in 4 | *multi-segment* |
+| Jedah | 24 in 6 | 13 in 2 | | Bishamon | 28 in 6 | *none* |
+| Lilith | 24 in 6 | 21 in 2 | | Q-Bee | 24 in 4 | 16 in 2, **withheld** |
+| Lei-Lei | 21 in 2 | 7 in 4 | | | | |
+
+**Get-up — all fifteen, 0 wrong**
+
+```
+derivable   Zabel 21  Morrigan 26  Gallon 28  Anakaris 26  Bishamon 22
+            Aulbath 27  Sasquatch 22  Lilith 26  Jedah 23  Victor 29 (phase 6)
+            Lei-Lei 29 (phase 4)
+withheld    Bulleta 9   Demitri 9   Q-Bee 15   Felicia 10 (phase 10)
+```
+
+### Four assumptions the sweep destroyed, all the same shape
+
+Every one was "this phase works like the one I already looked at".
+
+1. **The recovery does not always wait on the animation.** Q-Bee's exits on
+   `+0x23`, a completion flag whose timing is not decoded. Assuming `+0x21`
+   put a **53-tick countdown on a phase that measures 16**.
+2. **The branch decides the meaning, not the byte.** `tst.b 0x21(a6)` followed
+   by `bpl`/`bmi` is the SIGN test — the block has ended. Followed by
+   `bne`/`beq` it asks "is the flag non-zero", which clears a few ticks *into* a
+   block. Bulleta's and Demitri's get-up waits use the second, so reading only
+   the `tst` claimed 23 and 32 ticks for phases that run 9.
+3. **The get-up phase is per-character.** Most characters use phase 2; Victor
+   writes `move.b #6` and Felicia `#10`.
+4. **Phase deltas accumulate.** Lei-Lei's phase 0 adds 2 before its branch and
+   her no-roll branch adds 2 again, so she gets up in phase **4**. Taking only
+   the branch's delta said 2 — a phase she never enters.
+
+That is the third, fourth and fifth time a phase index turned out to be
+per-character (slide, then recovery, now get-up). **There is no fixed phase
+layout in this machine.** Every index is read from the instruction that writes
+it.
+
+**Where the answer is not derivable the probe checks just as hard, inverted:**
+the model must *withhold* on every tick. Demanding a number everywhere is how a
+wrong one gets added to make a test pass — and it already had.
+
+### Two harness facts worth knowing
+
+- **`spec.rollout` cost is badly superlinear.** 190 steps finishes in about a
+  minute; 230 and 270 both fail to finish inside 380 s. Budget by rebalancing
+  (shorten the approach, lengthen the tail), not by extending the total.
+- **A phase that reaches the end of the recording is TRUNCATED**, and there the
+  oracle is wrong rather than the model. Such runs are skipped and reported,
+  never scored.
