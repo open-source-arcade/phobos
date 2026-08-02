@@ -106,7 +106,8 @@ def phase_table(handler):
 
 def scan_phase(lo, hi):
     """Constants this feature encodes, read off decoded instructions."""
-    out = {"anims": [], "timer": [], "landed": [], "xvel": [], "hurt_jump": False}
+    out = {"anims": [], "timer": [], "landed": [], "xvel": [],
+           "hurt_jump": False, "integrates": False}
     for ins in disasm(lo, 60):
         a = int(ins["addr"], 16)
         if a < lo:
@@ -131,6 +132,8 @@ def scan_phase(lo, hi):
             v = int(m.group(1), 16)
             out["xvel"].append((a, v - 0x100000000 if v & 0x80000000 else v))
             continue
+        if re.match(r"add\.l d0, 0x10\(a6\)$", asm):
+            out["integrates"] = True      # X_POS += X_VELOCITY: an animation-driven slide
         if ("%x" % SET_HURT_ANIM) in asm.lower() or "27ec0" in asm.lower():
             out["hurt_jump"] = True
     return out
@@ -158,9 +161,21 @@ def extract(handler):
         return {"undecoded": "phase 0 has %d animation ids, expected 3" % len(p0["anims"])}
     toward, away, getup = (v for _, v in p0["anims"][:3])
 
+    # TWO ROLL IMPLEMENTATIONS EXIST, and telling them apart is the whole
+    # reason this field is here. Morrigan's phase 4 arms +0x26 and phase 6
+    # counts it down: a FIXED slide. The handler shared by six characters arms
+    # nothing and phase 6 slides by integrating (X_POS += X_VELOCITY) until
+    # ANIM_NEW_FLAG goes negative: the slide lasts as long as the ANIMATION.
+    # Assuming the first kind for the second would invent a 24 that does not
+    # exist anywhere in that handler.
     slides = [v for _, v in p4["timer"]]
-    if len(slides) != 1:
-        return {"undecoded": "phase 4 arms %d timers, expected 1" % len(slides)}
+    if len(slides) == 1:
+        kind, slide = "timer", slides[0]
+    elif not slides and p6["integrates"]:
+        kind, slide = "animation", None
+    else:
+        return {"undecoded": "phase 4 arms %d timers and phase 6 %s integrate"
+                % (len(slides), "does" if p6["integrates"] else "does not")}
 
     if not p6["anims"]:
         return {"undecoded": "phase 6 sets no recovery animation"}
@@ -168,7 +183,7 @@ def extract(handler):
 
     return {
         "handler": handler, "table": tbl, "phases": phases,
-        "slide": slides[0], "getup": getup, "toward": toward,
+        "kind": kind, "slide": slide, "getup": getup, "toward": toward,
         "away": away, "recovery": recovery,
     }
 
@@ -212,9 +227,10 @@ def main():
                 print("  0x%06X  %2d char(s) [%s]  UNDECODED: %s"
                       % (h, len(cmap[h]), chars, r["undecoded"]))
             else:
-                print("  0x%06X  %2d char(s) [%s]  slide=%-3d getup=0x%02X "
+                sl = ("%d" % r["slide"]) if r["slide"] is not None else "anim"
+                print("  0x%06X  %2d char(s) [%s]  kind=%-9s slide=%-4s getup=0x%02X "
                       "toward=0x%02X away=0x%02X recovery=0x%02X"
-                      % (h, len(cmap[h]), chars, r["slide"], r["getup"],
+                      % (h, len(cmap[h]), chars, r["kind"], sl, r["getup"],
                          r["toward"], r["away"], r["recovery"]))
         print("\nGATE: %s -- %s" % ("PASS" if ok else "FAIL", why))
         return 0 if ok else 1
