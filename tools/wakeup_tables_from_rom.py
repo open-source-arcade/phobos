@@ -299,6 +299,7 @@ def build():
                           "anims": per}
         decoded[h] = {
             "kind": r["kind"], "slide_state": r["slide_state"],
+            "recovery_state": r.get("recovery_state"),
             "roll_next_state": r["roll_next_state"], "n_phases": r["n_phases"],
             "y_vel": r["y_vel"], "y_acc": r["y_acc"],
             "own_ground_test": r.get("own_ground_test", False), "chars": chars,
@@ -419,6 +420,14 @@ def render(d):
         A('    kind = "%s", slide_state = %d, roll_next_state = %d, n_phases = %d,'
           % (rec["kind"], rec["slide_state"], rec["roll_next_state"],
              rec["n_phases"]))
+        # Where the SLIDE phase sends LANDED_STATE when it ends -- the recovery's
+        # phase, read off the slide's own exit rather than inferred. It cannot be
+        # inferred: the shared handler runs 0 -> 4 -> 6 -> 2, so its recovery has
+        # a LOWER number than its slide, and `state > slide_state` misses it.
+        # nil means the slide goes straight to actionable with no recovery phase
+        # at all, which is true for Demitri and Bishamon.
+        A("    recovery_state = %s,"
+          % (rec["recovery_state"] if rec["recovery_state"] is not None else "nil"))
         if rec["kind"] == "physics":
             A("    -- hop: Y velocity %+.4f, Y acceleration %+.5f (16.16)"
               % (rec["y_vel"] / 65536.0, rec["y_acc"] / 65536.0))

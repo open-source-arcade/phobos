@@ -192,7 +192,7 @@ Dev.check(run, saw_slide,
 -- rest of the block, and the physics kind's from running the integrator forward
 -- -- both the game's own arithmetic on bytes already on screen, and both
 -- verified tick by tick for all fifteen characters
--- (scripts/probes/wakeup/verify_slide_countdown.lua).
+-- (scripts/probes/wakeup/verify_wakeup_countdown.lua).
 --
 -- So the assertion inverts: a figure is expected, whoever is loaded.
 local dec = WakeupModel.decoded_for(memory.readbyte(P1 + P.CHAR_ID))

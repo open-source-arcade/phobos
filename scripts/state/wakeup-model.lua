@@ -85,6 +85,13 @@ function WakeupModel.handler_for(char_id)
   return h
 end
 
+-- A dispatch pointer, followed through a one-instruction `jmp` trampoline if it
+-- is one. Only slot 24 has one, and it lands on Bishamon's handler.
+local function resolved_handler(h)
+  if not h then return nil end
+  return (Rom.THUNKS and Rom.THUNKS[h]) or h
+end
+
 -- The decoded record FOR ONE CHARACTER, or nil. Callers must treat nil as
 -- "cannot say", never as "behaves like the one we know".
 --
@@ -96,13 +103,6 @@ end
 -- numbers for another's, which is the generalisation this file's rule 4 exists
 -- to prevent. The per-character entry is flattened onto the handler's fields
 -- so callers still read `dec.slide` and `dec.anims`.
--- A dispatch pointer, followed through a one-instruction `jmp` trampoline if it
--- is one. Only slot 24 has one, and it lands on Bishamon's handler.
-local function resolved_handler(h)
-  if not h then return nil end
-  return (Rom.THUNKS and Rom.THUNKS[h]) or h
-end
-
 function WakeupModel.decoded_for(char_id)
   local h = WakeupModel.handler_for(char_id)
   local real = resolved_handler(h)
@@ -127,6 +127,7 @@ function WakeupModel.decoded_for(char_id)
   return {
     kind            = rec.kind,
     slide_state     = rec.slide_state,
+    recovery_state  = rec.recovery_state,
     roll_next_state = rec.roll_next_state,
     n_phases        = rec.n_phases,
     y_vel           = rec.y_vel,
@@ -206,9 +207,14 @@ end
 -- spent, and the handler is still in the slide phase when it reads it. Aulbath
 -- at his first phase-6 tick: anim_t 1, eleven 2-tick frames left, phase ran 24
 -- more ticks == 1 + 22 + 1.
-local function anim_remaining(dec, s)
+-- `keys` names which animation blocks the cursor may legitimately be inside.
+-- The arithmetic is identical whichever phase is running, because they all end
+-- the same way -- `tst.b 0x21(a6) / bpl` -- so the roll, the recovery and the
+-- get-up are one function with a different candidate list.
+local function anim_remaining(dec, s, keys)
   local ptr, left = s.anim, s.anim_t
   if type(ptr) ~= "number" or type(left) ~= "number" then return nil end
+  keys = keys or { "roll_toward", "roll_away" }
   -- TWO PASSES, and the order is not cosmetic. The blocks sit CONSECUTIVELY in
   -- ROM, so "one past the end of the toward block" is the same address as "the
   -- first frame of the away block" -- Sasquatch's toward block is 0x1F2C12 with
@@ -220,8 +226,10 @@ local function anim_remaining(dec, s)
   -- accepted once no block claims the cursor as a real frame. The
   -- direction-appropriate block is tried first within each pass, which makes
   -- the common case exact without relying on ROLL_DIRECTION being right.
-  local order = rolled_away(s.roll_dir)
-    and { "roll_away", "roll_toward" } or { "roll_toward", "roll_away" }
+  local order = keys
+  if #keys == 2 and rolled_away(s.roll_dir) then
+    order = { keys[2], keys[1] }
+  end
 
   for _, key in ipairs(order) do
     local a = dec.anims and dec.anims[key]
@@ -453,11 +461,21 @@ function WakeupModel.lanes(s)
 
   local landed = s.landed or 0
   if not rolling then
-    -- phase 0 -> anim 0x44, phase 2 waits for it to finish.
-    add(lane(WakeupModel.KIND.getup, "getup", dec.anims.getup.ticks, { exact = true }))
+    -- phase 0 -> anim 0x44, phase 2 waits for it to finish, on the same
+    -- `tst.b 0x21(a6) / bpl` as everything else. So once the cursor is inside
+    -- the get-up block the remainder is exact, and it is the time to
+    -- actionable: the phase ends by writing 0x02020400 and REVERSAL = 5.
+    --
+    -- The lane used to carry the block's FULL length marked `exact = true`
+    -- while the total was marked inexact -- which read as "this lane is a
+    -- measured fact" when it was the whole animation, not what is left of it.
+    local left = anim_remaining(dec, s, { "getup" })
+    local whole = dec.anims.getup and dec.anims.getup.ticks or nil
+    add(lane(WakeupModel.KIND.getup, "getup", left or whole,
+             { exact = left ~= nil, pending = left == nil }))
     add(lane(WakeupModel.KIND.reversal, "reversal", REVERSAL_TICKS, { pending = true }))
-    out.actionable = { frames = dec.anims.getup.ticks, exact = false }
-  elseif landed > (dec.slide_state or 6) then
+    out.actionable = { frames = left, exact = left ~= nil }
+  elseif dec.recovery_state and landed == dec.recovery_state then
     -- PAST the slide: this is the recovery, and the slide is over.
     --
     -- Matched with `>=` this fell into the slide branch, which then ran the
@@ -466,9 +484,18 @@ function WakeupModel.lanes(s)
     -- confident wrong number, which is the one thing rule 2 exists to stop --
     -- and the countdown probe could not see it, because it only samples ticks
     -- where LANDED_STATE equals the slide phase.
+    -- The recovery ends the same way the animation slide does -- the shared
+    -- handler's phase 2 is `tst.b 0x21(a6) / bpl`, and so is every other
+    -- character's -- so its remainder is the same arithmetic on the same
+    -- cursor, and it is EXACT rather than pending. When it expires the handler
+    -- writes 0x02020400 and REVERSAL = 5, which is the actionable moment, so
+    -- the recovery's remainder IS the time to actionable.
+    local left = anim_remaining(dec, s,
+                   { "roll_recovery_toward", "roll_recovery_away" })
     add(lane(WakeupModel.KIND.roll_recovery, "roll recovery",
-             recovery_ticks(dec, s.roll_dir), { pending = true }))
-    out.actionable = { frames = nil, exact = false }
+             left or recovery_ticks(dec, s.roll_dir),
+             { exact = left ~= nil, pending = left == nil }))
+    out.actionable = { frames = left, exact = left ~= nil }
   elseif landed == (dec.slide_state or 6) then
     -- THE SLIDE PHASE, which is NOT always 6. Phase 0 picks its own successor,
     -- so Bishamon slides in 6, Bulleta and Demitri in 4, Lei-Lei in 2. Keyed to

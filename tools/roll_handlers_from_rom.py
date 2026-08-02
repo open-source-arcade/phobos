@@ -415,7 +415,8 @@ def classify_phase(idx, lo, hi):
     """What this phase DOES: how it moves the player and how it stops."""
     out = {"integrates_x": False, "physics": False, "anim_exit": False,
            "timer_tick": False, "anims": [], "arms_timer": None,
-           "y_vel": None, "y_acc": None, "own_ground_test": False}
+           "y_vel": None, "y_acc": None, "own_ground_test": False,
+           "landed_set": None, "landed_delta": None}
     pc = lo
     while pc is not None and pc < hi:
         got = idx.get(pc)
@@ -447,6 +448,16 @@ def classify_phase(idx, lo, hi):
             m = re.match(r"move\.l (0x[0-9a-f]+), 0x4c\(a6\)$", asm)
             if m:
                 out["y_acc"] = s32(int(m.group(1), 16))
+            # Where this phase sends LANDED_STATE when it finishes. For the
+            # slide phase that IS the recovery's state, and it cannot be
+            # inferred numerically: the shared handler runs 0 -> 4 -> 6 -> 2,
+            # so its recovery phase has a LOWER number than its slide.
+            m = re.match(r"move\.b (0x[0-9a-f]+), 0x7\(a6\)$", asm)
+            if m:
+                out["landed_set"] = int(m.group(1), 16)
+            m = re.match(r"addq\.b (0x[0-9a-f]+), 0x7\(a6\)$", asm)
+            if m:
+                out["landed_delta"] = int(m.group(1), 16)
             m = re.match(r"moveq (0x[0-9a-f]+), d0$", asm)
             if m:
                 out["anims"].append(int(m.group(1), 16))
@@ -540,6 +551,7 @@ def extract(handler, char_ids):
     # player. The intervening phases are waits (down-timer, animation flag) and
     # are not the slide -- measuring one of those is what produced "3-5 ticks".
     slide_state, slide, kind, own_test = None, None, None, False
+    recovery_state = None
     # Carried forward across phases, because the phase that ARMS is often not
     # the phase that spends: Morrigan arms +0x26 in phase 4 and counts it in
     # phase 6, Felicia arms her arc in phase 2 and flies it in phase 4.
@@ -560,6 +572,9 @@ def extract(handler, char_ids):
         if c["physics"]:
             slide_state, kind = state, "physics"
             own_test = c["own_ground_test"]
+            recovery_state = (c["landed_set"] if c["landed_set"] is not None
+                              else (state + c["landed_delta"])
+                              if c["landed_delta"] is not None else None)
             break
         # Lei-Lei's slide phase tests BOTH: the animation flag first, then the
         # timer. Whichever fires first ends it, so the honest answer is the
@@ -567,12 +582,21 @@ def extract(handler, char_ids):
         # under whichever test the matcher happened to check first.
         if c["timer_tick"] and c["anim_exit"]:
             slide_state, kind = state, "anim-or-timer"
+            recovery_state = (c["landed_set"] if c["landed_set"] is not None
+                              else (state + c["landed_delta"])
+                              if c["landed_delta"] is not None else None)
             break
         if c["timer_tick"]:
             slide_state, kind = state, "timer"
+            recovery_state = (c["landed_set"] if c["landed_set"] is not None
+                              else (state + c["landed_delta"])
+                              if c["landed_delta"] is not None else None)
             break
         if c["integrates_x"] and c["anim_exit"]:
             slide_state, kind = state, "animation"
+            recovery_state = (c["landed_set"] if c["landed_set"] is not None
+                              else (state + c["landed_delta"])
+                              if c["landed_delta"] is not None else None)
             break
         state += 2
 
@@ -624,7 +648,7 @@ def extract(handler, char_ids):
         # not returned -- and a consumer simulating the arc for a LIVE remainder
         # then used the wrong test and ran one tick long on every one of
         # Felicia's ticks. A correct total is not the same as a correct rule.
-        "own_ground_test": own_test,
+        "own_ground_test": own_test, "recovery_state": recovery_state,
         "getup": 0x44, "toward": 0x45, "away": 0x47, "recovery": recovery,
         # The ACCUMULATED values, not phase 0's -- Felicia arms her arc in
         # phase 2, so reporting the phase-0 stores gives her kind=physics with

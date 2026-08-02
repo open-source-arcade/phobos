@@ -1144,7 +1144,7 @@ immediately before the dispatch.
 
 ### The mid-slide countdown, for all fifteen `[MEASURED]`
 
-`[MEASURED]` 2026-08-02, `scripts/probes/wakeup/verify_slide_countdown.lua`.
+`[MEASURED]` 2026-08-02, `scripts/probes/wakeup/verify_wakeup_countdown.lua`.
 
 The countdown used to exist only for the **timer** kind, because the model's
 only remainder was `+0x26`. It now exists for every character, because the other
@@ -1221,7 +1221,7 @@ could expose it — uniformly +1 across all thirteen of her ticks.
 
 ## 20. `[COORDINATION]` Frame durations are derivable but unverified
 
-**For whoever is running the countdown sweeps** (`verify_slide_countdown.lua`,
+**For whoever is running the countdown sweeps** (`verify_wakeup_countdown.lua`,
 §17). This is a request, not a finding, and it is written here because your rig
 already captures everything it needs.
 
