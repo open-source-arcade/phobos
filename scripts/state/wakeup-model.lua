@@ -155,11 +155,21 @@ function WakeupModel.lanes(s)
     out.phase = "airborne"
     local a = airborne_for(s.kd_type)
     if a and a.launch then
-      -- The TOTAL airborne span is known from the type, but how far into it
-      -- this tick sits is not -- AIR_STATE spans launch and bounce alike. So
-      -- the lane carries the length and the claim stays pending (rule 2).
-      local total = a.launch + (a.bounce or 0)
-      add(lane(WakeupModel.KIND.airborne, "airborne", total, { pending = true }))
+      -- NO LENGTH IS CLAIMED, and that is a correction, not caution.
+      --
+      -- The integration predicts launch 34 + bounce 11 for type 0. A per-tick
+      -- recording of exactly that knockdown (dev-scripts/record_wakeup.ndjson,
+      -- kd_type 0) shows TWO airborne runs of 45 and 11 ticks, separated by a
+      -- 7-tick ground contact. The bounce matches exactly; the launch does not.
+      --
+      -- Worse, the earlier "45 ticks, delta 0" result was a FALSE CONFIRMATION:
+      -- that probe measured the first AIR_STATE run only, and 34 + 11 happens
+      -- to equal 45, so a wrong decomposition matched a right-looking total.
+      -- Only per-tick sampling separated the two arcs and exposed it.
+      --
+      -- So the lane is drawn but carries no figure until the launch
+      -- integration is re-derived. Rule 2: pending, never a plausible number.
+      add(lane(WakeupModel.KIND.airborne, "airborne", nil, { pending = true }))
       out.actionable = { frames = nil, exact = false }
     end
     -- No `a` -> unknown knockdown type -> no lane at all (rule 3).

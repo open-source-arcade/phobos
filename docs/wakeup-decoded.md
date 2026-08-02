@@ -554,3 +554,50 @@ Both were settled by reading both views and taking the one whose values fell in
 the field's own domain. The discriminator is mechanical: **is the indexed read
 itself PC-relative, or through an address register?** This is consistent with
 §9's verified result — `0x028756`/`0x0287A0` are read through A0 and are DATA.
+
+---
+
+## 12. The airborne "delta 0" was a FALSE CONFIRMATION `[MEASURED]` — corrects §9
+
+§9 reports the airborne phase as verified: launch 34 + bounce 11 = 45 against a
+measured 45, delta 0. **The decomposition is wrong, and the total is wrong.**
+Found by the per-tick recorder (`scripts/record_wakeup.lua`), which is the
+first instrument here able to separate the two arcs.
+
+Recorded, `kd_type` 0, the same Demitri 2HK on Morrigan:
+
+```
+air run 1   tick 144..188   45 ticks     ROM integration predicts 34
+   (7 ticks of ground contact, MOVE_SUBSTATE 4 with AIR_STATE clear)
+air run 2   tick 196..206   11 ticks     ROM integration predicts 11   OK
+```
+
+So the **bounce is right and the launch is not**, and the real airborne total
+is 45 + 11 = **56**, not 45.
+
+**Why §9 passed anyway, which is the part worth remembering.** That probe found
+the airborne window by watching `AIR_STATE` go non-zero and then back to zero —
+which ends at the FIRST landing. It therefore measured the launch arc alone, 45
+ticks. The prediction it was compared against was `34 + 11`, which sums to 45.
+A wrong decomposition matched a right-looking total, and the check reported
+delta 0.
+
+Every guard §9 had was satisfied: the table was generated not transcribed, the
+prediction was computed before the measurement, and the probe even asserted
+that the launch alone (34) did *not* explain the window — which was true, and
+which made the coincidence look like corroboration.
+
+**What actually defeated it was sampling on the tick clock and drawing every
+tick.** The two arcs and the 7-tick ground contact between them are plainly
+visible on the strip; no aggregate measure separates them.
+
+`[OPEN]` why the launch integrates to 34 rather than 45. The bounce record
+integrating correctly says the integrator model and the record layout are both
+right, so the likely candidates are the launch record index (`0x028756[type*2]`)
+or a velocity the knockdown handler overwrites after `0x28386` loads it.
+Not guessed at here.
+
+**The model no longer claims a figure for the airborne lane** — it draws the
+lane and leaves the length `nil` (`wakeup-model.lua`, rule 2). The 36/55
+actionable claims are unaffected: they are anchored on the down-timer, which
+was measured directly.

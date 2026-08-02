@@ -103,7 +103,12 @@ H.test("wakeup: airborne makes no exact claim", function()
   ok(not m.actionable.exact)
   local k = kinds(m)
   ok(k.airborne ~= nil, "an airborne lane is projected")
-  eq(k.airborne.frames, 45)          -- 34 launch + 11 bounce, measured 45
+  -- NO figure, deliberately. The ROM integration predicts launch 34 + bounce
+  -- 11; a per-tick recording of kd_type 0 shows arcs of 45 and 11. The bounce
+  -- matches, the launch does not, and the earlier "45, delta 0" was a false
+  -- confirmation -- 34 + 11 coincidentally equalled the launch arc's true
+  -- length, and only per-tick sampling separated the two arcs.
+  eq(k.airborne.frames, nil)
   ok(k.airborne.pending, "and it is marked pending")
 end)
 
