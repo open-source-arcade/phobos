@@ -1452,12 +1452,16 @@
     "label": "Animate_Frame_LoadRecord",
     "comment": "`move.l (a0), 0x20(a6)` -- ONE instruction copies the current animation frame record's first long into player +0x20..+0x23. So +0x20 ANIM_TIMER (this frame's duration), +0x21 ANIM_NEW_FLAG (its flags: 0x40 loop, 0x80 stop), +0x22 and +0x23 are all the SAME four bytes of frame data, refreshed whenever the cursor advances. That is why +0x23 changes exactly on frame boundaries -- confirmed by a live write-hook: a single writer, 31 firings, every one on a frame change.",
     "override": true,
-    "source": "phobos scripts/probes/wakeup/investigate_flag_23.lua"
+    "source": "phobos scripts/probes/wakeup/investigate_flag_23.lua",
+    "verify": {
+      "bytes": "2d5000203028",
+      "view": "code"
+    }
   },
   "0x0BD4FA": {
     "label": "Pursuit_Handlers",
     "override": true,
-    "comment": "32 longword handler addresses indexed by CHAR_ID*4, reached ONLY from 0x027B5C (movea.l #0x0BD4FA,a0 / movea.l (a0,d0.w),a0 / jmp (a0)) inside Pursuit (0x027ACC). 17 distinct handlers across 32 slots. VERIFIED 2026-08-02: [5] Morrigan 0x03972E, [8] Bishamon 0x041684, [24] Oboro 0x05348E -- Oboro has his OWN handler, not Bishamon's, which is the trap in a table where hidden characters sit past the visible roster. DATA view: below 0x100000, the code view returns noise.",
+    "comment": "32 longword handler addresses indexed by CHAR_ID*4, reached ONLY from 0x027B5C (movea.l #0x0BD4FA,a0 / movea.l (a0,d0.w),a0 / jmp (a0)) inside Pursuit (0x027ACC). 17 distinct handlers across 32 slots. VERIFIED 2026-08-02: [5] Morrigan 0x03972E, [8] Bishamon 0x041684, [24] Oboro 0x05348E -- which is a ONE-INSTRUCTION THUNK, jmp 0x041684, i.e. straight into Bishamon's. So Oboro has his own ENTRY and Bishamon's BEHAVIOUR; saying either 'his own handler' or 'aliases Bishamon' alone is half the truth. Dark Gallon (0x12) by contrast holds Gallon's address outright, with no thunk. DATA view: below 0x100000, the code view returns noise.",
     "source": "phobos commit c9e5fab; re-verified by ROM read 2026-08-02",
     "table": {
       "stride": 4,
@@ -1506,6 +1510,20 @@
     "label": "Consume_AnimFrameMark",
     "comment": "The shared-engine idiom for player +0x23, the animation frame record's byte 3: `tst.b 0x23(a6)` / act / `clr.b 0x23(a6)`. It is a ONE-SHOT per-frame cue -- 603 reads against 204 clears and only ~13 direct writes across the ROM -- loaded with the duration and flags by 0x027EEC and consumed by whoever polls it. Here: advance LANDED_STATE to 2, clear DASH_ATTACK (+0x175), clear the cue. 0x026C5E is the same idiom again. The byte has NO single global meaning: 8 distinct values across hurt animations but 84 across the main table, read by 487 different routines, nearly all per-character move code.",
     "override": true,
-    "source": "phobos docs/wakeup-decoded.md, investigate_flag_23.lua"
+    "source": "phobos docs/wakeup-decoded.md, investigate_flag_23.lua",
+    "verify": {
+      "bytes": "4a2e00236714",
+      "view": "code"
+    }
+  },
+  "0x05348E": {
+    "label": "Pursuit_Handler_Oboro_Thunk",
+    "override": true,
+    "comment": "jmp 0x041684 -- Oboro's pursuit handler is a one-instruction thunk into Bishamon's. Pairs with 0x053CC0, the same arrangement for the roll handler. This is why a table read that compares ADDRESSES concludes Oboro is independent while one that follows the jump concludes he aliases Bishamon: both are looking at something real.",
+    "source": "phobos commit c9e5fab; disassembled 2026-08-02",
+    "verify": {
+      "bytes": "4ef900041684",
+      "view": "code"
+    }
   }
 }

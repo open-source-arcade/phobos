@@ -62,6 +62,51 @@ screen-X delta, clamps it to `[0, 0x17F]` (383 = the CPS2 screen width) and
 indexes a byte table that ramps monotonically 9 → 23. Fifteen stereo pan
 positions. **It is audio.** The question mark was doing real work.
 
+## 0b. Which SPACE is this number in? Ask before §1.
+
+§1 asks which *image* to read. This asks something prior: whether the number is
+an address in that image at all. A value in this project can live in five
+places, and the same number is valid in several of them.
+
+| space | range | what it holds |
+|---|---|---|
+| 68000 **program** | `0x000000`-`0x0FFFFF` | instructions, **decrypted** on CPS2 |
+| 68000 **data** | `0x000000`-`0x0FFFFF` | the same addresses, **raw** bytes |
+| program ROM, upper | `0x100000`-`0x3FFFFF` | animation records, sprite lists, per-character tables. **No code** |
+| work RAM | `0xFF0000`-`0xFFFFFF` | player structs — `0xFF8400` P1, `0xFF8800` P2, and every `+0xNNN` offset |
+| **GFX ROM** | not 68000-addressable | tile pixels, reached by TILE NUMBER, never by address |
+
+**Why the code/data split ends at `0x100000`.** CPS2 encryption applies to
+instruction fetches, so a byte reads one way as an opcode and another as data —
+but only where instructions exist. `[MEASURED]` scanning the low megabyte for
+absolute `jsr`/`jmp` targets finds **11,075 below `0x100000` and 11 at or
+above**, and all eleven point outside the 4 MB ROM entirely (`0x8B68B3`,
+`0xA05A03`), i.e. they are `4e b9` byte pairs occurring inside data, not
+branches. So the two views differ **exactly where code lives**, which is a
+consequence rather than a rule to memorise.
+
+**GFX ROM is the sharp break, and the one most likely to waste a day.** It is a
+separate chip on a separate bus; the 68000 cannot address it. A sprite piece
+stores a 16-bit *tile number*, and the on-screen tile is `page + tile#` where
+the page comes from the object-table word (`(w1 & 0x6000) << 3`, one of
+`0x00000`/`0x10000`/`0x20000`/`0x30000` — see the knowledge base's animation
+pipeline page). So `0x2C2C` in a sprite descriptor is **not an address in any
+other row of this table**. Handing it to `dump()` returns bytes, and they mean
+nothing.
+
+Ask what FETCHED the number, not what it looks like:
+
+```
+movea.l (a0,d0.w),a0        address register   -> DATA view      (§1)
+move.w  0x6(pc,d0.w),d1     PC-relative        -> CODE view      (§1's exception)
++0x26 within a player base  work RAM           -> not ROM at all
+tile# inside a sprite piece GFX ROM            -> needs a page, not a ROM read
+```
+
+Every one of these returns plausible bytes for the wrong choice. None errors.
+
+---
+
 ## 1. Pick the right image. Getting this wrong returns plausible garbage.
 
 ```python
@@ -228,8 +273,15 @@ Four traps, every one of which produces plausible output rather than an error:
 - **Pattern-2 tables are DATA below `0x100000`.** Read them with `dump_data()`.
   The instruction view of that region is different bytes entirely.
 - **Pattern-2 tables are NOT 16 entries.** They are `0x80` apart = 32
-  longwords, and ids `0x10`–`0x1B` alias to their base character's handler —
-  Dark Gallon (`0x12`) → Gallon's, Oboro (`0x18`) → Bishamon's. A 16-row read
+  longwords, and ids `0x10`–`0x1B` resolve to their base character's behaviour —
+  but by **two different mechanisms**, and conflating them has produced two
+  contradictory writeups of the same table. Dark Gallon (`0x12`) holds Gallon's
+  address **outright**. Oboro (`0x18`) holds his **own** address, pointing at a
+  **one-instruction thunk** (`0x05348E: jmp 0x041684` for pursuit, `0x053CC0:
+  jmp 0x042F2E` for the roll) straight into Bishamon's. So comparing addresses
+  says Oboro is independent; following the jump says he aliases Bishamon. Both
+  readings are looking at something real, and only "own entry, Bishamon's
+  behaviour" is the whole of it. A 16-row read
   truncates exactly at the specials, which is where nearly every generalisation
   in this project has died. Verify the index really is `CHAR_ID` before
   labelling rows with character names; `index_is_char_id()` is the mechanical
