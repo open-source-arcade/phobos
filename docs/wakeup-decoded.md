@@ -959,3 +959,37 @@ char_id)` rather than by handler — five characters share `0x024EA4` and each
 brings their own animation block, so a per-handler gate lets one character's
 number stand for the group. Made to fail once: Aulbath's anchor perturbed
 24 → 23 reports FAIL, exit 1.
+
+### The panel receives the roll — and where its countdown stops
+
+`[MEASURED]` 2026-08-02, `scripts/probes/engine/verify_panel_knockdown.lua`,
+11 checks per character.
+
+The chain from ROM to pixels is closed. Driving a real sweep and reading back
+what the C++ panel would draw, each tick:
+
+| | neutral | downed |
+|---|---|---|
+| Zabel (animation) | 82 ticks, **0 lanes** | 39 ticks, **39** carrying `roll slide + roll recovery` |
+| Morrigan (timer) | 73 ticks, **0 lanes** | 48 ticks, **48** carrying the same |
+
+**The neutral stretch is the control.** "The panel had lanes during the
+knockdown" is worth nothing alone — a feed publishing one fixed lane every tick
+would pass it. Lanes appearing is evidence only because their absence was
+observed first.
+
+**An exact mid-slide countdown reaches the panel for the TIMER kind only.** The
+model's figure is `+0x26` counting down (`wakeup-model.lua`, `remaining =
+s.timer`), and only Morrigan, Lilith and Q-Bee arm that byte as a slide counter.
+Morrigan gives the panel an exact figure on **24 of 48** downed ticks — exactly
+her 24-tick slide. Zabel gives none, and that is correct: the animation kind
+exits on `ANIM_NEW_FLAG` and the physics kind on the floor test, so neither
+leaves a per-tick remainder anywhere the model reads. Rule 2 then says: no
+figure, rather than a plausible one.
+
+`[OPEN]` — and it is a lead, not a wall. The remainder **is** derivable from
+live state for both other kinds: the animation kind from `anim_t` plus the
+frames left in the block, the physics kind by simulating the arc forward from
+the current Y velocity and position, which is the same integrator
+`roll_handlers_from_rom.py` already runs offline. Twelve of fifteen characters
+could have a countdown they do not have today.

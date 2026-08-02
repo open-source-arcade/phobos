@@ -145,12 +145,27 @@ their ROM prediction, the airborne launch closed, the panel fed from the Lua
 model, its `MOVE_SUBSTATE 10` label corrected, and live capture moved onto the
 tick clock. What is left:
 
-1. **Watch the panel receive a real knockdown.** `verify_panel_feed.lua` checks
-   the transport with literals and proves the publication expires, and the
-   model's knockdown rules have their own specs — but no run yet drives a sweep
-   and asserts the roll lanes arrive. `record_animation_roll.lua` already builds
-   exactly that situation; the two need joining. This is the only untested link
-   in the chain from ROM to pixels.
+1. ~~Watch the panel receive a real knockdown~~ — **done**
+   (`verify_panel_knockdown.lua`, 11 checks, both mechanism branches). The chain
+   from ROM to pixels is closed: 82 neutral ticks publish **nothing**, then every
+   downed tick carries `roll slide + roll recovery`. The neutral stretch is the
+   control — a feed emitting one fixed lane per tick would pass without it.
+
+   **It exposed a real limitation.** An exact mid-slide countdown reaches the
+   panel only for the **timer** kind (Morrigan, Lilith, Q-Bee): the model's
+   figure is `+0x26` counting down, and only that kind arms the byte as a slide
+   counter. Measured — Morrigan gives the panel an exact figure on 24 of 48
+   downed ticks, which is precisely her 24-tick slide; Zabel gives none, and
+   correctly so. The other twelve characters get lanes but no number.
+
+   **That is fixable, and worth doing.** The remainder IS derivable from live
+   state for both other kinds: the animation kind from `anim_t` plus the frames
+   left in the block, and the physics kind by simulating the arc forward from
+   the current Y velocity and position — the same integrator
+   `roll_handlers_from_rom.py` already runs offline. Neither is guesswork; both
+   are the game's own arithmetic on bytes that are on screen. Until then the
+   model is right to withhold.
+
 2. **Decode `0x053CC0`**, the twelfth roll handler. It is reached only by alias
    slot 24 (`0x18`) and no base character uses it, so it is almost certainly a
    secret/EX variant. `decoded_for(24)` correctly returns nothing today.

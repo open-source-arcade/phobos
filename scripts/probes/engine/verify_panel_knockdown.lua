@@ -30,8 +30,9 @@
   memory WRITES; publishing reads memory and calls into C++, so it is allowed.
   A real session publishes from live play instead.
 
-    lemalta test --alongside --lua scripts/probes/engine/verify_panel_knockdown.lua \
-      --log panel_knockdown.log --marker PANEL_KD_DONE --timeout 300
+    VSAV_ROLL_CHAR=zabel lemalta test --alongside \
+      --lua scripts/probes/engine/verify_panel_knockdown.lua \
+      --log panel_knockdown-zabel.log --marker PANEL_KD_DONE --timeout 300
 ]]
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'
@@ -39,11 +40,20 @@ local Observers = require 'scripts.state.observers'
 local Recorder  = require 'scripts.dev.recorder'
 local Scenario  = require 'scripts.dev.scenario'
 local Feed      = require 'scripts.state.wakeup-feed'
+local WakeupModel = require 'scripts.state.wakeup-model'
+
+-- Parameterised the same way record_animation_roll.lua is, and for the same
+-- reason: which character is loaded decides which branch of the assertions
+-- below applies, so it must be chosen rather than assumed. Default zabel
+-- (ANIMATION kind); pass morrigan for the TIMER kind.
+local want = (os.getenv("VSAV_ROLL_CHAR") or "zabel"):lower()
+local slug = want:gsub("[^%w_]", "")
+if slug == "" then slug = "unknown" end
 
 local run = Dev.begin{
   title = "the panel receives the roll lanes during a real knockdown",
-  log = "panel_knockdown.log", marker = "PANEL_KD_DONE",
-  savestate = "zabel",
+  log = "panel_knockdown-" .. slug .. ".log", marker = "PANEL_KD_DONE",
+  savestate = want,
   streams = true,
   require = { in_match = true },
 }
@@ -75,7 +85,7 @@ for i = 1, HORIZON do
 end
 
 local rec = Recorder.open{ run = run, base = P1,
-                           observers = Observers.WAKEUP, name = "panel_kd" }
+                           observers = Observers.WAKEUP, name = slug }
 
 -- A SECOND subscriber on the same tick service the recorder uses. Publish, then
 -- read back what the panel would draw, and keep both next to the state that
@@ -159,7 +169,7 @@ log(("# the panel carried an exact actionable figure on %d downed tick(s)")
 
 Dev.check(run, downed_with_lanes > 0,
   "the panel received lanes while P1 was DOWN -- the model reaches the panel")
-Dev.check(run, downed_with_lanes >= downed_ticks // 2,
+Dev.check(run, downed_with_lanes >= math.floor(downed_ticks / 2),
   ("lanes were held for most of the knockdown (%d of %d)")
     :format(downed_with_lanes, downed_ticks))
 
@@ -173,8 +183,32 @@ end
 Dev.check(run, saw_slide,
   "a 'roll slide' lane reached the panel -- it is the ROLL being drawn")
 
-Dev.check(run, exact_claims > 0,
-  ("the panel carried an exact actionable figure at least once (%d)")
-    :format(exact_claims))
+-- AN EXACT COUNTDOWN IS A PROPERTY OF THE MECHANISM, not of the panel, and
+-- asserting it unconditionally was wrong.
+--
+-- The model's mid-slide figure comes from +0x26 counting down
+-- (wakeup-model.lua, `remaining = s.timer`). Only the TIMER kind arms that byte
+-- as a slide counter -- Morrigan, Lilith, Q-Bee. The ANIMATION kind exits on
+-- ANIM_NEW_FLAG and the PHYSICS kind on the floor test, and neither leaves a
+-- per-tick remainder anywhere the model reads, so mid-slide the remaining time
+-- genuinely is not knowable from one sample. Rule 2 then says: no figure.
+--
+-- So this asserts the mechanism's OWN behaviour in both directions. Demanding a
+-- number from a character that cannot supply one is how a plausible fabricated
+-- countdown gets added to satisfy a test.
+local dec = WakeupModel.decoded_for(memory.readbyte(P1 + P.CHAR_ID))
+Dev.check(run, dec ~= nil, "the ROM decode covers the loaded character")
+if dec then
+  log(("# this character's roll is kind=%s"):format(dec.kind))
+  if dec.kind == "timer" then
+    Dev.check(run, exact_claims > 0,
+      ("a TIMER-kind roll gives the panel an exact countdown (%d tick(s))")
+        :format(exact_claims))
+  else
+    Dev.check(run, exact_claims == 0,
+      ("a %s-kind roll offers NO mid-slide figure, and the panel is not given one (%d)")
+        :format(dec.kind, exact_claims))
+  end
+end
 
 Dev.finish(run)
