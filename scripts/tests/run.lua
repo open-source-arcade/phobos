@@ -51,6 +51,7 @@ local specs = {
   "timeline_spec",
   "tape_spec",
   "observers_spec",
+  "wakeup_model_spec",
   "situation_spec",
   "css_grid_spec",
   "streams_spec",
