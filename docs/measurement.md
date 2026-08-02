@@ -223,3 +223,36 @@ The pattern across all four: **the number was never wrong at the moment it was
 written.** Each was a reasonable value that stopped being tied to the thing it
 described. Prefer a bound you can derive from two addresses over a constant you
 counted once, and when you must cap, make reaching the cap a reportable event.
+
+### Three faults stacked on one dead function
+
+Fixing `anim_table_for`'s missing image view exposed two more underneath it, and
+the order matters: each was hidden by the one above.
+
+1. **The view.** `anim_table_for` read `dumpf(0, 0x400000)` through `dump`,
+   which refuses a span below `0x100000` without being told which image. Fixed
+   with a `_rom_data()` accessor: animation records and sprite-list blocks are
+   reached by the game through address registers, so the data view is correct.
+   (A PC-relative table would be the exception; none of these are.)
+2. **The swallowed exception** above it meant nobody ever saw (1).
+3. **The terminator was wrong.** With the view fixed, the frame walk still
+   produced nonsense, because it ended blocks on `+0x17 == 0xFF`. That byte is
+   not a terminator: on Morrigan's roll-away block `0x17B60C` it reads `0xFF` on
+   **every** frame including the first, so the walk stopped at frame 0 and
+   called it a one-frame move. Blocks where it is never `0xFF` ran to the guard
+   instead. The real terminators are in the flags byte `+0x01` -- `0x40` loops
+   (its duration counts), `0x80` stops (its duration does not).
+
+Result: `_anim_phases(Morrigan)` went from **0 slots** to **35**, with zero
+blocks hitting the guard, and the walk now reproduces an anchor measured live
+(anim `0x47` = 9 ticks). The phase triples it emits -- `(4,3,5)`, `(5,4,20)` --
+are startup/active/recovery in ticks and are plausible for the first time.
+
+> **The rule.** When a fix reveals the layer below it, keep going. Each of these
+> alone produced an empty or plausible result rather than an error, and stopping
+> at the first would have shipped confident garbage instead of nothing.
+
+Two tools disagreed about how an animation block ends, and only one had been
+checked against a measured length. **When two readers of the same structure
+disagree, the one with an anchor wins** -- and the other is not merely different,
+it is wrong.

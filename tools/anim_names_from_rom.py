@@ -132,6 +132,23 @@ def _rom():
     return dump, u8, u16, u32
 
 
+def _rom_data():
+    """Same accessors, but the DATA view, for a read that spans below 0x100000.
+
+    `dump` refuses such a read without an explicit view (AmbiguousView), because
+    the opcode and data images differ for 1,044,428 of the first 1,048,576 bytes
+    and the wrong one returns plausible bytes rather than an error.
+
+    Animation records and sprite-list blocks are reached by the GAME through
+    address registers -- `movea.l (a0,d0.w),a0` and friends -- which is a data
+    -space fetch, so the data view is the correct one here. (The exception to
+    that rule is a PC-relative table, which is fetched from program space; none
+    of these are.) See docs/dasm/WORKFLOW.md section 1.
+    """
+    from ghidra_rom import dump_data, u8, u16, u32  # noqa: E402
+    return dump_data, u8, u16, u32
+
+
 def frame_sprite_lists(n: Namer, chars: list[str] | None = None):
     """(blocks, {anim_addr: [sprite_list_addr per frame]}).
 
@@ -922,7 +939,7 @@ def anim_table_for(tab: int):
     # An animation's first frame record must point at a block whose header
     # word is in VALID_HEADERS. That check costs nothing now the image is a
     # flat file, and it turns a plausible-looking table into an honest one.
-    dumpf, u8f, u16f, u32f = _rom()
+    dumpf, u8f, u16f, u32f = _rom_data()
     img = dumpf(0, 0x400000)
 
     def valid(anim_addr: int) -> bool:
@@ -1137,7 +1154,7 @@ def cmd_write_candidates(ann: dict[int, dict]) -> int:
     guessing owners from adjacency is exactly how a plausible wrong answer
     gets into a table people then trust.
     """
-    dumpf, u8f, u16f, u32f = _rom()
+    dumpf, u8f, u16f, u32f = _rom_data()
     img = dumpf(0, 0x400000)
 
     def score(tab: int) -> int:

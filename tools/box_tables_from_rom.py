@@ -699,14 +699,29 @@ def _anim_phases(char_id: int) -> dict[int, tuple[int, int, int]]:
         # whatever followed in ROM: a clean, plausible, entirely invented answer,
         # in a function that is otherwise careful enough to drop slots its own
         # animations disagree about. See docs/measurement.md #9.
+        # THE TERMINATOR IS +0x01, NOT +0x17. This walk used `fr[0x17] == 0xFF`
+        # and that byte is not a terminator at all -- on Morrigan's roll-away
+        # block 0x17B60C it reads 0xFF on EVERY frame including the first, so
+        # the walk stopped at frame 0 and produced a one-frame move; on blocks
+        # where it is never 0xFF the walk ran to the guard instead. Neither
+        # outcome errored.
+        #
+        # The real terminators are in the flags byte, verified against block
+        # lengths measured live: 0x40 loops and its own frame's duration COUNTS,
+        # 0x80 stops and its duration does NOT (it is the sign bit the roll
+        # handler branches on). Morrigan 0x45 = 2+2+2+3 = 9, 0x46 = 4*5 = 20.
+        # tools/wakeup_tables_from_rom.py:anim_length is the reference.
         terminated = False
         for i in range(64):
             fr = anim[pt + i * 24 - lo: pt + i * 24 + 24 - lo]
             if len(fr) < 24:
                 break
+            if fr[0x01] & 0x80:          # stop: this frame is not spent
+                terminated = True
+                break
             dur.append(fr[0x00])
             slot.append(fr[0x0A])
-            if fr[0x17] == 0xFF:
+            if fr[0x01] & 0x40:          # loop: this frame IS spent
                 terminated = True
                 break
         if not terminated:
