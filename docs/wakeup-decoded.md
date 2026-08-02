@@ -1166,6 +1166,12 @@ Demitri  24/24   Bishamon 28/28 Felicia 13/13   Q-Bee 24/24    Victor 24/24
 Anakaris 24/24   Aulbath 24/24  Sasquatch 24/24 Jedah 24/24    Lilith 24/24
 ```
 
+**343 slide ticks, 0 wrong**, and all fifteen were re-run against the FINAL
+model — after the `landed == slide_state` fix below, not before it. Worth
+stating because most of them were first measured against code that then changed
+underneath them: a per-character result is only as current as the build it ran
+on, and four of the five fixes below landed mid-sweep.
+
 ### Four bugs it found, none of which a total would have shown
 
 1. **Six characters crashed the model.** Demitri, Gallon, Felicia, Bishamon,
