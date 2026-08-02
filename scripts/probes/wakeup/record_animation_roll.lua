@@ -43,12 +43,22 @@
 
     VSAV_ROLL_CHAR=aulbath lemalta test --alongside \
       --lua scripts/probes/wakeup/record_animation_roll.lua \
-      --log record_animation_roll.log --marker ANIM_ROLL_DONE --timeout 300
+      --log record_animation_roll-aulbath.log \
+      --marker ANIM_ROLL_DONE --timeout 300
 
   If the env var does not survive the trip through Wine the run FAILS by name
   rather than quietly recording the default character -- see the gate below.
   That matters more than the convenience: a propagation failure that silently
   answered for Zabel again would look exactly like a confirmation.
+
+  THE EVIDENCE IS NAMED AFTER THE CHARACTER, and that is not cosmetic. The first
+  cast-wide sweep wrote every run to one `record_animation_roll.log`/`.ndjson`
+  and tagged every take "zabel", so fifteen recordings overwrote each other and
+  the survivor was Lilith's data under Zabel's name. The per-tick streams that
+  would have answered the follow-up questions -- which LANDED_STATE sequence the
+  short readings actually run -- had to be re-measured because of a filename.
+  `--log` names the file lemalta POLLS and `Dev.begin{log=}` names the file this
+  writes: they must agree, or the run times out on a zero-byte log.
 ]]
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'
@@ -65,7 +75,7 @@ local Scenario  = require 'scripts.dev.scenario'
 -- another name.
 --
 -- Opened up from the five animation-driven characters to all fifteen because
--- the ROM extractor refuses nine of the eleven handlers -- but a live capture
+-- the ROM extractor refuses EIGHT of the eleven handlers -- but a live capture
 -- does not need the extractor. Measuring is available where decoding is not.
 local CHARS = {
   bulleta = 0, demitri = 1, gallon = 2, victor = 3, zabel = 4,
@@ -76,9 +86,16 @@ local SHARED = CHARS   -- name kept for the gates below
 
 local want = (os.getenv("VSAV_ROLL_CHAR") or "zabel"):lower()
 
+-- The slug reaches us from the environment and goes into a FILENAME, so strip
+-- anything that is not a bare word rather than trusting the trip through Wine.
+-- An unknown slug still reaches the gate below and still fails by name; this
+-- only decides where the log lands.
+local slug = want:gsub("[^%w_]", "")
+if slug == "" then slug = "unknown" end
+
 local run = Dev.begin{
   title = "an animation-driven roll: how long is the slide?",
-  log = "record_animation_roll.log", marker = "ANIM_ROLL_DONE",
+  log = "record_animation_roll-" .. slug .. ".log", marker = "ANIM_ROLL_DONE",
   -- A bare slug: Dev.state_path expands it to vsavj_p1_<slug>.fs and probes
   -- every root at every depth, which is what makes this parameterisable at all.
   savestate = want,
@@ -129,7 +146,7 @@ for i = 1, HORIZON do
 end
 
 local rec = Recorder.open{ run = run, base = P1,
-                           observers = Observers.WAKEUP, name = "zabel" }
+                           observers = Observers.WAKEUP, name = slug }
 rec:start()
 local r, ticks = rec:rollout{ steps = APPROACH + HORIZON, inputs = plan }
 rec:stop()
