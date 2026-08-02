@@ -253,16 +253,33 @@ H.test("wakeup: rule 4 still withholds when a record is missing", function()
   eq(k.downtime.frames, 10)
 end)
 
-H.test("wakeup: an alias id inherits only when the dispatch agrees", function()
-  -- Ids 0x10-0x1F alias their base character -- except 24 (0x18), which
-  -- dispatches to 0x053CC0, a twelfth handler no base slot uses. Inheriting by
-  -- arithmetic alone would hand Bishamon's numbers to whoever 24 is.
-  local dec21 = M.decoded_for(21)          -- 0x15 -> Morrigan
+H.test("wakeup: an alias id inherits through a jmp trampoline", function()
+  -- CORRECTS an earlier version of this spec, which asserted that 24 inherits
+  -- NOTHING because 0x053CC0 was "a twelfth handler no base slot uses". It is
+  -- not a handler at all: it is one instruction, `jmp 0x042F2E`, into
+  -- Bishamon's. Slot 24 is Oboro/Shadow Bishamon and its roll IS Bishamon's.
+  --
+  -- Read literally, the pointer matches nothing and that character withholds
+  -- every figure forever -- a wrong answer that looks like caution.
+  local dec21 = M.decoded_for(21)          -- 0x15 -> Morrigan, direct
   ok(dec21 ~= nil, "21 inherits Morrigan's record")
   eq(dec21 and dec21.slide, 24)
-  local dec24, h24 = M.decoded_for(24)     -- 0x18 -> its own handler
-  ok(dec24 == nil, "24 does NOT inherit Bishamon's")
-  ok(h24 ~= M.handler_for(8), "because it dispatches elsewhere")
+
+  local dec24, h24 = M.decoded_for(24)     -- 0x18 -> thunk -> Bishamon
+  ok(dec24 ~= nil, "24 resolves through the trampoline")
+  eq(dec24 and dec24.slide, 28, "and gets Bishamon's 28-tick hop")
+  eq(dec24 and dec24.kind, "physics")
+  ok(h24 ~= M.handler_for(8),
+     "while still reporting the pointer the game actually dispatches to")
+  eq(Rom.THUNKS[h24], M.handler_for(8), "which the THUNKS table maps across")
+end)
+
+H.test("wakeup: an alias whose base is not a fighter still inherits nothing", function()
+  -- The property the previous spec was reaching for, kept with a case that
+  -- genuinely holds: 27 (0x1B) aliases slot 11, Random Select, which is a
+  -- select-screen entry rather than a character and has no record to inherit.
+  ok(M.decoded_for(11) == nil, "11 is Random Select, not a fighter")
+  ok(M.decoded_for(27) == nil, "so 27 inherits nothing")
 end)
 
 -- ---------------------------------------------------------------------

@@ -153,6 +153,28 @@ def s32(v):
     return v - 0x100000000 if v & 0x80000000 else v
 
 
+def resolve_thunk(handler):
+    """Follow a one-instruction `jmp` trampoline to the real handler.
+
+    Roll_Handlers has TWELVE distinct pointers across its 32 slots, but only
+    ELEVEN handlers: slot 24 (0x18) points at 0x053CC0, which is a single
+    `jmp 0x042F2E` into Bishamon's. Slot 24 is Oboro/Shadow Bishamon, and it
+    shares Bishamon's roll exactly -- it also shares his hurt-animation table,
+    since entries 16..31 of 0x0BCF7A duplicate 0..15.
+
+    Read as a twelfth handler it decodes as nothing (there is no phase table at
+    a `jmp`), and a consumer then withholds every figure for that character
+    forever. One instruction is the whole difference between "a secret variant
+    we cannot model" and "Bishamon".
+    """
+    ins = disasm(handler, 1)
+    if ins:
+        m = re.match(r"jmp (0x[0-9a-f]+)\.l$", ins[0]["asm"])
+        if m:
+            return int(m.group(1), 16)
+    return handler
+
+
 def phase_table(handler):
     """(table_addr, [phase bodies]) -- length read from the table itself.
 

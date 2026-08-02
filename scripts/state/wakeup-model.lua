@@ -96,19 +96,32 @@ end
 -- numbers for another's, which is the generalisation this file's rule 4 exists
 -- to prevent. The per-character entry is flattened onto the handler's fields
 -- so callers still read `dec.slide` and `dec.anims`.
+-- A dispatch pointer, followed through a one-instruction `jmp` trampoline if it
+-- is one. Only slot 24 has one, and it lands on Bishamon's handler.
+local function resolved_handler(h)
+  if not h then return nil end
+  return (Rom.THUNKS and Rom.THUNKS[h]) or h
+end
+
 function WakeupModel.decoded_for(char_id)
   local h = WakeupModel.handler_for(char_id)
-  local rec = h and Rom.DECODED[h] or nil
+  local real = resolved_handler(h)
+  local rec = real and Rom.DECODED[real] or nil
   if not rec then return nil, h end
-  -- Ids 0x10-0x1F are alias slots that mostly dispatch to their base
-  -- character's handler, so they inherit that character's record. Mostly, not
-  -- always: id 24 (0x18) points at 0x053CC0, a TWELFTH handler that no base
-  -- slot uses -- so the alias is confirmed against the dispatch table rather
-  -- than assumed from the id, and 24 correctly resolves to nothing.
+  -- Ids 0x10-0x1F are alias slots dispatching to their base character's
+  -- handler, so they inherit that character's record.
+  --
+  -- The comparison is between RESOLVED handlers, not raw pointers. Id 24
+  -- (0x18) dispatches to 0x053CC0, which is a single `jmp 0x042F2E` into
+  -- Bishamon's handler -- so raw, it matches nothing and 24 withheld every
+  -- figure as an unknown "twelfth handler". It is Bishamon's roll, reached
+  -- through a trampoline, and one instruction was the whole difference.
   local per = rec.chars and rec.chars[char_id]
   if not per and char_id >= 16 and char_id <= 31 then
     local base = char_id - 16
-    if Rom.HANDLERS[base + 1] == h then per = rec.chars and rec.chars[base] end
+    if resolved_handler(Rom.HANDLERS[base + 1]) == real then
+      per = rec.chars and rec.chars[base]
+    end
   end
   if not per then return nil, h end
   return {

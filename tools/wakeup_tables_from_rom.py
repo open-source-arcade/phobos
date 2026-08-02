@@ -232,9 +232,25 @@ def build():
     # 0x024EA4 do NOT share a number (Zabel 20, the rest 24). The anims differ
     # per character for every kind, since each has its own hurt table.
     import roll_handlers_from_rom as R
+
+    # THUNKS FIRST. Slot 24 points at 0x053CC0, which is a single
+    # `jmp 0x042F2E` into Bishamon's handler -- so it is a trampoline, not a
+    # twelfth implementation. Resolved here, Oboro/Shadow Bishamon inherits
+    # Bishamon's roll; left unresolved it decodes as nothing (there is no phase
+    # table at a `jmp`) and that character withholds every figure forever.
+    #
+    # All 32 slots are walked, not just 16, because the alias band is where the
+    # secret variants live and slot 24 is the only one that is not a plain
+    # duplicate of its base.
+    thunks = {}
     cmap = {}
-    for cid in range(16):
-        cmap.setdefault(handlers[cid], []).append(cid)
+    for cid in range(32):
+        h = handlers[cid]
+        real = R.resolve_thunk(h)
+        if real != h:
+            thunks[h] = real
+        cmap.setdefault(real, []).append(cid)
+    d["thunks"] = thunks
 
     decoded = {}
     for h, cids in sorted(cmap.items()):
@@ -244,7 +260,12 @@ def build():
             continue
         chars = {}
         for cid in cids:
-            if cid == 11:                     # Random Select aliases Zabel
+            # BASE ids only. The alias band 16..31 duplicates 0..15 exactly --
+            # same hurt table, same handler once thunks are resolved -- so
+            # storing it would double this table with copies. The model maps an
+            # alias onto its base at lookup time instead, and the THUNKS table
+            # below is what lets slot 24 find Bishamon.
+            if cid > 15 or cid == 11:         # 11 is Random Select, not a fighter
                 continue
             tbl = struct.unpack_from(">I", dirs, cid * 4)[0]
             per = {}
@@ -378,6 +399,16 @@ def render(d):
     A("-- Demitri goes 0->2->4 and Lei-Lei slides in 2. A probe that watched")
     A("-- phase 6 for everyone measured the recovery for some characters and")
     A("-- nothing at all for the four who have no phase 6.")
+    A("-- One-instruction `jmp` trampolines in Roll_Handlers: the pointer the")
+    A("-- game dispatches to, mapped to the handler it actually runs. Slot 24")
+    A("-- (Oboro/Shadow Bishamon) reaches Bishamon's roll this way. Read as a")
+    A("-- handler in its own right it decodes as nothing -- there is no phase")
+    A("-- table at a `jmp` -- and that character withholds every figure forever.")
+    A("WakeupRom.THUNKS = {")
+    for src in sorted(d["thunks"]):
+        A("  [0x%06X] = 0x%06X," % (src, d["thunks"][src]))
+    A("}")
+    A("")
     A("WakeupRom.DECODED = {")
     for h in sorted(d["decoded"]):
         rec = d["decoded"][h]

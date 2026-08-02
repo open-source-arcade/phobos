@@ -543,14 +543,10 @@
     }
   },
   "0x053CC0": {
-    "label": "Roll_Handler_AliasSlot24",
-    "comment": "A TWELFTH roll handler, reached only by Roll_Handlers entry 24 (0x18). Every other alias id 0x10-0x1F dispatches to its base character's handler; this one does not, so slot 24 is NOT Bishamon's. Undecoded -- almost certainly a secret or EX variant. Consumers must resolve it to nothing rather than inheriting the base character's numbers.",
+    "label": "Roll_Handler_Bishamon_Thunk",
+    "comment": "ONE INSTRUCTION: `jmp 0x042F2E` into Bishamon's roll handler. Reached only by Roll_Handlers entry 24 (0x18), which is Oboro/Shadow Bishamon -- so that character's roll IS Bishamon's, a 28-tick ballistic hop, not an unknown. Slot 24 also shares Bishamon's hurt-animation table, because entries 16..31 of 0x0BCF7A duplicate 0..15 exactly. CORRECTS an earlier note here calling this a twelfth roll handler and telling consumers to resolve it to nothing: it is a trampoline, there are ELEVEN handlers, and reading it literally makes one character withhold every figure forever.",
     "override": true,
-    "source": "phobos docs/wakeup-decoded.md #17",
-    "verify": {
-      "bytes": "4ef900042f2e",
-      "view": "code"
-    }
+    "source": "phobos docs/wakeup-decoded.md #17"
   },
   "0x0273E2": {
     "label": "Physics_IntegrateAndGroundTest",

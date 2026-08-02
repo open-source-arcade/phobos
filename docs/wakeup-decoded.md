@@ -934,10 +934,14 @@ is dead — recorded so it is not tried again.
 
 ### A twelfth handler, and the tick clock
 
-- **`0x053CC0`** is a twelfth roll handler, reached only by alias slot 24
-  (`0x18`). Every other alias `0x10`–`0x1F` dispatches to its base character's
-  handler; 24 does not, so it resolves to nothing rather than inheriting
-  Bishamon's hop.
+- **`0x053CC0` is a THUNK, not a twelfth handler** — one instruction,
+  `jmp 0x042F2E`, into Bishamon's. Slot 24 (`0x18`) is Oboro/Shadow Bishamon and
+  its roll *is* Bishamon's 28-tick hop. There are **eleven** handlers, and slot
+  24 also shares Bishamon's hurt-animation table, since entries 16–31 of
+  `0x0BCF7A` duplicate 0–15 exactly. *Corrects an earlier claim here that it was
+  a twelfth handler which "resolves to nothing" — reading a trampoline literally
+  made one character withhold every figure forever, which looks like caution and
+  is simply wrong.*
 - **`MainGameLoop` owns the logic tick.** `0xFF8081` has a second incrementer at
   `0x005050` and it does **not execute during a match at all** (0 hits over 120
   ticks) — settling the `[OPEN]` in `docs/game-loop.md` §13.

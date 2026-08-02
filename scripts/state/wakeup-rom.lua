@@ -134,6 +134,15 @@ WakeupRom.AIRBORNE = {
 -- Demitri goes 0->2->4 and Lei-Lei slides in 2. A probe that watched
 -- phase 6 for everyone measured the recovery for some characters and
 -- nothing at all for the four who have no phase 6.
+-- One-instruction `jmp` trampolines in Roll_Handlers: the pointer the
+-- game dispatches to, mapped to the handler it actually runs. Slot 24
+-- (Oboro/Shadow Bishamon) reaches Bishamon's roll this way. Read as a
+-- handler in its own right it decodes as nothing -- there is no phase
+-- table at a `jmp` -- and that character withholds every figure forever.
+WakeupRom.THUNKS = {
+  [0x053CC0] = 0x042F2E,
+}
+
 WakeupRom.DECODED = {
   [0x024EA4] = {
     kind = "animation", slide_state = 6, roll_next_state = 4, n_phases = 4,
