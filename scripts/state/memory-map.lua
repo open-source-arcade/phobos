@@ -190,6 +190,11 @@ MemoryMap.Player = {
   -- the two ROLL down-time tables. Both read 9 for hit type 73, so a run
   -- against that hit cannot tell them apart.
   ROLL_FACING_NORM       = 0x1A8, -- byte
+  -- The per-character roll handler is Roll_Handlers[CHAR_ID] (0x0BD47A), and
+  -- there are TWO implementations, not one: Morrigan's arms a fixed 24-tick
+  -- slide in +0x26, while the handler shared by five characters slides for as
+  -- long as its ANIMATION runs. Measured 24 vs 20. See wakeup-decoded.md #13,
+  -- docs/dasm/roll.asm, and tools/roll_handlers_from_rom.py.
   CPU_ROLL_LATCH         = 0x20D, -- byte, once-per-knockdown gate on the CPU/RNG roll path (0x0298A6)
 
   -- The 29-handler sub-state machine: dispatch at 0x0247FA, jump table at

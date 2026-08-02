@@ -601,3 +601,58 @@ Not guessed at here.
 lane and leaves the length `nil` (`wakeup-model.lua`, rule 2). The 36/55
 actionable claims are unaffected: they are anchored on the down-timer, which
 was measured directly.
+
+---
+
+## 13. There are TWO roll implementations, not one `[ROM]` + `[MEASURED]`
+
+§11 decoded Morrigan's handler and warned that the other ten were unread. They
+are not merely unread — **one of them rolls by a different mechanism**, and
+assuming otherwise would have published a constant that appears nowhere in it.
+
+`Roll_Handlers` (`0x0BD47A`) holds 11 distinct handlers for 16 base characters.
+All share the shape: a jump table on `LANDED_STATE` with four phases. They do
+not share the slide.
+
+| kind | handler(s) | how the slide ends | slide |
+|---|---|---|---|
+| `timer` | `0x039112` (Morrigan), `0x04DB5A` | `+0x26` counted down from `0x18` | **24**, fixed |
+| `animation` | `0x024EA4`, six ids | `ANIM_NEW_FLAG` goes negative | the animation's length |
+
+The animation kind's phase 4 arms **nothing**; its phase 6 does
+`X_POS += X_VELOCITY` each tick and exits when the animation ends. Listing and
+line-by-line annotation in `docs/dasm/roll.asm`.
+
+**Measured** (`scripts/record_zabel_roll.lua`, 190/190 ticks): Zabel (char_id 4,
+the shared handler) slides **20** ticks against Morrigan's **24**. Slide length
+is per-character. No single constant covers the cast.
+
+Of the six ids on the shared handler — 4, 6, 9, 10, 11, 15 — **id 11 is Random
+Select**, a select-screen slot rather than a fighter (the phase-dependent-byte
+trap). So it serves five real characters: Zabel, Anakaris, Aulbath, Sasquatch,
+Jedah.
+
+### How this was nearly published wrong, twice
+
+**First**, a byte-walking extractor mis-parsed and drifted, finding one of
+Morrigan's three phase-0 animation ids instead of three — while emitting a
+complete, plausible table for all eleven handlers. Rebuilt on
+`tools/m68k_english.py`'s decoded instruction stream.
+
+**Second**, that rebuilt extractor reported `phase 4 arms 0 timers` for six
+handlers. The tempting reading is "parser gap, fill in 24". The correct reading
+is that there is no timer, because the mechanism differs. The extractor is
+**gated on reproducing Morrigan's hand-decoded values before it may speak for
+anyone else**, and reports a reason instead of a default — which is the only
+reason the difference surfaced rather than being averaged away.
+
+### `[OPEN]`
+
+- **Is the animation-driven slide one cycle or several?** Flag `0x40` is a
+  loop-back, not an end marker, and Morrigan's no-tech pose ran three cycles of
+  a 6-tick block (§10). Zabel's animation pointer at slide start was
+  `0x16E37A`; summing that block against the measured 20 settles it with no
+  emulator run. Until then no slide length is published for those five.
+- **Nine handlers remain undecoded**: four report `phase 4 arms 0 timers and
+  phase 6 does not integrate` — probably a THIRD kind — and four have dispatch
+  tables yielding fewer than four in-range targets.
