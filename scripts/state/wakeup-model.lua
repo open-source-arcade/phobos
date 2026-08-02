@@ -158,7 +158,7 @@ function WakeupModel.lanes(s)
       -- NO LENGTH IS CLAIMED, and that is a correction, not caution.
       --
       -- The integration predicts launch 34 + bounce 11 for type 0. A per-tick
-      -- recording of exactly that knockdown (dev-scripts/record_wakeup.ndjson,
+      -- recording of exactly that knockdown (scripts/probes/wakeup/record_wakeup.ndjson,
       -- kd_type 0) shows TWO airborne runs of 45 and 11 ticks, separated by a
       -- 7-tick ground contact. The bounce matches exactly; the launch does not.
       --

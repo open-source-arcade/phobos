@@ -283,7 +283,7 @@ identical episode. `[OPEN]`
 
 2. **Identify what the special-only fields mean.** `[OPEN]`
    One special is now probed (Demon Cradle, `623P`, via
-   `scripts/investigate_special_record_probe.lua` — it works; the 4 earlier
+   `scripts/probes/moves/investigate_special_record_probe.lua` — it works; the 4 earlier
    failures were the log-never-created timeout, and it succeeded first try
    afterward unchanged). That run answered the *structural* question — the
    zeroes aren't padding, and `+0x11`/`+0x12`/`+0x14` are independent
@@ -369,7 +369,7 @@ Built this session:
 - **`tools/ghidra_rom.py --record <addr>`** — dumps 32 bytes as a labeled
   offset table via `dump_data()` (the correct raw view below `0x100000`).
   `python3 tools/ghidra_rom.py 93F34 --record`.
-- **`scripts/investigate_move_advantage_sweep.lua`** — the workhorse.
+- **`scripts/probes/moves/investigate_move_advantage_sweep.lua`** — the workhorse.
   Live-measures startup / atkrecov / hitstun / advantage by porting
   `framedata.lua`'s flag-transition algorithm into a standalone harness
   (the trainer itself can't be loaded from a harness — `CLAUDE.md`'s
@@ -377,7 +377,7 @@ Built this session:
   at the moment of impact and counts `0x0182B4` firings.
   Env vars: `MOVE_ADV_SAVESTATE`, `MOVE_ADV_STRENGTHS` (comma list),
   `MOVE_ADV_TRACE=1` (per-tick trace).
-- **`scripts/investigate_special_record_probe.lua`** — drives a special
+- **`scripts/probes/moves/investigate_special_record_probe.lua`** — drives a special
   (Demon Cradle, `623P`) and reports the box_id sequence plus
   `ACTION_SUB_STATE`. Asserts a nonzero box_id was captured, and logging
   `sub_state=0x0E` (`Harness.SPECIAL`) is what proves a *special* actually

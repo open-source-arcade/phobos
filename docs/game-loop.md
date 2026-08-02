@@ -165,7 +165,7 @@ that region can't be read as code) found exactly three:
 | `0x001462` | TRAP #4 tail (`0x00144C`) | state `:= 4`, save PC/SR/USP — same shape as TRAP #3, but its wrapper (`0x001448`: `trap #4; rts`, 4 bytes, no register save) is far cheaper to call |
 | `0x0013E8` | "kill task" tail (`0x0013CE`) | zeroes TCB `+0x10/0x14/0x18/0x1C` and the state byte — a task-terminate syscall, reached via TRAP #1 by the wrapper-stub sequence that follows each of these branches |
 
-Hooked live (`scripts/investigate_trap_family_hook.lua`,
+Hooked live (`scripts/probes/engine/investigate_trap_family_hook.lua`,
 `vsavj_p1_demitri.fs`, 240 ticks, speed forced to 0): these three sites
 account for **100.0%** of `0x0011FA`'s firings (11,397 / 11,397) — confirmed
 the complete set, no fourth path. The breakdown itself was the surprise:
@@ -178,13 +178,13 @@ scheduler tail (0x0011FA): 11397 firings      (47.49 / tick)
 ```
 
 TRAP #4, not TRAP #3, is the dominant traffic. A follow-up hook on the TRAP #4
-vector itself (`scripts/investigate_trap4_tcb_hook.lua`, reading the current-
+vector itself (`scripts/probes/engine/investigate_trap4_tcb_hook.lua`, reading the current-
 TCB pointer at `0xFF0460` the same way the TRAP #3 capture already had) found
 it is **one single task**: TCB index 15 (`0xFF043C`) accounts for all 10,915
 of those firings alone — one task cooperatively yielding via the cheap TRAP
 #4 primitive ~45 times every tick, not a general per-object mechanism. TRAP #3,
 by contrast, fired from exactly 2 TCBs (index 3 at `0xFF02BC`, index 4 at
-`0xFF02DC`), each once per tick — `scripts/investigate_trap_hook.lua`,
+`0xFF02DC`), each once per tick — `scripts/probes/engine/investigate_trap_hook.lua`,
 same rig, 240 ticks: 480 total / 2 per tick / 2 distinct TCBs.
 
 ---
@@ -614,7 +614,7 @@ follows is genuinely open, not asserted. What was measured live instead, in
 parallel with this static digging:
 
 **The block-stun timer (`PlayerAbsolute.P1_BLOCK_STUN_TIMER`) reaching zero
-does NOT mean the player can act.** Driven live (`scripts/investigate_blockstun_actionable.lua` —
+does NOT mean the player can act.** Driven live (`scripts/probes/blockstun/investigate_blockstun_actionable.lua` —
 a real hit landing on a real block, not a synthetic RAM injection: both
 players walk together until pushbox-limited distance, `dx≈32`, no closer;
 P1 holds block, P2 taps light punch, `vsavj_p1_demitri.fs`, speed forced to
@@ -631,11 +631,11 @@ rel 56     AIR_STATE goes nonzero on a held jump input                       -- 
 The last stage could just be normal jump-startup animation rather than
 additional un-actionable time, so it was checked against a baseline: from a
 neutral idle (no prior hit), holding "up" takes **5 ticks** to make
-`AIR_STATE` nonzero **for Demitri** (`scripts/investigate_jump_startup_baseline.lua`).
+`AIR_STATE` nonzero **for Demitri** (`scripts/probes/physics/investigate_jump_startup_baseline.lua`).
 
 **Prejump is a per-character property, so one character's figure is not the
 number.** Swept across the whole cast
-(`scripts/investigate_prejump_sweep.lua`, one savestate per character via
+(`scripts/probes/physics/investigate_prejump_sweep.lua`, one savestate per character via
 `savestate.library_load`, input staged through `spec.rollout`): **4 ticks for
 14 of 15 characters, and 3 for Anakaris** — the only exception, and *faster*
 than everyone else despite his jump physics being the slowest in the game.
@@ -671,7 +671,7 @@ value 2, roughly 20 ticks after the block-stun timer itself reads zero** —
 not with the timer hitting zero, which is 20 ticks too early.
 
 **The exact recovery-complete instruction is `0x027138`** (found with
-`scripts/investigate_blockflag_writer.lua`, hooking `memory.registerwrite`
+`scripts/probes/blockstun/investigate_blockflag_writer.lua`, hooking `memory.registerwrite`
 on `player+0x005` rather than polling): the field is written as part of a
 4-byte `MOVE.L`, not a lone byte — the known dword pattern
 `0x02020400` (already in this repo's `memory-map.lua` comments, "currently
@@ -683,7 +683,7 @@ touching other fields packed into the same longword.
 
 **Does the ~20-tick gap scale with what connected? Yes — cleanly, and in a
 way that flips the obvious assumption.** Swept across P2's light/medium/heavy
-punch in one run (`scripts/investigate_blockstun_recovery_sweep.lua`, same
+punch in one run (`scripts/probes/blockstun/investigate_blockstun_recovery_sweep.lua`, same
 real-hit methodology, savestate reloaded between reps for a fair start each
 time):
 
@@ -709,7 +709,7 @@ above means this could still be Demitri-specific — repeating the sweep on
 a couple of other characters is the natural next step, not yet done.
 
 **Testing tools now in place for this, both re-runnable and extendable:**
-- `scripts/investigate_blockstun_recovery_sweep.lua` — the automated,
+- `scripts/probes/blockstun/investigate_blockstun_recovery_sweep.lua` — the automated,
   headless sweep above; add characters/strengths by extending its
   `STRENGTHS` list or looping over additional savestates.
 - `scripts/dev/blockstun_recovery_break.lua` — an interactive, **toggleable**
@@ -724,7 +724,7 @@ a couple of other characters is the natural next step, not yet done.
 
 A single-step instruction trace (`cpu.setbreak` write-hook on
 `BLOCKING_OR_HIT_FLAG` becoming 2, then `cpu.onstep`/`cpu.stepinto` from that
-exact tick — `scripts/investigate_block_entry_singlestep.lua`) found the flag
+exact tick — `scripts/probes/blockstun/investigate_block_entry_singlestep.lua`) found the flag
 is actually set from **collision/hit-application code, not from the
 Status1-dispatch chain traced above**. The dispatch chain (`0x026144` →
 per-character table) never fires when this happens — confirmed live,

@@ -20,7 +20,7 @@
   glance; `until_` is mandatory and a tick-count gate must be spelled
   `Dev.after_ticks(n)`, so settling is a visible deliberate choice; and
 
-      DRY_RUN=1 lua scripts/investigate_move_advantage_sweep.lua
+      DRY_RUN=1 lua scripts/probes/moves/investigate_move_advantage_sweep.lua
 
   prints the plan and exits without touching the emulator.
 

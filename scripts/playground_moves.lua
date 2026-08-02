@@ -17,7 +17,7 @@
   Reading them live would have been better -- same bytes the dispatch uses,
   nothing to keep in sync -- so it was tried first. It does not work: those
   tables live below 0x100000, where a runtime memory.read* returns the
-  OPCODE view. scripts/verify_threshold_rom_read.lua reads Demitri's table
+  OPCODE view. scripts/probes/engine/verify_threshold_rom_read.lua reads Demitri's table
   at 0x02FB40 in a running game and gets 23475/44916/384 where the data view
   holds 28/32/36. Garbage, and plausible-looking garbage at that.
 

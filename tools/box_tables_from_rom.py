@@ -726,7 +726,7 @@ def render_lua() -> str:
     """Emit the move data Lua can't derive for itself.
 
     A LIVE `memory.read*` below 0x100000 returns the OPCODE view, not the
-    data view -- measured, not assumed: scripts/verify_threshold_rom_read.lua
+    data view -- measured, not assumed: scripts/probes/engine/verify_threshold_rom_read.lua
     reads Demitri's threshold table at 0x02FB40 in a running game and gets
     23475/44916/384 where the data view holds 28/32/36. So a Lua panel cannot
     read these tables itself, however much nicer that would be, and this
@@ -752,7 +752,7 @@ def render_lua() -> str:
         "  DATA view, and these tables live there -- so reading them in-game",
         "  yields plausible garbage rather than an error.",
         "",
-        "  Measured, not assumed. scripts/verify_threshold_rom_read.lua reads",
+        "  Measured, not assumed. scripts/probes/engine/verify_threshold_rom_read.lua reads",
         "  Demitri's threshold table live and gets 23475/44916/384 where the",
         "  data view holds 28/32/36. Re-run it before ever trusting a live read",
         "  of this region again.",

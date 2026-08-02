@@ -66,7 +66,7 @@ end
 -- fbneo-rr 74377fd75 fixed it at the source: every Lua hook is now gated on
 -- !SpecIsResim(), so speculative steps never reach a script at all. Measured
 -- against fbneo-rr 43a942246, with the control that separates "the gate
--- works" from "run-ahead never ran" (scripts/investigate_runahead_engaged.lua):
+-- works" from "run-ahead never ran" (scripts/probes/engine/investigate_runahead_engaged.lua):
 --
 --   emu.resim_steps      +458 over 240 frames   -- run-ahead IS engaged
 --   exec hook 0x8E10     240 calls              -- 1.000 per frame

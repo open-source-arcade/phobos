@@ -104,7 +104,7 @@ Two durations, and they are of different kinds:
 
 ## 4. What a live capture actually shows `[MEASURED]`
 
-`scripts/investigate_wakeup_frames.lua`, Demitri 2HK sweeping Morrigan, 150
+`scripts/probes/wakeup/investigate_wakeup_frames.lua`, Demitri 2HK sweeping Morrigan, 150
 ticks after a measured 47-tick approach. **The probe validates the instrument
 before reporting any duration** — the defender must leave neutral,
 `MOVE_SUBSTATE` must move, and `LANDED_STATE` must take more than one value —
@@ -215,7 +215,7 @@ Checked and excluded, so the negative is not an artefact of one search shape:
   each.
 
 **Live, with a control that proves the instrument.**
-`scripts/investigate_wakeup_entry.lua` hooks `0x024996` and drives five
+`scripts/probes/wakeup/investigate_wakeup_entry.lua` hooks `0x024996` and drives five
 knockdown candidates — throw with HP, throw with HK, sweep, standing HP,
 repeated crouching HK. **0 firings.** A second hook on the sub-state dispatch
 `0x0247FA` fired **157** times in the same run, so "the hook never fired" and
@@ -349,7 +349,7 @@ in one tick — downward spikes rather than launches.
 
 ### Demitri 2HK on Morrigan, predicted from ROM before measuring
 
-`scripts/verify_knockdown_prediction.lua`. The prediction table is generated
+`scripts/probes/wakeup/verify_knockdown_prediction.lua`. The prediction table is generated
 out of the ROM and is not fitted to the observation.
 
 ```
@@ -386,7 +386,7 @@ whole span against.
 
 ## 10. The no-tech animation: identified, and it does NOT set the duration `[VERIFIED]`
 
-`scripts/verify_knockdown_animation.lua`, Demitri 2HK on Morrigan.
+`scripts/probes/wakeup/verify_knockdown_animation.lua`, Demitri 2HK on Morrigan.
 
 **The branch is confirmed live.** At the landing tick `+0x117` reads **1**, so
 the no-tech path at `0x024BBE` is the one that runs — the scenario's premise,
@@ -428,7 +428,7 @@ stops. `0x024BDE` is still the single site that returns `+0x007` to 0.
 §10 ended with "the animation is a 6-tick loop and something else decides when
 it stops". The something else is a **third machine**, and it is also where the
 roll lives. Listing: `docs/dasm/roll.asm`. Probe:
-`scripts/verify_roll_timeline.lua` (23 checks, 3 rollouts).
+`scripts/probes/wakeup/verify_roll_timeline.lua` (23 checks, 3 rollouts).
 
 ### The chain is three machines, not one
 
@@ -561,7 +561,7 @@ itself PC-relative, or through an address register?** This is consistent with
 
 §9 reports the airborne phase as verified: launch 34 + bounce 11 = 45 against a
 measured 45, delta 0. **The decomposition is wrong, and the total is wrong.**
-Found by the per-tick recorder (`scripts/record_wakeup.lua`), which is the
+Found by the per-tick recorder (`scripts/probes/wakeup/record_wakeup.lua`), which is the
 first instrument here able to separate the two arcs.
 
 Recorded, `kd_type` 0, the same Demitri 2HK on Morrigan:
@@ -623,7 +623,7 @@ The animation kind's phase 4 arms **nothing**; its phase 6 does
 `X_POS += X_VELOCITY` each tick and exits when the animation ends. Listing and
 line-by-line annotation in `docs/dasm/roll.asm`.
 
-**Measured** (`scripts/record_zabel_roll.lua`, 190/190 ticks): Zabel (char_id 4,
+**Measured** (`scripts/probes/wakeup/record_zabel_roll.lua`, 190/190 ticks): Zabel (char_id 4,
 the shared handler) slides **20** ticks against Morrigan's **24**. Slide length
 is per-character. No single constant covers the cast.
 

@@ -5,7 +5,7 @@ records what was OBSERVED running, in what order and how often, by hooking 20
 annotated addresses in a live match and cutting at frame boundaries.
 
 Where the two disagree, that disagreement is the finding. Source:
-`scripts/investigate_frame_order.lua`, 240 frames, Demitri vs Morrigan,
+`scripts/probes/engine/investigate_frame_order.lua`, 240 frames, Demitri vs Morrigan,
 120 idle then 120 holding LP.
 
 > Re-taken with the speed byte pinned to 0 (`# speed: forced to 0 (was 6)`).

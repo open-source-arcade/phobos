@@ -177,7 +177,7 @@ All three offsets are now in `memory-map.lua` as `PURSUIT_EXEMPT`,
 what notification `0x0A` renders as.
 
 Measured on a Demitri 2HK sweep
-(`scripts/investigate_knockdown_sprites.lua`): the flag alone reports pursuable
+(`scripts/probes/wakeup/investigate_knockdown_sprites.lua`): the flag alone reports pursuable
 on **95** ticks, the defender-side gate on **78**, and all 17 removed are closed
 by `+0x1A7 > 4`. `+0x117` and the K.O. flag never closed it in that capture.
 

@@ -52,7 +52,7 @@ MemoryMap.Player = {
   --             (Status 1)                       (Status 2)
   --
   -- Verified 7/7 against independently-read Status 1 / Status 2 bytes in the
-  -- same samples (scripts/investigate_actionable_gap_state.lua, Phase 28).
+  -- same samples (scripts/probes/wakeup/investigate_actionable_gap_state.lua, Phase 28).
   -- So the two sentinels long documented here decompose as:
   --
   --   dword == 0x02020400  ->  st1=2, st2=0x04 (Walk),                    landed=0
@@ -332,7 +332,7 @@ MemoryMap.Player = {
   -- when the player faces left (`TST.B 0x0B(A6)`); neither Y field is.
   --
   -- [VERIFIED] against the running game, not just decoded:
-  -- scripts/investigate_jump_table_verify.lua drives a neutral and a forward
+  -- scripts/probes/engine/investigate_jump_table_verify.lua drives a neutral and a forward
   -- jump through spec.rollout and compares all four at the takeoff tick.
   -- Demitri (char_id 1): neutral {0, 0, 507904, -24576}, forward
   -- {262144, -1280, 516096, -24576}. 8 of 8 matched. See
@@ -811,7 +811,7 @@ MemoryMap.ExecHooks = {
   -- between them. WHERE IN THE TICK is what matters.
   --
   -- 0x8E16 runs BEFORE the dispatch, so a sample taken there reports the
-  -- PREVIOUS tick's state. Measured (scripts/investigate_hook_point.lua,
+  -- PREVIOUS tick's state. Measured (scripts/probes/engine/investigate_hook_point.lua,
   -- 200 ticks at speed 0):
   --
   --   PRE(0x8E16) vs POST(0x8E26) same tick      171 of 199 agree
@@ -838,10 +838,10 @@ MemoryMap.ExecHooks = {
   --
   -- Re-measured 2026-07-31 against fbneo-rr 43a942246, with the control that
   -- distinguishes "gate works" from "run-ahead absent"
-  -- (scripts/investigate_runahead_engaged.lua): resim_steps moved +458 over
+  -- (scripts/probes/engine/investigate_runahead_engaged.lua): resim_steps moved +458 over
   -- 240 frames (run-ahead IS engaged, nVidRunahead is now 2, not 1), the exec
   -- hook fired 240 times, and emu.is_resim() was observed TRUE zero times
-  -- from inside the hook. scripts/investigate_exec_hook_rate.lua now reports
+  -- from inside the hook. scripts/probes/engine/investigate_exec_hook_rate.lua now reports
   -- 1.000 per tick at speeds 0, 3 and 6, both memory.registerexec and
   -- cpu.setbreak, against the ground truth of hooking 0x008E10 itself.
   --
@@ -850,7 +850,7 @@ MemoryMap.ExecHooks = {
   -- firing is now dead weight, and one keyed on emu.framecount() actively
   -- DROPS ticks -- at turbo a single displayed frame legitimately advances
   -- the logic clock twice. Verify a rate before trusting it either way
-  -- (scripts/verify_tick_stream_rate.lua).
+  -- (scripts/probes/engine/verify_tick_stream_rate.lua).
   MAIN_LOOP_POST_DISPATCH   = 0x8E26, -- frameskip-service.lua
 
   -- dummyState.lua set_min_pb_inputs(): the routine that reads the

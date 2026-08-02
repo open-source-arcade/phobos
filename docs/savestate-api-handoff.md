@@ -40,7 +40,7 @@ API itself works; the original script's relative path
 certainly resolved against a cwd that didn't have that directory, and the
 "success" was the swallowed-error case above, not a real write.
 
-**Fix applied** (`scripts/make_pointblank_savestate.lua`, uncommitted as of
+**Fix applied** (`scripts/probes/savestate/make_pointblank_savestate.lua`, uncommitted as of
 this doc — see "What's uncommitted" below):
 - Resolve `SOURCE`/`DEST` from the script's own location
   (`devtools.script_path()`, in `scripts/utilities/devtools.lua` — already
@@ -149,7 +149,7 @@ narrowed further — this is where to pick up:
 
 ## What's uncommitted right now
 
-- `scripts/make_pointblank_savestate.lua` — the path-resolution + real
+- `scripts/probes/savestate/make_pointblank_savestate.lua` — the path-resolution + real
   on-disk-verification fix described above. Not yet runtime-verified (blocked
   by the `lemalta test` issue above). `luac -p` clean.
 - `.claude/settings.json` — added `"worktree": {"bgIsolation": "none"}`.

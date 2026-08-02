@@ -77,7 +77,7 @@ derived independently and agree exactly — that is real corroboration of
 the 24-byte frame record, not a restatement of it.
 
 **Verified negative.** Joining the 25 distinct pointers captured in
-`scripts/investigate_anim_tiles.ndjson` against the annotations yields
+`scripts/probes/anim/investigate_anim_tiles.ndjson` against the annotations yields
 **0 matches** — correctly, because every one lies in
 `0x17902E`–`0x17E858`, i.e. Morrigan. This is the expected result and
 is the evidence for the "wrong character" diagnosis above, not a
@@ -90,7 +90,7 @@ failure of the join.
 ### The animation pointer is at `player + 0x1C` `[MEASURED]`
 
 Driving known inputs and recording which pointers appear
-(`scripts/investigate_named_anims.lua`, Morrigan):
+(`scripts/probes/anim/investigate_named_anims.lua`, Morrigan):
 
 | move | pointers | first |
 |---|---|---|
@@ -111,7 +111,7 @@ walk cycle.
 
 ### Tiles correlate with the animation, by palette `[OBSERVED]`
 
-`scripts/investigate_anim_tiles.lua`, Morrigan mid-jump, 900 ticks, 18
+`scripts/probes/anim/investigate_anim_tiles.lua`, Morrigan mid-jump, 900 ticks, 18
 palettes on screen:
 
 ```

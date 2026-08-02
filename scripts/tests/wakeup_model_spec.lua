@@ -7,7 +7,7 @@
   right.
 
   The numbers this pins are not invented for the test. They were measured on
-  2026-08-02 (Demitri 2HK on Morrigan, scripts/verify_roll_timeline.lua, 23
+  2026-08-02 (Demitri 2HK on Morrigan, scripts/probes/wakeup/verify_roll_timeline.lua, 23
   checks over 3 rollouts) and every ROM constant behind them reproduced exactly:
 
       no roll   landing -> actionable   36 ticks  = 10 down + 1 + 25 getup

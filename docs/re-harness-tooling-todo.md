@@ -38,7 +38,7 @@ A survey was done specifically so you don't reinvent working code:
 | `Investigate.run{watch=...}` | `scripts/dev/investigate.lua` (200 ln) | **Already does most of Feature 2's recorder.** Per-tick `watch` columns, stable column order, change-only recording, `streams:emit(name..".change", row)`, asserts `changes > 1`. Has **no** input driving, reps, or rendering. |
 | `correlate.py` | `tools/correlate.py` | **Already a general NDJSON reader**: `--tag`, `--where f=v`, `--at N --window W`, `--join a b`, **`--diff tag`**. Feature 2's diff should extend this, not duplicate it. |
 | `Harness.PROGRAMS` / `new_driver` / `drive` | `scripts/dev/harness.lua` | An existing step-list input abstraction (`{frames, {roles}}`). **No probe uses it.** Feature 1 should absorb/extend it. |
-| `PHASES = {{name, ticks, keys}}` | `scripts/investigate_char_tables.lua` | The closest existing thing to Feature 1's declarative shape. Frame-count only. |
+| `PHASES = {{name, ticks, keys}}` | `scripts/probes/moves/investigate_char_tables.lua` | The closest existing thing to Feature 1's declarative shape. Frame-count only. |
 | `Streams` | `scripts/dev/streams.lua` | `:emit(tag, data)`, deterministic JSON, one line/record. Files land beside the log as `<log minus .log>.ndjson`; **gitignored** (evidence, not artifacts). |
 | `state_path` / `CHARACTER_IN_SLUG` | `scripts/dev/harness.lua` | Savestate resolution + `require.character` auto-derivation. Already committed, not pending. |
 | `fake-emulator.lua` | `scripts/tests/` | Richer emulator stub than ad-hoc globals; used by `sync_probe_spec` etc. |
@@ -107,7 +107,7 @@ less, they'll just keep hand-rolling:
 value:
 
 ```
-$ DRY_RUN=1 lua scripts/investigate_move_advantage_sweep.lua
+$ DRY_RUN=1 lua scripts/probes/moves/investigate_move_advantage_sweep.lua
 timeline: 3 phases x 3 reps (lp, mp, hp)
   1. settle          hold —              until after_ticks(10)     timeout 60
   2. close_distance  hold P1:right       until |p1.x-p2.x| <= 36   timeout 300

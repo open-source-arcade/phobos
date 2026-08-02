@@ -171,7 +171,7 @@ at all; if it's zero (as it is before any prior hit has opened a renda
 window), execution "skips straight to the write" and `0x0182B4` never
 executes.
 
-Tested directly: `scripts/investigate_move_advantage_sweep.lua` now arms a
+Tested directly: `scripts/probes/moves/investigate_move_advantage_sweep.lua` now arms a
 `cpu.setbreak` exec-hook on `0x0182B4` (same technique as
 `investigate_renda_a3.lua`, which only ever tested deliberate rapid
 mashing) during the same single, isolated LP/MP/HP hits used for the
@@ -192,7 +192,7 @@ duration is still open** -- back to unidentified, not just unconfirmed.
 
 ### Real on-hit advantage, LP/MP/HP `[MEASURED]`
 
-`scripts/investigate_move_advantage_sweep.lua` (framedata.lua's
+`scripts/probes/moves/investigate_move_advantage_sweep.lua` (framedata.lua's
 attacking/hurt/thrown/hitfreeze algorithm, ported standalone -- P1 attacks,
 P2 stands neutral so every hit connects, real single non-mashed hits, one
 savestate reload per rep):
@@ -544,7 +544,7 @@ discovered move-by-move after the fact.
 
 ## Phase 6 -- a SPECIAL move: the zeroes are not padding `[ROM]`+`[MEASURED]`
 
-`scripts/investigate_special_record_probe.lua` finally ran (it had failed 4x
+`scripts/probes/moves/investigate_special_record_probe.lua` finally ran (it had failed 4x
 with the never-created-log timeout, all before the savestate fix; it worked
 first try afterward, unchanged). Demon Cradle, `623P`, Demitri.
 
@@ -1648,9 +1648,9 @@ live; all four features were trusted on the strength of their guards never
 having fired, which is indistinguishable from their guards being wired to
 nothing. Two scripts now do it:
 
-- `scripts/verify_guards_fire.lua` -- 13 assertions, all of them that a guard
+- `scripts/probes/engine/verify_guards_fire.lua` -- 13 assertions, all of them that a guard
   FIRES and that its message names the specific thing that broke. Passes.
-- `scripts/verify_impossible_gate.lua` -- **expected to fail**; the artifact is
+- `scripts/probes/engine/verify_impossible_gate.lua` -- **expected to fail**; the artifact is
   the message, asserted from the shell. Produces:
 
   ```
@@ -2597,7 +2597,7 @@ ROM cannot separate them. Demitri's `5LP` block is exactly 3 frames
 fourth frame in the block**. Three ticks are missing either way; what is in
 dispute is whether they are ticks at all.
 
-`scripts/investigate_attacker_actionable.lua` separates them, because it counts
+`scripts/probes/wakeup/investigate_attacker_actionable.lua` separates them, because it counts
 ticks rather than rows: hold UP from the attack's first tick and watch
 `AIR_STATE` flip, borrowing the ground truth from
 `investigate_blockstun_actionable.lua` rather than inventing one. Landing on 11
@@ -2639,7 +2639,7 @@ Phase 21 said a move's phases are its animation frame durations, validated 9/9
 against published frame data with a constant +1/+2 offset, and asked whether
 that offset is a counting convention or three real ticks outside the block.
 
-`scripts/investigate_attacker_actionable.lua` measures it directly: hold UP
+`scripts/probes/wakeup/investigate_attacker_actionable.lua` measures it directly: hold UP
 from the attack's first tick, watch `AIR_STATE` flip. Ground truth borrowed
 from `investigate_blockstun_actionable.lua` -- a jump cannot partially succeed.
 
@@ -2738,7 +2738,7 @@ The ~2.4x in Phase 22 is not in the game. **It is in our instrument.**
 401 stream emissions over 207 logical frames -> 1.937 per tick
 ```
 
-`scripts/verify_tick_stream_rate.lua`. Ground truth is LOGICAL_FRAME_COUNTER
+`scripts/probes/engine/verify_tick_stream_rate.lua`. Ground truth is LOGICAL_FRAME_COUNTER
 (`0xFF8081`), which `MainGameLoop` increments exactly once per iteration at
 `0x008E10` before anything else in the frame -- so it cannot itself be
 double-counted by whatever is doubling the stream.
@@ -2776,7 +2776,7 @@ question is still open, but for a duller reason than reel-back frames.
 
 The original explanation here was that `0x008E6A` is a shared `rts` and the
 hook counted callers rather than events. **It is wrong.** Measured with
-`scripts/investigate_exec_hook_rate.lua`:
+`scripts/probes/engine/investigate_exec_hook_rate.lua`:
 
 ```
                         nVidRunahead 1      nVidRunahead 0
@@ -2824,7 +2824,7 @@ disproof (`0x0182B4`, 0 fires) is unaffected.
 `frameskip-service.lua` emits only when `LOGICAL_FRAME_COUNTER` moves
 **forward**, suppressing both the duplicate (delta 0) and the rollback (delta
 "-1"). Verified 1.003/tick at game speed 0 **and** 3, 10/10
-(`scripts/verify_tick_stream_rate.lua` -- which now measures both regimes,
+(`scripts/probes/engine/verify_tick_stream_rate.lua` -- which now measures both regimes,
 because the first version of the fix passed at speed 0 and failed at speed 3).
 
 `[OPEN]`: the surviving emission may come from the **speculative** step rather
@@ -2973,7 +2973,7 @@ but what governs the down duration itself is `[OPEN]`, and `+0x140` (set to
 
 ## Phase 26: block recovery re-measured on the fixed clock `[MEASURED]`
 
-`scripts/investigate_blockstun_recovery_sweep.lua`, P1 Demitri blocking P2
+`scripts/probes/blockstun/investigate_blockstun_recovery_sweep.lua`, P1 Demitri blocking P2
 Morrigan's lp/mp/hp, savestate reload between reps. **Run twice, identical
 both times** -- same gaps, same impact ticks. Deterministic, not a sample.
 
@@ -3030,7 +3030,7 @@ with no diagnostic. If an old driving probe times out, suspect this first.
 
 ## Phase 27: hitfreeze OVERLAPS blockstun; +0x140 is neither of its names `[MEASURED]`
 
-`scripts/investigate_wakeup_and_hitfreeze.lua`. Two scenarios in one run, both
+`scripts/probes/wakeup/investigate_wakeup_and_hitfreeze.lua`. Two scenarios in one run, both
 recording raw per-tick values rather than inferring.
 
 ### Q2 -- ANSWERED: the panel was double-counting hitfreeze
@@ -3097,7 +3097,7 @@ down will say so instead of producing a confident wrong answer.
 
 ## Phase 28: the gap is Status 2 == 0x02, and ACTION_STATE is not a field `[MEASURED]`
 
-`scripts/investigate_actionable_gap_state.lua`. Full state vector per tick from
+`scripts/probes/wakeup/investigate_actionable_gap_state.lua`. Full state vector per tick from
 impact to actionable, P1 Demitri blocking P2 Morrigan, lp/mp/hp.
 
 ### Static approach first, and it ran out
@@ -3213,7 +3213,7 @@ entries are subroutines that RETURN, not tail-called states.
 
 Two independent methods agree:
 
-- **Runtime** (`scripts/investigate_recover_from_hitstun.lua`): break on
+- **Runtime** (`scripts/probes/wakeup/investigate_recover_from_hitstun.lua`): break on
   `0x025FBA`, read the stack top -> `0x0237D2`, with `A6` = P1 Demitri, at
   `blockstun=0, status1=2, status2=4`.
 - **Static**: entry `[0x04]` of the table at `0x0237D6`, dispatched by
@@ -3318,7 +3318,7 @@ And `HitState_PushBack/HitStun` (`0x027DE4`) is a curve walk, not a timer:
 
 ### Confirmed live, exactly
 
-At the last stunned tick (`scripts/investigate_actionable_gap_state.lua`):
+At the last stunned tick (`scripts/probes/wakeup/investigate_actionable_gap_state.lua`):
 
 ```
   strength 0 : pushback_index 11 == curve length 11
@@ -3377,7 +3377,7 @@ the half that matters for a roster-wide claim -- do not correct the wiki's
 
 ## Phase 31: the timeline's first END-TO-END test, and it FAILS `[MEASURED]`
 
-`scripts/verify_timeline_predicts_actionable.lua`. Every previous test of the
+`scripts/probes/wakeup/verify_timeline_predicts_actionable.lua`. Every previous test of the
 panel was internal -- ~25 specs feed synthetic tables into `project()` and
 prove a transform, 7 more stub `memory` and prove `read_side()` reads the
 offsets it means to. **None proved the panel was TRUE.**
@@ -3485,7 +3485,7 @@ falling back to a table wholesale if it disagrees rather than mixing a
 verified source with an unverified one.
 
 Lua has no equivalent: `memory.read*` below `0x100000` returns the OPCODE view
-(`scripts/verify_threshold_rom_read.lua`), and `ReadValueAtHardwareAddress` --
+(`scripts/probes/engine/verify_threshold_rom_read.lua`), and `ReadValueAtHardwareAddress` --
 which is what that binding calls -- is subject to the same thing. So
 `scripts/state/move-data.lua`'s generated curves stay the right answer on the
 Lua side. `[OPEN]` whether the native read passes its self-check in-game has
@@ -3496,7 +3496,7 @@ number.
 
 ## Phase 33: +0x140 discriminates block/hit/knockdown; both ACTION_STATE sentinels do not `[MEASURED]`
 
-`scripts/investigate_state_bytes.lua`. Three scenarios in one run, recording
+`scripts/probes/engine/investigate_state_bytes.lua`. Three scenarios in one run, recording
 the defender's Status 1 / Status 2 / LANDED_STATE / `+0x140` every tick and
 reporting the DISTINCT combinations. The knockdown uses Demitri's `2HK`
 (Phase 25) driven by P1, so the defender there is P2 -- the previous attempt
@@ -3590,7 +3590,7 @@ knockdown is; the discredited sentinel disagrees with both.
 
 ## Phase 34: correlating the knockdown sub-states with sprites and boxes `[MEASURED]`
 
-`scripts/investigate_knockdown_sprites.lua`. Demitri sweeps, Morrigan is the
+`scripts/probes/wakeup/investigate_knockdown_sprites.lua`. Demitri sweeps, Morrigan is the
 defender, and every tick records the sub-state alongside the animation pointer
 and the head/body/foot/push box IDs.
 

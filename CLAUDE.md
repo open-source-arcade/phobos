@@ -383,14 +383,14 @@ turbo).
 
 The airtight test is one line: hook `0x008E10`, the `addq.b #1, 0x81(a5)` that
 increments the counter, and compare hits to the counter's own delta. No claim
-about addresses survives that. `scripts/investigate_exec_hook_rate.lua` does it
+about addresses survives that. `scripts/probes/engine/investigate_exec_hook_rate.lua` does it
 at three game speeds, two addresses, both hook APIs.
 
 **A 1.000 rate does NOT by itself mean the gate works.** "Run-ahead absent" and
 "run-ahead gated" produce the identical number, and an earlier version of that
 probe asserted the former from exactly this reading. To separate them you need
 `emu.resim_steps()` to have *moved* while `emu.is_resim()` never read true
-inside a hook -- `scripts/investigate_runahead_engaged.lua` measures both
+inside a hook -- `scripts/probes/engine/investigate_runahead_engaged.lua` measures both
 (+458 resim steps over 240 frames, 0 in-hook resim observations).
 
 Practical rules:

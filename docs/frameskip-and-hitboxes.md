@@ -126,7 +126,7 @@ box record  = { val_x @0x0, val_y @0x2, rad_x @0x4, rad_y @0x6 }
 Boxes are **centre plus radii** — the drawn box is *twice* the radius in
 each direction. All four fields are signed words.
 
-Measured over 900 ticks (Morrigan mid-jump, `scripts/investigate_anim_hitbox.lua`),
+Measured over 900 ticks (Morrigan mid-jump, `scripts/probes/hitbox/investigate_anim_hitbox.lua`),
 123 distinct states:
 
 - **25 distinct animation pointers, each mapping to exactly one attack

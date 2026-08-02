@@ -17,7 +17,7 @@ tick, not once.** `[MEASURED]`
 
 ```
 401 stream emissions over 207 logical frames -> 1.937 per tick
-    scripts/verify_tick_stream_rate.lua
+    scripts/probes/engine/verify_tick_stream_rate.lua
 ```
 
 ~~Root cause `[ROM]`: `MemoryMap.ExecHooks.FRAMESKIP_NEXT_FRAME_READ` is
@@ -25,7 +25,7 @@ tick, not once.** `[MEASURED]`
 unique routine exit. The hook fires once per routine returning through it.~~
 
 **RETRACTED 2026-07-30, same day. The address was never the problem.**
-`scripts/investigate_exec_hook_rate.lua` measures `0x8E6A` at **1.000 fires
+`scripts/probes/engine/investigate_exec_hook_rate.lua` measures `0x8E6A` at **1.000 fires
 per logical tick**. Its four converging paths (`0x8E44 bra`, `0x8E4A beq`,
 `0x8E64 beq`, fallthrough) are alternatives *within one call*, so the `rts`
 still executes once per frame. `docs/game-loop.md:97` already said so -- the
@@ -65,7 +65,7 @@ instruction that incremented a byte 300 times.
 **Fixed** in `frameskip-service.lua` by emitting only when
 `LOGICAL_FRAME_COUNTER` moves *forward*, which suppresses both the duplicate
 and the rollback's backwards step. Verified 1.003/tick at game speed 0 **and**
-3 (`scripts/verify_tick_stream_rate.lua`, 10/10). `[OPEN]`: the surviving
+3 (`scripts/probes/engine/verify_tick_stream_rate.lua`, 10/10). `[OPEN]`: the surviving
 emission may be the *speculative* step rather than the confirmed one -- both
 simulate the same inputs, but anything rollback-sensitive could differ. The
 clean fix is for `fbneo-rr` to expose its `SPEC_RESIM` flag to Lua;

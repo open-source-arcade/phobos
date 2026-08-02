@@ -240,7 +240,7 @@ end
 -- CORRECTED 2026-07-30 from 20/30/38 to 8/13/16. The old figures were counted
 -- in frameskip-stream emissions while the stream was double-firing under
 -- run-ahead; re-measured on the fixed clock, twice, identical both times
--- (scripts/investigate_blockstun_recovery_sweep.lua, Phase 26). Note that
+-- (scripts/probes/blockstun/investigate_blockstun_recovery_sweep.lua, Phase 26). Note that
 -- halving the old numbers does NOT give these -- that predicts 10/15/19 --
 -- because the probe's own phase logic was denominated in the same inflated
 -- samples. Re-run the probe; never scale these.
@@ -449,7 +449,7 @@ function MovesPanel.project(st)
   -- (0x158) at 0x022492, BEFORE the hitfreeze gate at 0x0224C4
   -- (`tst.b 0x5C(a6) / bne`) that skips only the cancel timers. So blockstun
   -- counts down while the defender is still frozen. Measured live
-  -- (scripts/investigate_wakeup_and_hitfreeze.lua), Demitri blocking
+  -- (scripts/probes/wakeup/investigate_wakeup_and_hitfreeze.lua), Demitri blocking
   -- Morrigan's HP -- both fall together, on 8 of the 10 frozen ticks:
   --
   --     tick  freeze  blockstun            tick  freeze  blockstun
@@ -490,7 +490,7 @@ function MovesPanel.project(st)
   -- this curve is exhausted. So its remaining length IS the time to
   -- actionable, and hitfreeze and blockstun both run INSIDE it rather than
   -- before it. The end-to-end oracle
-  -- (scripts/verify_timeline_predicts_actionable.lua) shows this directly --
+  -- (scripts/probes/wakeup/verify_timeline_predicts_actionable.lua) shows this directly --
   -- when pushback is the only segment the prediction is exact, and every
   -- error appears when another segment is added on top:
   --

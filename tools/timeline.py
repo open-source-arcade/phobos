@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Render a per-tick wakeup recording: a terminal strip, or a standalone page.
 
-    tools/timeline.py scripts/record_wakeup.ndjson
-    tools/timeline.py scripts/record_wakeup.ndjson --take roll
-    tools/timeline.py scripts/record_wakeup.ndjson --html wakeup.html
+    tools/timeline.py scripts/probes/wakeup/record_wakeup.ndjson
+    tools/timeline.py scripts/probes/wakeup/record_wakeup.ndjson --take roll
+    tools/timeline.py scripts/probes/wakeup/record_wakeup.ndjson --html wakeup.html
 
-WHAT IT READS. Streams written by scripts/record_wakeup.lua, two tags per take:
+WHAT IT READS. Streams written by scripts/probes/wakeup/record_wakeup.lua, two tags per take:
 
     <take>.tape    RAW per-tick observation, change-only
     <take>.model   what scripts/state/wakeup-model.lua claimed at that tick

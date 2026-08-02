@@ -77,7 +77,7 @@ made to fail against the pre-change binary (0 passed, 1 failed).
 
 ### 2b. The measurement that justifies the whole thing
 
-`scripts/verify_recorder_ticks.lua`:
+`scripts/probes/engine/verify_recorder_ticks.lua`:
 
 ```
 speed 0   60 ticks over 60 steps, counter span 60   -> 60/60
@@ -216,18 +216,18 @@ python3 tools/verify_dasm.py --check             # byte columns vs ROM
 python3 tools/wakeup_tables_from_rom.py --check  # generated tables vs ROM
 python3 tools/roll_handlers_from_rom.py          # all 11 handlers + gate
 
-lemalta test --alongside --lua scripts/verify_recorder_ticks.lua \
+lemalta test --alongside --lua scripts/probes/engine/verify_recorder_ticks.lua \
   --log recorder_ticks.log --marker RECORDER_DONE --timeout 250
 
-python3 tools/timeline.py dev-scripts/record_wakeup.ndjson
-python3 tools/timeline.py dev-scripts/record_wakeup.ndjson --html out.html
+python3 tools/timeline.py scripts/probes/wakeup/record_wakeup.ndjson
+python3 tools/timeline.py scripts/probes/wakeup/record_wakeup.ndjson --html out.html
 ```
 
 `--log` names the file lemalta POLLS; the script writes whatever its own
 `Dev.begin{log=...}` says. A zero-byte log on timeout means they disagree.
 
 Streams land beside the SCRIPT (FBNeo chdirs there), e.g.
-`scripts/record_wakeup.ndjson` — copy to `dev-scripts/` to keep it.
+`scripts/probes/wakeup/record_wakeup.ndjson` (gitignored — copy it out to keep it).
 
 **fbneo-rr is on branch `observable-rollouts` and is NOT merged.** Rebuild with
 `lemalta build` (~16s with ccache).

@@ -13,7 +13,7 @@
 
   One source of truth, so a correction lands everywhere at once.
 
-  DERIVED EMPIRICALLY (dev-scripts/css_probe.lua), not guessed. That probe
+  DERIVED EMPIRICALLY (scripts/probes/css/css_probe.lua), not guessed. That probe
   samples a bank of addresses during a live match, writes
   Match.RETURN_TO_CSS_TRIGGER to force the game back to character select, and
   samples again -- an A/B within a single run, so the state change isn't

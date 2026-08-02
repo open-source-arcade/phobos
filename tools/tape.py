@@ -5,7 +5,7 @@ Tapes are written by scripts/dev/tape.lua into the run's NDJSON stream (one
 record per CHANGED tick, tagged "<probe>.tape"). This renders them as the thing
 you actually want to read afterwards:
 
-    $ tools/tape.py dev-scripts/move_advantage_sweep.ndjson --hex box_id
+    $ tools/tape.py scripts/probes/moves/move_advantage_sweep.ndjson --hex box_id
 
     rep  tick  phase           input  p1_attacking  p2_hurt  box_id
     lp     33  attack          lp                1        0      00

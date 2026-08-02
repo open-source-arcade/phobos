@@ -7,7 +7,7 @@
   DATA view, and these tables live there -- so reading them in-game
   yields plausible garbage rather than an error.
 
-  Measured, not assumed. scripts/verify_threshold_rom_read.lua reads
+  Measured, not assumed. scripts/probes/engine/verify_threshold_rom_read.lua reads
   Demitri's threshold table live and gets 23475/44916/384 where the
   data view holds 28/32/36. Re-run it before ever trusting a live read
   of this region again.

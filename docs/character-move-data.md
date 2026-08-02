@@ -314,7 +314,7 @@ returns entirely different, entirely plausible bytes there.
 
 Units are fixed point, **65536 = one pixel**.
 
-`[VERIFIED]` — not merely decoded. `scripts/investigate_jump_table_verify.lua`
+`[VERIFIED]` — not merely decoded. `scripts/probes/engine/investigate_jump_table_verify.lua`
 drives a neutral and a forward jump through `spec.rollout` and compares all
 four fields at the takeoff tick against the ROM row for Demitri (`char_id` 1
 read live, not assumed). **8 of 8 values matched**, which confirms the base

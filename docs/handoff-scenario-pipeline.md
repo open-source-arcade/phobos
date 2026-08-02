@@ -88,7 +88,7 @@ recorded alongside everything else, not the sampling rate.
 
 ### What this deletes
 
-`scripts/investigate_substate_battery.lua`'s walk phase, contact detection and
+`scripts/probes/wakeup/investigate_substate_battery.lua`'s walk phase, contact detection and
 per-scenario `drive()` functions. **Setup becomes a recorded macro.** The
 contact-detection bug in §5.2 stops existing rather than being fixed for a third
 time.
@@ -113,7 +113,7 @@ Decoded byte for byte in [`docs/game-loop.md`](game-loop.md) §2:
 
 ### `0x8E16` samples one tick stale `[VERIFIED]`
 
-`scripts/investigate_hook_point.lua`, 200 ticks at speed 0:
+`scripts/probes/engine/investigate_hook_point.lua`, 200 ticks at speed 0:
 
 ```
 all four candidates      1.000 hits per tick after forward-dedupe
@@ -147,7 +147,7 @@ speculative steps never reach a script. Re-measured against `43a942246`:
 
 Critically, 1.000 does *not* on its own prove the gate works — "run-ahead
 absent" reads the same. Confirmed engaged separately
-(`scripts/investigate_runahead_engaged.lua`): `emu.resim_steps()` **+458 over
+(`scripts/probes/engine/investigate_runahead_engaged.lua`): `emu.resim_steps()` **+458 over
 240 frames** while `emu.is_resim()` was observed true **0 times** inside the
 hook. Speculation happens; Lua never sees it.
 
@@ -327,7 +327,7 @@ with D0 zero. A run of stores into unrelated offsets is a reset, not a meaning.
 
 ### 5.1 The pursuer half of the pursuit gate — HALF RESOLVED `[VERIFIED 2026-07-31]`
 
-**The blocker was the probe, not the game.** `scripts/investigate_pursuer_gate_rollout.lua`,
+**The blocker was the probe, not the game.** `scripts/probes/wakeup/investigate_pursuer_gate_rollout.lua`,
 via `spec.rollout`:
 
 ```
@@ -363,7 +363,7 @@ disagreement: a staged input record applies at the start of its step, while
 `joypad.set` from inside the tick hook lands on the next tick's `BufferInput`.
 
 **And the number is per character**, so neither figure was ever "the" prejump.
-Swept across the cast (`scripts/investigate_prejump_sweep.lua`): **4 ticks for
+Swept across the cast (`scripts/probes/physics/investigate_prejump_sweep.lua`): **4 ticks for
 14 of 15, Anakaris 3** — the only exception, and faster, despite having the
 slowest jump physics in the game. The sweep also confirms the `0xBDB7A` jump
 table live for all 15, not just Demitri.
@@ -387,7 +387,7 @@ silent zero and an unwired code path read identically.
 
 ### 5.2 The scenario battery does not run `[OPEN]`
 
-`scripts/investigate_substate_battery.lua` reports 0/6. Its contact detector
+`scripts/probes/wakeup/investigate_substate_battery.lua` reports 0/6. Its contact detector
 demanded 8 consecutive non-decreasing ticks and walk jitter of ±1 reset it, so it
 logged `NO CONTACT after 241 ticks (gap 32)` — and 32 *was* contact. **Not worth
 fixing**: under the new architecture the walk is a recorded macro. The scenario
@@ -418,7 +418,7 @@ definitions and gates in it are sound and worth keeping.
 | `tools/substate_graph.py` | accumulates observed transitions into `docs/substate-graph.json`, reconciles against ROM writers, **refuses to merge a run that failed its own checks** |
 | `tools/jump_tables.py` | `--find` now reports **containment** — the handler an address lives inside — bounded by `MAX_HANDLER_SPAN` so it can still answer "nowhere" |
 | `tools/re_search.py` | `--addr` now also searches the player-struct **offset** spelling, so wiki entries keyed by offset are findable |
-| `scripts/investigate_hook_point.lua` | which `MainGameLoop` instruction to hook (§2) |
+| `scripts/probes/engine/investigate_hook_point.lua` | which `MainGameLoop` instruction to hook (§2) |
 
 Two of those fixes exist because the tool answered confidently and the answer was
 an artefact of how it looked — `re_search` missing `0x117`, and `dispatch_map`
@@ -527,7 +527,7 @@ question: set the input, step, read the gate. Same for §5.3's "which of the 29
 sub-states are reachable" — that is a search, and `spec.rollout` is the move
 generator.
 
-Verified by `scripts/verify_rollout.lua` (13 checks). Tick counter climbed 59 of
+Verified by `scripts/probes/engine/verify_rollout.lua` (13 checks). Tick counter climbed 59 of
 59 steps; hash `932438073 → 932438073` with the confirmed frame unmoved; two
 rollouts from one anchor byte-identical; mashing LP diverged on 59 of 60 steps.
 Negative control: 10 real frames move the hash, so `restored` is a result rather

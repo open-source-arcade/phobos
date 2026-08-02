@@ -84,7 +84,7 @@ end
 --
 -- THE PROCESS HAS TWO WORKING DIRECTORIES, AND WHICH ONE YOU GET DEPENDS ON
 -- WHEN YOU ASK. Both halves of this were measured, not reasoned about
--- (scripts/verify_savestate_paths.lua pins the first, and the second was
+-- (scripts/probes/savestate/verify_savestate_paths.lua pins the first, and the second was
 -- established by an offscreen probe that io.open'd the same seven spellings at
 -- script-load time and again from inside a frameskip callback):
 --
