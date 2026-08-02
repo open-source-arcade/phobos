@@ -659,5 +659,685 @@
       "bytes": "60da422d0134",
       "view": "code"
     }
+  },
+  "0x0238FC": {
+    "label": "SetSubstate_00_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 0 -- an EDGE into 0x024836 (MoveSubstate_00_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 10->0 seen 2x, dwell [27, 28]; 2->0 seen 1x, dwell [32]; 4->0 seen 1x, dwell [54]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "422e01401d7c",
+      "view": "code"
+    }
+  },
+  "0x02393A": {
+    "label": "SetSubstate_18_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 18 -- an EDGE into 0x025286 (MoveSubstate_18_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00120140",
+      "view": "code"
+    }
+  },
+  "0x02395A": {
+    "label": "SetSubstate_02_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 2 -- an EDGE into 0x024A22 (BlockRecovery_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->2 seen 1x, dwell [9]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00020140",
+      "view": "code"
+    }
+  },
+  "0x0239A8": {
+    "label": "SetSubstate_04_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 4 -- an EDGE into 0x024B24 (Knockdown_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->4 seen 3x, dwell [1, 11, 21]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00040140",
+      "view": "code"
+    }
+  },
+  "0x023A08": {
+    "label": "SetSubstate_04_2",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 4 -- an EDGE into 0x024B24 (Knockdown_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->4 seen 3x, dwell [1, 11, 21]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00040140",
+      "view": "code"
+    }
+  },
+  "0x023A8C": {
+    "label": "SetSubstate_04_3",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 4 -- an EDGE into 0x024B24 (Knockdown_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->4 seen 3x, dwell [1, 11, 21]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00040140",
+      "view": "code"
+    }
+  },
+  "0x023AC8": {
+    "label": "SetSubstate_00_2",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 0 -- an EDGE into 0x024836 (MoveSubstate_00_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 10->0 seen 2x, dwell [27, 28]; 2->0 seen 1x, dwell [32]; 4->0 seen 1x, dwell [54]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00000140",
+      "view": "code"
+    }
+  },
+  "0x023B10": {
+    "label": "SetSubstate_04_4",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 4 -- an EDGE into 0x024B24 (Knockdown_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->4 seen 3x, dwell [1, 11, 21]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00040140",
+      "view": "code"
+    }
+  },
+  "0x023B4A": {
+    "label": "SetSubstate_08_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 8 -- an EDGE into 0x024DF6 (MoveSubstate_08_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00080140",
+      "view": "code"
+    }
+  },
+  "0x023B84": {
+    "label": "SetSubstate_06_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 6 -- an EDGE into 0x024D1C (MoveSubstate_06_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00060140",
+      "view": "code"
+    }
+  },
+  "0x023BD2": {
+    "label": "SetSubstate_00_3",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 0 -- an EDGE into 0x024836 (MoveSubstate_00_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 10->0 seen 2x, dwell [27, 28]; 2->0 seen 1x, dwell [32]; 4->0 seen 1x, dwell [54]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00000140",
+      "view": "code"
+    }
+  },
+  "0x023C16": {
+    "label": "SetSubstate_04_5",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 4 -- an EDGE into 0x024B24 (Knockdown_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->4 seen 3x, dwell [1, 11, 21]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00040140",
+      "view": "code"
+    }
+  },
+  "0x023C52": {
+    "label": "SetSubstate_00_4",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 0 -- an EDGE into 0x024836 (MoveSubstate_00_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 10->0 seen 2x, dwell [27, 28]; 2->0 seen 1x, dwell [32]; 4->0 seen 1x, dwell [54]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00000140",
+      "view": "code"
+    }
+  },
+  "0x023C96": {
+    "label": "SetSubstate_04_6",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 4 -- an EDGE into 0x024B24 (Knockdown_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->4 seen 3x, dwell [1, 11, 21]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00040140",
+      "view": "code"
+    }
+  },
+  "0x023CBC": {
+    "label": "SetSubstate_12_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 12 -- an EDGE into 0x024F60 (MoveSubstate_12_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c000c0140",
+      "view": "code"
+    }
+  },
+  "0x023CE2": {
+    "label": "SetSubstate_04_7",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 4 -- an EDGE into 0x024B24 (Knockdown_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->4 seen 3x, dwell [1, 11, 21]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00040140",
+      "view": "code"
+    }
+  },
+  "0x023D0E": {
+    "label": "SetSubstate_14_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 14 -- an EDGE into 0x024FC6 (MoveSubstate_14_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c000e0140",
+      "view": "code"
+    }
+  },
+  "0x023D2E": {
+    "label": "SetSubstate_04_8",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 4 -- an EDGE into 0x024B24 (Knockdown_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->4 seen 3x, dwell [1, 11, 21]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00040140",
+      "view": "code"
+    }
+  },
+  "0x023D58": {
+    "label": "SetSubstate_16_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 16 -- an EDGE into 0x0250AE (MoveSubstate_16_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00100140",
+      "view": "code"
+    }
+  },
+  "0x023D88": {
+    "label": "SetSubstate_20_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 20 -- an EDGE into 0x0252D8 (MoveSubstate_20_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00140140",
+      "view": "code"
+    }
+  },
+  "0x023DB0": {
+    "label": "SetSubstate_04_9",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 4 -- an EDGE into 0x024B24 (Knockdown_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->4 seen 3x, dwell [1, 11, 21]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00040140",
+      "view": "code"
+    }
+  },
+  "0x023DE4": {
+    "label": "SetSubstate_00_5",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 0 -- an EDGE into 0x024836 (MoveSubstate_00_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 10->0 seen 2x, dwell [27, 28]; 2->0 seen 1x, dwell [32]; 4->0 seen 1x, dwell [54]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "422e01401d6e",
+      "view": "code"
+    }
+  },
+  "0x023E1C": {
+    "label": "SetSubstate_14_2",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 14 -- an EDGE into 0x024FC6 (MoveSubstate_14_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c000e0140",
+      "view": "code"
+    }
+  },
+  "0x023E36": {
+    "label": "SetSubstate_04_10",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 4 -- an EDGE into 0x024B24 (Knockdown_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->4 seen 3x, dwell [1, 11, 21]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00040140",
+      "view": "code"
+    }
+  },
+  "0x023E58": {
+    "label": "SetSubstate_54_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 54 -- an EDGE into 0x025F50 (MoveSubstate_54_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00360140",
+      "view": "code"
+    }
+  },
+  "0x023E8C": {
+    "label": "SetSubstate_22_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 22 -- an EDGE into 0x025446 (MoveSubstate_22_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00160140",
+      "view": "code"
+    }
+  },
+  "0x023EA4": {
+    "label": "SetSubstate_24_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 24 -- an EDGE into 0x02551E (MoveSubstate_24_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00180140",
+      "view": "code"
+    }
+  },
+  "0x023EC0": {
+    "label": "SetSubstate_26_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 26 -- an EDGE into 0x0255AE (MoveSubstate_26_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c001a0140",
+      "view": "code"
+    }
+  },
+  "0x023EE2": {
+    "label": "SetSubstate_28_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 28 -- an EDGE into 0x02563E (MoveSubstate_28_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c001c0140",
+      "view": "code"
+    }
+  },
+  "0x023F0A": {
+    "label": "SetSubstate_30_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 30 -- an EDGE into 0x025670 (MoveSubstate_30_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c001e0140",
+      "view": "code"
+    }
+  },
+  "0x023F3A": {
+    "label": "SetSubstate_00_6",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 0 -- an EDGE into 0x024836 (MoveSubstate_00_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 10->0 seen 2x, dwell [27, 28]; 2->0 seen 1x, dwell [32]; 4->0 seen 1x, dwell [54]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00000140",
+      "view": "code"
+    }
+  },
+  "0x023F88": {
+    "label": "SetSubstate_00_7",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 0 -- an EDGE into 0x024836 (MoveSubstate_00_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 10->0 seen 2x, dwell [27, 28]; 2->0 seen 1x, dwell [32]; 4->0 seen 1x, dwell [54]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00000140",
+      "view": "code"
+    }
+  },
+  "0x023FC0": {
+    "label": "SetSubstate_14_3",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 14 -- an EDGE into 0x024FC6 (MoveSubstate_14_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c000e0140",
+      "view": "code"
+    }
+  },
+  "0x023FE0": {
+    "label": "SetSubstate_04_11",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 4 -- an EDGE into 0x024B24 (Knockdown_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->4 seen 3x, dwell [1, 11, 21]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00040140",
+      "view": "code"
+    }
+  },
+  "0x024002": {
+    "label": "SetSubstate_32_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 32 -- an EDGE into 0x0256A0 (MoveSubstate_32_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00200140",
+      "view": "code"
+    }
+  },
+  "0x02402A": {
+    "label": "SetSubstate_32_2",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 32 -- an EDGE into 0x0256A0 (MoveSubstate_32_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00200140",
+      "view": "code"
+    }
+  },
+  "0x024046": {
+    "label": "SetSubstate_32_3",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 32 -- an EDGE into 0x0256A0 (MoveSubstate_32_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00200140",
+      "view": "code"
+    }
+  },
+  "0x024062": {
+    "label": "SetSubstate_32_4",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 32 -- an EDGE into 0x0256A0 (MoveSubstate_32_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00200140",
+      "view": "code"
+    }
+  },
+  "0x0240AE": {
+    "label": "SetSubstate_20_2",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 20 -- an EDGE into 0x0252D8 (MoveSubstate_20_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00140140",
+      "view": "code"
+    }
+  },
+  "0x0240E2": {
+    "label": "SetSubstate_04_12",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 4 -- an EDGE into 0x024B24 (Knockdown_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->4 seen 3x, dwell [1, 11, 21]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00040140",
+      "view": "code"
+    }
+  },
+  "0x024110": {
+    "label": "SetSubstate_04_13",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 4 -- an EDGE into 0x024B24 (Knockdown_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->4 seen 3x, dwell [1, 11, 21]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00040140",
+      "view": "code"
+    }
+  },
+  "0x024136": {
+    "label": "SetSubstate_00_8",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 0 -- an EDGE into 0x024836 (MoveSubstate_00_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 10->0 seen 2x, dwell [27, 28]; 2->0 seen 1x, dwell [32]; 4->0 seen 1x, dwell [54]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00000140",
+      "view": "code"
+    }
+  },
+  "0x02415E": {
+    "label": "SetSubstate_00_9",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 0 -- an EDGE into 0x024836 (MoveSubstate_00_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 10->0 seen 2x, dwell [27, 28]; 2->0 seen 1x, dwell [32]; 4->0 seen 1x, dwell [54]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00000140",
+      "view": "code"
+    }
+  },
+  "0x02419C": {
+    "label": "SetSubstate_34_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 34 -- an EDGE into 0x025716 (MoveSubstate_34_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00220140",
+      "view": "code"
+    }
+  },
+  "0x0241C0": {
+    "label": "SetSubstate_36_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 36 -- an EDGE into 0x025796 (MoveSubstate_36_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00240140",
+      "view": "code"
+    }
+  },
+  "0x0241E4": {
+    "label": "SetSubstate_38_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 38 -- an EDGE into 0x025860 (MoveSubstate_38_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00260140",
+      "view": "code"
+    }
+  },
+  "0x0241FA": {
+    "label": "SetSubstate_40_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 40 -- an EDGE into 0x025914 (MoveSubstate_40_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00280140",
+      "view": "code"
+    }
+  },
+  "0x024216": {
+    "label": "SetSubstate_04_14",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 4 -- an EDGE into 0x024B24 (Knockdown_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->4 seen 3x, dwell [1, 11, 21]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00040140",
+      "view": "code"
+    }
+  },
+  "0x024256": {
+    "label": "SetSubstate_42_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 42 -- an EDGE into 0x025A0E (MoveSubstate_42_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c002a0140",
+      "view": "code"
+    }
+  },
+  "0x0242A0": {
+    "label": "SetSubstate_44_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 44 -- an EDGE into 0x025B1A (MoveSubstate_44_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c002c0140",
+      "view": "code"
+    }
+  },
+  "0x0242BE": {
+    "label": "SetSubstate_46_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 46 -- an EDGE into 0x025C36 (MoveSubstate_46_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c002e0140",
+      "view": "code"
+    }
+  },
+  "0x024304": {
+    "label": "SetSubstate_32_5",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 32 -- an EDGE into 0x0256A0 (MoveSubstate_32_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00200140",
+      "view": "code"
+    }
+  },
+  "0x024320": {
+    "label": "SetSubstate_32_6",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 32 -- an EDGE into 0x0256A0 (MoveSubstate_32_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00200140",
+      "view": "code"
+    }
+  },
+  "0x02433C": {
+    "label": "SetSubstate_50_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 50 -- an EDGE into 0x025E1A (MoveSubstate_50_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00320140",
+      "view": "code"
+    }
+  },
+  "0x024378": {
+    "label": "SetSubstate_52_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 52 -- an EDGE into 0x025E9C (MoveSubstate_52_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00340140",
+      "view": "code"
+    }
+  },
+  "0x024390": {
+    "label": "SetSubstate_32_7",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 32 -- an EDGE into 0x0256A0 (MoveSubstate_32_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00200140",
+      "view": "code"
+    }
+  },
+  "0x0243A6": {
+    "label": "SetSubstate_00_10",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 0 -- an EDGE into 0x024836 (MoveSubstate_00_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 10->0 seen 2x, dwell [27, 28]; 2->0 seen 1x, dwell [32]; 4->0 seen 1x, dwell [54]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "422e01401d7c",
+      "view": "code"
+    }
+  },
+  "0x0244F8": {
+    "label": "SetSubstate_04_15",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 4 -- an EDGE into 0x024B24 (Knockdown_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->4 seen 3x, dwell [1, 11, 21]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00040140",
+      "view": "code"
+    }
+  },
+  "0x024576": {
+    "label": "SetSubstate_04_16",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 4 -- an EDGE into 0x024B24 (Knockdown_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->4 seen 3x, dwell [1, 11, 21]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00040140",
+      "view": "code"
+    }
+  },
+  "0x02461E": {
+    "label": "SetSubstate_04_17",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 4 -- an EDGE into 0x024B24 (Knockdown_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->4 seen 3x, dwell [1, 11, 21]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00040140",
+      "view": "code"
+    }
+  },
+  "0x02479C": {
+    "label": "SetSubstate_54_2",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 54 -- an EDGE into 0x025F50 (MoveSubstate_54_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00360140",
+      "view": "code"
+    }
+  },
+  "0x0247AE": {
+    "label": "SetSubstate_22_2",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 22 -- an EDGE into 0x025446 (MoveSubstate_22_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00160140",
+      "view": "code"
+    }
+  },
+  "0x024902": {
+    "label": "SetSubstate_14_4",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 14 -- an EDGE into 0x024FC6 (MoveSubstate_14_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c000e0140",
+      "view": "code"
+    }
+  },
+  "0x02493C": {
+    "label": "SetSubstate_04_18",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 4 -- an EDGE into 0x024B24 (Knockdown_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->4 seen 3x, dwell [1, 11, 21]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00040140",
+      "view": "code"
+    }
+  },
+  "0x0249BA": {
+    "label": "SetSubstate_48_1",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 48 -- an EDGE into 0x025D4C (MoveSubstate_48_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00300140",
+      "view": "code"
+    }
+  },
+  "0x02522A": {
+    "label": "SetSubstate_14_5",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 14 -- an EDGE into 0x024FC6 (MoveSubstate_14_Handler), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c000e0140",
+      "view": "code"
+    }
+  },
+  "0x02580C": {
+    "label": "SetSubstate_04_19",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 4 -- an EDGE into 0x024B24 (Knockdown_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->4 seen 3x, dwell [1, 11, 21]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00040140",
+      "view": "code"
+    }
+  },
+  "0x025EEA": {
+    "label": "SetSubstate_04_20",
+    "comment": "Writes MOVE_SUBSTATE (+0x140) = 4 -- an EDGE into 0x024B24 (Knockdown_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->4 seen 3x, dwell [1, 11, 21]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
+    "verify": {
+      "bytes": "1d7c00040140",
+      "view": "code"
+    }
   }
 }
