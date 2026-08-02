@@ -1203,3 +1203,61 @@ Felicia's `own_ground_test` also had to be threaded through `decoded_for`, whose
 explicit field list silently dropped it; the slide TOTAL was right the whole
 time because the extractor applies the flag internally, so only a per-tick check
 could expose it — uniformly +1 across all thirteen of her ticks.
+
+---
+
+## 20. `[COORDINATION]` Frame durations are derivable but unverified
+
+**For whoever is running the countdown sweeps** (`verify_slide_countdown.lua`,
+§17). This is a request, not a finding, and it is written here because your rig
+already captures everything it needs.
+
+### What changed
+
+`_anim_phases` in `tools/box_tables_from_rom.py` was dead — three faults stacked
+(see `docs/measurement.md`): a missing image view, a bare `except` hiding it, and
+a wrong terminator (`+0x17 == 0xFF`, which reads `0xFF` on *every* frame). It now
+walks blocks with the `+0x01` rule (`0x40` loops and counts, `0x80` stops and
+does not) and returns **35 slots for Morrigan** as
+`slot -> (startup, active, recovery)` in ticks: `(4,3,5)`, `(5,4,20)`, `(7,3,15)`.
+
+### What is and is not established
+
+- `[MEASURED]` the terminator rule, against block lengths captured live —
+  Morrigan anim `0x47` = 9 ticks, Zabel's roll block = 20.
+- `[ROM]` the per-frame `+0x00` durations, summed.
+- `[OPEN]` **every phase triple.** Nothing has checked a startup/active/recovery
+  against a running game. They are plausible, and this project has shipped
+  plausible before.
+
+### Why your rig answers it almost for free
+
+You already sample `ANIM_FRAME_PTR` (`+0x1C`) and `ANIM_TIMER` (`+0x20`) per
+tick, and `+0x1C` identifies the *current frame record* while `+0x20` counts down
+its remaining ticks. So the observed dwell per frame record is already in your
+streams. The check is a reduction over a recording you have, not a new probe:
+
+```
+for each run of constant ANIM_FRAME_PTR in the stream:
+    observed_dwell = number of ticks it held
+    rom_duration   = byte at (that pointer) + 0x00      # data view
+    assert observed_dwell == rom_duration
+```
+
+If those agree across a block, the `+0x00` reading is confirmed and every phase
+triple derived from it follows. If they disagree, the durations are wrong and I
+would rather know before anything is published from them.
+
+### Boundaries, so we do not collide
+
+- I have not touched `anim_names_from_rom.anim_table_for`'s other seven `_rom()`
+  callers — only the two spans that cross `0x100000`. If you need the rest
+  audited, it is unclaimed.
+- `annotations-overlay.json` is now a shared write target and has already lost
+  `verify` blocks once to a wholesale rewrite. `--verify`'s **count** is the
+  tripwire: it passed on fewer claims rather than failing.
+- Per-character frame data and box tables are yours; I stopped at the mechanism.
+
+`[OPEN]` for me either way: whether `+0x0A` (attack slot) is the right splitter
+for active frames, which is what turns durations into startup/active/recovery
+rather than just a block length.
