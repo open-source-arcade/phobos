@@ -355,7 +355,7 @@ def roll_paths(idx, p0):
     return out
 
 
-def simulate_hop(y_vel, y_acc, limit=600):
+def simulate_hop(y_vel, y_acc, limit=600, own_test=False):
     """Ticks of Physics_IntegrateAndGroundTest until it reports the floor.
 
     Y_VEL += Y_ACC then Y_POS += Y_VEL, and landed iff Y_VEL < 0 AND
@@ -372,7 +372,19 @@ def simulate_hop(y_vel, y_acc, limit=600):
     for t in range(1, limit + 1):
         v += y_acc
         p += v
-        if v < 0 and p < 0:
+        if own_test:
+            # FELICIA'S OWN TEST, and it is genuinely different. Her slide
+            # phase throws away the routine's carry and re-compares:
+            #     move.w 0x3a(a6), d0 ; cmp.w 0x14(a6), d0 ; bcs <keep falling>
+            # which continues only while FLOOR_Y < Y_POS. Two differences from
+            # the shared test: no Y-velocity condition at all, and the floor is
+            # INCLUSIVE. Her arc reaches exactly p == 0 on tick 13, so the
+            # strict test says 14 and hers says 13 -- and 13 is what she
+            # measures. One tick, found only because the check carried no
+            # tolerance.
+            if p <= 0:
+                return t
+        elif v < 0 and p < 0:
             return t
     return None
 
@@ -381,7 +393,7 @@ def classify_phase(idx, lo, hi):
     """What this phase DOES: how it moves the player and how it stops."""
     out = {"integrates_x": False, "physics": False, "anim_exit": False,
            "timer_tick": False, "anims": [], "arms_timer": None,
-           "y_vel": None, "y_acc": None}
+           "y_vel": None, "y_acc": None, "own_ground_test": False}
     pc = lo
     while pc is not None and pc < hi:
         got = idx.get(pc)
@@ -392,6 +404,10 @@ def classify_phase(idx, lo, hi):
             out["integrates_x"] = True
         elif re.match(r"jsr 0x2?73e2\.l$", asm):
             out["physics"] = True
+        elif re.match(r"cmp\.w 0x14\(a6\), d0$", asm):
+            # The phase re-testing the floor ITSELF instead of branching on the
+            # carry the integrator returned. Felicia does; nobody else does.
+            out["own_ground_test"] = True
         elif re.match(r"tst\.b 0x21\(a6\)$", asm):
             out["anim_exit"] = True
         elif re.match(r"subq\.b 0x1, 0x26\(a6\)$", asm):
@@ -501,7 +517,7 @@ def extract(handler, char_ids):
     # Walk forward from the roll's next state until a phase actually moves the
     # player. The intervening phases are waits (down-timer, animation flag) and
     # are not the slide -- measuring one of those is what produced "3-5 ticks".
-    slide_state, slide, kind = None, None, None
+    slide_state, slide, kind, own_test = None, None, None, False
     # Carried forward across phases, because the phase that ARMS is often not
     # the phase that spends: Morrigan arms +0x26 in phase 4 and counts it in
     # phase 6, Felicia arms her arc in phase 2 and flies it in phase 4.
@@ -521,7 +537,7 @@ def extract(handler, char_ids):
 
         if c["physics"]:
             slide_state, kind = state, "physics"
-            slide = simulate_hop(y_vel, y_acc)
+            own_test = c["own_ground_test"]
             break
         # Lei-Lei's slide phase tests BOTH: the animation flag first, then the
         # timer. Whichever fires first ends it, so the honest answer is the
@@ -553,7 +569,7 @@ def extract(handler, char_ids):
     # it reads as a real character to anything downstream.
     for cid in [c for c in char_ids if c != 11]:
         if kind == "physics":
-            slides[cid] = simulate_hop(y_vel, y_acc)
+            slides[cid] = simulate_hop(y_vel, y_acc, own_test=own_test)
         elif kind == "timer":
             slides[cid] = armed
         elif kind == "animation":

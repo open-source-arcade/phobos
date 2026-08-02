@@ -251,7 +251,7 @@ WakeupRom.DECODED = {
     y_vel = 299593, y_acc = -42799,
     chars = {
       [7] = { -- Felicia
-        slide = 14, hurt_table = 0x1B9430,
+        slide = 13, hurt_table = 0x1B9430,
         anims = {
           getup          = { id = 0x44, block = 0x1BA486, ticks = 22, frames = 7 },
           roll_toward    = { id = 0x45, block = 0x1BA52E, ticks = 8, frames = 4 },

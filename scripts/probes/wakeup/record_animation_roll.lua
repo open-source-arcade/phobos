@@ -220,12 +220,51 @@ log(("# MEASURED slide: LANDED_STATE %d for %d ticks (rows %d..%d)")
   :format(dec.slide_state, slide, slide_start, slide_end))
 log(("#   anim pointer at slide start: 0x%06X"):format(anim_at_slide or 0))
 Dev.check(run, slide > 0, "the slide lasted a measurable number of ticks")
--- EXACT, not a tolerance. Every character measured so far reproduced its ROM
--- figure to the tick once sampling moved onto the tick clock; the historical
--- 55-vs-56 split was the old frame-clock instrument, not the game. If this
--- starts needing a tolerance, that is a finding, not a nuisance.
-Dev.check(run, dec.slide ~= nil and slide == dec.slide,
-  ("the slide matches the ROM prediction (%s predicted, %d measured)")
-    :format(tostring(dec.slide), slide))
+
+-- WHAT THE SLIDE'S LENGTH IS MEASURED FROM depends on the mechanism, and
+-- getting this wrong is worth exactly one tick per character.
+--
+--   timer, physics   the clock starts when the SLIDE PHASE does. +0x26 is only
+--                    decremented there, and the arc is only integrated there,
+--                    so the phase's own duration is the whole answer.
+--
+--   animation        the clock starts at PHASE 0, which is where
+--                    SetHurtAnimationById is called. Any phase in between --
+--                    the shared handler's one-tick wait on +0x23 -- is already
+--                    spending animation ticks. And the exit costs ONE MORE
+--                    tick than the block: ANIM_NEW_FLAG goes negative on the
+--                    tick AFTER the block's last frame is spent, and the
+--                    handler is still in the slide phase when it reads it.
+--
+-- Measured, not reasoned: Aulbath runs 1 tick of phase 4 then 24 of phase 6
+-- (25 = block 24 + 1), Gallon has no intervening phase and runs 21 of phase 4
+-- (= block 20 + 1), Lei-Lei 21 of phase 2 (= block 20 + 1). Aulbath only
+-- LOOKED exact against the bare block length because his wait tick absorbed
+-- the exit tick -- two errors of one, cancelling.
+local anim_kind = (dec.kind == "animation" or dec.kind == "anim-or-timer")
+local measured, predicted, what = slide, dec.slide, "the slide phase"
+if anim_kind then
+  local span_start = nil
+  for i, row in ipairs(rec.rows) do
+    if row.substate == 10 and (row.landed or 0) == dec.roll_next_state then
+      span_start = i; break
+    end
+  end
+  if span_start and span_start <= slide_end then
+    measured = slide_end - span_start + 1
+    predicted = dec.slide and (dec.slide + 1)
+    what = "phase 0 -> end of slide"
+    log(("# animation kind: %d ticks from LANDED_STATE %d to the end of the slide")
+      :format(measured, dec.roll_next_state))
+  end
+end
+
+-- EXACT, not a tolerance. Every character reproduces its ROM figure to the
+-- tick once sampling is on the tick clock; the historical 55-vs-56 split was
+-- the old frame-clock instrument, not the game. A tolerance of one here would
+-- have hidden all three of the mechanism differences this run found.
+Dev.check(run, predicted ~= nil and measured == predicted,
+  ("%s matches the ROM prediction (%s predicted, %d measured)")
+    :format(what, tostring(predicted), measured))
 
 Dev.finish(run)
