@@ -142,12 +142,33 @@ def anim_length(block, max_frames=24):
     return None
 
 
+def frame_durations(block, frames):
+    """Each frame's duration, in order, for the frames the slide actually spends.
+
+    Needed to answer "how much of this animation is LEFT" from a live cursor:
+    the block's total is not enough, because the game reports which frame record
+    it is on (+0x1C) and how many ticks remain of it (+0x20), and the remainder
+    is that plus every duration after it. Without the per-frame list a caller
+    can only say how long the whole thing was.
+
+    Bounded by the frame count anim_length already resolved, so this cannot walk
+    past a terminator into whatever follows the block.
+    """
+    raw = bytes(G.dump_data(block, block + 0x18 * max(frames, 1)))
+    return [raw[i * 0x18] for i in range(frames)]
+
+
 def build():
     d = {}
 
     # --- per-character handler dispatch (pattern 2: absolute -> DATA view)
-    raw = bytes(G.dump_data(ROLL_HANDLERS, ROLL_HANDLERS + 0x80))
-    handlers = [struct.unpack_from(">I", raw, i * 4)[0] for i in range(32)]
+    # Also derived: the handler table ends where Pursuit_Handlers begins.
+    # 32 today. Only ids 0..15 are real characters; the rest are read so the
+    # table's own shape is visible rather than assumed.
+    PURSUIT_HANDLERS = 0x0BD4FA
+    n_h = (PURSUIT_HANDLERS - ROLL_HANDLERS) // 4
+    raw = bytes(G.dump_data(ROLL_HANDLERS, ROLL_HANDLERS + n_h * 4))
+    handlers = [struct.unpack_from(">I", raw, i * 4)[0] for i in range(n_h)]
     d["handlers"] = handlers
 
     # --- down-time, three tables selected by roll state (through A0 -> DATA)
@@ -158,9 +179,16 @@ def build():
     }
 
     # --- airborne, per KNOCKDOWN_TYPE, by integrating the launch + bounce
-    kd = bytes(G.dump_data(KD_TYPE_RECORDS, KD_TYPE_RECORDS + 37 * 2))
+    # DERIVED, not typed. The records table runs until the kinematics table
+    # begins, so its length is a fact about the two addresses rather than a
+    # constant someone counted once. It evaluates to 37 today; written as a
+    # literal it would silently truncate or over-read the moment either address
+    # were corrected, and both are transcribed addresses. Same class of error as
+    # the hardcoded jump-table cap -- see docs/measurement.md #9.
+    n_kd = (KD_KINEMATICS - KD_TYPE_RECORDS) // 2
+    kd = bytes(G.dump_data(KD_TYPE_RECORDS, KD_TYPE_RECORDS + n_kd * 2))
     air = []
-    for t in range(37):
+    for t in range(n_kd):
         launch_rec, bounce_rec = kd[t * 2], kd[t * 2 + 1]
         air.append({
             "launch_rec": launch_rec,
@@ -220,20 +248,39 @@ def build():
                 continue
             tbl = struct.unpack_from(">I", dirs, cid * 4)[0]
             per = {}
-            want = {0x44: "getup", 0x45: "roll_toward", 0x47: "roll_away"}
-            if r["recovery"]:
-                want[r["recovery"]] = "roll_recovery"
+            # The recovery animation is the roll's id PLUS ONE, and it is
+            # DIRECTIONAL. Both idioms in the ROM agree: the shared handler
+            # loads the literals 0x46/0x48 (toward/away), and the handlers that
+            # compute it stash the roll id in +0x27 and `addq.b #1` -- same
+            # answer, arrived at differently. Deriving it rather than only
+            # scanning for literals is what gives Demitri, Gallon, Felicia,
+            # Bishamon, Q-Bee and Lei-Lei a recovery at all; their handlers
+            # compute it, so there is no literal to find.
+            #
+            # Kept PER DIRECTION because three characters disagree across it --
+            # Q-Bee by seven ticks (59 vs 52), Demitri by four, Bishamon by two.
+            # A single value would be wrong for them.
+            want = {0x44: "getup", 0x45: "roll_toward", 0x47: "roll_away",
+                    0x46: "roll_recovery_toward", 0x48: "roll_recovery_away"}
             for aid, what in want.items():
-                got = anim_length(anim_block(tbl, aid))
-                if got:
-                    per[what] = {"id": aid, "block": anim_block(tbl, aid),
-                                 "ticks": got[0], "frames": got[1]}
+                blk = anim_block(tbl, aid)
+                got = anim_length(blk)
+                # A ZERO-tick block means "this character does not use this id",
+                # not "the recovery is instantaneous". Felicia's 0x46/0x48 are
+                # both empty and her post-slide time lives in phases 10 and 12
+                # instead, so publishing 0 would understate her. Omitted, and
+                # the model withholds rather than claiming nothing follows.
+                if got and got[0] > 0:
+                    per[what] = {"id": aid, "block": blk,
+                                 "ticks": got[0], "frames": got[1],
+                                 "durations": frame_durations(blk, got[1])}
             chars[cid] = {"slide": r["slides"].get(cid), "hurt_table": tbl,
                           "anims": per}
         decoded[h] = {
             "kind": r["kind"], "slide_state": r["slide_state"],
             "roll_next_state": r["roll_next_state"], "n_phases": r["n_phases"],
-            "y_vel": r["y_vel"], "y_acc": r["y_acc"], "chars": chars,
+            "y_vel": r["y_vel"], "y_acc": r["y_acc"],
+            "own_ground_test": r.get("own_ground_test", False), "chars": chars,
         }
     d["decoded"] = decoded
     return d
@@ -345,6 +392,12 @@ def render(d):
             A("    -- hop: Y velocity %+.4f, Y acceleration %+.5f (16.16)"
               % (rec["y_vel"] / 65536.0, rec["y_acc"] / 65536.0))
             A("    y_vel = %d, y_acc = %d," % (rec["y_vel"], rec["y_acc"]))
+            # Felicia re-tests the floor herself instead of using the carry the
+            # integrator returned: no Y-velocity condition and an INCLUSIVE
+            # floor. A caller simulating the arc forward must use HER test or it
+            # is one tick long for her and only her.
+            A("    own_ground_test = %s,"
+              % ("true" if rec["own_ground_test"] else "false"))
         A("    chars = {")
         for cid in sorted(rec["chars"]):
             c = rec["chars"][cid]
@@ -352,12 +405,18 @@ def render(d):
             A("        slide = %s, hurt_table = 0x%06X,"
               % (c["slide"] if c["slide"] is not None else "nil", c["hurt_table"]))
             A("        anims = {")
-            for what in ("getup", "roll_toward", "roll_away", "roll_recovery"):
+            for what in ("getup", "roll_toward", "roll_away",
+                         "roll_recovery_toward", "roll_recovery_away"):
                 a = c["anims"].get(what)
                 if not a:
                     continue
-                A("          %-14s = { id = 0x%02X, block = 0x%06X, ticks = %d, frames = %d },"
+                A("          %-14s = { id = 0x%02X, block = 0x%06X, ticks = %d, frames = %d,"
                   % (what, a["id"], a["block"], a["ticks"], a["frames"]))
+                # Per-frame durations, so a live cursor (+0x1C frame record,
+                # +0x20 ticks left) can be turned into ticks REMAINING rather
+                # than only ticks total.
+                A("                           durations = { %s } },"
+                  % ", ".join(str(x) for x in a["durations"]))
             A("        },")
             A("      },")
         A("    },")

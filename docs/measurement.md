@@ -187,3 +187,39 @@ The generalisation worth carrying: prose that *explains away* an anomaly should
 be suspected of describing a tool artefact. The "56 aliases into another
 handler" note was accurate about what was observed and wrong about why, and it
 made the artefact look like a property of the game.
+
+### The audit that followed
+
+Fixing the jump-table cap prompted a sweep of `tools/` for the same shape. Three
+more, in descending order of how badly they could have hurt:
+
+**A bare `except` is a cap on truth.** `box_tables_from_rom._anim_phases` wrapped
+its table read in `try: ... except Exception: return {}`. It was raising
+`AmbiguousView` on every call -- `anim_table_for` reads `dumpf(0, 0x400000)`
+without naming an image view -- so the function returned `{}` for all 16
+characters, every time, since that guard was added. **Nothing published was
+wrong, because it has no callers**, and that is luck rather than design: the
+symptom read as "this character has no phase data" instead of "this code cannot
+run". The irony is the lesson -- the `AmbiguousView` guard exists precisely to
+stop a silently-wrong read, and a bare `except` converted it straight back into
+silence one layer up. It now raises with the reason.
+
+**A runaway guard reported as a length.** The same file walked animation frames
+with `for i in range(64)` and a `+0x17 == 0xFF` terminator. A block that never
+terminated fell out of the loop and still contributed a startup/active/recovery
+triple, summed over 64 frames of whatever followed in ROM -- in a function
+careful enough to drop slots whose own animations disagree. It now distinguishes
+"terminated" from "ran out" and reports the latter.
+
+**Right numbers, underived.** `wakeup_tables_from_rom` used `37` knockdown-type
+records and `32` roll-handler slots. Both are correct -- and both are exactly the
+distance to the next known table (`(KD_KINEMATICS - KD_TYPE_RECORDS) / 2` and
+`(Pursuit_Handlers - Roll_Handlers) / 4`). Written as literals they would have
+silently truncated or over-read the moment either address were corrected, and
+both are transcribed addresses. Now derived; `--check` confirms the output is
+byte-identical.
+
+The pattern across all four: **the number was never wrong at the moment it was
+written.** Each was a reasonable value that stopped being tied to the thing it
+described. Prefer a bound you can derive from two addresses over a constant you
+counted once, and when you must cap, make reaching the cap a reportable event.

@@ -664,25 +664,54 @@ def _anim_phases(char_id: int) -> dict[int, tuple[int, int, int]]:
     from anim_names_from_rom import anim_table_for
     d = g.dump_data(0x0BCEFA, 0x0BCEFA + NUM_ENTRIES * 4)
     tbl = _u32(d, char_id * 4)
+    # DO NOT RESTORE THE BARE `except Exception: return {}` THAT WAS HERE.
+    # It swallowed an AmbiguousView raised by anim_table_for -- which calls
+    # dumpf(0, 0x400000) without saying which image view it wants -- so this
+    # function returned {} for all 16 characters, every time, since the view
+    # guard was added. Nothing published was wrong, because it has no callers;
+    # the cost was that it looked like "this character has no phase data"
+    # instead of "this code cannot run".
+    #
+    # The irony is the point: the AmbiguousView guard exists precisely to stop
+    # a silently-wrong read, and a bare except converted it straight back into
+    # silence one layer up. An exception you catch without reporting is the
+    # same failure as a cap you print as a count -- docs/measurement.md #9.
     try:
         ptrs = list(dict.fromkeys(anim_table_for(tbl)))
-    except Exception:
-        return {}
+    except Exception as exc:
+        raise RuntimeError(
+            f"_anim_phases({char_id:#04x}) cannot read the animation table at "
+            f"0x{tbl:06X}: {type(exc).__name__}: {exc}. anim_table_for must be "
+            f"given an explicit image view before this function can work."
+        ) from exc
     if not ptrs:
         return {}
     lo, hi = min(ptrs) - 0x40, max(ptrs) + 0x4000
     anim = g.dump_data(lo, hi)
     res: dict[int, tuple[int, int, int]] = {}
+    unterminated = 0
     for pt in ptrs:
         dur, slot = [], []
-        for i in range(64):                       # cap; frames terminate at +0x17 == 0xFF
+        # 64 is a RUNAWAY GUARD, not the length. Blocks end at +0x17 == 0xFF,
+        # and a block that does not is not a short block -- it is a pointer we
+        # have misread. Reaching the guard used to fall out of the loop and
+        # contribute a startup/active/recovery triple summed over 64 frames of
+        # whatever followed in ROM: a clean, plausible, entirely invented answer,
+        # in a function that is otherwise careful enough to drop slots its own
+        # animations disagree about. See docs/measurement.md #9.
+        terminated = False
+        for i in range(64):
             fr = anim[pt + i * 24 - lo: pt + i * 24 + 24 - lo]
             if len(fr) < 24:
                 break
             dur.append(fr[0x00])
             slot.append(fr[0x0A])
             if fr[0x17] == 0xFF:
+                terminated = True
                 break
+        if not terminated:
+            unterminated += 1
+            continue
         act = [i for i, sl in enumerate(slot) if sl]
         if not act:
             continue
@@ -704,10 +733,16 @@ def _anim_phases(char_id: int) -> dict[int, tuple[int, int, int]]:
             dropped += 1
     if dropped:
         _AMBIGUOUS[char_id] = dropped
+    if unterminated:
+        # Reported, never swallowed: an unterminated block means a misread
+        # pointer, and staying silent about it is what would let the number of
+        # moves we describe quietly shrink.
+        _UNTERMINATED[char_id] = unterminated
     return out
 
 
 # slot -> how many characters had a slot used by animations that disagreed.
+_UNTERMINATED: dict[int, int] = {}
 _AMBIGUOUS: dict[int, int] = {}
 
 _CODE_FOR = {0: "BU", 1: "DE", 2: "GA", 3: "VI", 4: "ZA", 5: "MO", 6: "AN",
