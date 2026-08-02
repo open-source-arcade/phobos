@@ -796,3 +796,37 @@ their `LANDED_STATE` progression rather than trust the duration.
 **Four characters never enter phase 6 at all.** The probe reports this as a
 failure with a reason rather than recording a zero, which is the difference
 between "no slide" and "no measurement".
+
+---
+
+## 16. Two corrections, and how to tell the roll down-time tables apart
+
+`[ROM]` 2026-08-02, all off-emulator
+(`tools/rewrite_annotations_hw.py --tables` / `--verify`).
+
+**The two ROLL down-time tables differ at exactly one index.** §11 recorded that
+both read 9 for hit type 73, "so a run against that hit cannot tell them apart",
+and left it there. Rendering all three tables side by side shows why, and gives
+the way out:
+
+```
+0x028BE0 no-roll   10 10 10  7 10 10 ...   (10 everywhere except index 3)
+0x028C40 roll A     9  9  9  6  9  9 ...
+0x028CA0 roll B     9  9  9  2  9  9 ...
+```
+
+A and B are byte-identical at **every** index except **3**, where A reads 6 and
+B reads 2. So a knockdown of `GET_HIT_TYPE` **3** discriminates the branches;
+the sweep everything was measured on (type 73) never can. That is the run to
+make before claiming anything about `ROLL_FACING_NORM`'s two branches.
+
+**The `moveq #0,d0` prologue belongs to Gallon and Q-Bee**, not Felicia and
+Lei-Lei. An earlier note recorded the wrong pair. Verified from the bytes:
+`0x0334A2` and `0x04A6FA` begin `7000 102e 0007`, every other handler begins
+`102e 0007 323b`.
+
+**`0x008E5E` is `andi.w #0x001F` — mod 32.** Ghidra's comment on that
+instruction says `% (frameskip_pattern.length() - 1)`, which reads as 31 and
+yields 8/31 = 0.258 for a rate that is really 8/32 = 0.250. The instruction wins
+over the comment; this one cost an afternoon and is now corrected in the
+annotation overlay, so the debugger no longer tells the wrong story.
