@@ -56,11 +56,23 @@ local Observers = require 'scripts.state.observers'
 local Recorder  = require 'scripts.dev.recorder'
 local Scenario  = require 'scripts.dev.scenario'
 
--- The five real characters on handler 0x024EA4, slug -> char_id. Slot 11 is
--- Random Select, not a fighter, and its hurt-table pointer aliases Zabel's --
--- iterating the handler group without excluding it produces a sixth row of
--- Zabel's data wearing another name.
-local SHARED = { zabel = 4, anakaris = 6, aulbath = 9, sasquatch = 10, jedah = 15 }
+-- THE WHOLE CAST, slug -> char_id. Slugs are the savestate spellings, which is
+-- why lei-lei and q-bee lose their hyphens here.
+--
+-- Id 11 (Random Select) is deliberately absent: it is a select-screen slot, not
+-- a fighter, and its hurt-table pointer ALIASES Zabel's. Iterating the roll
+-- handler table without excluding it yields a sixth row of Zabel's data wearing
+-- another name.
+--
+-- Opened up from the five animation-driven characters to all fifteen because
+-- the ROM extractor refuses nine of the eleven handlers -- but a live capture
+-- does not need the extractor. Measuring is available where decoding is not.
+local CHARS = {
+  bulleta = 0, demitri = 1, gallon = 2, victor = 3, zabel = 4,
+  morrigan = 5, anakaris = 6, felicia = 7, bishamon = 8, aulbath = 9,
+  sasquatch = 10, qbee = 12, leilei = 13, lilith = 14, jedah = 15,
+}
+local SHARED = CHARS   -- name kept for the gates below
 
 local want = (os.getenv("VSAV_ROLL_CHAR") or "zabel"):lower()
 
@@ -94,7 +106,7 @@ log(("# requested '%s' (expect char_id %s); loaded P1 char_id %d (attacker is P2
 --    answer we already have and whose block cannot discriminate H1 from H2. A
 --    re-confirmation of the anchor would read exactly like a new result.
 Dev.check(run, SHARED[want] ~= nil,
-  ("'%s' is one of the five on handler 0x024EA4"):format(want))
+  ("'%s' is a known character slug"):format(want))
 Dev.check(run, defender_id == SHARED[want],
   ("the LOADED character is the one requested (wanted %s = id %s, got id %d)")
     :format(want, tostring(SHARED[want]), defender_id))

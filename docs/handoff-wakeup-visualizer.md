@@ -129,8 +129,9 @@ kind = animation  0x024EA4, shared by ids 4, 6, 9, 10, 11, 15
                   exits when ANIM_NEW_FLAG goes negative. Slide = ANIMATION.
 ```
 
-**Measured: Zabel slides 20 ticks against Morrigan's 24.** Slide length is
-per-character; no single constant covers the cast. Id 11 in that group is
+**Slide is one animation CYCLE — first terminator wins**, and it is measured
+for the whole cast (§15 of `wakeup-decoded.md`): 24 for most, 20 for Zabel,
+28 for Bishamon, whose handler the ROM extractor could not read at all. Id 11 in that group is
 Random Select — a select-screen slot, not a fighter — so the shared handler
 serves five real characters: Zabel, Anakaris, Aulbath, Sasquatch, Jedah.
 
@@ -138,24 +139,14 @@ serves five real characters: Zabel, Anakaris, Aulbath, Sasquatch, Jedah.
 
 ## 4. What to do next, in order of value
 
-1. **One capture of Aulbath's roll, to settle the slide for four characters.**
-   ~~Sum Zabel's block offline~~ — **done**, see `wakeup-decoded.md` §14. His
-   block `0x16E37A` sums to exactly the measured 20, and the mechanism is now
-   known: frame flag `0x80` is the sign bit `ANIM_NEW_FLAG` goes negative on,
-   and it stops the slide without spending its own frame.
-
-   It did **not** generalise. Zabel's block has one segment, so "one cycle" and
-   "run to the `0x80`" are the same number for him and differ for everyone else
-   (24 vs 27–90). H1 (one cycle) gives a uniform **24** — exactly the literal
-   Morrigan's timer hardcodes, which is a good story and not a measurement.
-   **Run Aulbath**: 24 vs 90 cannot be mistaken for sampling noise. The probe
-   is parameterised — `VSAV_ROLL_CHAR=aulbath` — and gates on the LOADED
-   character matching the requested one, so an env var that does not survive
-   Wine fails by name instead of silently re-confirming Zabel.
-   Do **not** pick Jedah (24 vs 27 — three ticks, inside known frame-boundary
-   artefact range) and do not pick Anakaris (unique anti-pursuit wakeup; his
-   block is three `0x40` segments, so he is the likeliest exception, not a
-   representative).
+1. **Chase the three suspect readings** (Bulleta 5, Victor 4, Felicia 3) and
+   the four characters that never enter phase 6 (Demitri, Gallon, Q-Bee,
+   Lei-Lei). ~~Settle the animation-driven slide~~ — **done**, and then some:
+   the slide is now measured for the whole cast (`wakeup-decoded.md` §15).
+   The clean results all enter phase 6 at row 141; the three suspects enter at
+   157-165 and leave after 3-5 ticks, so they are reaching `LANDED_STATE 6` by
+   some other path. Dump their `LANDED_STATE` progression rather than trusting
+   the duration. `VSAV_ROLL_CHAR=<slug>` selects any of the fifteen.
 2. **Unblock the remaining nine handlers.** Two failure reasons, both real:
    `phase 4 arms 0 timers and phase 6 does not integrate` (4 handlers — likely a
    THIRD kind, decode one to find out) and `table too short` (4 handlers, whose

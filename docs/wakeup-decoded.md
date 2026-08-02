@@ -730,3 +730,69 @@ to be him.
 
 Until a discriminating capture exists, the model publishes a slide length for
 **Zabel only**.
+
+---
+
+## 15. The slide, measured for the whole cast
+
+`[MEASURED]` 2026-08-02, `scripts/probes/wakeup/record_animation_roll.lua`,
+one capture per character, 190/190 ticks each.
+
+### §14's open question is settled: the slide is ONE CYCLE
+
+Aulbath measured **24**. H1 (first terminator) predicted 24; H2 (run to the
+`0x80`) predicted 90. Not confusable.
+
+The rule is now anchored on **both** terminator branches, which is what makes it
+a rule rather than a coincidence:
+
+| character | block | terminator | predicted | measured |
+|---|---|---|---|---|
+| Zabel | `0x16E37A` | `0x80` (no `0x40` at all) | 20 | **20** |
+| Aulbath | `0x1DDFA8` | `0x40` at frame 12 | 24 | **24** |
+| Anakaris | `0x18D762` | `0x40` at frame 8 | 24 | **24** |
+| Sasquatch | `0x1F2D32` | `0x40` | 24 | **24** |
+| Jedah | `0x24B1F0` | `0x40` | 24 | **24** |
+
+Every live "anim pointer at slide start" matched the ROM-derived block address
+exactly — ROM and capture agree on *where*, not just *how long*.
+
+**Anakaris follows the rule.** His block genuinely is unusual — three
+`0x40`-terminated segments where Zabel has one — but the slide ends at the
+*first* segment, so the extra structure never comes into play. A unique
+anti-pursuit wakeup move does not imply a unique roll slide.
+
+### Two handlers the extractor decoded, both now confirmed live
+
+- `0x039112` Morrigan — **24**, and measuring her through this probe reproduces
+  the value from the independent `verify_roll_timeline.lua` rig. That is the
+  control for the whole table below.
+- `0x04DB5A` Lilith — extractor said `kind = timer, slide = 24`; measured
+  **24**. This handler had never been run before.
+
+### The cast, and the honest split
+
+| slide | characters | handler |
+|---|---|---|
+| 20 | Zabel | `0x024EA4` |
+| 24 | Morrigan, Lilith | timer (`0x039112`, `0x04DB5A`) |
+| 24 | Anakaris, Aulbath, Sasquatch, Jedah | `0x024EA4` |
+| **28** | Bishamon | `0x042F2E` — extractor REFUSED this one; measured anyway |
+| *no phase 6* | Demitri, Gallon, Q-Bee, Lei-Lei | own handlers |
+| *suspect* | Bulleta 5, Victor 4, Felicia 3 | own handlers |
+
+**Bishamon at 28 is new data from a handler the ROM extractor could not read.**
+Measuring is available where decoding is not, which is the argument for keeping
+both routes.
+
+**The three short readings are NOT published as slides `[OPEN]`.** Every clean
+result above enters phase 6 at row 141; Bulleta and Victor enter at row 165 and
+Felicia at 157, then leave after 3-5 ticks. A different entry row means a
+different sequence, not a shorter slide — most likely `LANDED_STATE 6` is being
+reached by another path for these three. The `ROLL_DIRECTION` check passes for
+them, so "did they roll" is not the discriminator; the next step is to dump
+their `LANDED_STATE` progression rather than trust the duration.
+
+**Four characters never enter phase 6 at all.** The probe reports this as a
+failure with a reason rather than recording a zero, which is the difference
+between "no slide" and "no measurement".
