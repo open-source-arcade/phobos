@@ -656,3 +656,77 @@ reason the difference surfaced rather than being averaged away.
 - **Nine handlers remain undecoded**: four report `phase 4 arms 0 timers and
   phase 6 does not integrate` — probably a THIRD kind — and four have dispatch
   tables yielding fewer than four in-range targets.
+
+---
+
+## 14. The animation-driven slide: the block summed, and the flag that ends it
+
+`[ROM]`+`[MEASURED]`, 2026-08-02. Answers §13's open item for Zabel, and
+replaces its framing — the question was "is 20 one cycle or several", and the
+mechanism turns out not to be a cycle count at all.
+
+### Two frame-flag terminators, with different arithmetic
+
+Frame records are `0x18` bytes, `{duration, flags}`. Both terminators verified
+against blocks whose length was known from another direction:
+
+| flag | meaning | its own duration |
+|---|---|---|
+| `0x40` | loop back to the block's start | **counts** |
+| `0x80` | stop — the sign bit of the flag byte | **does not count** |
+
+`0x80` is the mechanism the animation-driven handler branches on: phase 6
+slides while `ANIM_NEW_FLAG` is **non-negative**, and `0x80` is that byte's sign
+bit. The frame carrying it is never spent sliding, which is why its duration is
+excluded.
+
+Zabel's roll block `0x16E37A` is `4/00 4/00 4/00 4/00 4/00 4/80` — five frames
+of 4 before the stop flag. **20 ticks, exactly the measured slide.** The block's
+full extent is 24 (six frames); the slide is 20 because it ends *at* the `0x80`
+frame rather than after a complete pass.
+
+Cross-check that makes this more than arithmetic: `anim_block(Zabel, 0x47)`
+resolves to `0x16E37A`, which **is** the pointer observed live at slide start.
+ROM-derived and measured agree on the address as well as the count.
+
+This also fixed a latent bug in `tools/wakeup_tables_from_rom.py`: `anim_length`
+only terminated on `0x40`, so a block ending in `0x80` fell out of the loop and
+returned the sum of 24 frames of whatever followed it — **348** for Zabel, a
+clean plausible number for a question with no answer. It now returns `None`
+when neither terminator appears. The committed table is unchanged (`--check`
+passes), so no previously published value depended on the bug.
+
+### The other four are NOT settled, and the numbers say why `[OPEN]`
+
+Zabel's block has a single segment, so "one cycle" and "run to the `0x80`" are
+the *same number* for him. He cannot discriminate the two hypotheses. Every
+other character on this handler has `0x40` loop-backs before the `0x80`:
+
+| character | block | H1: first segment | H2: run to `0x80` |
+|---|---|---|---|
+| Zabel | `0x16E37A` | **20** | **20** ← the only anchor |
+| Anakaris | `0x18D762` | 24 | 71 |
+| Aulbath | `0x1DDFA8` | 24 | 90 |
+| Sasquatch | `0x1F2D32` | 24 | 44 |
+| Jedah | `0x24B1F0` | 24 | 27 |
+
+H1 returning a uniform **24** — precisely the literal Morrigan's timer-driven
+handler hardcodes — is a coherent story: two implementations, one intent, with
+Zabel the outlier at 20. H2's 27–90 spread is implausible for a roll. That is
+**circumstantial and unmeasured**, and this repo has published a plausible
+uniform table before and been wrong.
+
+**The discriminating run: Aulbath.** 24 vs 90 cannot be confused with sampling
+noise, and he carries no known special case. Jedah is the *worst* choice
+despite being closest to hand — 24 vs 27 is three ticks, inside the range a
+frame-boundary artefact already produces. `scripts/probes/wakeup/record_zabel_roll.lua`
+does exactly this run; only its savestate and expected `char_id` need changing.
+
+**Anakaris is a poor representative** and should not be the test: he has a
+unique anti-pursuit wakeup move, and his block is three `0x40`-terminated
+segments rather than one — consistent with a sequence rather than a roll. If
+any character on this handler turns out not to follow the shared rule, expect it
+to be him.
+
+Until a discriminating capture exists, the model publishes a slide length for
+**Zabel only**.

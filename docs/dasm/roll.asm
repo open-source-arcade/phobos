@@ -434,11 +434,16 @@
 ;     move.b #2,0x7(a6)            on exit -> phase 2, the shared getup tail
 ;     moveq  #0x48,d0              recovery animation (Morrigan's is 0x46)
 ;
-; [OPEN] AND IT MATTERS: "as long as the animation" is not yet a number.
-; Frame flag 0x40 is a LOOP-BACK, not an end marker -- Morrigan's no-tech pose
-; was measured running 18 ticks over a 6-tick block, three cycles. So the
-; 20-tick Zabel slide may be one cycle of his roll animation or several.
-; His animation pointer at slide start was 0x16E37A; summing that block's
-; frame durations and comparing against 20 settles it with no emulator run.
-; Until then the model must not publish a slide length for these five
-; characters, and does not.
+; [MEASURED] for Zabel, [OPEN] for the other four -- see wakeup-decoded.md #14.
+; The flag this phase branches on is the frame record's sign bit: 0x80 stops
+; the slide (and its own duration is NOT spent), while 0x40 is a loop-back
+; whose duration DOES count. Zabel's block 0x16E37A is 4/00 x5 then 4/80 --
+; 20 ticks, exactly the measured slide, and that block address is the pointer
+; observed live at slide start.
+;
+; It does not generalise yet. Zabel's block has ONE segment, so "one cycle"
+; and "run to the 0x80" are the same number for him; every other character
+; here has 0x40 loop-backs first, where the two hypotheses give 24 vs 27..90.
+; Aulbath discriminates them best (24 vs 90). Anakaris is the worst witness --
+; unique anti-pursuit wakeup, and a block of three 0x40 segments.
+; The model publishes a slide length for Zabel only.

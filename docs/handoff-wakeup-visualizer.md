@@ -137,12 +137,23 @@ serves five real characters: Zabel, Anakaris, Aulbath, Sasquatch, Jedah.
 
 ## 4. What to do next, in order of value
 
-1. **Settle the animation-driven slide length, offline.** Zabel's animation
-   pointer at slide start was `0x16E37A`. Sum that block's frame durations and
-   compare with the measured 20. If 20 is one cycle, the model can compute the
-   slide for all five characters from their own hurt tables and no further
-   emulator runs are needed. **Do not assume one cycle** — flag `0x40` is a
-   loop-back, and Morrigan's no-tech pose ran three cycles of a 6-tick block.
+1. **One capture of Aulbath's roll, to settle the slide for four characters.**
+   ~~Sum Zabel's block offline~~ — **done**, see `wakeup-decoded.md` §14. His
+   block `0x16E37A` sums to exactly the measured 20, and the mechanism is now
+   known: frame flag `0x80` is the sign bit `ANIM_NEW_FLAG` goes negative on,
+   and it stops the slide without spending its own frame.
+
+   It did **not** generalise. Zabel's block has one segment, so "one cycle" and
+   "run to the `0x80`" are the same number for him and differ for everyone else
+   (24 vs 27–90). H1 (one cycle) gives a uniform **24** — exactly the literal
+   Morrigan's timer hardcodes, which is a good story and not a measurement.
+   **Run Aulbath**: 24 vs 90 cannot be mistaken for sampling noise. Swap the
+   savestate and expected `char_id` in
+   `scripts/probes/wakeup/record_zabel_roll.lua`; nothing else changes.
+   Do **not** pick Jedah (24 vs 27 — three ticks, inside known frame-boundary
+   artefact range) and do not pick Anakaris (unique anti-pursuit wakeup; his
+   block is three `0x40` segments, so he is the likeliest exception, not a
+   representative).
 2. **Unblock the remaining nine handlers.** Two failure reasons, both real:
    `phase 4 arms 0 timers and phase 6 does not integrate` (4 handlers — likely a
    THIRD kind, decode one to find out) and `table too short` (4 handlers, whose

@@ -105,19 +105,34 @@ def anim_block(table_base, anim_id):
 def anim_length(block, max_frames=24):
     """Summed frame durations. Frame records are 0x18 bytes: {duration, flags}.
 
-    Flag 0x40 terminates -- and its own duration COUNTS, which was settled by
-    measurement (an 18-tick observation over a 6-tick block is exactly three
-    cycles) rather than by reasoning about Animate_Frame.
+    TWO terminators, with DIFFERENT arithmetic. Both verified against blocks
+    whose length was already known from another direction:
+
+      0x40  loop back. Its own duration COUNTS.
+            Morrigan 0x45 = 2+2+2+3 = 9, 0x46 = 4*5 = 20. Settled by
+            measurement (an 18-tick observation over a 6-tick block is exactly
+            three cycles), not by reasoning about Animate_Frame.
+      0x80  stop -- this is the sign bit of the flag byte, and the
+            animation-driven roll handler branches on ANIM_NEW_FLAG going
+            NEGATIVE. Its duration does NOT count, because the handler tests
+            the flag before spending that tick sliding.
+            Zabel's roll block = 4*5 = 20, matching a measured 20.
+
+    Returns (ticks, frames), or None when NEITHER terminator appears within
+    max_frames. That case used to fall out of the loop and return the sum of 24
+    frames of whatever followed the block -- 348 ticks for Zabel, a clean
+    plausible number for a question that has no answer.
     """
     raw = bytes(G.dump_data(block, block + 0x18 * max_frames))
-    total, frames = 0, 0
+    total = 0
     for i in range(max_frames):
         dur, flg = raw[i * 0x18], raw[i * 0x18 + 1]
+        if flg & 0x80:
+            return total, i          # stop: this frame's duration is not spent
         total += dur
-        frames += 1
         if flg & 0x40:
-            break
-    return total, frames
+            return total, i + 1      # loop: it is
+    return None
 
 
 def build():
