@@ -270,7 +270,7 @@ MemoryMap.Player = {
   -- cursor advances -- confirmed live by a write-hook (one writer, every firing on a
   -- frame boundary).
   ANIM_FRAME_B2          = 0x022, -- byte 2 of the frame record; an X displacement in some move code (0x040C98 adds it to X_POS)
-  ANIM_FRAME_MARK        = 0x023, -- byte 3 of the frame record. A per-frame MARKER that wakeup phases wait on: Q-Bee's roll recovery and get-up run until it goes NEGATIVE (0xFF), Felicia's get-up until it reaches ZERO. Reading the frames out of ROM reproduces all three exactly -- Q-Bee get-up 15, recovery 16, Felicia get-up 10. Tested 503 times across the code region and cleared 200; what it MARKS beyond "this phase ends here" is [OPEN]
+  ANIM_FRAME_MARK        = 0x023, -- byte 3 of the frame record: a per-frame CUE with NO single global meaning -- the consuming state decides. Used one-shot: 603 reads against 204 clr.b consumptions and only ~13 direct writes, and the shared-engine consumers (0x026A3A, 0x026C5E) show the idiom exactly -- test, act, then clr.b to consume. It is NOT a boolean: 8 distinct values across hurt animations (96.9% zero) but 84 across the main table, read by 487 different routines. In the WAKEUP handlers it means "this phase ends here": Q-Bee's roll recovery and get-up run until it goes negative (0xFF), Felicia's get-up until it reaches zero, and reading the frames from ROM reproduces all three exactly (15, 16, 10). What specific values mean in ATTACK animations is [OPEN]
 
   -- FIELDS INSIDE THE 24-BYTE ANIMATION FRAME ENTRY that ANIM_FRAME_PTR points
   -- at -- NOT player-struct offsets. Grouped here because that is where a

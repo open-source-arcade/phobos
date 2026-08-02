@@ -1501,5 +1501,11 @@
       "bytes": "4ed070004e75",
       "view": "code"
     }
+  },
+  "0x026A3A": {
+    "label": "Consume_AnimFrameMark",
+    "comment": "The shared-engine idiom for player +0x23, the animation frame record's byte 3: `tst.b 0x23(a6)` / act / `clr.b 0x23(a6)`. It is a ONE-SHOT per-frame cue -- 603 reads against 204 clears and only ~13 direct writes across the ROM -- loaded with the duration and flags by 0x027EEC and consumed by whoever polls it. Here: advance LANDED_STATE to 2, clear DASH_ATTACK (+0x175), clear the cue. 0x026C5E is the same idiom again. The byte has NO single global meaning: 8 distinct values across hurt animations but 84 across the main table, read by 487 different routines, nearly all per-character move code.",
+    "override": true,
+    "source": "phobos docs/wakeup-decoded.md, investigate_flag_23.lua"
   }
 }

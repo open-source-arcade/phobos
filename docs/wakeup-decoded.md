@@ -1567,3 +1567,55 @@ fifteen characters.** Nothing in the roll or get-up is withheld any more.
 `[OPEN]` — what the marker MARKS. "This phase ends here" is what it is *used*
 for; whether it also means something to the sprite or hit code is unknown, and
 it is read 503 times across the ROM.
+
+### What the marker marks: nothing globally — the consuming state decides
+
+`[ROM]` + `[MEASURED]` 2026-08-02. Narrows the `[OPEN]` above rather than
+closing it, and the narrowing is the useful part.
+
+**It is used ONE-SHOT.** Across the whole code region, `+0x23` is
+
+```
+603  reads     (549 tst.b + 54 move.b -> d0)
+204  clears    (clr.b -- consumption)
+ 13  direct writes from code
+```
+
+and the shared-engine consumers show the idiom outright:
+
+```
+0x026A3A / 0x026C5E   tst.b 0x23(a6) ; beq skip
+                      move.b #2, 0x7(a6)    ; act on it
+                      clr.b  0x175(a6)
+                      clr.b  0x23(a6)       ; CONSUME
+```
+
+Set by the frame load, polled, acted on, cleared. A per-frame event cue.
+
+**It is not a boolean, and it has no single meaning.**
+
+| table | frames zero | distinct values |
+|---|---|---|
+| hurt (`0xBCF7A`) | 96.9% | **8** |
+| main (`0xBCE7A`) | 77.9% | **84** |
+
+Eight values across every hurt animation but eighty-four across the attack and
+movement animations, read by **487 distinct routines** — almost all of them
+per-character move code, with only seven genuine references in the shared
+engine. So the byte is a general-purpose per-frame parameter that each state
+machine interprets for itself. Asking "what does the marker mean" has no single
+answer, and that *is* the answer.
+
+In the wakeup handlers it means **"this phase ends here"**, which is why reading
+the frames from ROM reproduces Q-Bee's 15 and 16 and Felicia's 10 exactly.
+
+`[OPEN]`, now much narrower: what specific values mean **inside attack
+animations**. The 84-value spread there is where any further meaning lives, and
+it is a hitbox/move-code question rather than a wakeup one.
+
+**A scanning trap worth knowing.** Searching for the word `0x0023` after an
+opcode whose low six bits are `0x2E`/`0x2C`/`0x2B` finds `(d16,An)` effective
+addresses — but also catches `cmpi.b #0x23, 0x54(a6)`, where `0x23` is the
+IMMEDIATE and the real offset is `0x54`. Exactly one site in the ROM
+(`0x024448`, comparing `GET_HIT_TYPE`) is that false positive; it was initially
+counted as a shared-engine reader.
