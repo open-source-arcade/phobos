@@ -1,101 +1,117 @@
 --[[
-  Put a real knockdown on the VSAV Timeline strip, then leave the game running
-  so the panel can be looked at.
+  Put a real knockdown on the VSAV Timeline strip, then idle so the panel can
+  be looked at.
 
-  Not a test -- there is no marker and it never finishes. It exists because a
-  panel screenshot taken on a bare `lemalta launch` shows every field as zero
-  (no match is loaded), and a zero read outside a match says nothing about what
-  a label means inside one. That mistake was made once already.
+  Not a test: it emits its marker and then never finishes, because the point is
+  to leave the machine sitting in a state worth inspecting.
 
-  Deliberately self-contained: no `require`. A plain `launch --lua` does not
-  necessarily get the harness's package.path, and the joypad-key discovery is
-  twenty lines, so inlining it removes a failure mode rather than adding one.
+  WHY IT EXISTS. A panel screenshot taken on a bare `lemalta launch` shows
+  every field as zero -- no match is loaded -- and a zero read outside a match
+  says nothing about what a label means inside one. That mistake was made here
+  once, and nearly cost a label change made on the strength of it.
 
-    lemalta launch --lua scripts/drive_knockdown_for_panel.lua
+  WHY IT DERIVES FROM THE HARNESS. An earlier version of this file inlined
+  joypad-key discovery, the savestate load and the game-speed pin, on a guess
+  that `require` would not resolve under `lemalta launch --lua`. The guess was
+  wrong: package.path already carries phobos/scripts, and harness, situation,
+  memory-map and joypad-keys all load fine there. The inlined speed pin is also
+  what let the first run go out at the rig's default game_speed 6 -- turbo --
+  where the recorder reported a fifth of the game's ticks as never sampled and
+  the strip was read as broken when it was showing frameskip.
+
+  Dev.begin gives the savestate, normal speed, infinite time, key discovery and
+  the preconditions in one call. Dev.hold keeps the speed and timer pinned
+  while idling, which matters precisely because this script outlives a round.
 ]]
+local Dev = require 'scripts.dev.harness'
+local Situation = require 'scripts.dev.situation'
+local MemoryMap = require 'scripts.state.memory-map'
 
-local P1, P2 = 0xFF8400, 0xFF8800
-local X_POS  = 0x10
-local SPEED  = 0xFF8116   -- game_speed; 0 draws every tick, higher skips
+local run = Dev.begin{
+  title = "drive a knockdown, then idle with it on the strip",
+  log = "drive_knockdown_for_panel.log", marker = "PANEL_READY",
+  savestate = "../dev-scripts/savestates/vsavj_p1_demitri.fs",
+  require = { character = { [1] = "DE" }, in_match = true, inputs = true },
+}
+if not run then return end
+local log = run.log
+local k = run.keys
 
--- Same matching rules as scripts/utilities/joypad-keys.lua: the player tag is
--- matched CASE-INSENSITIVELY, because FBNeo names keys "P2 Weak Punch" and a
--- lowercase find silently fell back to P1's pad once.
-local function discover(player)
-  local keys = {}
-  local ok, t = pcall(joypad.get, player)
-  if not ok or type(t) ~= "table" then return keys end
-  local names = {}
-  for k in pairs(t) do names[#names + 1] = k end
-  table.sort(names)
-  local WANT = {
-    up = "Up", down = "Down", left = "Left", right = "Right",
-    lp = "Weak Punch", mp = "Medium Punch", hp = "Strong Punch",
-    lk = "Weak Kick",  mk = "Medium Kick",  hk = "Strong Kick",
-  }
-  local tag = "p" .. tostring(player)
-  for role, suffix in pairs(WANT) do
-    for _, n in ipairs(names) do
-      if n:sub(-#suffix) == suffix and n:lower():find(tag, 1, true) then
-        keys[role] = n; break
-      end
-    end
-  end
-  return keys
-end
+local P = MemoryMap.Player
+local P1, P2 = MemoryMap.P1_BASE, MemoryMap.P2_BASE
 
 local function gap()
-  return math.abs(memory.readword(P1 + X_POS) - memory.readword(P2 + X_POS))
+  return math.abs(memory.readword(P1 + P.X_POS) - memory.readword(P2 + P.X_POS))
 end
-local function toward(k)
-  return (memory.readword(P1 + X_POS) <= memory.readword(P2 + X_POS)) and k.right or k.left
+local function toward()
+  return (memory.readword(P1 + P.X_POS) <= memory.readword(P2 + P.X_POS))
+     and k.right or k.left
 end
 
--- Let the machine come up before touching it.
-for _ = 1, 60 do emu.frameadvance() end
+-- The target spacing is the shared one, not a magic number. Situation's
+-- point_blank_hit preset is spacing 36 -- the minimum-pushbox distance that
+-- makes the EARLIEST active frame connect, which is the whole reason spacing
+-- is a declared parameter in that module rather than a constant hidden in a
+-- gate.
+local WANT_GAP = Situation.preset("point_blank_hit").spacing
+log(("# closing to the point_blank_hit spacing: %d"):format(WANT_GAP))
 
-local k = discover(1)
-print("joypad keys: " .. tostring(k.right) .. " / " .. tostring(k.hk))
-
--- Load a real match. savestate.library_load is the catalogue accessor, so this
--- lands the same state the Savestates panel would.
-if type(savestate.library_load) == "function" then
-  local ok, why = savestate.library_load("vsavj_p1_demitri.fs")
-  print("library_load -> " .. tostring(ok) .. " " .. tostring(why or ""))
-else
-  print("savestate.library_load missing -- build is older than step 3")
-end
--- PIN NORMAL SPEED. The rig boots at game_speed 6, which is turbo: the game
--- computes logic ticks faster than it renders frames, the recorder samples per
--- RENDERED frame, and the strip legitimately reports a fifth of the ticks as
--- never sampled. Reading the bars under that is reading frameskip, not state -
--- which is exactly what a first pass here did (959 of 5179 ticks unsampled).
-local prior_speed = memory.readbyte(SPEED)
-memory.writebyte(SPEED, 0)
-for _ = 1, 30 do emu.frameadvance() end
-print(("after load: P1 char_id=%d  gap=%d  game_speed %d -> %d")
-  :format(memory.readbyte(P1 + 0x382), gap(), prior_speed, memory.readbyte(SPEED)))
-
--- Walk into range. Bounded, so a wrong direction ends rather than hangs.
 local walked = 0
-while gap() > 34 and walked < 240 do
-  joypad.set({ [toward(k)] = true })
+while gap() > WANT_GAP and walked < 240 do
+  joypad.set({ [toward()] = true })
   emu.frameadvance()
   walked = walked + 1
 end
-print(("closed to gap %d in %d ticks"):format(gap(), walked))
+log(("# gap %d after %d ticks of walking"):format(gap(), walked))
+-- Assert rather than hope. A sweep thrown from out of range produces a
+-- perfectly clean recording of nothing happening.
+Dev.check(run, gap() <= WANT_GAP + 4,
+  ("closed to sweeping range (gap %d, wanted <= %d)"):format(gap(), WANT_GAP + 4))
 
--- Sweep: 2HK, the known knockdown. Held for a few ticks, then released.
-for i = 1, 6 do
+-- 2HK: the known knockdown, and the control path this project already has a
+-- documented sub-state trace for (0 -> 4 -> 10 -> 0).
+for _ = 1, 6 do
   joypad.set({ [k.down] = true, [k.hk] = true })
   emu.frameadvance()
 end
 
--- Let the whole knockdown and getup play out on the strip.
-for _ = 1, 180 do emu.frameadvance() end
-print(("knockdown done; P2 +0x140=%d landed=%d")
-  :format(memory.readbyte(P2 + 0x140), memory.readbyte(P2 + 0x07)))
-print("IDLING -- the strip now holds a real knockdown. Alt+L for the panel.")
+-- Let the knockdown and getup play out onto the strip, SAMPLING as it goes.
+--
+-- Sampling only at the end is what the first version did, and it read
+-- +0x140 = 0 -- because by then the knockdown had completed and the defender
+-- was back to neutral. It then "confirmed" success with Dev.check(run, true),
+-- a check that cannot fail and therefore proves nothing while reading as
+-- evidence. The knockdown has to be caught DURING its window.
+local seen = {}
+for _ = 1, 180 do
+  seen[memory.readbyte(P2 + P.MOVE_SUBSTATE)] = true
+  Dev.hold(run)
+  emu.frameadvance()
+end
 
--- Idle forever so the panel can be inspected. No marker, no exit.
-while true do emu.frameadvance() end
+local vals = {}
+for v in pairs(seen) do vals[#vals + 1] = v end
+table.sort(vals)
+log(("# defender sub-states seen during the window: %s")
+  :format(table.concat(vals, " ")))
+
+-- 4 is the knockdown value; 10 is the airborne-hit reaction a sweep launches
+-- into. Requiring 4 is the honest minimum -- if the sweep whiffed, the
+-- defender never leaves 0 and this fails, which is the entire point.
+Dev.check(run, seen[4] ~= nil,
+  "the defender actually entered the knockdown sub-state (4); without this a "
+  .. "whiffed sweep would still 'pass'")
+if seen[10] then
+  log("# reached sub-state 10 as well -- the airborne-hit reaction (Air_Hit+0x8)")
+end
+Dev.finish(run)
+
+log("# IDLING -- the strip holds a real knockdown at normal speed. Alt+L for the panel.")
+
+-- Idle indefinitely, holding the pins. The round timer freeze is the reason
+-- this can idle at all: without it the round expires, the players reset, and
+-- the strip's tail records something that is no longer the situation.
+while true do
+  Dev.hold(run)
+  emu.frameadvance()
+end
