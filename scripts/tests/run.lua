@@ -50,6 +50,7 @@ local specs = {
   "harness_spec",
   "timeline_spec",
   "tape_spec",
+  "observers_spec",
   "situation_spec",
   "css_grid_spec",
   "streams_spec",

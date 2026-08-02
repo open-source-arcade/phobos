@@ -1,0 +1,287 @@
+--[[
+  What can be observed about a player, declared once instead of re-typed per probe.
+
+  WHY THIS EXISTS
+
+  Every probe in this repo hand-rolls its own watch list -- a literal table of
+  {addr = P2 + 0x140, size = 1} rows, with the offsets spelled out again. That
+  is how `verify_roll_timeline.lua` ended up with ten of them, and it has two
+  costs that only show up later:
+
+    * A field you did not think to watch is simply absent from the recording,
+      and the run has to be repeated to ask a new question. The knockdown
+      animation probe was re-run for exactly this reason -- +0x54 had never
+      been recorded because earlier probes watched +0x59 and +0x5A instead.
+    * Offsets get restated. `memory-map.lua` owns addresses (CLAUDE.md, "Don't
+      restate authoritative data"); a hand-written copy is how a char_id table
+      got committed with two characters inverted.
+
+  So: an observer names FIELDS OF `MemoryMap.Player`, never raw offsets, and
+  every name is checked against the map at definition time. A typo fails loudly
+  at require, not silently as a nil read that looks like a zero.
+
+  PURE PLAN, IMPURE READ. `Observers.plan{...}` is a pure function from group
+  ids to a flat list of {key, offset, size} -- no emulator globals, so the
+  whole resolution layer is unit-testable off-emulator. `Observers.read` is the
+  only part that touches `memory.*`, and it fills a caller-supplied table so a
+  per-tick recorder allocates nothing after warm-up (the same reason
+  dummyState.lua fills in place -- it was measured at ~600 KB/s of garbage
+  otherwise).
+
+  USE
+
+    local Observers = require 'scripts.state.observers'
+
+    local plan = Observers.plan{ "action", "knockdown", "roll" }
+    local out  = {}
+    Observers.read(MemoryMap.P2_BASE, plan, out)
+    -- out.substate, out.landed, out.roll_dir, ...
+
+  ADDING A FIELD is one line in an existing group. ADDING A CONCEPT is one
+  `define` call. Neither requires touching the recorder.
+]]
+
+local MemoryMap = require 'scripts.state.memory-map'
+
+local Observers = {}
+
+-- id -> definition, and a stable order so a plan is deterministic. Two runs of
+-- the same probe must produce the same column order or their tapes cannot be
+-- diffed (tools/tape.py --diff).
+local defs, order = {}, {}
+
+local VALID_SIZES = { [1] = true, [2] = true, [4] = true }
+
+-- ---------------------------------------------------------------------
+-- Definition
+-- ---------------------------------------------------------------------
+
+-- Observers.define{
+--   id     = "knockdown",
+--   about  = "the knockdown machine (MOVE_SUBSTATE 4) and its phases",
+--   fields = {
+--     { key = "substate", at = "MOVE_SUBSTATE", size = 1 },
+--     ...
+--   },
+-- }
+--
+-- `key` is what appears in the recording; `at` is a MemoryMap.Player field
+-- name. They are deliberately separate: keys stay short and stable for the
+-- tape even if a field is renamed in the map once it is better understood --
+-- which has already happened twice this month (LANDED_STATE, MOVE_SUBSTATE 10).
+function Observers.define(d)
+  assert(type(d) == "table", "Observers.define takes a table")
+  assert(type(d.id) == "string" and d.id ~= "", "an observer needs a string id")
+  assert(defs[d.id] == nil, "observer already defined: " .. tostring(d.id))
+  assert(type(d.fields) == "table" and #d.fields > 0,
+    ("observer %s defines no fields"):format(d.id))
+
+  local seen = {}
+  for i, f in ipairs(d.fields) do
+    local where = ("observer %s field #%d"):format(d.id, i)
+    assert(type(f.key) == "string" and f.key ~= "", where .. " has no key")
+    assert(not seen[f.key], where .. (" duplicates key %q"):format(f.key))
+    seen[f.key] = true
+    assert(type(f.at) == "string", where .. " has no `at` field name")
+    -- The check that earns this module its keep: the name must exist in the
+    -- authoritative map. A typo here would otherwise read offset nil -> a
+    -- runtime error deep inside a per-tick hook, or worse, a plausible zero.
+    assert(MemoryMap.Player[f.at] ~= nil,
+      ("%s names %q, which is not a MemoryMap.Player field"):format(where, f.at))
+    f.size = f.size or 1
+    assert(VALID_SIZES[f.size],
+      ("%s has size %s; must be 1, 2 or 4"):format(where, tostring(f.size)))
+  end
+
+  defs[d.id] = d
+  order[#order + 1] = d.id
+  return d
+end
+
+function Observers.get(id) return defs[id] end
+function Observers.ids()
+  local out = {}
+  for i, id in ipairs(order) do out[i] = id end
+  return out
+end
+
+-- ---------------------------------------------------------------------
+-- Planning -- PURE. No emulator globals below this line until read().
+-- ---------------------------------------------------------------------
+
+-- Turn group ids into a flat, ordered list of {key, offset, size, group}.
+-- `ids` may be a list, or nil for everything defined.
+--
+-- Two groups naming the same key is an ERROR, not a silent last-wins: the
+-- recording would carry one column whose meaning depended on registration
+-- order, which is exactly the kind of thing that reads fine and is wrong.
+function Observers.plan(ids)
+  ids = ids or Observers.ids()
+  local plan, seen = {}, {}
+  for _, id in ipairs(ids) do
+    local d = defs[id]
+    if not d then
+      error(("no such observer: %q (have: %s)"):format(
+        tostring(id), table.concat(Observers.ids(), ", ")), 2)
+    end
+    for _, f in ipairs(d.fields) do
+      if seen[f.key] then
+        error(("observers %s and %s both define key %q")
+          :format(seen[f.key], id, f.key), 2)
+      end
+      seen[f.key] = id
+      plan[#plan + 1] = {
+        key    = f.key,
+        offset = MemoryMap.Player[f.at],
+        size   = f.size,
+        group  = id,
+        at     = f.at,
+      }
+    end
+  end
+  return plan
+end
+
+-- The watch-list shape spec.rollout takes: {{addr = , size = }, ...}, in plan
+-- order. Provided so a rollout and a live recording can share one declaration
+-- even though only the live path can sample per TICK (see dev/recorder.lua).
+function Observers.watch(plan, base)
+  local out = {}
+  for i, f in ipairs(plan) do
+    out[i] = { addr = base + f.offset, size = f.size }
+  end
+  return out
+end
+
+-- ---------------------------------------------------------------------
+-- Reading -- the only part that touches the emulator
+-- ---------------------------------------------------------------------
+
+local READERS  -- resolved lazily: `memory` does not exist off-emulator
+
+local function readers()
+  READERS = READERS or {
+    [1] = memory.readbyte,
+    [2] = memory.readword,
+    [4] = memory.readdword,
+  }
+  return READERS
+end
+
+-- Fills `out` in place and returns it. `base` is a player struct base
+-- (MemoryMap.P1_BASE / P2_BASE, or MemoryMap.addr(n, 0)).
+function Observers.read(base, plan, out)
+  out = out or {}
+  local r = readers()
+  for i = 1, #plan do
+    local f = plan[i]
+    out[f.key] = r[f.size](base + f.offset)
+  end
+  return out
+end
+
+-- ---------------------------------------------------------------------
+-- The groups
+--
+-- Field choices are traceable to docs/wakeup-decoded.md and docs/dasm/roll.asm
+-- rather than picked by eye; the comments say which routine reads each one, so
+-- a field nobody can justify is visible as one nobody annotated.
+-- ---------------------------------------------------------------------
+
+Observers.define{
+  id = "identity",
+  about = "who this player is",
+  fields = {
+    { key = "char",   at = "CHAR_ID",  size = 1 },
+    { key = "facing", at = "FACING",   size = 1 },
+  },
+}
+
+Observers.define{
+  id = "action",
+  about = "the top-level action state machine",
+  fields = {
+    -- +0x004..0x007 is NOT a dword field; it is four bytes that a `move.l`
+    -- happens to write together. Recorded as bytes so a corrected rule can
+    -- reinterpret an old capture (the C++ recorder's raw-bytes rule, and the
+    -- reason its OFF_ACTION_STATE dword sentinels are documented as wrong).
+    { key = "st1",      at = "ACTION_STATE",         size = 1 },
+    { key = "st2",      at = "BLOCKING_OR_HIT_FLAG", size = 1 },
+    { key = "substate", at = "MOVE_SUBSTATE",        size = 1 },
+    { key = "landed",   at = "LANDED_STATE",         size = 1 },
+    { key = "attacking", at = "IS_ATTACKING",        size = 1 },
+    { key = "freeze",   at = "HITFREEZE_TIMER",      size = 1 },
+  },
+}
+
+Observers.define{
+  id = "knockdown",
+  about = "the knockdown machine (MOVE_SUBSTATE 4, dispatch 0x024B24)",
+  fields = {
+    { key = "air",      at = "AIR_STATE",           size = 1 },
+    { key = "hit_type", at = "GET_HIT_TYPE",        size = 1 },  -- indexes 0x028D00
+    { key = "kd_type",  at = "KNOCKDOWN_TYPE",      size = 1 },  -- indexes 0x028756
+    { key = "strength", at = "MOVE_STRENGTH_RECEIVED", size = 1 },
+    -- Loaded by GroundRollCheck (0x027D1A) on landing, counted down by
+    -- knockdown state 8. Measure its LENGTH, never its first sampled value.
+    { key = "timer",    at = "DOWN_TIMER",          size = 1 },
+  },
+}
+
+Observers.define{
+  id = "roll",
+  about = "the tech roll: Set_Player_Roll_Data (0x02986A) and its consumers",
+  fields = {
+    { key = "roll_dir",   at = "ROLL_DIRECTION",      size = 1 },
+    { key = "roll_flag",  at = "GROUND_ROLL_FLAG",    size = 1 },
+    { key = "roll_norm",  at = "ROLL_FACING_NORM",    size = 1 },
+    { key = "roll_off",   at = "DISABLE_GROUND_ROLL", size = 1 },
+    { key = "cpu_latch",  at = "CPU_ROLL_LATCH",      size = 1 },
+    { key = "reversal",   at = "REVERSAL",            size = 1 },
+    { key = "pursuit",    at = "PURSUIT_COUNT",       size = 1 },
+  },
+}
+
+Observers.define{
+  id = "block",
+  about = "the block-recovery machine (MOVE_SUBSTATE 2) and its pushback curve",
+  fields = {
+    { key = "pushback", at = "PUSHBACK_TIMER", size = 2 },
+    { key = "invuln",   at = "INVULN_TIMER",   size = 1 },
+  },
+}
+
+Observers.define{
+  id = "anim",
+  about = "the animation cursor -- the spine that resolves to a ROM block",
+  fields = {
+    { key = "anim",     at = "ANIM_FRAME_PTR", size = 4 },
+    { key = "anim_t",   at = "ANIM_TIMER",     size = 1 },
+    { key = "anim_new", at = "ANIM_NEW_FLAG",  size = 1 },
+  },
+}
+
+Observers.define{
+  id = "physics",
+  about = "position and the floor the integrator (0x0273E2) compares against",
+  fields = {
+    { key = "x",     at = "X_POS",   size = 2 },
+    { key = "y",     at = "Y_POS",   size = 2 },
+    { key = "floor", at = "FLOOR_Y", size = 2 },
+  },
+}
+
+Observers.define{
+  id = "health",
+  about = "health, because the knockdown machine branches to KO on it",
+  fields = {
+    { key = "red",   at = "RED_LIFE",   size = 2 },
+    { key = "white", at = "WHITE_LIFE", size = 2 },
+  },
+}
+
+-- The set a wakeup recording wants. Named so probes ask for an intent rather
+-- than restating a list -- and so adding a field to the study is one edit here.
+Observers.WAKEUP = { "identity", "action", "knockdown", "roll", "anim", "physics" }
+
+return Observers
