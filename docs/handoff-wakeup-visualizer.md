@@ -57,7 +57,7 @@ rollout steps with `SPEC_RESIM`. That flag was answering two questions at once:
 execution) and *"this step is not on the confirmed timeline"* (a rollout — not a
 reason; the script asked for these frames).
 
-The fix is `docs/rollout-hook-visibility.md` option B: a depth counter, and
+The fix is `fbneo-rr/docs/rollout-hook-visibility.md` option B: a depth counter, and
 **exactly two** gate sites now reading `!SpecIsResim() || SpecRolloutObservable()`.
 Rewind capture and the confirmed-frame counter stay suppressed. Default stays
 silent.

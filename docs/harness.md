@@ -1,0 +1,245 @@
+# Running things: lemalta, the Dev harness, and the clock you sample on
+
+Reference for anything that drives the *running* emulator. The static/ROM side
+is `docs/dasm/WORKFLOW.md`; the game's own loop is `docs/game-loop.md`. This
+page is about the **instrument**, not the subject.
+
+Every rule here cost real time. Where a claim is measured, the command that
+measured it is named.
+
+---
+
+## 1. lemalta runs the emulator. Never hand-roll a launch.
+
+`lemalta` (sibling repo, on `$PATH`) is the single launch / teardown /
+screenshot / test entry point — 27 subcommands including `doctor`, `status`,
+`test`, `launch`, `screenshot`, `logs`, `build`, `paths`, `check-links`.
+Reach for a subcommand before writing `xdotool`, `i3-msg`, or a raw Wine
+invocation. Its own `CLAUDE.md` (393 lines) is the authority on its internals.
+
+```bash
+lemalta test --alongside \
+  --lua /home/nbee/dev/anita/phobos/scripts/probes/wakeup/verify_roll_timeline.lua \
+  --log roll_timeline.log --marker ROLL_TIMELINE_DONE --timeout 200
+```
+
+### `--alongside` is not optional
+
+Teardown is scoped to the **checkout**, not to the display and not to
+`--target`. A bare run auto-tears-down every FBNeo process from this checkout on
+any display — which has already killed the user's own instance on `:1` while
+they were using it. `--alongside` skips the teardown prologue entirely, so an
+automated run cannot see or kill another instance. Pair it with an explicit
+`--ws FBNEO_TEST_n` so two runs don't collide on one workspace.
+
+Only use a bare `nuke` when you mean "tear down every instance of this
+checkout" and have just checked `lemalta status`.
+
+### Three flags that fail silently
+
+| flag | trap |
+|---|---|
+| `--target`, `--lua` | **top-level**, they precede the subcommand: `lemalta --target desktop test …` |
+| `--log` | does **not** tell the script where to write. The script writes to the name hardcoded in its own `Dev.begin{log=…}`; `--log` only names the file lemalta *polls* for the marker. Mismatch them and lemalta watches an empty file until timeout, collects evidence, and reports a hang — while the run succeeded and wrote elsewhere. **A timeout with a zero-byte log is this, until proven otherwise.** |
+| `status` | already exists (live FBNeo instances). It is not a free name. |
+
+No sleep-polling. Poll the condition, not a guessed `sleep N`.
+
+---
+
+## 2. Start every harness with `Dev.begin`
+
+`scripts/dev/harness.lua`:
+
+```lua
+local run = Dev.begin{
+  log = "foo.log", marker = "FOO_DONE",
+  savestate = "morrigan",                      -- optional
+  require = { character = {[1] = "MO"}, in_match = true, inputs = true },
+}
+if not run then return end       -- aborted; SUMMARY + marker already written
+Dev.check(run, cond, "description")
+Dev.finish(run)
+```
+
+`require` turns a silent wrong-rig run into a parseable `SUMMARY:` line in
+seconds. Three runs once produced confident conclusions against a rig where the
+assumed character was never loaded and no input ever landed.
+
+`Dev.hold(run)` every tick if the run outlives a round — the game rewrites the
+speed and timer bytes on round start, so a long harness silently stops being
+pinned. **`Dev.hold` cannot be called inside an observable rollout** (§4): the
+Lua tier is forced to OBSERVER there and any mutation is refused. Hold outside.
+
+### Savestates resolve at call time, at any depth
+
+`Harness.STATE_ROOTS` is **generated** for depths 0..5, not enumerated, because
+three things decide which spelling works:
+
+- **Load time** cwd is the script's own directory; **inside a callback** cwd is
+  the checkout root. Both families are probed.
+- **Script depth.** FBNeo chdir()s to the script's directory, so every `../` is
+  really `../` × depth. Probes at `scripts/probes/<subject>/` sit two levels
+  deeper than the old `scripts/` root.
+- Never cache a resolved path across a callback boundary. A path resolved in one
+  context is not a fact about the other — that bug made reps 2..N of a sweep
+  load nothing and measure the tail of rep 1 while reporting success.
+
+The app's savestate library is a **last resort at every depth**, never
+interleaved: it is a separate system with a separate owner. Pinned by spec.
+
+`VSAV_SAVESTATE_DIR` is the absolute-path escape hatch and does reach the
+emulator through Wine.
+
+---
+
+## 3. Sample on the TICK clock, not the frame clock
+
+VSAV computes logic on an internal frameskip cadence: at turbo 3 one tick in
+four is computed and **never displayed**. Anything hooked to
+`emu.registerbefore` is structurally blind to those ticks — deterministically,
+on a schedule `scripts/state/frameskip.lua` can predict.
+
+- `scripts/core/frameskip-service.lua` publishes a per-TICK stream from an exec
+  hook at the frameskip routine's return. `scripts/dev/investigate.lua` defaults
+  to it.
+- **It registers its hook in its own `registerStart`**, which only runs during a
+  full app boot. A lightweight harness must start it explicitly or the stream
+  never fires and the run times out with no samples and no error.
+- `scripts/dev/recorder.lua` is the per-tick recorder built on it. Measured:
+  60 steps at turbo captured **80 ticks / 80** (1.333 ticks per frame). The C++
+  timeline recorder, which samples per `RunFrame`, scores 64 for 85 in the same
+  regime.
+
+**Beware which denominator a rate has.** At turbo 3 the per-TICK skip rate is
+0.250 but a probe sampling once per DRAWN frame sees 0.333. Comparing one
+against the other sent a whole investigation hunting a decoding bug that did not
+exist.
+
+Deduplicate on `LOGICAL_FRAME_COUNTER` moving **forward**. Never on
+`emu.framecount()`: at turbo one displayed frame legitimately computes two logic
+ticks and the second is real. The counter is a **byte** and wraps — a recording
+longer than ~4 s crosses it, and plain subtraction gives `-241` instead of `16`.
+
+---
+
+## 4. `spec.rollout` samples per FRAME unless you ask otherwise
+
+`spec.rollout{watch=…}` fires `collect` once per **step**, i.e. once per
+emulated frame. Since a frame computes one to two logic ticks, a plain rollout
+**cannot see** a tick that was computed and never drawn.
+
+This is not hypothetical: `verify_roll_timeline.lua` measured the same 24-tick
+roll slide as **23 in one run and 24 in another**, purely from where the frame
+boundaries fell.
+
+`spec.rollout{hooks = true}` makes the rollout observable — Lua hooks fire
+during it, so the per-tick stream works inside one and a capture becomes atomic
+(saved, stepped, restored). Measured: **26 hook firings over a 20-step
+rollout**, i.e. more samples than there were frames.
+
+> **State, 2026-08-02:** this exists only on fbneo-rr branch
+> `observable-rollouts` (`550c0ac41`). **Not merged to master.** A probe using
+> it will fail against a master build. Re-check before relying on it.
+
+Two things ship with it and matter:
+
+- `emu.in_rollout()` — without it, a script counting hook firings across a run
+  containing rollouts silently includes them.
+- The Lua tier is forced to **OBSERVER** for the rollout's duration, so a
+  mutating call is refused by name rather than quietly undone by the restore.
+
+---
+
+## 5. Hook rates are an emulator property, and it has flipped TWICE
+
+**Current state (measured 2026-07-31 against fbneo-rr `43a942246`): every exec
+hook fires `1.000×` per logical tick.** Do not dedupe against run-ahead.
+
+The history is the lesson, because this repo has been wrong in *both*
+directions and committed each as fact:
+
+1. **Wrong once.** The frameskip hook sits on `0x008E6A`, a bare shared `rts`
+   with four converging paths — which looks exactly like the cause of a measured
+   ~2× rate. It is not; `0x8E6A` fires 1.000/tick, and `docs/game-loop.md` had
+   already recorded that. The theory was written without reconciling against it.
+2. **Wrong twice.** The real cause was run-ahead: `run.cpp` stepped each
+   displayed frame twice and both steps reached Lua. True at the time, written
+   into three files as a standing fact — and then **fixed in the emulator**
+   (`74377fd75` gates every Lua hook on `!SpecIsResim()`). The workaround
+   outlived the bug, and a dedupe keyed on `emu.framecount()` was left silently
+   dropping a real tick (0.909/tick at turbo). `nVidRunahead` is **2**, not the
+   `1` those files claimed.
+
+The airtight test is one line: hook `0x008E10`, the `addq.b #1, 0x81(a5)` that
+increments the counter, and compare hits to the counter's own delta.
+`scripts/probes/engine/investigate_exec_hook_rate.lua` does it at three game
+speeds, two addresses, both hook APIs.
+
+**A 1.000 rate does not by itself mean the gate works.** "Run-ahead absent" and
+"run-ahead gated" produce the identical number, and an earlier probe asserted
+the former from exactly this reading. Separating them needs
+`emu.resim_steps()` to have *moved* while `emu.is_resim()` never read true
+inside a hook — `scripts/probes/engine/investigate_runahead_engaged.lua`
+measures both (+458 resim steps over 240 frames, 0 in-hook observations).
+
+Practical rules:
+
+- **Re-measure before trusting any of this.** It has changed under this repo
+  twice, from another repo, mid-session.
+- Verify at game speed 0 **and** a turbo setting. Speed 0 reads a clean 1.003
+  whether or not turbo ticks are being dropped — the regime harnesses pin by
+  default is the one regime that cannot expose the bug.
+- A hook used as "did this EVER fire" was always safe: zero stays zero.
+
+---
+
+## 6. Loading the training stack from a harness
+
+`scripts/vsav_training_master_script.lua` is an **entry point, not a library**.
+Three things bite, and all three present identically as a silent hang:
+
+1. `require` **never returns** — it ends in `while true do … end`. Require
+   `scripts.app` instead, which does the same wiring and returns; call
+   `app.run()` last, or `app.step()` to drive frames yourself.
+2. The stack reads assets **relative to cwd**, and FBNeo chdir()s to the
+   script's own directory. `inputHistory.lua` does
+   `gd.createFromPng("images/1_dir.png")`, which resolves only from `scripts/`.
+   **This is why the five `playground_*.lua`, `alloc_profile_run.lua`,
+   `hitbox_sync_run.lua` and `hitbox_fingerprint.lua` stayed at `scripts/` root
+   when every other probe moved into `scripts/probes/<subject>/`.**
+3. Loading **yields**, so it cannot be wrapped in `pcall` — "attempt to yield
+   across C-call boundary", before the stack ever loads.
+
+`emu.registerbefore/after` **replace rather than chain**. Registering after the
+app loads silently drops the app's own hooks; intercept the registration
+function before requiring the app instead.
+
+The stack's controller also overwrites `joypad.set` later in the frame, so a
+probe that loads the stack **cannot drive input**. Patching global `joypad.set`
+to merge inputs breaks startup outright. Drive input in a harness that does not
+load the stack, and hand state over via a savestate.
+
+---
+
+## 7. API gotchas that fail silently
+
+| call | trap |
+|---|---|
+| `memory.getregister` | wants a CPU-qualified name: `"m68000.d0"`, not `"d0"`. Bare names return nil, so a hook looks like it captured no CPU state rather than like the question was malformed. |
+| `imgui.TextColored` | takes **0-255** components in this binding, not ImGui's native floats. Floats render near-black. |
+| `imgui.Checkbox` | returns **(changed, new_value)**. Keeping the first return makes every toggle snap back the next frame. |
+| `pcall(savestate.load, p)` | pcall's first return is "did it raise", not "did it work". `savestate.load` returns `(false, err)` without raising. Reading the pcall status treats every failed load as success — how a sweep produced a full table of advantage numbers for a character that was never loaded. Use `Dev.load_state`. |
+| `quark.gameplayhash()` vs `savestate.hash()` | the latter covers sound state, which diverges across re-simulation *by design*. Verifying replay identity with it makes a correct replay look broken. |
+
+### Stubbing in specs
+
+Stub `memory` **per test, not at require time**. Every spec is required before
+any test body runs, so a require-time assignment is clobbered by whichever spec
+loads last — and clobbers others in turn. This broke twice.
+
+**Restore before asserting.** The assert helpers raise, so a stub installed
+before an assertion is never restored when that assertion fails, and it leaks
+into every spec that runs afterwards. Writing two harness tests the wrong way
+round turned 2 real failures into **20**, across three unrelated files. The
+count was honest; the list was not.

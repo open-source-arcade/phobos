@@ -1,0 +1,155 @@
+# Measuring things without producing a confident wrong answer
+
+The failure this repo actually has is not "no result". It is a **clean,
+plausible, wrong** result that reads exactly like a correct one and gets
+committed as fact. Every rule below is a way one of those got caught — or, in
+the cases marked, a way one got through.
+
+---
+
+## 1. Make the instrument prove it could have failed
+
+A measurement that cannot detect the thing it is for reads exactly like a clean
+result.
+
+- **Make every new check fail on purpose, once, before trusting it.** A
+  cross-check written here compared `ExecHooks` against only the *generated*
+  subset, which by construction could never contain them. It always passed and
+  proved nothing.
+- **Run the control.** Two runs of *identical* code disagreeing is the cheapest
+  possible check. A hitbox fingerprint "regression" turned out to be pure
+  frameskip phase noise, and only the control found it.
+- **Assert the input varied.** `investigate.lua` fails a run with only one
+  distinct state; the sync probe fails when a one-frame shift would be
+  undetectable; `sprite-map` refuses a palette that never changes — a static HUD
+  is a perfect constant function of the animation and would otherwise join the
+  character's sprite group.
+
+## 2. Gate on state the game publishes; don't settle-and-hope
+
+Twice in one session a probe used "wait N frames, then sample" and silently
+measured the wrong window: a 60-frame settle outlasted the ~40-frame jump it was
+meant to capture, and a match-start sample sat inside the round-start freeze so
+nothing animated. Both produced clean, confident, meaningless output.
+
+Gate on something the game says — `scripts/state/game-phase.lua` for match/CSS
+phase, `0x12D` for the round-start freeze — then add a margin.
+
+## 3. Measure before explaining
+
+Two wrong diagnoses in one session, both from over-explaining one observation:
+
+- "ImGui has zero device-lost handling" — from grepping one file. The reset path
+  was fully handled; the real gap was a device *replacement*.
+- "the character-select cursor changes on its own" — a theory invented to fit
+  one odd read. Measured directly: 0 changes across 720 frames.
+
+State what was observed, then measure the explanation before asserting it.
+
+---
+
+## 4. A matching total is not a confirmed decomposition
+
+**This one got through every guard, and is the most instructive failure in the
+repo.**
+
+The airborne phase of a knockdown was predicted from ROM as
+`34 launch + 11 bounce = 45` ticks, and measured at 45. Reported as
+`delta 0` and written up as verified.
+
+It was wrong. A later per-tick recording of the same knockdown shows:
+
+```
+air run 1   tick 144..188   45 ticks     <- the LAUNCH arc alone
+            (7 ticks of ground contact)
+air run 2   tick 196..206   11 ticks     <- the bounce, correct
+```
+
+The real airborne total is **56**. The launch integration predicts 34 and the
+launch is 45; the sum `34 + 11` merely happened to equal the launch's true
+length. A wrong decomposition matched a right-looking total.
+
+Every discipline in this document was in place: the table was generated not
+transcribed, the prediction was computed before the measurement, and there was
+even a control asserting that 34 alone did *not* explain the window — which was
+true, and which made the coincidence read as corroboration.
+
+What defeated it was **sampling on the tick clock and drawing every tick**: two
+arcs and the gap between them are plain on the strip, and no aggregate measure
+separates them.
+
+> **The rule.** When a prediction is a **sum**, bind each term to an
+> independently observable boundary. A total that matches confirms the total and
+> nothing else. If you cannot observe the internal boundary, say the total is
+> confirmed and the split is `[OPEN]`.
+
+## 5. A generated table is not automatically a trustworthy one
+
+Generating a table from the ROM removes transcription error. It does not remove
+*decoding* error, and a decoding error looks like data.
+
+`struct.unpack(">i")` already returns a **signed** value. An early version of
+`tools/wakeup_tables_from_rom.py` passed it through a sign-extend helper as
+well, double-converting: every negative acceleration became ≈`-65536` and every
+launch "landed" on tick 1. The output was a clean, complete, plausible table.
+
+It was caught only because one independently measured number already existed.
+Without it, it would have been committed.
+
+> **The rule.** A generator needs at least one **anchor** known from another
+> direction before its output is used. And `--check` proves the committed copy
+> matches the generator; it says nothing about whether the generator is right.
+
+Run generators with `--check` **first**. Running one bare writes the file as a
+side effect rather than as a decision — that happened with `gen_lua_api.py`;
+the outcome was right and the method was not.
+
+## 6. Gate a mechanical extractor on a case you decoded by hand
+
+An extractor over 11 per-character roll handlers, written by walking bytes
+two at a time, produced a **complete and plausible table for all eleven** — and
+found only 1 of the 3 animation ids in the one handler that had been decoded by
+hand. Published, that would have been fifteen characters' frame data invented by
+an alignment bug.
+
+Rebuilt on the real disassembler (`tools/m68k_english.py --json`) with a gate
+requiring it to reproduce the hand-decoded handler exactly, it decoded **2** and
+refused **9** with reasons.
+
+> **The rule.** Build the gate before the extractor is trusted, and emit
+> `undecoded + reason` rather than a filled-in guess. Two right beats eleven
+> confidently wrong.
+
+## 7. A validated tool's refusal is data, not a gap to paper over
+
+That same extractor reported `phase 4 arms 0 timers` for six handlers. The
+tempting reading is "parser gap — fill in the 24 we know". The correct reading,
+from actually disassembling the handler, is that **there are two roll
+implementations**: Morrigan's arms `+0x26 = 24` and counts it down; the shared
+handler arms nothing and integrates position until the animation ends.
+Zabel's slide is **20** ticks, Morrigan's is **24**.
+
+Filling in `24` would have invented a constant that appears nowhere in that
+code, for five characters.
+
+> **The rule.** When a tool that has passed its gate refuses, read the source
+> before assuming the tool is wrong.
+
+---
+
+## 8. Mark what a claim is worth
+
+Every finding carries one of:
+
+| marker | means |
+|---|---|
+| `[ROM]` | read out of the program image |
+| `[MEASURED]` | produced by a run, with the command named |
+| `[OBSERVED]` | seen, but not isolated from confounds |
+| `[OPEN]` | known unknown — including a split you could not confirm |
+
+Record **dead ends and negative results too**. An unrecorded dead end gets
+rediscovered at full price.
+
+Say where a finding came from. A bare fact is much less useful than a fact plus
+the command that produced it.

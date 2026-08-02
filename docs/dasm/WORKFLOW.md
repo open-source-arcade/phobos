@@ -81,6 +81,29 @@ differ). Above `0x100002` they are identical. So:
 
 Neither call errors on the wrong choice. Both return bytes that look fine.
 
+### The exception: the ADDRESSING MODE decides, not the address
+
+"Below `0x100000` → data view" is a good default and it is not the rule. The
+rule is which space the 68000 issues the fetch in, and **a PC-relative read goes
+to program space**, so it sees the decrypted (code) view even down there.
+
+Both conventions appear inside one routine. In `Set_Player_Roll_Data`
+(`0x02986A`) the CPU roll table is read `(pc,Dn)` and the down-time tables are
+read `(a0,Dn)`:
+
+| table | mode | correct view | wrong view returns |
+|---|---|---|---|
+| `random_roll_table` | `(pc,d0.w)` | **code** | `0101…`, noise |
+| down-time tables `0x028BE0`… | `(a0,d0.w)` | **data** | noise |
+
+Read both views and let the **domain** decide when unsure: the roll table came
+back as `0x01` ×12 and `0xFF` ×4 — exactly the roll-direction domain, and a
+75/25 CPU weighting — while the data view was meaningless. The down-time tables
+went the other way, 32/32 plausible from `dump_data`.
+
+So: check how the table is addressed before choosing a view. Getting this
+backwards returns plausible bytes, never an error.
+
 ---
 
 ## 2. Know which address convention you are holding
