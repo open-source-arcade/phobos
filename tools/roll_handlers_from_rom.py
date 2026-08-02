@@ -582,8 +582,10 @@ def extract(handler, char_ids):
         "n_phases": len(phases), "kind": kind, "slide": slide, "slides": slides,
         "slide_state": slide_state, "roll_next_state": nxt,
         "getup": 0x44, "toward": 0x45, "away": 0x47, "recovery": recovery,
-        "y_vel": roll["stores"].get(OFF_Y_VEL),
-        "y_acc": roll["stores"].get(OFF_Y_ACC),
+        # The ACCUMULATED values, not phase 0's -- Felicia arms her arc in
+        # phase 2, so reporting the phase-0 stores gives her kind=physics with
+        # no constants and a slide of None.
+        "y_vel": y_vel, "y_acc": y_acc,
         "x_vel": roll["stores"].get(OFF_X_VEL),
         "paths": paths,
     }

@@ -53,8 +53,15 @@ WakeupRom.DOWNTIME = {
 
 -- Airborne ticks per KNOCKDOWN_TYPE, from integrating 0x0273E2 over the
 -- launch and bounce records the type selects (0x028756 -> 0x0287A0).
--- `launch` + `bounce` is the whole airborne phase: verified 34 + 11 = 45
--- against a live capture of type 0, delta 0.
+--
+-- `launch` + `bounce` IS NOT the airborne phase, and this comment used
+-- to say it was: 'verified 34 + 11 = 45 against a live capture of type
+-- 0, delta 0'. That was a FALSE confirmation. A per-tick recording of
+-- type 0 shows two arcs of 45 and 11 separated by 7 ticks of ground
+-- contact -- a real total of 56. The old probe measured only the first
+-- AIR_STATE run, and 34 + 11 happened to equal that run's true length.
+-- The bounce is right; the launch is not. The model claims no airborne
+-- length at all. See docs/wakeup-decoded.md and the handoff's section 5.
 WakeupRom.AIRBORNE = {
   [0] = { launch = 34, bounce = 11, launch_rec = 0, bounce_rec = 1 },
   [1] = { launch = 32, bounce = 7, launch_rec = 2, bounce_rec = 3 },
@@ -95,20 +102,217 @@ WakeupRom.AIRBORNE = {
   [36] = { launch = 21, bounce = 11, launch_rec = 49, bounce_rec = 1 },
 }
 
--- The ONE decoded handler. Morrigan's, at 0x039112.
--- Everything else in HANDLERS is undecoded, and the model must say so
--- rather than assume these numbers generalise -- 11 distinct handlers
--- serve 16 characters and only this one has been read.
+-- ALL ELEVEN handlers, decoded. Keyed by handler address, then by
+-- CHAR_ID -- because the slide is NOT a property of the handler: five
+-- characters share 0x024EA4 and each supplies their own animation
+-- block, so the same code slides 20 ticks for Zabel and 24 for the
+-- other four. The anims differ per character for every kind.
+--
+-- `kind` is how the slide ENDS, and there are three:
+--   timer      +0x26 armed with a literal, counted down
+--   animation  exit when ANIM_NEW_FLAG (+0x21) goes negative
+--   physics    a ballistic hop; Physics_IntegrateAndGroundTest
+--              (0x0273E2) runs until it reports the floor
+--   anim-or-timer  Lei-Lei tests both; first to fire wins
+--
+-- `slide_state` is the LANDED_STATE the slide runs in. It is NOT always
+-- 6: phase 0 picks its own successor, so Bishamon goes 0->4->6 while
+-- Demitri goes 0->2->4 and Lei-Lei slides in 2. A probe that watched
+-- phase 6 for everyone measured the recovery for some characters and
+-- nothing at all for the four who have no phase 6.
 WakeupRom.DECODED = {
+  [0x024EA4] = {
+    kind = "animation", slide_state = 6, roll_next_state = 4, n_phases = 4,
+    chars = {
+      [4] = { -- Zabel
+        slide = 20, hurt_table = 0x16C234,
+        anims = {
+          getup          = { id = 0x44, block = 0x16E2D2, ticks = 20, frames = 4 },
+          roll_toward    = { id = 0x45, block = 0x16E37A, ticks = 20, frames = 5 },
+          roll_away      = { id = 0x47, block = 0x16E37A, ticks = 20, frames = 5 },
+          roll_recovery  = { id = 0x48, block = 0x16E332, ticks = 15, frames = 3 },
+        },
+      },
+      [6] = { -- Anakaris
+        slide = 24, hurt_table = 0x18CB1C,
+        anims = {
+          getup          = { id = 0x44, block = 0x18D89A, ticks = 25, frames = 8 },
+          roll_toward    = { id = 0x45, block = 0x18D762, ticks = 24, frames = 8 },
+          roll_away      = { id = 0x47, block = 0x18D762, ticks = 24, frames = 8 },
+          roll_recovery  = { id = 0x48, block = 0x18D822, ticks = 19, frames = 5 },
+        },
+      },
+      [9] = { -- Aulbath
+        slide = 24, hurt_table = 0x1D8F98,
+        anims = {
+          getup          = { id = 0x44, block = 0x1DDE88, ticks = 26, frames = 12 },
+          roll_toward    = { id = 0x45, block = 0x1DE0C8, ticks = 24, frames = 12 },
+          roll_away      = { id = 0x47, block = 0x1DDFA8, ticks = 24, frames = 12 },
+          roll_recovery  = { id = 0x48, block = 0x1DE1E8, ticks = 6, frames = 2 },
+        },
+      },
+      [10] = { -- Sasquatch
+        slide = 24, hurt_table = 0x1ED36E,
+        anims = {
+          getup          = { id = 0x44, block = 0x1F2096, ticks = 21, frames = 10 },
+          roll_toward    = { id = 0x45, block = 0x1F2C12, ticks = 24, frames = 12 },
+          roll_away      = { id = 0x47, block = 0x1F2D32, ticks = 24, frames = 12 },
+          roll_recovery  = { id = 0x48, block = 0x1F2186, ticks = 20, frames = 9 },
+        },
+      },
+      [15] = { -- Jedah
+        slide = 24, hurt_table = 0x248BEC,
+        anims = {
+          getup          = { id = 0x44, block = 0x24AFB0, ticks = 22, frames = 10 },
+          roll_toward    = { id = 0x45, block = 0x24B0A0, ticks = 24, frames = 8 },
+          roll_away      = { id = 0x47, block = 0x24B1F0, ticks = 24, frames = 8 },
+          roll_recovery  = { id = 0x48, block = 0x24B160, ticks = 12, frames = 6 },
+        },
+      },
+    },
+  },
+  [0x02DE24] = {
+    kind = "physics", slide_state = 4, roll_next_state = 2, n_phases = 4,
+    -- hop: Y velocity +4.0000, Y acceleration -0.33333 (16.16)
+    y_vel = 262144, y_acc = -21845,
+    chars = {
+      [0] = { -- Bulleta
+        slide = 24, hurt_table = 0x114366,
+        anims = {
+          getup          = { id = 0x44, block = 0x114FE6, ticks = 22, frames = 7 },
+          roll_toward    = { id = 0x45, block = 0x114F3E, ticks = 22, frames = 7 },
+          roll_away      = { id = 0x47, block = 0x11508E, ticks = 22, frames = 7 },
+          roll_recovery  = { id = 0x46, block = 0x115136, ticks = 4, frames = 2 },
+        },
+      },
+    },
+  },
+  [0x03103E] = {
+    kind = "physics", slide_state = 4, roll_next_state = 2, n_phases = 3,
+    -- hop: Y velocity +4.0000, Y acceleration -0.33333 (16.16)
+    y_vel = 262144, y_acc = -21845,
+    chars = {
+      [1] = { -- Demitri
+        slide = 24, hurt_table = 0x1306C2,
+        anims = {
+          getup          = { id = 0x44, block = 0x131120, ticks = 31, frames = 10 },
+          roll_toward    = { id = 0x45, block = 0x131090, ticks = 22, frames = 6 },
+          roll_away      = { id = 0x47, block = 0x131210, ticks = 26, frames = 6 },
+        },
+      },
+    },
+  },
+  [0x0334A2] = {
+    kind = "animation", slide_state = 4, roll_next_state = 4, n_phases = 3,
+    chars = {
+      [2] = { -- Gallon
+        slide = 20, hurt_table = 0x142672,
+        anims = {
+          getup          = { id = 0x44, block = 0x143D8C, ticks = 27, frames = 9 },
+          roll_toward    = { id = 0x45, block = 0x143E64, ticks = 20, frames = 5 },
+          roll_away      = { id = 0x47, block = 0x143F3C, ticks = 20, frames = 6 },
+        },
+      },
+    },
+  },
+  [0x035A0A] = {
+    kind = "physics", slide_state = 4, roll_next_state = 2, n_phases = 4,
+    -- hop: Y velocity +5.3333, Y acceleration -0.44444 (16.16)
+    y_vel = 349525, y_acc = -29127,
+    chars = {
+      [3] = { -- Victor
+        slide = 24, hurt_table = 0x15795A,
+        anims = {
+          getup          = { id = 0x44, block = 0x158FAC, ticks = 28, frames = 9 },
+          roll_toward    = { id = 0x45, block = 0x159084, ticks = 23, frames = 7 },
+          roll_away      = { id = 0x47, block = 0x159144, ticks = 23, frames = 7 },
+          roll_recovery  = { id = 0x46, block = 0x15912C, ticks = 3, frames = 1 },
+        },
+      },
+    },
+  },
   [0x039112] = {
-    name       = "morrigan",
-    hurt_table = 0x17AEA2,
-    slide      = 24,   -- 0x03919A: move.b #0x18, 0x26(a6)
-    anims = {
-      getup          = { id = 0x44, block = 0x17B504, ticks = 25, frames = 7 },
-      roll_toward    = { id = 0x45, block = 0x17B5AC, ticks = 9, frames = 4 },
-      roll_away      = { id = 0x47, block = 0x17B60C, ticks = 9, frames = 4 },
-      roll_recovery  = { id = 0x46, block = 0x17B66C, ticks = 20, frames = 5 },
+    kind = "timer", slide_state = 6, roll_next_state = 4, n_phases = 4,
+    chars = {
+      [5] = { -- Morrigan
+        slide = 24, hurt_table = 0x17AEA2,
+        anims = {
+          getup          = { id = 0x44, block = 0x17B504, ticks = 25, frames = 7 },
+          roll_toward    = { id = 0x45, block = 0x17B5AC, ticks = 9, frames = 4 },
+          roll_away      = { id = 0x47, block = 0x17B60C, ticks = 9, frames = 4 },
+          roll_recovery  = { id = 0x46, block = 0x17B66C, ticks = 20, frames = 5 },
+        },
+      },
+    },
+  },
+  [0x04086C] = {
+    kind = "physics", slide_state = 4, roll_next_state = 2, n_phases = 7,
+    -- hop: Y velocity +4.5714, Y acceleration -0.65306 (16.16)
+    y_vel = 299593, y_acc = -42799,
+    chars = {
+      [7] = { -- Felicia
+        slide = 14, hurt_table = 0x1B9430,
+        anims = {
+          getup          = { id = 0x44, block = 0x1BA486, ticks = 22, frames = 7 },
+          roll_toward    = { id = 0x45, block = 0x1BA52E, ticks = 8, frames = 4 },
+          roll_away      = { id = 0x47, block = 0x1BA5C6, ticks = 8, frames = 4 },
+        },
+      },
+    },
+  },
+  [0x042F2E] = {
+    kind = "physics", slide_state = 6, roll_next_state = 4, n_phases = 4,
+    -- hop: Y velocity +4.5714, Y acceleration -0.32652 (16.16)
+    y_vel = 299593, y_acc = -21399,
+    chars = {
+      [8] = { -- Bishamon
+        slide = 28, hurt_table = 0x1CBDBA,
+        anims = {
+          getup          = { id = 0x44, block = 0x1CD086, ticks = 21, frames = 4 },
+          roll_toward    = { id = 0x45, block = 0x1CD0E6, ticks = 25, frames = 9 },
+          roll_away      = { id = 0x47, block = 0x1CD1BE, ticks = 27, frames = 12 },
+        },
+      },
+    },
+  },
+  [0x04A6FA] = {
+    kind = "timer", slide_state = 4, roll_next_state = 4, n_phases = 3,
+    chars = {
+      [12] = { -- Q-Bee
+        slide = 24, hurt_table = 0x203AA2,
+        anims = {
+          getup          = { id = 0x44, block = 0x204BCE, ticks = 51, frames = 17 },
+          roll_toward    = { id = 0x45, block = 0x204D82, ticks = 11, frames = 3 },
+          roll_away      = { id = 0x47, block = 0x204F6A, ticks = 12, frames = 3 },
+        },
+      },
+    },
+  },
+  [0x04D0A2] = {
+    kind = "anim-or-timer", slide_state = 2, roll_next_state = 2, n_phases = 3,
+    chars = {
+      [13] = { -- Lei-Lei
+        slide = 20, hurt_table = 0x21D932,
+        anims = {
+          getup          = { id = 0x44, block = 0x21E8D0, ticks = 28, frames = 8 },
+          roll_toward    = { id = 0x45, block = 0x21E990, ticks = 20, frames = 4 },
+          roll_away      = { id = 0x47, block = 0x21E990, ticks = 20, frames = 4 },
+        },
+      },
+    },
+  },
+  [0x04DB5A] = {
+    kind = "timer", slide_state = 6, roll_next_state = 4, n_phases = 4,
+    chars = {
+      [14] = { -- Lilith
+        slide = 24, hurt_table = 0x232644,
+        anims = {
+          getup          = { id = 0x44, block = 0x232E50, ticks = 25, frames = 7 },
+          roll_toward    = { id = 0x45, block = 0x232F70, ticks = 7, frames = 4 },
+          roll_away      = { id = 0x47, block = 0x232FD0, ticks = 9, frames = 4 },
+          roll_recovery  = { id = 0x46, block = 0x232EF8, ticks = 20, frames = 5 },
+        },
+      },
     },
   },
 }

@@ -62,6 +62,13 @@ MORRIGAN_ANIMS = {              # anim id -> what the branch means
     0x46: "roll_recovery",  # after the slide   (0x0391C8)
 }
 
+# For comments in the generated file only -- never for logic. Character ids are
+# owned by scripts/utilities/game_memory.lua; a second hand-written table here
+# is exactly how Demitri and Morrigan once ended up inverted.
+NAMES = ["Bulleta", "Demitri", "Gallon", "Victor", "Zabel", "Morrigan",
+         "Anakaris", "Felicia", "Bishamon", "Aulbath", "Sasquatch",
+         "RandomSelect", "Q-Bee", "Lei-Lei", "Lilith", "Jedah"]
+
 
 def read_kinematics(idx):
     """One 16-byte record: {X vel, X accel, Y vel, Y accel}, 16.16 fixed point.
@@ -185,6 +192,50 @@ def build():
         "slide": slide_ticks,
         "anims": anims,
     }
+
+    # --- ALL ELEVEN handlers, decoded (tools/roll_handlers_from_rom.py)
+    #
+    # Delegated rather than re-derived. That tool owns the three roll
+    # mechanisms and the eight live anchors that gate them; duplicating any of
+    # it here would give two answers to keep in agreement.
+    #
+    # PER CHARACTER, not per handler: the animation kind's slide is the length
+    # of that character's own roll block, so the five characters sharing
+    # 0x024EA4 do NOT share a number (Zabel 20, the rest 24). The anims differ
+    # per character for every kind, since each has its own hurt table.
+    import roll_handlers_from_rom as R
+    cmap = {}
+    for cid in range(16):
+        cmap.setdefault(handlers[cid], []).append(cid)
+
+    decoded = {}
+    for h, cids in sorted(cmap.items()):
+        r = R.extract(h, cids)
+        if "undecoded" in r:
+            decoded[h] = {"undecoded": r["undecoded"], "chars": {}}
+            continue
+        chars = {}
+        for cid in cids:
+            if cid == 11:                     # Random Select aliases Zabel
+                continue
+            tbl = struct.unpack_from(">I", dirs, cid * 4)[0]
+            per = {}
+            want = {0x44: "getup", 0x45: "roll_toward", 0x47: "roll_away"}
+            if r["recovery"]:
+                want[r["recovery"]] = "roll_recovery"
+            for aid, what in want.items():
+                got = anim_length(anim_block(tbl, aid))
+                if got:
+                    per[what] = {"id": aid, "block": anim_block(tbl, aid),
+                                 "ticks": got[0], "frames": got[1]}
+            chars[cid] = {"slide": r["slides"].get(cid), "hurt_table": tbl,
+                          "anims": per}
+        decoded[h] = {
+            "kind": r["kind"], "slide_state": r["slide_state"],
+            "roll_next_state": r["roll_next_state"], "n_phases": r["n_phases"],
+            "y_vel": r["y_vel"], "y_acc": r["y_acc"], "chars": chars,
+        }
+    d["decoded"] = decoded
     return d
 
 
@@ -231,8 +282,15 @@ def render(d):
     A("")
     A("-- Airborne ticks per KNOCKDOWN_TYPE, from integrating 0x0273E2 over the")
     A("-- launch and bounce records the type selects (0x028756 -> 0x0287A0).")
-    A("-- `launch` + `bounce` is the whole airborne phase: verified 34 + 11 = 45")
-    A("-- against a live capture of type 0, delta 0.")
+    A("--")
+    A("-- `launch` + `bounce` IS NOT the airborne phase, and this comment used")
+    A("-- to say it was: 'verified 34 + 11 = 45 against a live capture of type")
+    A("-- 0, delta 0'. That was a FALSE confirmation. A per-tick recording of")
+    A("-- type 0 shows two arcs of 45 and 11 separated by 7 ticks of ground")
+    A("-- contact -- a real total of 56. The old probe measured only the first")
+    A("-- AIR_STATE run, and 34 + 11 happened to equal that run's true length.")
+    A("-- The bounce is right; the launch is not. The model claims no airborne")
+    A("-- length at all. See docs/wakeup-decoded.md and the handoff's section 5.")
     A("WakeupRom.AIRBORNE = {")
     for i, a in enumerate(d["airborne"]):
         A("  [%d] = { launch = %s, bounce = %s, launch_rec = %d, bounce_rec = %d },"
@@ -241,24 +299,55 @@ def render(d):
              a["launch_rec"], a["bounce_rec"]))
     A("}")
     A("")
-    m = d["morrigan"]
-    A("-- The ONE decoded handler. Morrigan's, at 0x%06X." % m["handler"])
-    A("-- Everything else in HANDLERS is undecoded, and the model must say so")
-    A("-- rather than assume these numbers generalise -- 11 distinct handlers")
-    A("-- serve 16 characters and only this one has been read.")
+    A("-- ALL ELEVEN handlers, decoded. Keyed by handler address, then by")
+    A("-- CHAR_ID -- because the slide is NOT a property of the handler: five")
+    A("-- characters share 0x024EA4 and each supplies their own animation")
+    A("-- block, so the same code slides 20 ticks for Zabel and 24 for the")
+    A("-- other four. The anims differ per character for every kind.")
+    A("--")
+    A("-- `kind` is how the slide ENDS, and there are three:")
+    A("--   timer      +0x26 armed with a literal, counted down")
+    A("--   animation  exit when ANIM_NEW_FLAG (+0x21) goes negative")
+    A("--   physics    a ballistic hop; Physics_IntegrateAndGroundTest")
+    A("--              (0x0273E2) runs until it reports the floor")
+    A("--   anim-or-timer  Lei-Lei tests both; first to fire wins")
+    A("--")
+    A("-- `slide_state` is the LANDED_STATE the slide runs in. It is NOT always")
+    A("-- 6: phase 0 picks its own successor, so Bishamon goes 0->4->6 while")
+    A("-- Demitri goes 0->2->4 and Lei-Lei slides in 2. A probe that watched")
+    A("-- phase 6 for everyone measured the recovery for some characters and")
+    A("-- nothing at all for the four who have no phase 6.")
     A("WakeupRom.DECODED = {")
-    A("  [0x%06X] = {" % m["handler"])
-    A('    name       = "morrigan",')
-    A("    hurt_table = 0x%06X," % m["hurt_table"])
-    A("    slide      = %d,   -- 0x%06X: move.b #0x%02X, 0x26(a6)"
-      % (m["slide"], MORRIGAN_SLIDE_SITE, m["slide"]))
-    A("    anims = {")
-    for what in ("getup", "roll_toward", "roll_away", "roll_recovery"):
-        a = m["anims"][what]
-        A("      %-14s = { id = 0x%02X, block = 0x%06X, ticks = %d, frames = %d },"
-          % (what, a["id"], a["block"], a["ticks"], a["frames"]))
-    A("    },")
-    A("  },")
+    for h in sorted(d["decoded"]):
+        rec = d["decoded"][h]
+        if "undecoded" in rec:
+            A("  -- 0x%06X undecoded: %s" % (h, rec["undecoded"]))
+            continue
+        A("  [0x%06X] = {" % h)
+        A('    kind = "%s", slide_state = %d, roll_next_state = %d, n_phases = %d,'
+          % (rec["kind"], rec["slide_state"], rec["roll_next_state"],
+             rec["n_phases"]))
+        if rec["kind"] == "physics":
+            A("    -- hop: Y velocity %+.4f, Y acceleration %+.5f (16.16)"
+              % (rec["y_vel"] / 65536.0, rec["y_acc"] / 65536.0))
+            A("    y_vel = %d, y_acc = %d," % (rec["y_vel"], rec["y_acc"]))
+        A("    chars = {")
+        for cid in sorted(rec["chars"]):
+            c = rec["chars"][cid]
+            A("      [%d] = { -- %s" % (cid, NAMES[cid]))
+            A("        slide = %s, hurt_table = 0x%06X,"
+              % (c["slide"] if c["slide"] is not None else "nil", c["hurt_table"]))
+            A("        anims = {")
+            for what in ("getup", "roll_toward", "roll_away", "roll_recovery"):
+                a = c["anims"].get(what)
+                if not a:
+                    continue
+                A("          %-14s = { id = 0x%02X, block = 0x%06X, ticks = %d, frames = %d },"
+                  % (what, a["id"], a["block"], a["ticks"], a["frames"]))
+            A("        },")
+            A("      },")
+        A("    },")
+        A("  },")
     A("}")
     A("")
     A("return WakeupRom")

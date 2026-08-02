@@ -117,7 +117,7 @@ H.test("wakeup: the mid-slide countdown IS exact", function()
   -- +0x26 is the slide's own countdown.
   local m = M.lanes({ char = MORRIGAN, substate = 10, landed = 6,
                       roll_dir = 0xFF, timer = 7 })
-  eq(m.actionable.frames, 7 + Rom.DECODED[0x039112].anims.roll_recovery.ticks)
+  eq(m.actionable.frames, 7 + M.decoded_for(MORRIGAN).anims.roll_recovery.ticks)
   ok(m.actionable.exact)
 end)
 
@@ -168,35 +168,65 @@ H.test("wakeup: Morrigan's handler is the decoded one", function()
   eq(dec.slide, 24)
 end)
 
-H.test("wakeup: every OTHER handler withholds the total", function()
-  -- The check that stops Morrigan's numbers being published as a property of
-  -- the game. It must fail the moment someone adds a decoded record without
-  -- reading that character's handler, which is the whole point.
-  local withheld, checked = 0, 0
+H.test("wakeup: every real character now decodes, with its OWN slide", function()
+  -- All eleven handlers are decoded now, so the old form of this test -- "every
+  -- handler that is not Morrigan's withholds" -- had nothing left to iterate
+  -- and passed on an empty set. It is replaced by its opposite, which is the
+  -- claim that actually needs guarding: each character resolves, and resolves
+  -- to a slide of its own rather than to whichever one was decoded first.
+  local seen = {}
   for id = 0, 15 do
-    if id ~= MORRIGAN then
-      local dec = M.decoded_for(id)
-      if not dec then
-        checked = checked + 1
-        local m = M.lanes(landed({ char = id }))
-        ok(not m.handler_known, "id " .. id .. " reports handler_known = false")
-        if m.actionable.frames == nil then withheld = withheld + 1 end
-      end
+    if id ~= 11 then                      -- 11 is Random Select, not a fighter
+      local dec, handler = M.decoded_for(id)
+      ok(dec ~= nil, "id " .. id .. " has a decoded record")
+      ok(dec and dec.slide ~= nil, "id " .. id .. " has a slide")
+      seen[id] = dec and dec.slide
+      ok(handler ~= nil, "id " .. id .. " dispatches somewhere")
     end
   end
-  ok(checked > 0, "there are undecoded handlers to check (" .. checked .. ")")
-  eq(withheld, checked, "every undecoded handler withholds a frame count")
+  -- Zabel and Aulbath share handler 0x024EA4 and MUST NOT share a number: the
+  -- animation kind's slide is the length of that character's own roll block.
+  eq(seen[4], 20, "Zabel slides 20")
+  eq(seen[9], 24, "Aulbath, on the same handler, slides 24")
+  eq(seen[8], 28, "Bishamon's hop is 28")
 end)
 
-H.test("wakeup: the down-time is still known for an undecoded handler", function()
+H.test("wakeup: rule 4 still withholds when a record is missing", function()
+  -- Rule 4 is the reason nothing here has been published wrong, and it must
+  -- stay tested even though no shipping character exercises it any more. So
+  -- the missing record is SYNTHETIC: drop Morrigan's entry, confirm the model
+  -- says "cannot say" rather than reaching for someone else's numbers.
+  --
+  -- Restored BEFORE any assertion -- the assert helpers raise, so a stub put
+  -- back afterwards leaks into every later spec.
+  local handler = M.handler_for(MORRIGAN)
+  local saved = Rom.DECODED[handler]
+  Rom.DECODED[handler] = nil
+  local dec = M.decoded_for(MORRIGAN)
+  local m = M.lanes(landed({ char = MORRIGAN }))
+  local k = kinds(m)
+  Rom.DECODED[handler] = saved
+
+  ok(dec == nil, "a missing record decodes to nil, not to a default")
+  ok(not m.handler_known, "and the model reports handler_known = false")
+  eq(m.actionable.frames, nil, "no total is offered")
   -- The tables at 0x028BE0/C40/CA0 are SHARED, not per-character, so the
   -- down-time lane is legitimate even when what follows it is not. Withholding
   -- everything would be as wrong as assuming everything.
-  local m = M.lanes(landed({ char = 0 }))
-  local k = kinds(m)
-  ok(k.downtime ~= nil, "a down-time lane is still projected")
+  ok(k.downtime ~= nil, "but the shared down-time lane is still projected")
   eq(k.downtime.frames, 10)
-  eq(m.actionable.frames, nil, "but no total is offered")
+end)
+
+H.test("wakeup: an alias id inherits only when the dispatch agrees", function()
+  -- Ids 0x10-0x1F alias their base character -- except 24 (0x18), which
+  -- dispatches to 0x053CC0, a twelfth handler no base slot uses. Inheriting by
+  -- arithmetic alone would hand Bishamon's numbers to whoever 24 is.
+  local dec21 = M.decoded_for(21)          -- 0x15 -> Morrigan
+  ok(dec21 ~= nil, "21 inherits Morrigan's record")
+  eq(dec21 and dec21.slide, 24)
+  local dec24, h24 = M.decoded_for(24)     -- 0x18 -> its own handler
+  ok(dec24 == nil, "24 does NOT inherit Bishamon's")
+  ok(h24 ~= M.handler_for(8), "because it dispatches elsewhere")
 end)
 
 -- ---------------------------------------------------------------------
@@ -204,7 +234,7 @@ end)
 -- ---------------------------------------------------------------------
 
 H.test("wakeup: the ROM tables carry the measured constants", function()
-  local d = Rom.DECODED[0x039112]
+  local d = M.decoded_for(MORRIGAN)
   eq(d.slide, 24)
   eq(d.anims.getup.ticks, 25)
   eq(d.anims.roll_recovery.ticks, 20)

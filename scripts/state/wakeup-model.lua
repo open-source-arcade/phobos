@@ -82,11 +82,43 @@ function WakeupModel.handler_for(char_id)
   return h
 end
 
--- The decoded record for a handler, or nil. Callers must treat nil as "cannot
--- say", never as "behaves like the one we know".
+-- The decoded record FOR ONE CHARACTER, or nil. Callers must treat nil as
+-- "cannot say", never as "behaves like the one we know".
+--
+-- Two levels, and the second one is load-bearing. WakeupRom.DECODED is keyed by
+-- handler, but five characters share 0x024EA4 and each brings their own
+-- animation blocks -- so the same handler slides 20 ticks for Zabel and 24 for
+-- the other four, and every character's getup and recovery lengths differ.
+-- Returning the handler record directly would hand a caller one character's
+-- numbers for another's, which is the generalisation this file's rule 4 exists
+-- to prevent. The per-character entry is flattened onto the handler's fields
+-- so callers still read `dec.slide` and `dec.anims`.
 function WakeupModel.decoded_for(char_id)
   local h = WakeupModel.handler_for(char_id)
-  return h and Rom.DECODED[h] or nil, h
+  local rec = h and Rom.DECODED[h] or nil
+  if not rec then return nil, h end
+  -- Ids 0x10-0x1F are alias slots that mostly dispatch to their base
+  -- character's handler, so they inherit that character's record. Mostly, not
+  -- always: id 24 (0x18) points at 0x053CC0, a TWELFTH handler that no base
+  -- slot uses -- so the alias is confirmed against the dispatch table rather
+  -- than assumed from the id, and 24 correctly resolves to nothing.
+  local per = rec.chars and rec.chars[char_id]
+  if not per and char_id >= 16 and char_id <= 31 then
+    local base = char_id - 16
+    if Rom.HANDLERS[base + 1] == h then per = rec.chars and rec.chars[base] end
+  end
+  if not per then return nil, h end
+  return {
+    kind            = rec.kind,
+    slide_state     = rec.slide_state,
+    roll_next_state = rec.roll_next_state,
+    n_phases        = rec.n_phases,
+    y_vel           = rec.y_vel,
+    y_acc           = rec.y_acc,
+    slide           = per.slide,
+    hurt_table      = per.hurt_table,
+    anims           = per.anims,
+  }, h
 end
 
 -- ---------------------------------------------------------------------
