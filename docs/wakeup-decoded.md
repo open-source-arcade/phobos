@@ -993,3 +993,72 @@ frames left in the block, the physics kind by simulating the arc forward from
 the current Y velocity and position, which is the same integrator
 `roll_handlers_from_rom.py` already runs offline. Twelve of fifteen characters
 could have a countdown they do not have today.
+
+---
+
+## 18. The sub-state graph: what was observed against what the ROM can do
+
+`[ROM]`+`[OBSERVED]` 2026-08-02, off-emulator except where marked.
+
+`docs/substate-graph.json` holds **6 edges from 2 runs**. Scanning the ROM for
+every write to `MOVE_SUBSTATE` (`move.b #imm,(0x140,a6)` and `clr.b`) finds
+**70 sites**, spanning `0x0238FC..0x027D5A` and covering all 28 even values
+0..54. So the captured graph is a thin sample of a much larger machine, and the
+two should never be confused: one is what we happened to walk, the other is what
+the code can do.
+
+### The machine is not a handler-to-handler mesh
+
+Classifying the 70 sites by where they live is the more interesting result:
+
+| where | sites | meaning |
+|---|---:|---|
+| the assigner block `0x0238FC..0x0243A6` | **57** | transitions decided a level ABOVE the sub-state handlers |
+| inside a sub-state handler | 7 | genuine handler-to-handler edges |
+| elsewhere | 6 | e.g. `0x027D5A` (`Enter_Downed_State`), which sets 10 |
+
+So four fifths of all transitions are assigned centrally rather than by the
+state you are leaving. Drawing this as a peer-to-peer state diagram would be
+actively misleading — it is much closer to a dispatcher writing the next state
+than to a mesh. That also explains why walking the game produces so few distinct
+edges: the interesting variation is in the assigner's conditions, not in the
+handlers.
+
+The seven real handler-to-handler edges, in full:
+
+```
+handler 0x024836 (sub-state 0)   -> 14   at 0x024902
+                                 ->  4   at 0x02493C
+                                 -> 48   at 0x0249BA   <- see below
+handler 0x0250AE (sub-state 16)  -> 14   at 0x02522A
+handler 0x025670 (sub-state 30)  ->  4   at 0x025670   (its FIRST instruction)
+handler 0x025796 (sub-state 36)  ->  4   at 0x02580C
+handler 0x025E9C (sub-state 52)  ->  4   at 0x025EEA
+```
+
+### "Written somewhere" is not "reachable" — and 48 proves it
+
+`memory-map.lua` records that all 28 even values are written by an immediate
+somewhere, "so every handler is reachable". The second half of that does not
+follow, and sub-state **48** is the counter-example.
+
+Its only writer is `0x0249BA` (`move.b #0x30, 0x140(a6)`), which sits inside the
+block at `0x024996` — the "Wake-Up Status" launch branch taken only when `+0x17A`
+is non-zero, and **nothing in the ROM writes that byte non-zero** (`e26b867`).
+So the write exists, the value is in the set, and the site is dead code.
+
+That reconciles two findings that looked contradictory: every even value IS
+written, and sub-state 48 IS unreachable. Both are true because reachability is
+a property of the path to the write, not of the write's existence. A scan that
+only collects written values cannot see the difference.
+
+### What the capture covered
+
+Of the six observed edges (`0->2`, `0->4`, `10->0`, `2->0`, `4->0`, `4->10`),
+only two have a source that is itself a handler write: `0->4` is `0x02493C`, and
+`4->10` is `0x027D5A`. The other four originate in the assigner block, which is
+consistent with the classification above rather than an accident of the runs.
+
+`[OPEN]` The assigner block's 57 sites have not been attributed to conditions.
+That, not more captures, is where the graph's real structure is: 2 runs produced
+6 edges, and no realistic number of runs will enumerate a 70-site machine.
