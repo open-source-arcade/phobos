@@ -95,11 +95,27 @@ against what you actually found before calling it done.
 
 ### Findings about the GAME go in the wiki, and amend what is stale there
 
-`~/dev/anita/vsav-knowledge` is the community reverse-engineering wiki —
-`vsav-wiki-clean/Vampire_Savior_Reverse_Engineering.md` is the main page. Docs
+`~/dev/anita/vsav-knowledge` is the community reverse-engineering wiki. Docs
 in *this* repo are for how our tooling works; anything true about **Vampire
 Savior itself** — an address, a data structure, a RAM field, a corrected
 assumption — belongs in the wiki as well, in the same change that found it.
+
+**THE WIKI IS `vsavwiki_tiddlywiki.html`, a single-file TiddlyWiki. That is the
+source of truth.** `vsav-wiki-clean/*.md` is a STALE MIRROR — it reads like the
+wiki, it is the thing text search finds first, and editing it does nothing.
+This cost a whole session's findings on 2026-08-01: the jump-kinematics table
+at `0x0BDB7A`, the Anakaris jump outlier and the `+0x140` sub-state machine
+were all written into the mirror and reported as "the wiki debt is cleared".
+They were not in the wiki at all, and neither is any of the knockdown work
+that followed.
+
+Practical rules:
+
+- Confirm which artifact you are editing before you claim a finding is
+  published. `vsav-wiki-clean/` and `vsavwiki.html` are not it.
+- A single-file TiddlyWiki is not safe to hand-splice: a malformed store
+  division corrupts it silently. Use the TiddlyWiki tooling, or ask.
+- `wiki/*.json` is per-character framedata, a third thing again.
 
 **Amending what is already there is half the job, not a bonus.** The wiki
 carried `0xbce7a | ? animations` for years; it is the master animation-table
