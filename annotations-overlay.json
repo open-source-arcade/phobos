@@ -546,7 +546,11 @@
     "label": "Roll_Handler_Bishamon_Thunk",
     "comment": "ONE INSTRUCTION: `jmp 0x042F2E` into Bishamon's roll handler. Reached only by Roll_Handlers entry 24 (0x18), which is Oboro/Shadow Bishamon -- so that character's roll IS Bishamon's, a 28-tick ballistic hop, not an unknown. Slot 24 also shares Bishamon's hurt-animation table, because entries 16..31 of 0x0BCF7A duplicate 0..15 exactly. CORRECTS an earlier note here calling this a twelfth roll handler and telling consumers to resolve it to nothing: it is a trampoline, there are ELEVEN handlers, and reading it literally makes one character withhold every figure forever.",
     "override": true,
-    "source": "phobos docs/wakeup-decoded.md #17"
+    "source": "phobos docs/wakeup-decoded.md #17",
+    "verify": {
+      "bytes": "4ef900042f2e",
+      "view": "code"
+    }
   },
   "0x0273E2": {
     "label": "Physics_IntegrateAndGroundTest",
@@ -1383,6 +1387,46 @@
     "source": "phobos commits 9372d4c, eb1aee6; docs/animation-pipeline-decoded.md",
     "verify": {
       "bytes": "67620c2c0004",
+      "view": "code"
+    }
+  },
+  "0x02922E": {
+    "label": "Set_Pursuit_Exempt",
+    "comment": "move.b #1, 0x194(a6) -- sets PURSUIT_EXEMPT. ANAKARIS ONLY: this is the sole writer in the ROM, and it sits in his code. Tested at 0x024E7E inside the downed/getup handler, so an exempt player is not pursued while down.",
+    "override": true,
+    "source": "phobos commit f3504bb; verified by disassembly 2026-08-02",
+    "verify": {
+      "bytes": "1d7c00010194",
+      "view": "code"
+    }
+  },
+  "0x024E7E": {
+    "label": "Test_Pursuit_Exempt",
+    "comment": "tst.b 0x194(a6) then bne -- the only READER of PURSUIT_EXEMPT, inside the MOVE_SUBSTATE 10 downed/getup handler (0x024E5C). Non-zero skips the pursuit path. Only Anakaris ever has it set.",
+    "override": true,
+    "source": "phobos commit f3504bb; verified by disassembly 2026-08-02",
+    "verify": {
+      "bytes": "4a2e0194661a",
+      "view": "code"
+    }
+  },
+  "0x024E72": {
+    "label": "Set_Was_KOd",
+    "comment": "move.b #1, 0x1a9(a6) -- marks 'this player was K.O.'d', in the downed/getup handler. Read at 0x00A668 (and again just after, for the other side).",
+    "override": true,
+    "source": "phobos commit f3504bb; verified by disassembly 2026-08-02",
+    "verify": {
+      "bytes": "1d7c000101a9",
+      "view": "code"
+    }
+  },
+  "0x00A668": {
+    "label": "Test_Was_KOd",
+    "comment": "tst.b 0x1a9(a6) then beq -- reads the K.O. marker set at 0x024E72; the sibling test for the other player follows immediately at 0x00A676.",
+    "override": true,
+    "source": "phobos commit f3504bb; verified by disassembly 2026-08-02",
+    "verify": {
+      "bytes": "4a2e01a96706",
       "view": "code"
     }
   }
