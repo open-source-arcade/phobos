@@ -1447,5 +1447,11 @@
       "bytes": "001400200032",
       "view": "data"
     }
+  },
+  "0x027EEC": {
+    "label": "Animate_Frame_LoadRecord",
+    "comment": "`move.l (a0), 0x20(a6)` -- ONE instruction copies the current animation frame record's first long into player +0x20..+0x23. So +0x20 ANIM_TIMER (this frame's duration), +0x21 ANIM_NEW_FLAG (its flags: 0x40 loop, 0x80 stop), +0x22 and +0x23 are all the SAME four bytes of frame data, refreshed whenever the cursor advances. That is why +0x23 changes exactly on frame boundaries -- confirmed by a live write-hook: a single writer, 31 firings, every one on a frame change.",
+    "override": true,
+    "source": "phobos scripts/probes/wakeup/investigate_flag_23.lua"
   }
 }

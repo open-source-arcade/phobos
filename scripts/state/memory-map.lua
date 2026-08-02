@@ -264,6 +264,13 @@ MemoryMap.Player = {
   ANIM_FRAME_PTR         = 0x01C, -- longword, 219 changes / 217 (99%) lockstep with tile-set changes
   ANIM_TIMER             = 0x020, -- byte, advances ~every displayed frame -- the per-frame driver
   ANIM_NEW_FLAG          = 0x021, -- byte, flips when a new animation begins (36/36, 100%)
+  -- +0x20..+0x23 ARE ONE LONG OF FRAME DATA. Animate_Frame's `move.l (a0), 0x20(a6)`
+  -- (0x027EEC) copies the current frame record's first four bytes in one go, so the
+  -- duration, the flags and these two are refreshed together whenever the animation
+  -- cursor advances -- confirmed live by a write-hook (one writer, every firing on a
+  -- frame boundary).
+  ANIM_FRAME_B2          = 0x022, -- byte 2 of the frame record; an X displacement in some move code (0x040C98 adds it to X_POS)
+  ANIM_FRAME_MARK        = 0x023, -- byte 3 of the frame record. A per-frame MARKER that wakeup phases wait on: Q-Bee's roll recovery and get-up run until it goes NEGATIVE (0xFF), Felicia's get-up until it reaches ZERO. Reading the frames out of ROM reproduces all three exactly -- Q-Bee get-up 15, recovery 16, Felicia get-up 10. Tested 503 times across the code region and cleared 200; what it MARKS beyond "this phase ends here" is [OPEN]
 
   -- FIELDS INSIDE THE 24-BYTE ANIMATION FRAME ENTRY that ANIM_FRAME_PTR points
   -- at -- NOT player-struct offsets. Grouped here because that is where a

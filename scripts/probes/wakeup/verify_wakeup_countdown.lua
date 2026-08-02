@@ -108,10 +108,10 @@ local defender = memory.readbyte(P1 + P.CHAR_ID)
 local dec = WakeupModel.decoded_for(defender)
 Dev.check(run, dec ~= nil, "the ROM decode covers this character")
 if not dec then Dev.finish(run); return end
-log(("# %s: mode=%s kind=%s | slide %d, recovery %s, getup %s | anim-driven: recovery=%s getup=%s")
+log(("# %s: mode=%s kind=%s | slide %d, recovery %s (%s), getup %s (%s)")
   :format(slug, mode, dec.kind, dec.slide_state,
-          tostring(dec.recovery_state), tostring(dec.getup_state),
-          tostring(dec.recovery_anim_driven), tostring(dec.getup_anim_driven)))
+          tostring(dec.recovery_state), tostring(dec.recovery_exit),
+          tostring(dec.getup_state), tostring(dec.getup_exit)))
 
 -- Did the intended BRANCH actually happen? A get-up run where P1 rolled anyway
 -- would check the wrong phase and pass, and a roll run where nobody rolled has
@@ -170,7 +170,7 @@ end
 local function lane_for(state)
   if mode == "getup" then
     if state == (dec.getup_state or 2) then
-      return WakeupModel.KIND.getup, "getup", dec.getup_anim_driven
+      return WakeupModel.KIND.getup, "getup", dec.getup_exit ~= nil
     end
     return nil
   end
@@ -178,7 +178,7 @@ local function lane_for(state)
     return WakeupModel.KIND.roll_slide, "slide", true
   end
   if dec.recovery_state and state == dec.recovery_state then
-    return WakeupModel.KIND.roll_recovery, "recovery", dec.recovery_anim_driven
+    return WakeupModel.KIND.roll_recovery, "recovery", dec.recovery_exit ~= nil
   end
   return nil
 end
@@ -237,7 +237,7 @@ for _, r0 in ipairs(runs) do
         ("%s decreases every tick -- a countdown, not noise"):format(label))
     else
       Dev.check(run, wrong == 0,
-        ("%s (LANDED_STATE %d) exits on +0x23, so the model WITHHOLDS on all %d tick(s)")
+        ("%s (LANDED_STATE %d) has no decoded exit, so the model WITHHOLDS on all %d tick(s)")
           :format(label, r0.state, checked))
     end
   end

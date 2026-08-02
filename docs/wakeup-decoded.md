@@ -1501,3 +1501,69 @@ wrong one gets added to make a test pass — and it already had.
 - **A phase that reaches the end of the recording is TRUNCATED**, and there the
   oracle is wrong rather than the model. Such runs are skipped and reported,
   never scored.
+
+### `+0x23` decoded: it is byte 3 of the animation frame record
+
+`[ROM]` + `[MEASURED]` 2026-08-02,
+`scripts/probes/wakeup/investigate_flag_23.lua`.
+
+It gated the last five countdowns — Q-Bee's roll recovery and get-up, and
+Felicia's get-up — and was documented **nowhere**: absent from `memory-map.lua`,
+from the Ghidra annotations and from the wiki.
+
+**A static scan was not enough.** Across the whole code region it is tested 503
+times and cleared 200, but written from a register only 18 times and from a
+literal 5 — all in scattered per-character move code. That says "many readers,
+few writers" and nothing about meaning.
+
+**A live write-hook settled it in one run.** Hooking `P1+0x23` through a real
+get-up gave a *single* writer, 31 firings, every one on an animation frame
+boundary. The writer is `0x027EEC`:
+
+```
+move.l (a0), 0x20(a6)      ; a0 = current frame record
+```
+
+One instruction copies the frame record's first long into `+0x20..+0x23`. So
+**`ANIM_TIMER`, `ANIM_NEW_FLAG`, `+0x22` and `+0x23` are the same four bytes of
+frame data**, refreshed together whenever the cursor advances. `+0x23` is byte 3
+— a per-frame marker.
+
+Reading those bytes out of ROM reproduces all three measurements exactly:
+
+| phase | frames before the marker | predicted | measured |
+|---|---|---|---|
+| Q-Bee get-up | 0–4 are `0x00`, frame 5 is `0xFF` | 15 | **15** |
+| Q-Bee recovery | 0–2 are `0x00`, frame 3 is `0xFF` | 16 | **16** |
+| Felicia get-up | 0–3 are `0x01`, frame 4 is `0x00` | 10 | **10** |
+
+The branch decides the polarity, as it does for `ANIM_NEW_FLAG`: `bpl` waits for
+the marker to go **negative** (Q-Bee), `bne` waits for it to reach **zero**
+(Felicia).
+
+### One rule replaced every hand-tuned off-by-one
+
+Felicia came out one tick short, and the cause turned out to explain a `+1` that
+had been carried empirically all along:
+
+```
+Q-Bee   phase 2   jsr 0x027F70 (Animate_Frame)  THEN  tst.b 0x23   -> offset 0
+Felicia phase 10  tst.b 0x23  (no Animate_Frame before it)         -> offset 1
+```
+
+A phase that animates **before** testing sees the new frame on the same tick and
+spends none of it. A phase that tests first reads the *current* frame and
+notices one tick later, so that tick is spent inside the phase. Every
+`ANIM_NEW_FLAG` phase tests first — which is exactly why they all needed `+1`.
+
+So `animates_first` is now read from the instruction order and the offset is
+derived, not tuned. And on the final tick the *current* frame already satisfies
+the test, so exactly one tick remains — skipping to the following frames
+answered 9 where the truth was 1.
+
+**Every phase of the downed machine now has an exact per-tick countdown for all
+fifteen characters.** Nothing in the roll or get-up is withheld any more.
+
+`[OPEN]` — what the marker MARKS. "This phase ends here" is what it is *used*
+for; whether it also means something to the sprite or hit code is unknown, and
+it is read 503 times across the ROM.

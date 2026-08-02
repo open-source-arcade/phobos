@@ -697,6 +697,75 @@ def extract(handler, char_ids):
     # Hardcoding 2 checked a phase he never enters and found nothing to measure.
     getup_state = getup["next_state"] if getup is not None else None
 
+    # HOW each phase decides it is done. The byte alone is not enough and nor is
+    # the branch alone -- it takes both, and there are three combinations:
+    #
+    #   tst.b 0x21 / bpl   ANIM_NEW_FLAG's sign: the animation block ended
+    #   tst.b 0x23 / bpl   +0x23 (frame byte 3) went negative
+    #   tst.b 0x23 / bne   +0x23 became zero
+    #
+    # Q-Bee's recovery and get-up use the second, Felicia's get-up the third.
+    def exit_kind(state):
+        if state is None:
+            return None
+        b = body(state)
+        if not b:
+            return None
+        lo, hi = b
+        pc = lo
+        while pc is not None and pc < hi:
+            got = idx.get(pc)
+            if got is None:
+                break
+            asm, nxt = got
+            follow = idx.get(nxt) if nxt else None
+            br = follow[0] if follow else ""
+            if re.match(r"tst\.b 0x21\(a6\)$", asm) and re.match(r"b(pl|mi)\.[bw] ", br):
+                return "anim"
+            if re.match(r"tst\.b 0x23\(a6\)$", asm):
+                if re.match(r"b(pl|mi)\.[bw] ", br):
+                    return "f23_neg"
+                if re.match(r"b(ne|eq)\.[bw] ", br):
+                    return "f23_zero"
+            pc = nxt
+        return None
+
+    # DOES THE PHASE ANIMATE BEFORE IT TESTS?
+    #
+    # This is the whole of the off-by-one, and it is mechanical. A phase that
+    # calls Animate_Frame (0x027F70) first advances the cursor and then tests
+    # the NEW frame, so it sees the transition on the same tick and spends none
+    # of it. A phase that tests first is reading the CURRENT frame and notices
+    # one tick later, so that tick is spent inside the phase.
+    #
+    # Q-Bee's recovery animates first and needs no offset; Felicia's get-up
+    # tests first and runs one tick longer than the frame data alone says. The
+    # same rule explains the +1 that every ANIM_NEW_FLAG phase needed -- they
+    # all test before animating.
+    def animates_first(state):
+        if state is None:
+            return False
+        b = body(state)
+        if not b:
+            return False
+        lo, hi = b
+        pc = lo
+        while pc is not None and pc < hi:
+            got = idx.get(pc)
+            if got is None:
+                break
+            asm, nxt = got
+            if re.match(r"tst\.b 0x2[13]\(a6\)$", asm):
+                return False          # tested before any Animate_Frame call
+            if re.match(r"jsr 0x2?7f70\.l$", asm):
+                return True
+            pc = nxt
+        return False
+
+    recovery_animates_first = animates_first(recovery_state)
+    getup_animates_first = animates_first(getup_state)
+    recovery_exit = exit_kind(recovery_state)
+    getup_exit = exit_kind(getup_state)
     recovery_anim_driven = tests_anim(recovery_state)
     getup_anim_driven = tests_anim(getup_state)
 
@@ -725,6 +794,9 @@ def extract(handler, char_ids):
         "own_ground_test": own_test, "recovery_state": recovery_state,
         "multi_segment": multi_segment,
         "getup_state": getup_state,
+        "recovery_exit": recovery_exit, "getup_exit": getup_exit,
+        "recovery_animates_first": recovery_animates_first,
+        "getup_animates_first": getup_animates_first,
         "recovery_anim_driven": recovery_anim_driven,
         "getup_anim_driven": getup_anim_driven,
         "getup": 0x44, "toward": 0x45, "away": 0x47, "recovery": recovery,

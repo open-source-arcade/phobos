@@ -130,6 +130,10 @@ function WakeupModel.decoded_for(char_id)
     recovery_state  = rec.recovery_state,
     getup_state     = rec.getup_state,
     multi_segment   = rec.multi_segment,
+    recovery_exit   = rec.recovery_exit,
+    recovery_animates_first = rec.recovery_animates_first,
+    getup_animates_first    = rec.getup_animates_first,
+    getup_exit      = rec.getup_exit,
     recovery_anim_driven = rec.recovery_anim_driven,
     getup_anim_driven    = rec.getup_anim_driven,
     roll_next_state = rec.roll_next_state,
@@ -310,6 +314,47 @@ local function add_known(a, b)
   return a + b
 end
 
+-- Ticks until the animation reaches a frame whose byte 3 (+0x23) satisfies the
+-- phase's test. Q-Bee's recovery and get-up wait for it to go NEGATIVE, and
+-- Felicia's get-up waits for it to reach ZERO -- the branch after the `tst`
+-- decides which, exactly as it does for ANIM_NEW_FLAG.
+--
+-- Unlike the ANIM_NEW_FLAG case there is no +1 here: that flag is set by the
+-- animation system at the END of the tick that finishes a block, so the handler
+-- reads it one tick later. +0x23 is loaded WITH the frame, so the handler sees
+-- it on the first tick that frame is current and leaves without spending it.
+-- Q-Bee's 15 and 16 come out exactly.
+local function flag23_remaining(dec, s, keys, want_neg, offset)
+  local ptr, left = s.anim, s.anim_t
+  if type(ptr) ~= "number" or type(left) ~= "number" then return nil end
+  for _, key in ipairs(keys) do
+    local a = dec.anims and dec.anims[key]
+    if a and a.flag23 and a.durations and a.block then
+      local i = (ptr - a.block) / 0x18
+      if i >= 0 and i < #a.flag23 and i == math.floor(i) then
+        -- THE CURRENT FRAME COUNTS TOO. On the last tick of a test-first phase
+        -- the cursor has already reached the frame that satisfies the test, so
+        -- the handler exits on THIS tick and exactly one remains -- this one.
+        -- Skipping straight to the following frames answered 9 on Felicia's
+        -- final tick, where the truth was 1.
+        local cur = a.flag23[i + 1]
+        local cur_done = want_neg and (cur >= 0x80) or (not want_neg and cur == 0)
+        if cur_done then return 1 end
+
+        local total = left + (offset or 0)
+        for k = i + 2, #a.flag23 do
+          local v = a.flag23[k]
+          local done = want_neg and (v >= 0x80) or (not want_neg and v == 0)
+          if done then return total end
+          total = total + a.durations[k]
+        end
+        return nil     -- the block ends without ever satisfying the test
+      end
+    end
+  end
+  return nil
+end
+
 local function slide_remaining(dec, s)
   if dec.kind == "timer" then
     return (type(s.timer) == "number" and s.timer > 0) and s.timer or nil
@@ -479,8 +524,19 @@ function WakeupModel.lanes(s)
     -- exits on the animation's sign bit. Victor gets up in phase 6 and Felicia
     -- in phase 10, not phase 2 -- the phase is per-character like every other.
     local in_getup = (dec.getup_state == nil) or (landed == dec.getup_state)
-    local left = (dec.getup_anim_driven and in_getup)
-                 and anim_remaining(dec, s, { "getup" }) or nil
+    local left
+    if in_getup then
+      if dec.getup_exit == "anim" then
+        left = anim_remaining(dec, s, { "getup" })
+      else
+        local off = dec.getup_animates_first and 0 or 1
+        if dec.getup_exit == "f23_neg" then
+          left = flag23_remaining(dec, s, { "getup" }, true, off)
+        elseif dec.getup_exit == "f23_zero" then
+          left = flag23_remaining(dec, s, { "getup" }, false, off)
+        end
+      end
+    end
     local whole = dec.anims.getup and dec.anims.getup.ticks or nil
     add(lane(WakeupModel.KIND.getup, "getup", left or whole,
              { exact = left ~= nil, pending = left == nil }))
@@ -518,8 +574,18 @@ function WakeupModel.lanes(s)
     -- Q-Bee's waits on +0x23 instead, and answering from her animation block
     -- put a 53-tick countdown on a phase that measured 16 -- a confident wrong
     -- number derived from an animation the phase is not watching.
-    local left = dec.recovery_anim_driven and anim_remaining(dec, s,
-                   { "roll_recovery_toward", "roll_recovery_away" }) or nil
+    local rkeys = { "roll_recovery_toward", "roll_recovery_away" }
+    local left
+    if dec.recovery_exit == "anim" then
+      left = anim_remaining(dec, s, rkeys)
+    else
+      local off = dec.recovery_animates_first and 0 or 1
+      if dec.recovery_exit == "f23_neg" then
+        left = flag23_remaining(dec, s, rkeys, true, off)
+      elseif dec.recovery_exit == "f23_zero" then
+        left = flag23_remaining(dec, s, rkeys, false, off)
+      end
+    end
     add(lane(WakeupModel.KIND.roll_recovery, "roll recovery",
              left or recovery_ticks(dec, s.roll_dir),
              { exact = left ~= nil, pending = left == nil }))

@@ -142,6 +142,25 @@ def anim_length(block, max_frames=24):
     return None
 
 
+def frame_flag23(block, frames):
+    """Byte 3 of each frame record -- what lands in player +0x23.
+
+    0x027EEC is `move.l (a0), 0x20(a6)`: ONE instruction copies the frame
+    record's first long into +0x20..+0x23, so the duration, the flags and this
+    byte are the same four bytes. That is why +0x23 changes exactly when the
+    animation cursor advances a frame, which is what a live write-hook showed
+    (single writer, 31 firings, each on a frame boundary).
+
+    Three phases wait on it -- Q-Bee's roll recovery and get-up, and Felicia's
+    get-up -- so their length is the run of frames before the first one whose
+    byte 3 satisfies the test. Both of Q-Bee's measured values fall out of it
+    exactly: get-up 15 (frames 0-4 are 0x00, frame 5 is 0xFF) and recovery 16
+    (frames 0-2 are 0x00, frame 3 is 0xFF).
+    """
+    raw = bytes(G.dump_data(block, block + 0x18 * max(frames, 1)))
+    return [raw[i * 0x18 + 3] for i in range(frames)]
+
+
 def frame_durations(block, frames):
     """Each frame's duration, in order, for the frames the slide actually spends.
 
@@ -294,7 +313,8 @@ def build():
                 if got and got[0] > 0:
                     per[what] = {"id": aid, "block": blk,
                                  "ticks": got[0], "frames": got[1],
-                                 "durations": frame_durations(blk, got[1])}
+                                 "durations": frame_durations(blk, got[1]),
+                                 "flag23": frame_flag23(blk, got[1])}
             chars[cid] = {"slide": r["slides"].get(cid), "hurt_table": tbl,
                           "anims": per}
         decoded[h] = {
@@ -302,6 +322,10 @@ def build():
             "recovery_state": r.get("recovery_state"),
             "multi_segment": r.get("multi_segment", False),
             "getup_state": r.get("getup_state"),
+            "recovery_animates_first": r.get("recovery_animates_first", False),
+            "getup_animates_first": r.get("getup_animates_first", False),
+            "recovery_exit": r.get("recovery_exit"),
+            "getup_exit": r.get("getup_exit"),
             "recovery_anim_driven": r.get("recovery_anim_driven", False),
             "getup_anim_driven": r.get("getup_anim_driven", False),
             "roll_next_state": r["roll_next_state"], "n_phases": r["n_phases"],
@@ -444,6 +468,18 @@ def render(d):
         # Where the no-roll GET-UP runs. Victor's is phase 6, not 2.
         A("    getup_state = %s,"
           % (rec["getup_state"] if rec["getup_state"] is not None else "nil"))
+        # How each phase decides it is finished. "anim" = ANIM_NEW_FLAG's sign
+        # bit; "f23_neg"/"f23_zero" = player +0x23, which is byte 3 of the
+        # current animation frame, tested for sign or for zero.
+        # Whether the phase calls Animate_Frame BEFORE its exit test. If it
+        # does it sees the new frame the same tick and spends none of it; if it
+        # tests first it notices one tick later and that tick is spent.
+        A("    recovery_animates_first = %s, getup_animates_first = %s,"
+          % ("true" if rec["recovery_animates_first"] else "false",
+             "true" if rec["getup_animates_first"] else "false"))
+        A('    recovery_exit = %s, getup_exit = %s,'
+          % ('"%s"' % rec["recovery_exit"] if rec["recovery_exit"] else "nil",
+             '"%s"' % rec["getup_exit"] if rec["getup_exit"] else "nil"))
         A("    recovery_anim_driven = %s, getup_anim_driven = %s,"
           % ("true" if rec["recovery_anim_driven"] else "false",
              "true" if rec["getup_anim_driven"] else "false"))
@@ -474,8 +510,10 @@ def render(d):
                 # Per-frame durations, so a live cursor (+0x1C frame record,
                 # +0x20 ticks left) can be turned into ticks REMAINING rather
                 # than only ticks total.
-                A("                           durations = { %s } },"
+                A("                           durations = { %s },"
                   % ", ".join(str(x) for x in a["durations"]))
+                A("                           flag23 = { %s } },"
+                  % ", ".join(str(x) for x in a["flag23"]))
             A("        },")
             A("      },")
         A("    },")
