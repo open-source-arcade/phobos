@@ -1,40 +1,38 @@
 --[[
-  Record a roll from the ANIMATION-DRIVEN handler, and settle how long it lasts.
+  Measure one character's roll slide, and check it against what the ROM says.
 
-  tools/roll_handlers_from_rom.py finds two roll implementations:
+  WHAT THIS TESTS. tools/roll_handlers_from_rom.py decodes all eleven roll
+  handlers and predicts, per character, how long the slide lasts and which
+  LANDED_STATE it runs in. This drives that character into a real roll and
+  compares. The prediction is read from scripts/state/wakeup-rom.lua through
+  the model -- never retyped here, because a probe carrying its own copy of the
+  answer is a probe that agrees with itself.
 
-    kind = timer      Morrigan (and char 14). Phase 4 arms +0x26 = 24 and
-                      phase 6 counts it down. A FIXED slide.
-    kind = animation  the handler at 0x024EA4, shared by SIX characters --
-                      Zabel, Anakaris, Aulbath, Sasquatch, Jedah (and slot 11,
-                      Random Select, which is not a fighter). Phase 4 arms
-                      nothing; phase 6 does X_POS += X_VELOCITY every tick and
-                      exits when ANIM_NEW_FLAG goes negative. The slide lasts
-                      as long as the ANIMATION.
+  THE PHASE IS NOT A CONSTANT, and assuming it was is what made this probe's
+  previous results wrong for seven characters. Phase 0 picks its own successor:
 
-  THE QUESTION THIS ANSWERS, restated after Zabel (wakeup-decoded.md #14).
-  Zabel's slide measured 20 and his block 0x16E37A sums to exactly 20 -- but he
-  CANNOT discriminate the two live hypotheses, because his block has a single
-  segment, so both give the same number for him:
+    Bishamon   0 -> 4 -> 6     slides in 6
+    Demitri    0 -> 2 -> 4     slides in 4, and has no phase 6 AT ALL
+    Lei-Lei    0 -> 2          slides in 2
 
-    H1  the slide is ONE CYCLE, ending at the first 0x40 loop-back
-    H2  the slide runs to the 0x80 frame, where ANIM_NEW_FLAG goes negative
+  Hardcoded to LANDED_STATE 6, this measured Bulleta's and Victor's RECOVERY
+  (4-5 ticks) and reported "phase 6 never entered" for the four characters
+  whose handler has only three phases. Both read as data about the roll. They
+  were data about the probe.
 
-  Every other character on this handler has 0x40 loop-backs before the 0x80,
-  where the two predictions diverge hard:
+  THREE MECHANISMS end the slide, so there is no single number to expect:
 
-    char        H1    H2
-    Zabel       20    20     <- the existing anchor, cannot separate them
-    Aulbath     24    90     <- RUN THIS ONE: unmistakable either way
-    Sasquatch   24    44
-    Jedah       24    27     <- worst choice: 3 ticks is inside frame-boundary
-                                artefact range, this very probe produced a
-                                23-vs-24 split on one ROM constant already
-    Anakaris    24    71     <- do not generalise FROM him: unique anti-pursuit
-                                wakeup, and his block is three 0x40 segments
+    timer      +0x26 armed with a literal, counted down
+    animation  exit when ANIM_NEW_FLAG (+0x21) goes negative -- one cycle of
+               that character's own roll block, which is why Zabel is 20 and
+               the four characters sharing his handler are 24
+    physics    a ballistic HOP; Physics_IntegrateAndGroundTest (0x0273E2) runs
+               until it reports the floor
 
-  H1 gives a uniform 24 -- exactly the literal Morrigan's timer-driven handler
-  hardcodes -- which is a good story and not a measurement.
+  The LANDED_STATE progression is logged run-length encoded on every run,
+  whatever the verdict. Durations alone cannot separate "the slide was short"
+  from "that was not the slide", and that distinction is the whole history of
+  this file.
 
   ROLES ARE REVERSED HERE. Every catalogued savestate is p1_<char> versus
   Morrigan, so to observe a non-Morrigan defender the ATTACKER must be P2 and
@@ -65,6 +63,7 @@ local MemoryMap = require 'scripts.state.memory-map'
 local Observers = require 'scripts.state.observers'
 local Recorder  = require 'scripts.dev.recorder'
 local Scenario  = require 'scripts.dev.scenario'
+local WakeupModel = require 'scripts.state.wakeup-model'
 
 -- THE WHOLE CAST, slug -> char_id. Slugs are the savestate spellings, which is
 -- why lei-lei and q-bee lose their hyphens here.
@@ -74,9 +73,8 @@ local Scenario  = require 'scripts.dev.scenario'
 -- handler table without excluding it yields a sixth row of Zabel's data wearing
 -- another name.
 --
--- Opened up from the five animation-driven characters to all fifteen because
--- the ROM extractor refuses EIGHT of the eleven handlers -- but a live capture
--- does not need the extractor. Measuring is available where decoding is not.
+-- Opened up from the five animation-driven characters to all fifteen: every
+-- handler is decoded now, so every character has a prediction worth checking.
 local CHARS = {
   bulleta = 0, demitri = 1, gallon = 2, victor = 3, zabel = 4,
   morrigan = 5, anakaris = 6, felicia = 7, bishamon = 8, aulbath = 9,
@@ -94,7 +92,7 @@ local slug = want:gsub("[^%w_]", "")
 if slug == "" then slug = "unknown" end
 
 local run = Dev.begin{
-  title = "an animation-driven roll: how long is the slide?",
+  title = "one character's roll slide, measured against the ROM prediction",
   log = "record_animation_roll-" .. slug .. ".log", marker = "ANIM_ROLL_DONE",
   -- A bare slug: Dev.state_path expands it to vsavj_p1_<slug>.fs and probes
   -- every root at every depth, which is what makes this parameterisable at all.
@@ -168,27 +166,66 @@ Dev.check(run, saw_kd, "P1 was knocked down (MOVE_SUBSTATE 4)")
 Dev.check(run, saw_downed, "P1 reached the downed/getup machine (MOVE_SUBSTATE 10)")
 Dev.check(run, saw_roll, "P1 rolled (ROLL_DIRECTION went non-zero)")
 
--- The measurement: how many ticks does phase 6 (LANDED_STATE 6) last, and how
--- does that compare with one cycle of the roll animation?
+-- THE LANDED_STATE PROGRESSION, run-length encoded. Printed for every run,
+-- whatever the verdict, because the durations alone cannot tell "the slide was
+-- short" from "that was not the slide". This is the line that would have
+-- explained the seven characters immediately.
+local runs = {}
+for _, row in ipairs(rec.rows) do
+  if row.substate == 10 then
+    local st = row.landed or 0
+    local last = runs[#runs]
+    if last and last.state == st then
+      last.n = last.n + 1
+    else
+      runs[#runs + 1] = { state = st, n = 1, anim = row.anim }
+    end
+  end
+end
+local parts = {}
+for _, r0 in ipairs(runs) do
+  parts[#parts + 1] = ("%d x%d"):format(r0.state, r0.n)
+end
+log("# LANDED_STATE while downed: " .. table.concat(parts, " -> "))
+
+-- The measurement, against what the ROM predicts FOR THIS CHARACTER.
+--
+-- Which phase to watch is NOT a constant. Phase 0 picks its own successor and
+-- characters disagree -- Bishamon 0->4->6, Demitri 0->2->4, Lei-Lei slides in
+-- 2 -- so a probe hardcoded to LANDED_STATE 6 measured the RECOVERY for some
+-- characters and nothing at all for the four who have no phase 6. Both read as
+-- data. The phase, the predicted length and the mechanism all come from
+-- wakeup-rom.lua, which tools/roll_handlers_from_rom.py generates.
+local dec = WakeupModel.decoded_for(defender_id)
+Dev.check(run, dec ~= nil, "the ROM decode covers this character")
+if not dec then Dev.finish(run); return end
+
+log(("# ROM predicts: kind=%s, slide=%s ticks, in LANDED_STATE %d")
+  :format(dec.kind, tostring(dec.slide), dec.slide_state))
+
 local slide_start, slide_end, anim_at_slide = nil, nil, nil
 for i, row in ipairs(rec.rows) do
-  if row.substate == 10 and (row.landed or 0) == 6 then
+  if row.substate == 10 and (row.landed or 0) == dec.slide_state then
     if not slide_start then slide_start = i; anim_at_slide = row.anim end
     slide_end = i
   end
 end
-if slide_start then
-  local slide = slide_end - slide_start + 1
-  log(("# animation-driven slide: LANDED_STATE 6 for %d ticks (rows %d..%d)")
-    :format(slide, slide_start, slide_end))
-  log(("#   anim pointer at slide start: 0x%06X"):format(anim_at_slide or 0))
-  log(("#   Morrigan's timer-driven slide, for comparison: 24"))
-  Dev.check(run, slide > 0, "the slide lasted a measurable number of ticks")
-  -- Whether it is ONE animation cycle or several is the open question; report
-  -- the number and let the ROM block length settle it offline rather than
-  -- asserting a multiple here.
-else
-  Dev.check(run, false, "phase 6 (the slide) was never entered -- nothing to measure")
-end
+
+Dev.check(run, slide_start ~= nil,
+  ("LANDED_STATE %d (the predicted slide phase) was entered"):format(dec.slide_state))
+if not slide_start then Dev.finish(run); return end
+
+local slide = slide_end - slide_start + 1
+log(("# MEASURED slide: LANDED_STATE %d for %d ticks (rows %d..%d)")
+  :format(dec.slide_state, slide, slide_start, slide_end))
+log(("#   anim pointer at slide start: 0x%06X"):format(anim_at_slide or 0))
+Dev.check(run, slide > 0, "the slide lasted a measurable number of ticks")
+-- EXACT, not a tolerance. Every character measured so far reproduced its ROM
+-- figure to the tick once sampling moved onto the tick clock; the historical
+-- 55-vs-56 split was the old frame-clock instrument, not the game. If this
+-- starts needing a tolerance, that is a finding, not a nuisance.
+Dev.check(run, dec.slide ~= nil and slide == dec.slide,
+  ("the slide matches the ROM prediction (%s predicted, %d measured)")
+    :format(tostring(dec.slide), slide))
 
 Dev.finish(run)
