@@ -1382,3 +1382,58 @@ is not answered here. Settling it needs the 32-byte move records those ids index
 `[OBSERVED]` Morrigan's `0x4F` and `0x5C` blocks report `recovery 0` -- the block
 ends on its last active frame. Either the recovery lives in a following
 animation, or those blocks are a fragment. Not chased.
+
+---
+
+## 23. The move records do NOT settle the hit count -- and why that is the answer
+
+`[ROM]` 2026-08-02, off-emulator. Answers §22's open item in the negative, which
+is a result rather than a failure.
+
+§22 could not tell "one active window whose hitbox changes shape each frame"
+from "N separate hits", because the frame records are identical in both cases.
+The 32-byte move records those box ids index were the obvious next source.
+They do not contain a hit-id or a re-hit flag. But comparing them is not wasted,
+because the comparison points the other way from the naive reading.
+
+### The experiment: an ambiguous run against a known-separate control
+
+```
+AMBIGUOUS -- one contiguous window, four ids (0x180794 frames 15..18)
+  box   val_x val_y rad_x rad_y   perm white
+  49     -48    77    29    27     129   128
+  4A     -69    53    46    18     129   128
+  4B     -29    80    35    28     129   128
+  4C     -57    60    42    21     129   128        geometry DIFFERS, rest identical
+
+CONTROL -- two windows separated by a 1-tick gap (0x181014)
+  4F       1    18    11    18       0     2
+  50       1    18    11    18       0     2        records BYTE-IDENTICAL
+```
+
+That inverts the intuition. The *contiguous* run is one attack whose box moves --
+the record layout already calls the geometry fields "per sub-frame". The
+*gap-separated* pair is the same box becoming active twice, not two attacks.
+
+### Why damage cannot arbitrate, and the new signal it exposed
+
+Morrigan's 13-box super block sums to **1552 permanent damage** if each record
+applied, which no super deals. So these are not each a hit -- but the reason is
+better than that: **twelve of the thirteen carry `0x81/0x80`, bit 7 set**, and
+only the last carries a plain `0x04/0x06`.
+
+Bit 7 of `+0x08`/`+0x09` is set on **27 of 100** Morrigan records and **23 of
+100** Demitri records, clustered in the high box ids where specials and supers
+live. It is not noise and it is not damage.
+
+`[OPEN]` what bit 7 means. A "does not damage on its own / continues the previous
+box" marker fits every case seen here, and would settle §22 outright -- but that
+is one hypothesis fitted to two characters, which is exactly the shape of claim
+this project has had to retract before. It needs a move whose real damage is
+known independently.
+
+### The standing answer for §22
+
+Report windows and their box ids; do not report a hit count. The records support
+the animated-hitbox reading for contiguous runs and give no way to count hits in
+general.
