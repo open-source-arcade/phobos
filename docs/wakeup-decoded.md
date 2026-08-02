@@ -1170,6 +1170,15 @@ Demitri  24/24   Bishamon 28/28 Felicia 13/13   Q-Bee 24/24    Victor 24/24
 Anakaris 24/24   Aulbath 24/24  Sasquatch 24/24 Jedah 24/24    Lilith 24/24
 ```
 
+**Fifteen characters — the selectable cast.** VSAV also has two HIDDEN
+characters, and they are deliberately not in this table: **Shadow** (on the
+character-select screen via Random Select, `CHAR_ID 0x12`, rewritten to Gallon's
+2) and **Oboro Bishamon** (`Roll_Handlers` slot 24). Neither is reachable from a
+savestate, so both are a separate pass, taken last. Oboro's roll is already
+known from ROM — his handler pointer is a `jmp` into Bishamon's — but it is
+ROM-derived, not measured. Every "whole cast" claim in this document means the
+fifteen.
+
 **343 slide ticks, 0 wrong**, and all fifteen were re-run against the FINAL
 model — after the `landed == slide_state` fix below, not before it. Worth
 stating because most of them were first measured against code that then changed

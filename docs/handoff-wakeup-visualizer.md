@@ -166,9 +166,27 @@ tick clock. What is left:
    are the game's own arithmetic on bytes that are on screen. Until then the
    model is right to withhold.
 
-2. **Decode `0x053CC0`**, the twelfth roll handler. It is reached only by alias
-   slot 24 (`0x18`) and no base character uses it, so it is almost certainly a
-   secret/EX variant. `decoded_for(24)` correctly returns nothing today.
+2. **The two HIDDEN characters are a SEPARATE, LAST pass — by decision, not
+   oversight.** Shadow and Oboro Bishamon are reached through flags and a CSS
+   input sequence rather than a savestate, and `dev-scripts/savestates/` has no
+   state for either, so a live check costs far more setup than any of the
+   fifteen. Never block a cast-wide result on them, and never let their absence
+   read as a gap — say which claims cover fifteen and which cover seventeen.
+
+   - **Shadow** is on the character-select screen, via **Random Select**.
+     `CHAR_ID 0x12`, which `0x0209F0` rewrites to `2` (Gallon) as its base.
+     See `CHAR-SEL_Shadow_at_Rand-Sel` (`0x020C98`) and the Shadow flags at
+     `0x0209C8`/`0x00D116`. CLAUDE.md's warning applies directly here: char id
+     `0x0B` is Random Select on the CSS and Zabel in a match, and this path runs
+     through exactly that byte.
+   - **Oboro Bishamon** is `Roll_Handlers` slot 24 (`0x18`). Already resolved
+     from ROM: its handler pointer `0x053CC0` is a one-instruction
+     `jmp 0x042F2E` into Bishamon's, and it shares Bishamon's hurt-animation
+     table. So its roll is Bishamon's 28-tick hop — ROM-derived, not live.
+
+   What a pass would need first is a savestate for each; everything downstream
+   (`VSAV_ROLL_CHAR=<slug>`) already takes a character by name.
+
 3. **Give the recovery and get-up the same treatment as the slide.** The slide
    is now predicted from ROM for every character; the phases either side of it
    are still read from animation blocks without a live check per character. The
