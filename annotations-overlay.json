@@ -1429,5 +1429,23 @@
       "bytes": "4a2e01a96706",
       "view": "code"
     }
+  },
+  "0x0285DE": {
+    "label": "Pushback_Tables",
+    "override": true,
+    "comment": "Eight u16 SELF-RELATIVE offsets, indexed by MOVE_STRENGTH_RECEIVED * 2, read by HitState_PushBack/HitStun (0x027DE4). Each points at a per-tick pushback curve; the curve's length is what a block-recovery timeline needs, and it is per strength, not a constant. VERIFIED against the ROM 2026-08-02, offset and curve base for all eight: 0 -> 0x0285F2 (len 11), 1 -> 0x0285FE (16), 2 -> 0x028610 (20), 3 -> 0x028626 (24), 4 -> 0x028640 (24), 5 -> 0x02865A (48), 6 -> 0x02868C (64), 7 -> 0x0286CE. STRENGTH 4's CURVE IS ALL ZEROS -- a real tier that applies no pushback, which reads as a missing table if you are scanning for non-zero data. DATA view: this lives below 0x100000 and the code view returns noise.",
+    "source": "phobos commit 1a358f2; re-verified by ROM read 2026-08-02",
+    "table": {
+      "stride": 2,
+      "count": 8,
+      "index_by": "MOVE_STRENGTH_RECEIVED * 2",
+      "element": "u16 self-relative offset",
+      "view": "data",
+      "note": "-> per-tick pushback curve"
+    },
+    "verify": {
+      "bytes": "001400200032",
+      "view": "data"
+    }
   }
 }
