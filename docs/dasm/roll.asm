@@ -303,7 +303,7 @@
 ;                     negative, so the slide lasts as long as the ANIMATION.
 ;
 ; MEASURED: Zabel (char_id 4, the shared handler) slides for 20 ticks against
-; Morrigan's 24 (scripts/probes/wakeup/record_zabel_roll.lua, 190/190 ticks captured). Slide
+; Morrigan's 24 (scripts/probes/wakeup/record_animation_roll.lua, 190/190 ticks captured). Slide
 ; length is therefore PER-CHARACTER and no single constant covers the cast.
 ;
 ; Of those six ids, 11 is Random Select -- a character-select slot, not a

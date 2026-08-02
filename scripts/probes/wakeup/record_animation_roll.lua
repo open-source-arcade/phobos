@@ -12,20 +12,43 @@
                       exits when ANIM_NEW_FLAG goes negative. The slide lasts
                       as long as the ANIMATION.
 
-  THE QUESTION THIS ANSWERS. "As long as the animation" is ambiguous, and the
-  ambiguity has already cost this project a wrong number once: frame flag 0x40
-  is a LOOP-BACK, not an end marker, and Morrigan's no-tech pose was measured
-  running 18 ticks over a 6-tick block -- three cycles. So an animation-driven
-  slide could be one cycle of the roll animation or several, and the ROM alone
-  does not say. Only a per-tick recording does.
+  THE QUESTION THIS ANSWERS, restated after Zabel (wakeup-decoded.md #14).
+  Zabel's slide measured 20 and his block 0x16E37A sums to exactly 20 -- but he
+  CANNOT discriminate the two live hypotheses, because his block has a single
+  segment, so both give the same number for him:
+
+    H1  the slide is ONE CYCLE, ending at the first 0x40 loop-back
+    H2  the slide runs to the 0x80 frame, where ANIM_NEW_FLAG goes negative
+
+  Every other character on this handler has 0x40 loop-backs before the 0x80,
+  where the two predictions diverge hard:
+
+    char        H1    H2
+    Zabel       20    20     <- the existing anchor, cannot separate them
+    Aulbath     24    90     <- RUN THIS ONE: unmistakable either way
+    Sasquatch   24    44
+    Jedah       24    27     <- worst choice: 3 ticks is inside frame-boundary
+                                artefact range, this very probe produced a
+                                23-vs-24 split on one ROM constant already
+    Anakaris    24    71     <- do not generalise FROM him: unique anti-pursuit
+                                wakeup, and his block is three 0x40 segments
+
+  H1 gives a uniform 24 -- exactly the literal Morrigan's timer-driven handler
+  hardcodes -- which is a good story and not a measurement.
 
   ROLES ARE REVERSED HERE. Every catalogued savestate is p1_<char> versus
   Morrigan, so to observe a non-Morrigan defender the ATTACKER must be P2 and
   the recorded player P1. That is the only way to vary the defender with the
   states we have.
 
-    lemalta test --alongside --lua scripts/probes/wakeup/record_zabel_roll.lua \
-      --log record_zabel_roll.log --marker ZABEL_DONE --timeout 300
+    VSAV_ROLL_CHAR=aulbath lemalta test --alongside \
+      --lua scripts/probes/wakeup/record_animation_roll.lua \
+      --log record_animation_roll.log --marker ANIM_ROLL_DONE --timeout 300
+
+  If the env var does not survive the trip through Wine the run FAILS by name
+  rather than quietly recording the default character -- see the gate below.
+  That matters more than the convenience: a propagation failure that silently
+  answered for Zabel again would look exactly like a confirmation.
 ]]
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'
@@ -33,10 +56,20 @@ local Observers = require 'scripts.state.observers'
 local Recorder  = require 'scripts.dev.recorder'
 local Scenario  = require 'scripts.dev.scenario'
 
+-- The five real characters on handler 0x024EA4, slug -> char_id. Slot 11 is
+-- Random Select, not a fighter, and its hurt-table pointer aliases Zabel's --
+-- iterating the handler group without excluding it produces a sixth row of
+-- Zabel's data wearing another name.
+local SHARED = { zabel = 4, anakaris = 6, aulbath = 9, sasquatch = 10, jedah = 15 }
+
+local want = (os.getenv("VSAV_ROLL_CHAR") or "zabel"):lower()
+
 local run = Dev.begin{
   title = "an animation-driven roll: how long is the slide?",
-  log = "record_zabel_roll.log", marker = "ZABEL_DONE",
-  savestate = "../dev-scripts/savestates/vsavj_p1_zabel.fs",
+  log = "record_animation_roll.log", marker = "ANIM_ROLL_DONE",
+  -- A bare slug: Dev.state_path expands it to vsavj_p1_<slug>.fs and probes
+  -- every root at every depth, which is what makes this parameterisable at all.
+  savestate = want,
   streams = true,
   require = { in_match = true },
 }
@@ -49,13 +82,23 @@ end
 
 local P1, P2 = MemoryMap.P1_BASE, MemoryMap.P2_BASE
 local defender_id = memory.readbyte(P1 + MemoryMap.Player.CHAR_ID)
-log(("# recording P1 char_id %d (attacker is P2)"):format(defender_id))
--- The six that share 0x024EA4. Gate on it: recording the wrong character
--- would answer a question nobody asked, and look like an answer to this one.
-local SHARED = { [4]=true, [6]=true, [9]=true, [10]=true, [11]=true, [15]=true }
-Dev.check(run, SHARED[defender_id] == true,
-  ("P1 uses the shared animation-driven handler (char_id %d)"):format(defender_id))
-if not SHARED[defender_id] then Dev.finish(run); return end
+log(("# requested '%s' (expect char_id %s); loaded P1 char_id %d (attacker is P2)")
+  :format(want, tostring(SHARED[want]), defender_id))
+
+-- TWO gates, and the second is the one that earns its keep.
+--
+-- 1. Is this character even on the animation-driven handler? Recording someone
+--    else answers a question nobody asked, and looks like an answer to this one.
+-- 2. Is it the character we ASKED for? If VSAV_ROLL_CHAR did not survive the
+--    trip through Wine, the savestate silently falls back to zabel -- whose
+--    answer we already have and whose block cannot discriminate H1 from H2. A
+--    re-confirmation of the anchor would read exactly like a new result.
+Dev.check(run, SHARED[want] ~= nil,
+  ("'%s' is one of the five on handler 0x024EA4"):format(want))
+Dev.check(run, defender_id == SHARED[want],
+  ("the LOADED character is the one requested (wanted %s = id %s, got id %d)")
+    :format(want, tostring(SHARED[want]), defender_id))
+if SHARED[want] == nil or defender_id ~= SHARED[want] then Dev.finish(run); return end
 
 -- P2 walks toward P1, then sweeps. Direction from relative position, never a
 -- facing byte (Scenario.toward's own warning).

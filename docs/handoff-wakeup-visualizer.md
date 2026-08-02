@@ -1,8 +1,9 @@
 # Handoff: the tick-native wakeup visualizer
 
-State as of 2026-08-02. Everything below is committed and green:
-phobos `2a9d033`, fbneo-rr `550c0ac41` on branch `observable-rollouts`,
-486 tests passing, `verify_dasm --check` OK, `wakeup_tables_from_rom --check` OK.
+State as of 2026-08-02. Everything below is committed, pushed and green:
+phobos `main`, fbneo-rr `master` (observable rollouts merged, `83d3453d4`),
+488 tests passing, `verify_dasm --check` OK, `wakeup_tables_from_rom --check` OK,
+`tools/doc_links.py` OK.
 
 **Read this first if you are picking the work up.** Sections 1-3 are what
 exists and why; section 4 is what to do next, in order of value; section 5 is
@@ -42,7 +43,7 @@ ticks are most of what a wakeup timeline is made of.
 | `tools/roll_handlers_from_rom.py` | extracts all 11 per-character roll handlers, gated |
 
 Probes: `verify_recorder_ticks.lua` (coverage), `record_wakeup.lua` (the
-artifact), `record_zabel_roll.lua` (the second roll kind),
+artifact), `record_animation_roll.lua` (the second roll kind),
 `verify_roll_timeline.lua` (yesterday's live roll measurement).
 
 Specs: `observers_spec`, `wakeup_model_spec`, `recorder_spec`, all registered
@@ -147,9 +148,10 @@ serves five real characters: Zabel, Anakaris, Aulbath, Sasquatch, Jedah.
    "run to the `0x80`" are the same number for him and differ for everyone else
    (24 vs 27–90). H1 (one cycle) gives a uniform **24** — exactly the literal
    Morrigan's timer hardcodes, which is a good story and not a measurement.
-   **Run Aulbath**: 24 vs 90 cannot be mistaken for sampling noise. Swap the
-   savestate and expected `char_id` in
-   `scripts/probes/wakeup/record_zabel_roll.lua`; nothing else changes.
+   **Run Aulbath**: 24 vs 90 cannot be mistaken for sampling noise. The probe
+   is parameterised — `VSAV_ROLL_CHAR=aulbath` — and gates on the LOADED
+   character matching the requested one, so an env var that does not survive
+   Wine fails by name instead of silently re-confirming Zabel.
    Do **not** pick Jedah (24 vs 27 — three ticks, inside known frame-boundary
    artefact range) and do not pick Anakaris (unique anti-pursuit wakeup; his
    block is three `0x40` segments, so he is the likeliest exception, not a

@@ -623,7 +623,7 @@ The animation kind's phase 4 arms **nothing**; its phase 6 does
 `X_POS += X_VELOCITY` each tick and exits when the animation ends. Listing and
 line-by-line annotation in `docs/dasm/roll.asm`.
 
-**Measured** (`scripts/probes/wakeup/record_zabel_roll.lua`, 190/190 ticks): Zabel (char_id 4,
+**Measured** (`scripts/probes/wakeup/record_animation_roll.lua`, 190/190 ticks): Zabel (char_id 4,
 the shared handler) slides **20** ticks against Morrigan's **24**. Slide length
 is per-character. No single constant covers the cast.
 
@@ -719,7 +719,7 @@ uniform table before and been wrong.
 **The discriminating run: Aulbath.** 24 vs 90 cannot be confused with sampling
 noise, and he carries no known special case. Jedah is the *worst* choice
 despite being closest to hand — 24 vs 27 is three ticks, inside the range a
-frame-boundary artefact already produces. `scripts/probes/wakeup/record_zabel_roll.lua`
+frame-boundary artefact already produces. `scripts/probes/wakeup/record_animation_roll.lua`
 does exactly this run; only its savestate and expected `char_id` need changing.
 
 **Anakaris is a poor representative** and should not be the test: he has a
