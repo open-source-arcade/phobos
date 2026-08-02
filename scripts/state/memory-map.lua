@@ -189,12 +189,14 @@ MemoryMap.Player = {
   -- 0x029906). Its only known consumer is GroundRollCheck, choosing between
   -- the two ROLL down-time tables. Both read 9 for hit type 73, so a run
   -- against that hit cannot tell them apart.
-  ROLL_FACING_NORM       = 0x1A8, -- byte
+  ROLL_FACING_NORM       = 0x1A8, -- byte, facing XOR roll direction; picks which of the two ROLL down-time tables GroundRollCheck reads
   -- The per-character roll handler is Roll_Handlers[CHAR_ID] (0x0BD47A), and
-  -- there are TWO implementations, not one: Morrigan's arms a fixed 24-tick
-  -- slide in +0x26, while the handler shared by five characters slides for as
-  -- long as its ANIMATION runs. Measured 24 vs 20. See wakeup-decoded.md #13,
-  -- docs/dasm/roll.asm, and tools/roll_handlers_from_rom.py.
+  -- there are TWO implementations, not one: a timer kind that arms a fixed
+  -- slide in +0x26, and an animation kind (0x024EA4, shared by five) that
+  -- slides for exactly ONE CYCLE of the roll animation. MEASURED for the whole
+  -- cast 2026-08-02: 24 ticks for Morrigan, Lilith, Anakaris, Aulbath,
+  -- Sasquatch and Jedah; 20 for Zabel; 28 for Bishamon. See wakeup-decoded.md
+  -- #14-15, docs/dasm/roll.asm, tools/roll_handlers_from_rom.py.
   CPU_ROLL_LATCH         = 0x20D, -- byte, once-per-knockdown gate on the CPU/RNG roll path (0x0298A6)
 
   -- The 29-handler sub-state machine: dispatch at 0x0247FA, jump table at
@@ -316,7 +318,7 @@ MemoryMap.Player = {
   -- Measure it as the countdown's LENGTH: its first sampled value is
   -- sampling-phase dependent and read 9 for a loaded 10. See wakeup-decoded #11.
   CHARSELECT_TIMER       = 0x026, -- only ever referenced commented-out (gameState.lua)
-  DOWN_TIMER             = 0x026, -- in-match alias for the same byte
+  DOWN_TIMER             = 0x026, -- in-match alias: knockdown down-time (10 no-roll / 9 rolling, hit type 73), then reloaded by the TIMER-kind roll handlers as the slide length; measure it as the countdown's LENGTH, its first sampled value is sampling-phase dependent
   CHARSELECT_TIME_LIMIT  = 0x027, -- only ever referenced commented-out ("infinite char select time")
 
   AIR_STATE              = 0x038, -- byte, ~= 0 means airborne
