@@ -344,6 +344,47 @@ H.test("dev-harness: state_path finds a state under a checkout-root spelling", f
   restore()
 end)
 
+--[[ Depth, which is the third thing that decides which spelling works.
+
+  The roots used to be six literals, and every one of them assumed the script
+  sat at `scripts/`. That held while every probe lived there. It stopped holding
+  the moment probes moved to `scripts/probes/<subject>/`: FBNeo chdir()s to the
+  SCRIPT'S OWN directory, so cwd went two levels deeper and every "../"-prefixed
+  literal missed by exactly that much.
+
+  The failure mode is the expensive one -- `savestate` is optional in
+  `Dev.begin`, so a probe that cannot find its state does not crash, it measures
+  whatever character happened to be loaded. That is the same bug the two-cwd
+  note above describes, and it is why the roots are now GENERATED per depth
+  rather than listed.
+]]
+-- RESTORE BEFORE ASSERTING, always. `eq` raises, so an assertion between the
+-- stub and its restore leaks io.open into every spec that runs after this one:
+-- writing these two the other way round turned 2 real failures into 20, in
+-- three unrelated files (css-grid, streams, library). The failure count was
+-- honest and the failure LIST was not.
+H.test("dev-harness: state_path finds a state from a nested probe directory", function()
+  -- cwd = scripts/probes/wakeup/ -- three levels below the checkout root.
+  local _, restore = stub_io{["../../../dev-scripts/savestates/vsavj_p1_morrigan.fs"] = true}
+  local got = Dev.state_path("morrigan")
+  restore()
+  eq(got, "../../../dev-scripts/savestates/vsavj_p1_morrigan.fs")
+end)
+
+H.test("dev-harness: the app savestate library stays the LAST resort at every depth", function()
+  -- Both are readable; the canonical store must win. The library is a separate
+  -- system with a separate owner (the app writes there), so a depth-generated
+  -- root list that happened to probe it first would silently start reading
+  -- someone else's copies.
+  local _, restore = stub_io{
+    ["../../../dev-scripts/savestates/vsavj_p1_morrigan.fs"] = true,
+    ["../../savestates/vsavj/savestates/vsavj_p1_morrigan.fs"] = true,
+  }
+  local got = Dev.state_path("morrigan")
+  restore()
+  eq(got, "../../../dev-scripts/savestates/vsavj_p1_morrigan.fs")
+end)
+
 H.test("dev-harness: state_path re-probes rather than caching a resolved path", function()
   local _, restore = stub_io{["../dev-scripts/savestates/vsavj_p1_morrigan.fs"] = true}
   eq(Dev.state_path("morrigan"), "../dev-scripts/savestates/vsavj_p1_morrigan.fs")

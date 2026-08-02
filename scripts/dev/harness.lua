@@ -109,21 +109,49 @@ end
 -- Absolute paths work from either (verified for POSIX and DOS spellings), so
 -- VSAV_SAVESTATE_DIR is the escape hatch for a checkout laid out differently;
 -- the env does reach the emulator through Wine.
-Harness.STATE_ROOTS = {
-  -- cwd = script dir. First is fbneo-rr/dev-scripts/savestates, a symlink to
-  -- the second; the second names the canonical store outright.
-  "../dev-scripts/savestates/",
-  "../../phobos/dev-scripts/savestates/",
-  -- cwd = checkout root. Same two directories, spelled for the other context.
-  "dev-scripts/savestates/",
-  "../phobos/dev-scripts/savestates/",
-  -- Last resort, both cwds: the in-app savestate library
+--
+-- AND THERE IS A THIRD VARIABLE: HOW DEEP THE SCRIPT ITSELF SITS. Because the
+-- load-time cwd is the SCRIPT'S OWN directory, every "../" spelling above is
+-- really "../" times the script's depth below the checkout root. This list used
+-- to be six literals, all written for a script at `scripts/`, which was true of
+-- every probe until they moved into `scripts/probes/<subject>/` -- two levels
+-- deeper, so every one of them missed by exactly two.
+--
+-- That failure is quiet in the worst way: `savestate` is optional in
+-- Dev.begin, so a probe that cannot find its state does not stop, it measures
+-- whichever character happened to already be loaded. Same shape as the
+-- two-cwd bug above, same cost.
+--
+-- So the roots are GENERATED for every depth we could plausibly be run from
+-- rather than enumerated for one. Depth 0 is the checkout root (the callback
+-- cwd), 1 is `scripts/`, 3 is `scripts/probes/<subject>/`; the extra rungs are
+-- free, since a root that does not exist simply fails its readable() probe.
+Harness.STATE_DEPTH = 5
+
+local function build_state_roots()
+  local roots = {}
+  -- The canonical store, nearest depth first. At each depth, two spellings:
+  -- the in-checkout path (which at depth 1 lands on fbneo-rr's dev-scripts, a
+  -- symlink to phobos's), and the sibling-checkout path for when cwd is inside
+  -- fbneo-rr proper.
+  for up = 0, Harness.STATE_DEPTH do
+    local dots = string.rep("../", up)
+    roots[#roots + 1] = dots .. "dev-scripts/savestates/"
+    roots[#roots + 1] = dots .. "../phobos/dev-scripts/savestates/"
+  end
+  -- LAST RESORT, at every depth: the in-app savestate library
   -- (savestate-library.json), which catalogues its own copies of these files.
-  -- A separate system with a separate owner -- the app writes here -- so it is
-  -- a fallback, never the target.
-  "../savestates/vsavj/savestates/",
-  "savestates/vsavj/savestates/",
-}
+  -- A separate system with a separate owner -- the app writes here -- so it
+  -- comes after every canonical spelling, never interleaved with them. The
+  -- ordering is pinned by a spec: interleaving would silently start reading
+  -- someone else's copies whenever both happened to exist.
+  for up = 0, Harness.STATE_DEPTH do
+    roots[#roots + 1] = string.rep("../", up) .. "savestates/vsavj/savestates/"
+  end
+  return roots
+end
+
+Harness.STATE_ROOTS = build_state_roots()
 
 local function readable(path)
   local fh = io.open(path, "rb")
