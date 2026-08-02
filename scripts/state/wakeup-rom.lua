@@ -54,14 +54,28 @@ WakeupRom.DOWNTIME = {
 -- Airborne ticks per KNOCKDOWN_TYPE, from integrating 0x0273E2 over the
 -- launch and bounce records the type selects (0x028756 -> 0x0287A0).
 --
--- `launch` + `bounce` IS NOT the airborne phase, and this comment used
--- to say it was: 'verified 34 + 11 = 45 against a live capture of type
--- 0, delta 0'. That was a FALSE confirmation. A per-tick recording of
--- type 0 shows two arcs of 45 and 11 separated by 7 ticks of ground
--- contact -- a real total of 56. The old probe measured only the first
--- AIR_STATE run, and 34 + 11 happened to equal that run's true length.
--- The bounce is right; the launch is not. The model claims no airborne
--- length at all. See docs/wakeup-decoded.md and the handoff's section 5.
+-- BOTH NUMBERS ARE RIGHT. What was wrong was adding them together.
+--
+-- This comment used to read 'verified 34 + 11 = 45 against a live
+-- capture of type 0, delta 0'. That was a false confirmation, and the
+-- coincidence behind it is now measured. For KNOCKDOWN_TYPE 0 the
+-- FIRST AIR_STATE run is 45 ticks, and it decomposes as:
+--
+--   12 ticks  HITFREEZE counting 11 -> 0, AIR_STATE already set and
+--             Y_POS not moving at all
+--   33 ticks  the launch actually flying
+--
+-- The launch arc is 34 ticks counted from its first moving tick through
+-- the tick it reaches the floor, and that last tick already reads
+-- AIR_STATE 0 -- so 33 of the 34 are observable as airborne. The bounce
+-- is a separate 11-tick run, 7 ticks of ground contact later, and it
+-- matches its record exactly.
+--
+-- So `launch` is the launch and `bounce` is the bounce; neither is the
+-- time to the ground, because that also contains hit-freeze. The freeze
+-- is readable (HITFREEZE, +0x45), so a caller CAN compute it -- what it
+-- must not do is add these two together. Measured 2026-08-02 from
+-- record_animation_roll-bulleta.ndjson; see docs/wakeup-decoded.md #16.
 WakeupRom.AIRBORNE = {
   [0] = { launch = 34, bounce = 11, launch_rec = 0, bounce_rec = 1 },
   [1] = { launch = 32, bounce = 7, launch_rec = 2, bounce_rec = 3 },

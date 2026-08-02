@@ -25,14 +25,17 @@
   AND ONE RULE THIS MODEL ADDS, which is the likeliest way it could ship
   something confidently wrong:
 
-    4. AN UNDECODED HANDLER PROJECTS NOTHING CHARACTER-SPECIFIC. Roll_Handlers
-       (0x0BD47A) has 11 distinct handlers for 16 characters and exactly ONE of
-       them has been read -- Morrigan's. The others may use different animation
-       lengths, a different slide, or a different phase order. Every
-       generalisation this project has had to retract was one character's
-       arrangement published as a property of the game, so the model reports
-       `handler_known = false` and withholds the figure rather than assuming
-       Morrigan's numbers travel.
+    4. AN UNDECODED HANDLER PROJECTS NOTHING CHARACTER-SPECIFIC. All eleven of
+       Roll_Handlers' (0x0BD47A) distinct handlers are decoded now, and they
+       vindicated the rule rather than retiring it: they use THREE different
+       slide mechanisms, run the slide in three different LANDED_STATE phases,
+       and disagree on length even when sharing code -- Zabel slides 20 where
+       the four characters on his own handler slide 24. Every generalisation
+       this project has had to retract was one character's arrangement
+       published as a property of the game. So the model still reports
+       `handler_known = false` and withholds rather than substituting a
+       neighbour's numbers, and a spec removes a record synthetically to keep
+       that path exercised now that no shipping character does.
 
   The ROM constants come from scripts/state/wakeup-rom.lua, which is GENERATED
   by tools/wakeup_tables_from_rom.py and auditable with --check.
@@ -187,22 +190,37 @@ function WakeupModel.lanes(s)
     out.phase = "airborne"
     local a = airborne_for(s.kd_type)
     if a and a.launch then
-      -- NO LENGTH IS CLAIMED, and that is a correction, not caution.
+      -- THE LAUNCH INTEGRATION WAS RIGHT ALL ALONG. What was wrong was adding
+      -- it to the bounce and calling the sum the time in the air.
       --
-      -- The integration predicts launch 34 + bounce 11 for type 0. A per-tick
-      -- recording of exactly that knockdown (scripts/probes/wakeup/record_wakeup.ndjson,
-      -- kd_type 0) shows TWO airborne runs of 45 and 11 ticks, separated by a
-      -- 7-tick ground contact. The bounce matches exactly; the launch does not.
+      -- For kd_type 0 the first AIR_STATE run measures 45 ticks, and a per-tick
+      -- recording decomposes it against an observable rather than by fitting:
       --
-      -- Worse, the earlier "45 ticks, delta 0" result was a FALSE CONFIRMATION:
-      -- that probe measured the first AIR_STATE run only, and 34 + 11 happens
-      -- to equal 45, so a wrong decomposition matched a right-looking total.
-      -- Only per-tick sampling separated the two arcs and exposed it.
+      --   12 ticks  HITFREEZE (+0x45) counting 11 -> 0, AIR_STATE already set,
+      --             Y_POS not moving at all
+      --   33 ticks  the launch flying -- the 34-tick arc, whose final tick is
+      --             the landing and already reads AIR_STATE 0
       --
-      -- So the lane is drawn but carries no figure until the launch
-      -- integration is re-derived. Rule 2: pending, never a plausible number.
-      add(lane(WakeupModel.KIND.airborne, "airborne", nil, { pending = true }))
-      out.actionable = { frames = nil, exact = false }
+      -- The old "34 + 11 = 45, delta 0" was a false confirmation twice over: it
+      -- compared against the FIRST run only, and 34 + 11 coincidentally equals
+      -- that run, which is really freeze + flight. The bounce is a separate
+      -- 11-tick run seven grounded ticks later, and it does match its record.
+      --
+      -- So a figure IS claimed now, and only while the freeze is still
+      -- counting, because that is the only moment both terms are known: the
+      -- freeze remaining is on screen and the flight is the record's arc. Once
+      -- the freeze reaches 0 the launch is already underway and how far in it
+      -- sits is not knowable from one sample -- rule 2, pending, exactly as
+      -- before.
+      local freeze = s.freeze
+      if type(freeze) == "number" and freeze > 0 then
+        add(lane(WakeupModel.KIND.airborne, "airborne",
+                 freeze + a.launch, { exact = true }))
+        out.actionable = { frames = freeze + a.launch, exact = true }
+      else
+        add(lane(WakeupModel.KIND.airborne, "airborne", nil, { pending = true }))
+        out.actionable = { frames = nil, exact = false }
+      end
     end
     -- No `a` -> unknown knockdown type -> no lane at all (rule 3).
     out.span = out.lanes[1] and out.lanes[1].frames or 0

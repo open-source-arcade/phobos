@@ -112,6 +112,42 @@ H.test("wakeup: airborne makes no exact claim", function()
   ok(k.airborne.pending, "and it is marked pending")
 end)
 
+H.test("wakeup: airborne IS exact while the hit-freeze is counting", function()
+  -- Measured, record_animation_roll-bulleta.ndjson, KNOCKDOWN_TYPE 0. The
+  -- first AIR_STATE run is 45 ticks and decomposes against an observable:
+  -- HITFREEZE counts 11 -> 0 over 12 ticks with Y_POS not moving at all, then
+  -- the launch flies. The landing tick is 213; at tick 168 freeze reads 11 and
+  -- 45 ticks remain, and freeze + launch held for every one of the twelve.
+  local m = M.lanes(landed({ air = 0xFF, timer = 0, freeze = 11 }))
+  eq(m.actionable.frames, 11 + Rom.AIRBORNE[0].launch)
+  eq(m.actionable.frames, 45, "which is the measured 45")
+  ok(m.actionable.exact)
+end)
+
+H.test("wakeup: airborne goes pending once the freeze reaches 0", function()
+  -- freeze == 0 cannot distinguish the last frozen tick from the first flying
+  -- one -- both read 0 -- and they differ by the whole launch. So the claim
+  -- stops exactly where it stops being knowable. Rule 2.
+  local m = M.lanes(landed({ air = 0xFF, timer = 0, freeze = 0 }))
+  eq(m.actionable.frames, nil)
+  ok(not m.actionable.exact)
+end)
+
+H.test("wakeup: the launch and the bounce are never summed", function()
+  -- The retracted claim, pinned so it cannot come back: 34 + 11 = 45 matched a
+  -- measured 45 and was reported "delta 0". The 45 was freeze + flight, not
+  -- launch + bounce. Equal numbers, unrelated decompositions.
+  local a = Rom.AIRBORNE[0]
+  eq(a.launch, 34)
+  eq(a.bounce, 11)
+  -- At freeze 11 the two decompositions give the SAME number, which is why the
+  -- original result looked confirmed. No assertion on that value can tell them
+  -- apart. Vary the freeze instead: a model that sums would still say 45.
+  eq(M.lanes(landed({ air = 0xFF, timer = 0, freeze = 11 })).actionable.frames, 45)
+  eq(M.lanes(landed({ air = 0xFF, timer = 0, freeze = 5 })).actionable.frames, 39)
+  eq(M.lanes(landed({ air = 0xFF, timer = 0, freeze = 1 })).actionable.frames, 35)
+end)
+
 H.test("wakeup: the mid-slide countdown IS exact", function()
   -- Phase 6 is the one place inside a roll where the remaining time is known:
   -- +0x26 is the slide's own countdown.
