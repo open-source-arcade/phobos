@@ -135,7 +135,45 @@ MemoryMap.Player = {
   INPUT_LOCK_2           = 0x3B4,
 
   HITFREEZE_TIMER        = 0x05C, -- byte ~= 0 (framedata.lua)
-  LANDED_STATE           = 0x007, -- byte == 4 on landing (dummyNeutral.lua is_jumping(), adjacent to ACTION_SUB_STATE)
+  -- NOT merely a landing flag. It is the phase index of whichever sub-state
+  -- machine is running, and there are three, each a dispatch on THIS byte,
+  -- selected by MOVE_SUBSTATE (+0x140) through the 0x0247FE table:
+  --
+  --   MOVE_SUBSTATE 2  (block)     -> 0x024A22, 4 phases (0/2/4/6)
+  --   MOVE_SUBSTATE 4  (knockdown) -> 0x024B24, 8 phases (0..14)
+  --   MOVE_SUBSTATE 48 (wakeup)    -> 0x025D4C, 4 phases  [unreachable]
+  --
+  -- "byte == 4 on landing" was true of the block machine and read as a
+  -- general fact; a knockdown reaches 8, which is outside that machine
+  -- entirely. Full decode in docs/wakeup-decoded.md.
+  LANDED_STATE           = 0x007, -- byte, phase index (dummyNeutral.lua is_jumping())
+
+  -- Selects the hurt/knockdown animation: 0x027EC0 reads this, indexes the
+  -- byte table at 0x028D00, adds 1, and resolves the result through the
+  -- per-character HURT-animation array at 0x0BCF7A. The wiki names it
+  -- "Get-Hit Type"; recorded here because the knockdown path reads it twice.
+  GET_HIT_TYPE           = 0x054, -- byte
+
+  -- Knockdown CLASS, and the index into the launch-kinematics tables.
+  -- 0x028386 does: 0x028756[+0x5A * 2] -> {launch record, bounce record},
+  -- each a 16-byte record at 0x0287A0 of {X vel, X accel, Y vel, Y accel} --
+  -- the same record format Jump_StartUp uses at 0x0BDB7A. 37 types, 50
+  -- records. [VERIFIED] type 0 predicts a Demitri 2HK knockdown's airborne
+  -- duration exactly: 34 launch + 11 bounce = 45 ticks, measured 45.
+  KNOCKDOWN_TYPE         = 0x05A, -- byte
+
+  -- The floor reference Y. 0x0273E2 integrates velocity into +0x14 and calls
+  -- the player landed when Y velocity is negative AND +0x14's high word has
+  -- fallen below this; the knockdown machine then snaps +0x14 to it.
+  FLOOR_Y                = 0x03A, -- word
+
+  -- The gate into the wakeup sub-state (48), and DEAD. 0x02495E tests it and
+  -- 0x024962 is the only branch into "Wake-Up Status" (0x024996) in the whole
+  -- image -- but nothing writes it non-zero: the sole store is inside a bulk
+  -- clear, no wider write covers the byte, and no absolute write to
+  -- 0xFF857A/0xFF897A exists. Kept named so the next person finds the
+  -- explanation rather than re-deriving the search. See wakeup-decoded.md #7.
+  WAKEUP_GATE            = 0x17A, -- byte, never set; sub-state 48 unreachable
   ROLL_DIRECTION         = 0x00A, -- byte, write-only: 0x01 toward, 0xFF away, 0x00 none (rolling.lua, resolved to PlayerRoles.dummy_num())
 
   -- The 29-handler sub-state machine: dispatch at 0x0247FA, jump table at
