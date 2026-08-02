@@ -19,8 +19,8 @@ handler containing *another* `LANDED_STATE` dispatch of its own.
 
 | dispatch | at | table | entries | reached from |
 |---|---|---|---|---|
-| A | `0x024A22` | `0x024A2E` | 4 (states 0,2,4,6) | the `0x024996` "Wake-Up Status" path |
-| B | `0x024B24` | `0x024B30` | 8 (states 0..14) | `[OPEN]` — but this is the one seen live |
+| A | `0x024A22` | `0x024A2E` | 4 (states 0,2,4,6) | **`MOVE_SUBSTATE` 2 — the BLOCK handler** |
+| B | `0x024B24` | `0x024B30` | 8 (states 0..14) | **`MOVE_SUBSTATE` 4 — the KNOCKDOWN handler** |
 | C | `0x025D4C` | `0x025D58` | 4 (states 0,2,4,6) | inside `MOVE_SUBSTATE` handler 48 |
 
 All three are the same shape — `move.b 0x7(a6),d0 / move.w tbl(pc,d0.w),d1 /
@@ -119,11 +119,13 @@ LANDED_STATE  path : 2(10t) 0(1t) 2(10t) 0(1t) 2(34t) 4(7t) 6(11t) 8(10t)
 
 Three things the capture says that the ROM reading did not predict:
 
-**`LANDED_STATE` reaches 8, so machine A is not the live one.** Machine A has
-four entries (0/2/4/6); a value of 8 is outside it. The eight-entry machine B
-at `0x024B24` is the one running here. `[OPEN]` what selects between them —
-the reconstruction above of states 0/2/4/6 is machine A's code and should not
-be assumed to describe machine B's identically-numbered states.
+**`LANDED_STATE` reaches 8, so machine A is not the live one.** `[RESOLVED]`
+Neither machine is selected by a hidden flag: they are the BODIES of two
+different `MOVE_SUBSTATE` handlers, resolved through the `0x0247FE` table.
+`MOVE_SUBSTATE 2` (block) dispatches to `0x024A22`; `MOVE_SUBSTATE 4`
+(knockdown) dispatches to `0x024B24`. So machine A is the **block-recovery**
+machine — which is why its state 2 runs a pushback curve — and everything
+below about it describes blockstun, not wakeup. See §8 for the knockdown.
 
 **`MOVE_SUBSTATE 48 was NOT reached** — and §7 now explains why from the ROM.** A sweep knockdown goes
 `0 → 4 → 10 → 0` and never enters the wakeup sub-state. So `0x024996` is
@@ -232,3 +234,96 @@ structural rather than a matter of not having tried the right move.
 indexed or register-indirect mode with a runtime-computed pointer would be
 invisible to both scans. `+0x17A` being absent from every naming source is
 consistent with a vestigial field, but that is not proof.
+
+
+---
+
+## 8. The knockdown machine, and why its timeline is computable `[ROM]`
+
+`MOVE_SUBSTATE 4` dispatches to `0x024B24`, an 8-entry `LANDED_STATE` machine.
+This is the one a sweep drives.
+
+```
+state 0  0x024B40  AIR_STATE = 0xFF ; bsr 0x28386 (d0=0)   <- LAUNCH
+                   if red health < 0: jsr 0x3C7A           (KO path)
+                   -> state 2, falls through
+state 2  0x024B60  bsr 0x273E2                              <- integrate + ground test
+                   carry clear -> Animate_Frame, still airborne
+                   on landing: AIR_STATE = 0 ; Y <- +0x3A (snap to floor)
+                     +0x117 != 0  -> jsr 0x394A ; anim = HIT_TYPE_ANIM[+0x54]+1
+                                     -> 0x27EC0        *stays down*
+                     +0x117 == 0  -> +0x11B != 0 -> LANDED_STATE = 12
+                                     +0x11B == 0 -> ACTION_STATE = 0x02020400
+                                                    +0x174 = 5 ; clr +0x18E
+                                                    jmp 0x393C      <- ACTIONABLE
+state 4  0x024C06  +0x21 negative -> AIR_STATE = 0xFF ; bsr 0x28386 (d0=1)
+                   -> state 6                                <- BOUNCE
+                   else jsr 0x2986A -> Animate_Frame
+state 6  0x024C2A  bsr 0x273E2 again, then cmpi #0x3B,+0x54 ...   [OPEN]
+```
+
+### `0x273E2` is a Euler integrator, not a timer
+
+```
++0x40 += +0x48        X velocity += X acceleration
++0x10 += +0x40        X position += X velocity
++0x44 += +0x4C        Y velocity += Y acceleration
++0x14 += +0x44        Y position += Y velocity
+tst.w +0x44           still rising? -> return, carry clear
+cmp.w +0x3A, +0x14    floor compare
+                      carry SET  <=> Y position < floor <=> LANDED
+```
+
+Callers branch `bcc -> Animate_Frame`, i.e. carry clear means keep falling.
+`+0x3A` is the floor reference, and state 2 snaps `+0x14` to it on landing.
+`0x027412` is the same integrator again for the opponent through `a4`.
+
+**So airborne duration is arithmetic, not a constant.** Given the launch
+velocity and acceleration it is a closed simulation: how many ticks until
+`Y` crosses the floor.
+
+### `0x28386` loads the launch kinematics, and it is the jump table's twin
+
+```
+d1 = +0x5A                  knockdown TYPE
+a0 = 0x028756 + d1*2        table 1, per knockdown type
+d0 = a0[d0]                 d0 = 0 on launch, 1 on bounce
+a0 = 0x0287A0 + (d0 << 4)   table 2, 16-byte kinematics records
++0x40 = (a0)+  X velocity      negated when +0x5D says facing left
++0x48 = (a0)+  X acceleration  negated likewise
++0x44 = (a0)+  Y velocity
++0x4C = (a0)   Y acceleration
+```
+
+Same 16-byte record, same field order, same X-only mirroring and the same
+interleaved store as `Jump_StartUp`'s table at `0x0BDB7A` (see
+`character-move-data.md`). The engine has one kinematics-record format and
+two tables that use it.
+
+### The timeline, assembled
+
+```
+actionable = 1 tick                       state 0
+           + T_air(launch record)         integrate until Y < floor
+           + [ +0x117 != 0 : animation HIT_TYPE_ANIM[+0x54]+1 ]
+           + n x ( bounce record -> T_air )
+           + the write at 0x024BDE
+```
+
+`0x024BDE` is the single site that writes `ACTION_STATE = 0x02020400`, which
+puts `+0x007` back to 0. **That is the actionable moment**, and it is one
+address — hook it and there is no inference involved.
+
+**Why "knockdowns are per-character, phasing roughly identical" is what the
+ROM says.** The eight states are one shared code path for the whole cast. The
+variation is entirely data: which record `+0x5A` selects, and which animation
+`HIT_TYPE_ANIM[+0x54]` resolves through the per-character animation table.
+
+### Not established
+
+`[OPEN]` The contents of `0x028756` and `0x0287A0` have not been read — the
+indexing is decoded, the values are not. `[OPEN]` States 6-14 beyond the first
+instructions. `[OPEN]` What sets `+0x5A` (knockdown type) and `+0x11B`.
+`[OPEN]` Whether "no tech" means `+0x117` non-zero at the landing test; the
+wiki names it "Throw-Tech Failed Indicator" and the pursuit gate requires it
+non-zero, which is consistent, but it has not been observed on a sweep.
