@@ -138,9 +138,11 @@ during it, so the per-tick stream works inside one and a capture becomes atomic
 (saved, stepped, restored). Measured: **26 hook firings over a 20-step
 rollout**, i.e. more samples than there were frames.
 
-> **State, 2026-08-02:** this exists only on fbneo-rr branch
-> `observable-rollouts` (`550c0ac41`). **Not merged to master.** A probe using
-> it will fail against a master build. Re-check before relying on it.
+> **State, 2026-08-02:** **merged to fbneo-rr `master`** (`550c0ac41`, via
+> `83d3453d4`) and pushed. It spent part of a day on branch
+> `observable-rollouts`, so a checkout or a build older than that push will not
+> have it — `lemalta build` (~16s with ccache) if `spec.rollout{hooks = true}`
+> silently samples per frame.
 
 Two things ship with it and matter:
 

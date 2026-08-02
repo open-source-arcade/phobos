@@ -229,5 +229,7 @@ python3 tools/timeline.py scripts/probes/wakeup/record_wakeup.ndjson --html out.
 Streams land beside the SCRIPT (FBNeo chdirs there), e.g.
 `scripts/probes/wakeup/record_wakeup.ndjson` (gitignored — copy it out to keep it).
 
-**fbneo-rr is on branch `observable-rollouts` and is NOT merged.** Rebuild with
-`lemalta build` (~16s with ccache).
+**Observable rollouts are on fbneo-rr `master`** as of 2026-08-02 (`83d3453d4`),
+so a current build has them. If `spec.rollout{hooks = true}` seems to sample
+once per frame, your binary predates the merge — `lemalta build` (~16s with
+ccache).
