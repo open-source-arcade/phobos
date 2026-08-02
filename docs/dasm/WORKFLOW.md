@@ -149,6 +149,28 @@ went the other way, 32/32 plausible from `dump_data`.
 So: check how the table is addressed before choosing a view. Getting this
 backwards returns plausible bytes, never an error.
 
+### Confirmed LIVE, not just offline `[MEASURED]`
+
+`scripts/probes/engine/verify_rom_tables_live.lua` resolves three tables through
+the running emulator's `memory.*` and compares them against the offline values.
+The result splits exactly along the addressing mode:
+
+| table | how the game reads it | live read |
+|---|---|---|
+| assigner `0x02385C` | `jmp (pc,d1.w)` | **disagrees** |
+| sub-state dispatch `0x0247FE` | `jmp (pc,d1.w)` | **disagrees** |
+| `Roll_Handlers 0x0BD47A` | `movea.l (a0,d0.w)` | **agrees** |
+
+A Lua `memory.read*` is a DATA-space read, so it always returns the raw image.
+The two PC-relative tables are fetched in program space and see the decrypted
+one. **One of three agreeing is the correct answer**, and the probe asserts that
+shape rather than "all three agree" — if a PC-relative table ever started
+agreeing, decryption or the read path changed underneath us.
+
+The practical consequence for anything reading tables inside the emulator (a
+C++ panel, say): it needs `CpsCode` for PC-relative tables and `CpsRom` for
+address-register ones. There is no single buffer that is right for both.
+
 ---
 
 ## 2. Know which address convention you are holding
