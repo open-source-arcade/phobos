@@ -318,7 +318,7 @@ MemoryMap.Player = {
   -- Measure it as the countdown's LENGTH: its first sampled value is
   -- sampling-phase dependent and read 9 for a loaded 10. See wakeup-decoded #11.
   CHARSELECT_TIMER       = 0x026, -- only ever referenced commented-out (gameState.lua)
-  DOWN_TIMER             = 0x026, -- in-match alias: knockdown down-time (10 no-roll / 9 rolling, hit type 73), then reloaded by the TIMER-kind roll handlers as the slide length; measure it as the countdown's LENGTH, its first sampled value is sampling-phase dependent
+  DOWN_TIMER             = 0x026, -- in-match alias: knockdown down-time (10 no-roll / 9 rolling, hit type 73), then reloaded by the TIMER-kind roll handlers as the slide length. MEASURED slide for the whole cast 2026-08-02: 24 ticks for Morrigan, Lilith, Anakaris, Aulbath, Sasquatch and Jedah; 20 for Zabel; 28 for Bishamon. The ANIMATION-kind handler (0x024EA4) arms no timer at all and slides exactly one animation cycle instead. Measure this byte as the countdown's LENGTH -- its first sampled value is sampling-phase dependent and reads 9 for a loaded 10
   CHARSELECT_TIME_LIMIT  = 0x027, -- only ever referenced commented-out ("infinite char select time")
 
   AIR_STATE              = 0x038, -- byte, ~= 0 means airborne
