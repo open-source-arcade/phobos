@@ -144,7 +144,7 @@ def main() -> int:
     if a.list:
         rows = []
         for jmp_at, base in jt.find_dispatches(img):
-            n = len(jt.resolve_table(img, base, 64))
+            n = len(jt.resolve_table(img, base))
             if n >= a.min:
                 rows.append((n, jmp_at, base))
         rows.sort(reverse=True)
@@ -162,7 +162,7 @@ def main() -> int:
         print(f"0x{jmp_at:06X} is not a pattern-1 dispatch")
         return 2
 
-    targets = jt.resolve_table(img, base, 64)
+    targets = jt.resolve_table(img, base)  # bounded by first target; see resolve_table
     fields = player_field_names()
     ordered = sorted(set(targets))
 

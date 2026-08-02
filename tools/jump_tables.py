@@ -120,9 +120,31 @@ def table_base_for_jmp(img: bytes, addr: int) -> int | None:
     return ext_addr + disp
 
 
-def resolve_table(img: bytes, base: int, cap: int = 64) -> list[int]:
+def resolve_table(img: bytes, base: int, cap: int = 256) -> list[int]:
     """Entries are signed 16-bit offsets from `base`. Stops at the first odd
-    or out-of-image target -- see WHERE A TABLE ENDS."""
+    or out-of-image target -- see WHERE A TABLE ENDS -- and then at the
+    structural bound below.
+
+    THE BOUND: a table cannot extend past its own nearest forward target. The
+    entries are data and the target is code; they cannot occupy the same bytes.
+    So the largest possible entry count is (min(forward target) - base) / 2.
+
+    This replaces a hardcoded cap of 64, which was wrong in BOTH directions and
+    silently so, because a truncated or padded table still resolves to plausible
+    addresses rather than erroring:
+
+      * UNDERCOUNT. The hit-type assigner at 0x02385C has 80 entries. Capped at
+        64 it looked complete, and every hit type above 63 -- including 73, the
+        one every knockdown measurement in this project used -- appeared to fall
+        outside the table entirely.
+      * OVERCOUNT. The sub-state dispatch at 0x0247FE reported 29 entries; the
+        bound says 28. memory-map.lua had already recorded that all 28 even
+        values 0..54 have writers and that "56 has no writer and aliases into
+        another handler's body" -- that alias IS the 29th entry, and the bound
+        removes it rather than leaving it to be explained in prose.
+
+    `cap` remains as a runaway guard, not as the answer.
+    """
     out: list[int] = []
     for i in range(cap):
         off_at = base + i * 2
@@ -132,6 +154,12 @@ def resolve_table(img: bytes, base: int, cap: int = 64) -> list[int]:
         if target % 2 or not (IMAGE_LO <= target < IMAGE_HI):
             break
         out.append(target)
+
+    forward = [t for t in out if t > base]
+    if forward:
+        limit = (min(forward) - base) // 2
+        if limit < len(out):
+            out = out[:limit]
     return out
 
 

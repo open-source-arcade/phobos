@@ -533,10 +533,10 @@
     }
   },
   "0x02582C": {
-    "label": "MoveSubstate_56_Handler",
-    "comment": "MOVE_SUBSTATE (+0x140) == 56 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 52 bytes. Writes: +0x027 CHARSELECT_TIME_LIMIT; +0x052 RED_LIFE. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "label": "MoveSubstate_JumpTable_AliasArtifact",
+    "comment": "NOT a sub-state handler. This address came from a 29th entry in the dispatch table at 0x0247FE, and that table has only 28 entries: it starts at 0x0247FE and its nearest target is 0x024836, which leaves room for exactly (0x024836-0x0247FE)/2 = 28. The 29th 'entry' is the first target's own bytes read as an offset, and it lands here, in the middle of another handler's body. memory-map.lua had already recorded that all 28 even values 0..54 have writers and that 56 'has no writer and aliases into another handler's body' -- this is that alias. Kept and named rather than deleted so the next reader of a MOVE_SUBSTATE == 56 does not go looking for a handler that is not there. tools/jump_tables.py now bounds every table by its first target, so this class of phantom cannot be generated again.",
     "override": true,
-    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "source": "phobos tools/jump_tables.py resolve_table bound; memory-map.lua",
     "verify": {
       "bytes": "000060002690",
       "view": "code"

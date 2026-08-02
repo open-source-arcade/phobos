@@ -153,3 +153,37 @@ rediscovered at full price.
 
 Say where a finding came from. A bare fact is much less useful than a fact plus
 the command that produced it.
+
+## 9. A cap is not a measurement
+
+`tools/dispatch_map.py` reported "64 entries" for a jump table. Nothing measured
+64 -- it was a hardcoded cap passed to `resolve_table`, printed as if it were a
+finding. The failure is silent by construction: a truncated table still resolves
+to real, plausible addresses, so the output looks like a complete answer.
+
+It was wrong in **both directions**, which is what makes it worth a section:
+
+- **Undercount.** The hit-type assigner really has 80 entries. Capped at 64, every
+  hit type above 63 appeared to fall outside the table -- including 73, the type
+  every knockdown measurement in this project has used.
+- **Overcount.** The sub-state dispatch reported 29 entries against a real 28.
+  The extra "entry" was the first target's own bytes read as an offset, and it
+  resolved into the middle of another handler. It had even been *explained* in
+  prose -- `memory-map.lua` recorded that value 56 "has no writer and aliases
+  into another handler's body" -- rather than recognised as an artefact of the
+  reader.
+
+The fix is structural, not a bigger cap: **a table cannot extend past its own
+nearest forward target**, because the entries are data and the target is code.
+`resolve_table` now applies that bound, so both numbers come out right and the
+cap survives only as a runaway guard.
+
+> **The rule.** When a tool reports a count, check whether anything measured it.
+> A limit, a default, or a `range(64)` printed as a result is the same class of
+> error as a settle-and-hope window: it produces a confident number that was
+> never derived from the data.
+
+The generalisation worth carrying: prose that *explains away* an anomaly should
+be suspected of describing a tool artefact. The "56 aliases into another
+handler" note was accurate about what was observed and wrong about why, and it
+made the artefact look like a property of the game.
