@@ -1,0 +1,102 @@
+--[[
+  Publish the wakeup model to the C++ timeline panel, once per logic tick.
+
+  WHY THE PANEL DOES NOT COMPUTE THIS. fbneo-rr's vsav_timeline_model.h models
+  the BLOCK machine -- hit-freeze, block-stun, the pushback curve -- and has no
+  concept of a knockdown, a down timer, a roll or a get-up. Those are exactly
+  what scripts/state/wakeup-model.lua models, with a spec behind every rule and
+  one rule the panel has no equivalent of: a character whose handler is not
+  decoded projects NOTHING rather than borrowing a neighbour's numbers.
+
+  Porting those rules into C++ would leave two copies to keep in agreement, and
+  both repos have written down why that goes wrong. So the rules stay here and
+  the panel renders what it is handed (vsav.publishlanes).
+
+  THE PUBLICATION EXPIRES. It is stamped with the game's logic tick and the
+  panel ignores anything older than 8 ticks, so a script that stops running
+  stops being drawn instead of freezing a stale projection on screen. That is
+  the half of the contract worth testing, because a frozen projection looks
+  exactly like a live one.
+
+  This module is a pure translator: model lanes in, vsav.publishlanes out. It
+  decides nothing, so there is nothing here to disagree with the model about.
+]]
+local WakeupModel = require 'scripts.state.wakeup-model'
+local MemoryMap   = require 'scripts.state.memory-map'
+
+local WakeupFeed = {}
+
+-- The panel's lane-kind enum is about COLOUR, not meaning: the wakeup model's
+-- kinds are richer than the four the panel draws, so this maps intent onto the
+-- nearest available band rather than inventing a fifth. `envelope` is the
+-- panel's "a window that is running down" band, which is what every wakeup
+-- phase is.
+local function lane_kind(kinds, k)
+  if k == WakeupModel.KIND.reversal then return kinds.invuln end
+  if k == WakeupModel.KIND.airborne then return kinds.freeze end
+  return kinds.envelope
+end
+
+-- One player's observed tick, in the shape wakeup-model.lanes expects. Reads
+-- only fields memory-map.lua owns; no address is written out here.
+local function observe(base)
+  local P = MemoryMap.Player
+  return {
+    char      = memory.readbyte(base + P.CHAR_ID),
+    substate  = memory.readbyte(base + P.MOVE_SUBSTATE),
+    landed    = memory.readbyte(base + P.LANDED_STATE),
+    air       = memory.readbyte(base + P.AIR_STATE),
+    hit_type  = memory.readbyte(base + P.GET_HIT_TYPE),
+    kd_type   = memory.readbyte(base + P.KNOCKDOWN_TYPE),
+    roll_dir  = memory.readbyte(base + P.ROLL_DIRECTION),
+    roll_norm = memory.readbyte(base + P.ROLL_FACING_NORM),
+    timer     = memory.readbyte(base + P.DOWN_TIMER),
+    freeze    = memory.readbyte(base + P.HITFREEZE_TIMER),
+  }
+end
+
+-- Publish both players. Call once per logic tick.
+function WakeupFeed.publish()
+  if type(vsav) ~= "table" or not vsav.publishlanes then return false end
+  local kinds = vsav.lanekinds()
+
+  for player, base in ipairs({ MemoryMap.P1_BASE, MemoryMap.P2_BASE }) do
+    local m = WakeupModel.lanes(observe(base))
+    local lanes = {}
+    for i, l in ipairs(m.lanes) do
+      lanes[i] = {
+        label   = l.label,
+        -- nil, NOT 0, when the model has no figure. The binding renders a
+        -- missing count as pending; a zero would read as "free next tick",
+        -- which is the opposite of what the model is saying.
+        frames  = l.frames,
+        kind    = lane_kind(kinds, l.kind),
+        pending = l.pending,
+      }
+    end
+    vsav.publishlanes{
+      player = player - 1,           -- ipairs is 1-based, the panel is 0-based
+      lanes  = lanes,
+      span   = m.span,
+      actionable = m.actionable and {
+        frames = m.actionable.exact and m.actionable.frames or nil,
+        exact  = m.actionable.exact,
+      } or nil,
+    }
+  end
+  return true
+end
+
+-- Attach to the tick clock. MAIN_LOOP_POST_DISPATCH is the point at which the
+-- tick's logic has already run, so a sample taken here is this tick's state
+-- rather than the previous one's (memory-map.lua explains the 199-of-199
+-- measurement behind that).
+function WakeupFeed.attach()
+  if type(memory) ~= "table" or not memory.registerexec then return false end
+  memory.registerexec(MemoryMap.ExecHooks.MAIN_LOOP_POST_DISPATCH, function()
+    WakeupFeed.publish()
+  end)
+  return true
+end
+
+return WakeupFeed
