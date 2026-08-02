@@ -145,6 +145,101 @@ def interpolate(text: str, labels: dict[int, str], offsets: dict[int, str]) -> s
     return re.sub(r"\+(0x[0-9A-Fa-f]{1,3})\b", sub_off, text)
 
 
+def show_tables() -> int:
+    """Render every overlay table from its DECLARED shape. No emulator.
+
+    The shape (stride, count, index, element, view) lives beside the name in the
+    overlay, so a reader never has to re-derive how to walk a table -- which is
+    where this project has lost the most time. The `view` is part of the shape
+    on purpose: below 0x100000 the code and data images are different bytes, and
+    the wrong one returns plausible numbers rather than an error.
+    """
+    if not OVERLAY_PATH.is_file():
+        return 0
+    overlay = json.loads(OVERLAY_PATH.read_text(encoding="utf-8"))
+    overlay.pop("_README", None)
+
+    n = 0
+    for key in sorted(overlay, key=lambda k: int(k, 16)):
+        e = overlay[key]
+        t = e.get("table")
+        if not t:
+            continue
+        n += 1
+        base, stride, count = int(key, 16), t["stride"], t["count"]
+        raw = bytes(G.dump_data(base, base + stride * count) if t.get("view") == "data"
+                    else G.dump(base, base + stride * count, view="code"))
+        print(f"\n{key}  {e['label']}   [{t.get('view','code')} view]")
+        print(f"  indexed by {t['index_by']}, {count} x {t['element']}")
+        if t.get("note"):
+            print(f"  {t['note']}")
+        vals = []
+        for i in range(count):
+            chunk = raw[i * stride:(i + 1) * stride]
+            vals.append(str(int.from_bytes(chunk, "big")) if stride == 1
+                        else f"0x{int.from_bytes(chunk, 'big'):06X}")
+        per = 24 if stride == 1 else 8
+        for i in range(0, count, per):
+            print(f"   [{i:3d}] " + " ".join(f"{v:>3}" if stride == 1 else f"{v:>9}"
+                                             for v in vals[i:i + per]))
+    print(f"\n{n} table(s) rendered from declared shape")
+    return 0
+
+
+def verify_overlay(show: bool = True) -> int:
+    """Check every overlay claim against the ROM. NO EMULATOR REQUIRED.
+
+    Each entry carries a `verify` block -- the bytes that should be at its
+    address, and which image view to read them from. That turns provenance from
+    a citation into something executable: a claim that has silently stopped
+    being true about this ROM fails here instead of being read out of the
+    debugger as fact.
+
+    It cannot prove a NAME is apt -- only that the address still holds the code
+    or data the name was chosen for. That is the cheap half, and it is the half
+    that rots: addresses get transcribed wrong, and a table can be read through
+    the wrong image view and yield plausible bytes either way.
+
+    Doubles as the viewer: prints label, status and source per entry.
+    """
+    if not OVERLAY_PATH.is_file():
+        print("no overlay file")
+        return 0
+    overlay = json.loads(OVERLAY_PATH.read_text(encoding="utf-8"))
+    overlay.pop("_README", None)
+
+    ok = bad = skipped = 0
+    rows = []
+    for key in sorted(overlay, key=lambda k: int(k, 16)):
+        e = overlay[key]
+        v = e.get("verify")
+        if not v:
+            rows.append((key, e["label"], "NO CHECK", e.get("source", "")))
+            skipped += 1
+            continue
+        a, want, view = int(key, 16), v["bytes"].lower(), v.get("view", "code")
+        n = len(want) // 2
+        got = bytes(G.dump_data(a, a + n) if view == "data"
+                    else G.dump(a, a + n, view="code")).hex()
+        if got == want:
+            rows.append((key, e["label"], f"ok ({view})", e.get("source", "")))
+            ok += 1
+        else:
+            rows.append((key, e["label"], f"MISMATCH want {want} got {got}",
+                         e.get("source", "")))
+            bad += 1
+
+    if show:
+        w = max(len(r[1]) for r in rows) if rows else 10
+        for key, label, status, src in rows:
+            flag = "  " if status.startswith("ok") else "!!"
+            print(f"{flag} {key}  {label:<{w}}  {status}")
+            if src:
+                print(f"     source: {src}")
+    print(f"\n{ok} verified against the ROM, {bad} MISMATCHED, {skipped} without a check")
+    return 1 if bad else 0
+
+
 def apply_overlay(converted: dict[str, dict]) -> dict[str, int]:
     """Merge phobos-owned names over the Ghidra export, and interpolate.
 
@@ -214,7 +309,16 @@ def main() -> int:
                     help="verify the hw-addressed file is up to date; write nothing")
     ap.add_argument("--dry-run", action="store_true",
                     help="report what would be written, without writing")
+    ap.add_argument("--verify", action="store_true",
+                    help="check every overlay claim against the ROM (no emulator) and exit")
+    ap.add_argument("--tables", action="store_true",
+                    help="render every overlay table using its declared shape, and exit")
     args = ap.parse_args()
+
+    if args.verify:
+        return verify_overlay()
+    if args.tables:
+        return show_tables()
 
     src_path = Path(args.annotations) if args.annotations else find_annotations()
     if not src_path or not src_path.is_file():
