@@ -2,13 +2,55 @@
 """Extract every character's roll/getup handler constants, mechanically.
 
     tools/roll_handlers_from_rom.py            # report all 11 handlers
-    tools/roll_handlers_from_rom.py --lua      # emit the Lua DECODED table
+    tools/roll_handlers_from_rom.py --check    # assert the three live anchors
+    tools/roll_handlers_from_rom.py --paths    # per-path detail, for a writeup
 
-Roll_Handlers (0x0BD47A) dispatches per character, but there are only ELEVEN
-distinct handlers for sixteen base characters and all eleven share one shape: a
-jump table on LANDED_STATE with four phases. So the per-character variation is
-constants inside a fixed structure, and constants can be read rather than
-guessed. One handler (0x024EA4) serves six characters.
+Roll_Handlers (0x0BD47A) dispatches per character. There are eleven distinct
+handlers for sixteen slots, and every one is a jump table on LANDED_STATE --
+but that is where the similarity stops, which is what the first version of this
+tool got wrong.
+
+THREE THINGS THAT VARY PER CHARACTER, all of which were once assumed fixed:
+
+  1. HOW MANY PHASES. Not always four. Demitri, Gallon, Q-Bee and Lei-Lei have
+     THREE; Felicia has SEVEN. The table says so itself: entry 0 points at the
+     first phase body, which sits immediately after the table, so
+     `entries = table[0] / 2`. The previous version guessed the length by
+     testing whether a target landed within 0x400 bytes of the handler, and
+     called anything else "table too short" -- a statement about the heuristic,
+     not about the ROM.
+
+  2. WHICH PHASE SLIDES. Not always phase 6. Phase 0 chooses the next
+     LANDED_STATE itself and characters disagree: Bishamon's roll branch does
+     `addq.b #4` (0 -> 4 -> 6), Demitri's does `addq.b #2` (0 -> 2 -> 4), and
+     Lei-Lei slides in phase 2. A probe that measured "how long is phase 6"
+     therefore measured the RECOVERY for some characters and nothing at all for
+     the four with no phase 6 -- which is exactly what happened, and it read as
+     an absence of data rather than a mismeasurement.
+
+  3. HOW THE SLIDE ENDS. Three mechanisms, not two:
+
+       timer      +0x26 is armed with a literal and counted down.
+                  Morrigan, Lilith, Q-Bee.
+       animation  X_POS += X_VELOCITY each tick, exit when ANIM_NEW_FLAG
+                  (+0x21) goes NEGATIVE -- bit 0x80 of the animation frame
+                  flag. The shared handler 0x024EA4, Gallon, Lei-Lei.
+       physics    a ballistic HOP. Phase 0 loads X velocity, Y velocity and Y
+                  acceleration, and the slide phase calls
+                  Physics_IntegrateAndGroundTest (0x0273E2) until it reports
+                  the floor. Bulleta, Demitri, Victor, Bishamon, Felicia.
+
+     The physics kind is computable in closed form -- and it is not a guess,
+     because the integrator is four adds and a compare (verified instruction by
+     instruction, not from its Ghidra comment):
+
+         X_VEL += X_ACC ; X_POS += X_VEL ; Y_VEL += Y_ACC ; Y_POS += Y_VEL
+         landed iff Y_VEL < 0 and Y_POS < FLOOR_Y
+
+     so simulating it with the phase-0 constants gives the tick count exactly,
+     including the integer rounding. This tool simulates rather than solving
+     2v/g, because the closed form is off by one wherever the arc lands on an
+     exact tick boundary (Felicia does).
 
 WHY IT USES THE REAL DISASSEMBLER. A first version walked raw bytes two at a
 time, matching instruction patterns by hand. It mis-parsed, drifted out of
@@ -18,17 +60,22 @@ handlers. That table would have been published as per-character frame data.
 tools/m68k_english.py already decodes instructions correctly; re-implementing
 that badly is not a shortcut.
 
-THE GATE. Morrigan's handler was decoded by hand (docs/wakeup-decoded.md #11,
-verified live: slide 24, getup 0x44/25t, roll 0x45/0x47, recovery 0x46/20t).
-This tool refuses to emit ANYTHING unless it reproduces those values from
-0x039112 on its own. An extractor that cannot re-derive the one answer we know
-has no business speaking for the ten we do not.
+THE GATES. Three, one per mechanism, each anchored to an independent live
+measurement rather than to this tool's own reasoning:
 
-WHAT IT STILL WILL NOT CLAIM. Matching the shape is not the same as sharing the
-semantics: a handler whose phase 4 arms no slide, or whose table has fewer than
-four live entries, is emitted as UNDECODED rather than filled in with defaults.
-The model (scripts/state/wakeup-model.lua, rule 4) then keeps withholding for
-that character, which is the correct outcome.
+    Morrigan  0x039112  timer      slide 24  (hand-decoded, wakeup-decoded #11)
+    Zabel     0x024EA4  animation  slide 20  (measured, #14)
+    Bishamon  0x042F2E  physics    slide 28  (measured, #15 -- and the value
+                                              that had no mechanism until the
+                                              physics kind was decoded)
+
+One gate per mechanism matters more than three gates: Morrigan alone passed
+happily while the animation and physics kinds were being reported as UNDECODED.
+
+WHAT IT STILL WILL NOT CLAIM. A handler whose slide phase cannot be identified,
+or whose animation-kind block length is unknown, is emitted as UNDECODED rather
+than filled in with a default. The model (scripts/state/wakeup-model.lua, rule
+4) then keeps withholding for that character, which is the correct outcome.
 """
 
 import argparse
@@ -45,11 +92,24 @@ sys.path.insert(0, str(TOOLS))
 import ghidra_rom as G  # noqa: E402
 
 ROLL_HANDLERS = 0x0BD47A
-SET_HURT_ANIM = 0x027EC0     # SetHurtAnimationById -- a moveq before a jump here is an anim id
-MORRIGAN_HANDLER = 0x039112
+SET_HURT_ANIM = 0x027EC0     # SetHurtAnimationById -- d0 holds the animation id
+ANIMATE_FRAME = 0x027F70     # the "keep going" tail
+PHYSICS_STEP  = 0x0273E2     # Physics_IntegrateAndGroundTest
 
-# What the hand decode established, and what this must reproduce.
-MORRIGAN_ORACLE = {"slide": 24, "getup": 0x44, "toward": 0x45, "away": 0x47, "recovery": 0x46}
+# Player-struct offsets this cares about, by name, so the matcher below reads.
+OFF_LANDED, OFF_ROLL_DIR, OFF_FACING = 0x07, 0x0A, 0x0B
+OFF_ANIM_NEW, OFF_DOWN_TIMER = 0x21, 0x26
+OFF_X_VEL, OFF_Y_VEL, OFF_X_ACC, OFF_Y_ACC = 0x40, 0x44, 0x48, 0x4C
+
+# What the hand decode and the live captures established, per mechanism.
+ANCHORS = {
+    0x039112: ("timer",     24, "Morrigan, hand-decoded + verify_roll_timeline"),
+    0x024EA4: ("animation", 20, "Zabel, record_animation_roll (wakeup-decoded #14)"),
+    0x042F2E: ("physics",   28, "Bishamon, record_animation_roll (wakeup-decoded #15)"),
+}
+MORRIGAN_HANDLER = 0x039112
+MORRIGAN_ORACLE = {"slide": 24, "getup": 0x44, "toward": 0x45, "away": 0x47,
+                   "recovery": 0x46}
 
 
 def disasm(addr, n=48):
@@ -67,137 +127,403 @@ def disasm(addr, n=48):
     return d.get("function", {}).get("instructions", [])
 
 
-def phase_table(handler):
-    """The four phases, bounded. Returns (table_addr, [p0,p2,p4,p6]) or (None, None).
+def s32(v):
+    return v - 0x100000000 if v & 0x80000000 else v
 
-    A dispatch table ends where its targets stop being plausible: entries past
-    the end point into other characters' code, which is how Morrigan's table
-    looked ten entries long when it is four. Bound by requiring the target to
-    sit within a window of the handler itself.
+
+def phase_table(handler):
+    """(table_addr, [phase bodies]) -- length read from the table itself.
+
+    Entry 0 points at the first phase body, which the assembler placed
+    immediately after the table, so `table[0] / 2` IS the number of entries.
+    That is the ROM stating its own length instead of this tool guessing it.
     """
     ins = disasm(handler, 6)
     if not ins:
         return None, None
-    # Optional leading `moveq #0,d0` (Felicia, Lei-Lei), then the dispatch trio.
-    i = 0
-    if ins[0]["asm"].startswith("moveq 0x0, d0"):
-        i = 1
-    if i + 2 >= len(ins):
-        return None, None
-    if not ins[i]["asm"].startswith("move.b 0x7(a6), d0"):
-        return None, None
-    m = re.match(r"move\.w (0x[0-9a-f]+)\(pc, d0\.w\), d1", ins[i + 1]["asm"])
-    if not m:
-        return None, None
-    tbl = int(m.group(1), 16)
-
-    raw = bytes(G.dump(tbl, tbl + 16, view="code"))
-    phases = []
-    for k in range(8):
-        t = tbl + struct.unpack_from(">h", raw, k * 2)[0]
-        # In range of this handler, even, and forward of the table.
-        if not (handler <= t < handler + 0x400) or (t & 1):
+    tbl = None
+    for i in ins[:4]:
+        m = re.match(r"move\.w (0x[0-9a-f]+)\(pc, d0\.w\), d1", i["asm"])
+        if m:
+            tbl = int(m.group(1), 16)
             break
-        phases.append(t)
-    if len(phases) < 4:
+    if tbl is None:
+        return None, None
+
+    raw = bytes(G.dump(tbl, tbl + 0x40, view="code"))
+    first = struct.unpack_from(">h", raw, 0)[0]
+    if first <= 0 or first % 2 or first > 0x40:
         return tbl, None
-    return tbl, phases[:4]
+    n = first // 2
+    phases = [tbl + struct.unpack_from(">h", raw, k * 2)[0] for k in range(n)]
+    # Every body must be even and forward of the table -- a self-describing
+    # length is only trustworthy if what it describes is actually code.
+    if any(p & 1 or p < tbl for p in phases):
+        return tbl, None
+    return tbl, phases
 
 
-def scan_phase(lo, hi):
-    """Constants this feature encodes, read off decoded instructions."""
-    out = {"anims": [], "timer": [], "landed": [], "xvel": [],
-           "hurt_jump": False, "integrates": False}
-    for ins in disasm(lo, 60):
-        a = int(ins["addr"], 16)
-        if a < lo:
-            continue
-        if a >= hi:
+def code_index(phases, count=90):
+    """Address -> (asm, next_addr), disassembled from EACH phase body.
+
+    One linear pass from phase 0 is not enough: m68k_english.py disassembles a
+    FUNCTION, and every phase ends in `jmp`, so the stream stops at the end of
+    phase 0 and the index never reaches the phase that slides. That produced a
+    confident "no phase moves the player" for handlers whose slide phase was
+    simply outside the window.
+    """
+    idx = {}
+    for p in phases:
+        ins = disasm(p, count)
+        for k, i in enumerate(ins):
+            a = int(i["addr"], 16)
+            nxt = int(ins[k + 1]["addr"], 16) if k + 1 < len(ins) else None
+            idx.setdefault(a, (i["asm"], nxt))
+    return idx
+
+
+def walk(idx, pc, limit=80):
+    """Execute one PATH linearly: track immediates, follow `bra`, stop at `jmp`.
+
+    Deliberately NOT a branch explorer. Phase 0 picks between roll-toward,
+    roll-away and no-roll, and those three paths load DIFFERENT constants into
+    the same registers before converging on a shared tail. A linear scan of the
+    whole phase sees all three and keeps the last, which silently attributes the
+    getup's arc to the roll -- the exact species of plausible-looking error this
+    tool's history is made of. So: pick a path, walk only it.
+    """
+    regs, st = {}, {"anim": None, "stores": {}, "landed_delta": None,
+                    "landed_set": None, "end": None}
+    seen = set()
+    while pc is not None and pc not in seen and len(seen) < limit:
+        seen.add(pc)
+        got = idx.get(pc)
+        if got is None:
             break
-        asm = ins["asm"]
-        m = re.match(r"moveq (0x[0-9a-f]+), d0$", asm)
+        asm, nxt = got
+
+        m = re.match(r"moveq (0x[0-9a-f]+), d(\d)$", asm)
         if m:
-            out["anims"].append((a, int(m.group(1), 16)))
-            continue
-        m = re.match(r"move\.b (0x[0-9a-f]+), 0x26\(a6\)$", asm)
+            regs[int(m.group(2))] = int(m.group(1), 16)
+            pc = nxt; continue
+        m = re.match(r"move\.l (0x[0-9a-f]+), d(\d)$", asm)
         if m:
-            out["timer"].append((a, int(m.group(1), 16)))
-            continue
+            regs[int(m.group(2))] = s32(int(m.group(1), 16))
+            pc = nxt; continue
+        m = re.match(r"neg\.l d(\d)$", asm)
+        if m:
+            r = int(m.group(1))
+            regs[r] = -regs.get(r, 0)
+            pc = nxt; continue
+
+        # stores into the player struct, register or immediate source
+        m = re.match(r"move\.[lbw] d(\d), (0x[0-9a-f]+)\(a6\)$", asm)
+        if m:
+            st["stores"][int(m.group(2), 16)] = regs.get(int(m.group(1)))
+            pc = nxt; continue
+        m = re.match(r"move\.([lbw]) (0x[0-9a-f]+), (0x[0-9a-f]+)\(a6\)$", asm)
+        if m:
+            v = int(m.group(2), 16)
+            st["stores"][int(m.group(3), 16)] = s32(v) if m.group(1) == "l" else v
+            pc = nxt; continue
+        m = re.match(r"clr\.[lbw] (0x[0-9a-f]+)\(a6\)$", asm)
+        if m:
+            st["stores"][int(m.group(1), 16)] = 0
+            pc = nxt; continue
+
+        # where phase 0 sends LANDED_STATE next -- this is what decides which
+        # phase actually slides, and characters disagree about it
+        m = re.match(r"addq\.b (0x[0-9a-f]+), 0x7\(a6\)$", asm)
+        if m:
+            st["landed_delta"] = int(m.group(1), 16)
+            pc = nxt; continue
         m = re.match(r"move\.b (0x[0-9a-f]+), 0x7\(a6\)$", asm)
         if m:
-            out["landed"].append((a, int(m.group(1), 16)))
-            continue
-        m = re.match(r"move\.l (0x[0-9a-f]+), 0x40\(a6\)$", asm)
+            st["landed_set"] = int(m.group(1), 16)
+            pc = nxt; continue
+
+        m = re.match(r"bra\.[bw] (0x[0-9a-f]+)$", asm)
         if m:
-            v = int(m.group(1), 16)
-            out["xvel"].append((a, v - 0x100000000 if v & 0x80000000 else v))
-            continue
-        if re.match(r"add\.l d0, 0x10\(a6\)$", asm):
-            out["integrates"] = True      # X_POS += X_VELOCITY: an animation-driven slide
-        if ("%x" % SET_HURT_ANIM) in asm.lower() or "27ec0" in asm.lower():
-            out["hurt_jump"] = True
+            pc = int(m.group(1), 16); continue
+        m = re.match(r"jmp (0x[0-9a-f]+)\.l$", asm)
+        if m:
+            tgt = int(m.group(1), 16)
+            st["end"] = tgt
+            if tgt == SET_HURT_ANIM:
+                st["anim"] = regs.get(0)
+            break
+        if asm.startswith("rts"):
+            break
+        pc = nxt
+    return st
+
+
+def roll_paths(idx, p0):
+    """The three outcomes of phase 0, keyed by the animation each one loads.
+
+    Phase 0 always branches on ROLL_DIRECTION (+0x0A) three ways, but with two
+    different idioms: `tst / beq no-roll / bmi away / fallthrough toward`
+    (most) and `tst / bgt toward / blt away / fallthrough no-roll` (Felicia).
+    Both are read here rather than assuming the first, because assuming it
+    silently swaps the roll and getup constants for one character.
+    """
+    # The PROLOGUE, before the branch. Bulleta, Demitri, Morrigan and Lilith
+    # advance LANDED_STATE here -- once, for all three outcomes -- while
+    # Bishamon and Gallon do it separately on each path. Read the prologue
+    # first and let a path override it, or the characters that decide early
+    # look like they never decide at all.
+    pre = {"landed_delta": None, "landed_set": None}
+    pc = p0
+    for _ in range(12):
+        got = idx.get(pc)
+        if got is None:
+            return {}
+        asm, nxt = got
+        m = re.match(r"addq\.b (0x[0-9a-f]+), 0x7\(a6\)$", asm)
+        if m:
+            pre["landed_delta"] = int(m.group(1), 16)
+        m = re.match(r"move\.b (0x[0-9a-f]+), 0x7\(a6\)$", asm)
+        if m:
+            pre["landed_set"] = int(m.group(1), 16)
+        if re.match(r"tst\.b 0x[0]?a\(a6\)$", asm):
+            pc = nxt
+            break
+        pc = nxt
+    else:
+        return {}
+
+    targets = {}
+    for _ in range(4):
+        got = idx.get(pc)
+        if got is None:
+            break
+        asm, nxt = got
+        m = re.match(r"b(eq|mi|gt|lt)\.[bw] (0x[0-9a-f]+)$", asm)
+        if not m:
+            break
+        targets[m.group(1)] = int(m.group(2), 16)
+        pc = nxt
+    targets["fall"] = pc
+
+    out = {}
+    for key, addr in targets.items():
+        st = walk(idx, addr)
+        if st["landed_delta"] is None and st["landed_set"] is None:
+            st["landed_delta"], st["landed_set"] = pre["landed_delta"], pre["landed_set"]
+        if st["anim"] is not None:
+            out[st["anim"]] = st
     return out
 
 
-def extract(handler):
+def simulate_hop(y_vel, y_acc, limit=600):
+    """Ticks of Physics_IntegrateAndGroundTest until it reports the floor.
+
+    Y_VEL += Y_ACC then Y_POS += Y_VEL, and landed iff Y_VEL < 0 AND
+    Y_POS < FLOOR_Y. Y_POS is measured RELATIVE to the floor, which is where
+    the arc starts: the character is on the ground when phase 0 arms it.
+
+    Simulated, not solved. The closed form 2*v/|a| is exact only when the arc
+    does not land on a tick boundary; Felicia's does (2*0x49249/0xA72F is 14.0
+    to five places) and the integer path decides it, not the algebra.
+    """
+    if not y_acc or y_acc >= 0 or y_vel <= 0:
+        return None
+    v, p = y_vel, 0
+    for t in range(1, limit + 1):
+        v += y_acc
+        p += v
+        if v < 0 and p < 0:
+            return t
+    return None
+
+
+def classify_phase(idx, lo, hi):
+    """What this phase DOES: how it moves the player and how it stops."""
+    out = {"integrates_x": False, "physics": False, "anim_exit": False,
+           "timer_tick": False, "anims": [], "arms_timer": None}
+    pc = lo
+    while pc is not None and pc < hi:
+        got = idx.get(pc)
+        if got is None:
+            break
+        asm, nxt = got
+        if re.match(r"add\.l d\d, 0x10\(a6\)$", asm):
+            out["integrates_x"] = True
+        elif re.match(r"jsr 0x2?73e2\.l$", asm):
+            out["physics"] = True
+        elif re.match(r"tst\.b 0x21\(a6\)$", asm):
+            out["anim_exit"] = True
+        elif re.match(r"subq\.b 0x1, 0x26\(a6\)$", asm):
+            out["timer_tick"] = True
+        else:
+            m = re.match(r"move\.b (0x[0-9a-f]+), 0x26\(a6\)$", asm)
+            if m:
+                out["arms_timer"] = int(m.group(1), 16)
+            m = re.match(r"moveq (0x[0-9a-f]+), d0$", asm)
+            if m:
+                out["anims"].append(int(m.group(1), 16))
+        pc = nxt
+    return out
+
+
+HURT_ANIM_TABLES = 0xBCF7A   # per-character pointer array; roll/getup live here
+
+
+def anim_cycle(char_ids, anim_id):
+    """One cycle of an animation block, for the animation-kind slide.
+
+    Delegates the frame-record arithmetic to the wakeup table extractor rather
+    than re-deriving it here: the 0x40-counts / 0x80-does-not rule was settled
+    by measurement there, and two copies of a rule are how they drift apart.
+
+    THE TABLE IS THE *HURT* ONE (0xBCF7A), not the main animation table at
+    0xBCE7A -- the roll and getup ids 0x44/0x45/0x47 are indices into a
+    character's HURT block list. Read through the main table, Zabel's 0x47
+    resolves to 0x1643D2 and measures 0 ticks; through the hurt table it is
+    0x16E37A and 20, which is both the block seen live at slide start and the
+    measured slide.
+
+    Toward (0x45) and away (0x47) are DIFFERENT blocks for most characters but
+    the same length in ticks for all of them, so the slide does not depend on
+    which way the roll went. Checked, not assumed -- the two ids are summed
+    separately below and disagreement is reported rather than averaged.
+    """
+    try:
+        import wakeup_tables_from_rom as W
+    except Exception:
+        return None
+    raw = bytes(G.dump_data(HURT_ANIM_TABLES, HURT_ANIM_TABLES + 0x40))
+    for cid in char_ids:
+        if cid > 15:
+            continue
+        base = struct.unpack_from(">I", raw, cid * 4)[0]
+        lens = []
+        for aid in (anim_id, 0x45, 0x47):
+            try:
+                got = W.anim_length(W.anim_block(base, aid))
+            except Exception:
+                continue
+            if got:
+                lens.append(got[0])
+        if not lens:
+            continue
+        if len(set(lens)) != 1:
+            return None      # toward and away disagree: say nothing, not a mean
+        return lens[0]
+    return None
+
+
+def extract(handler, char_ids):
     """-> dict, or {'undecoded': reason}."""
     tbl, phases = phase_table(handler)
     if not phases:
-        return {"undecoded": "no 4-phase table (%s)" % ("shape mismatch" if not tbl else "table too short")}
+        return {"undecoded": "no self-describing phase table at %s"
+                % (hex(tbl) if tbl else "?")}
 
-    bounds = sorted(phases) + [max(phases) + 0x80]
-    def span(p):
+    idx = code_index(phases)
+    paths = roll_paths(idx, phases[0])
+    if len(paths) < 3:
+        return {"undecoded": "phase 0 resolved %d of 3 roll paths" % len(paths)}
+
+    # Label by animation id: 0x44 is the no-roll getup, 0x45 toward, 0x47 away.
+    # The ids are the game's, not an ordering this tool imposes.
+    getup = paths.get(0x44)
+    roll = paths.get(0x45) or paths.get(0x47)
+    if getup is None or roll is None:
+        return {"undecoded": "no 0x44 getup / 0x45 roll path (saw %s)"
+                % ",".join(hex(a) for a in sorted(paths))}
+
+    # Which LANDED_STATE the roll path hands off to, and therefore which phase
+    # runs the slide. Phase 0 is entered at LANDED_STATE 0.
+    nxt = roll["landed_set"] if roll["landed_set"] is not None else roll["landed_delta"]
+    if nxt is None:
+        return {"undecoded": "roll path sets no next LANDED_STATE"}
+
+    bounds = sorted(phases) + [max(phases) + 0x120]
+    def body(state):
+        k = state // 2
+        if k >= len(phases):
+            return None
+        p = phases[k]
         return p, min(x for x in bounds if x > p)
 
-    p0 = scan_phase(*span(phases[0]))
-    p4 = scan_phase(*span(phases[2]))
-    p6 = scan_phase(*span(phases[3]))
+    # Walk forward from the roll's next state until a phase actually moves the
+    # player. The intervening phases are waits (down-timer, animation flag) and
+    # are not the slide -- measuring one of those is what produced "3-5 ticks".
+    slide_state, slide, kind = None, None, None
+    state = nxt
+    for _ in range(len(phases)):
+        b = body(state)
+        if b is None:
+            break
+        c = classify_phase(idx, *b)
+        if c["physics"]:
+            slide_state, kind = state, "physics"
+            slide = simulate_hop(roll["stores"].get(OFF_Y_VEL),
+                                 roll["stores"].get(OFF_Y_ACC))
+            break
+        if c["integrates_x"] and c["timer_tick"]:
+            slide_state, kind = state, "timer"
+            slide = roll["stores"].get(OFF_DOWN_TIMER) or c["arms_timer"]
+            break
+        if c["integrates_x"] and c["anim_exit"]:
+            slide_state, kind = state, "animation"
+            slide = anim_cycle(char_ids, roll["anim"])
+            break
+        state += 2
 
-    # Phase 0 branches three ways on ROLL_DIRECTION. In memory the order is
-    # fixed by the branch structure (beq -> no-roll last, bmi -> away second):
-    #   toward, away, no_roll. Verified against Morrigan by the gate below --
-    #   not assumed from the shape.
-    if len(p0["anims"]) < 3:
-        return {"undecoded": "phase 0 has %d animation ids, expected 3" % len(p0["anims"])}
-    toward, away, getup = (v for _, v in p0["anims"][:3])
+    if slide_state is None:
+        return {"undecoded": "no phase between %d and %d moves the player"
+                % (nxt, 2 * (len(phases) - 1))}
 
-    # TWO ROLL IMPLEMENTATIONS EXIST, and telling them apart is the whole
-    # reason this field is here. Morrigan's phase 4 arms +0x26 and phase 6
-    # counts it down: a FIXED slide. The handler shared by six characters arms
-    # nothing and phase 6 slides by integrating (X_POS += X_VELOCITY) until
-    # ANIM_NEW_FLAG goes negative: the slide lasts as long as the ANIMATION.
-    # Assuming the first kind for the second would invent a 24 that does not
-    # exist anywhere in that handler.
-    slides = [v for _, v in p4["timer"]]
-    if len(slides) == 1:
-        kind, slide = "timer", slides[0]
-    elif not slides and p6["integrates"]:
-        kind, slide = "animation", None
-    else:
-        return {"undecoded": "phase 4 arms %d timers and phase 6 %s integrate"
-                % (len(slides), "does" if p6["integrates"] else "does not")}
-
-    if not p6["anims"]:
-        return {"undecoded": "phase 6 sets no recovery animation"}
-    recovery = p6["anims"][0][1]
+    rec = classify_phase(idx, *body(slide_state)) if body(slide_state) else None
+    recovery = None
+    for st in range(slide_state, 2 * len(phases), 2):
+        b = body(st)
+        if not b:
+            break
+        c = classify_phase(idx, *b)
+        for a in c["anims"]:
+            if a not in (roll["anim"], 0x44) and recovery is None:
+                recovery = a
+        if recovery:
+            break
 
     return {
         "handler": handler, "table": tbl, "phases": phases,
-        "kind": kind, "slide": slide, "getup": getup, "toward": toward,
-        "away": away, "recovery": recovery,
+        "n_phases": len(phases), "kind": kind, "slide": slide,
+        "slide_state": slide_state, "roll_next_state": nxt,
+        "getup": 0x44, "toward": 0x45, "away": 0x47, "recovery": recovery,
+        "y_vel": roll["stores"].get(OFF_Y_VEL),
+        "y_acc": roll["stores"].get(OFF_Y_ACC),
+        "x_vel": roll["stores"].get(OFF_X_VEL),
+        "paths": paths,
     }
 
 
 def gate(results):
-    """Refuse to emit unless Morrigan comes back exactly as hand-decoded."""
+    """Refuse to emit unless all three MECHANISMS reproduce a live anchor."""
+    problems = []
+    for h, (kind, slide, who) in ANCHORS.items():
+        r = results.get(h)
+        if not r or "undecoded" in r:
+            problems.append("0x%06X (%s) did not extract: %s"
+                            % (h, who, r.get("undecoded") if r else "missing"))
+            continue
+        if r["kind"] != kind:
+            problems.append("0x%06X kind=%s, %s says %s" % (h, r["kind"], who, kind))
+        if r["slide"] != slide:
+            problems.append("0x%06X slide=%s, %s measured %s"
+                            % (h, r["slide"], who, slide))
     m = results.get(MORRIGAN_HANDLER)
-    if not m or "undecoded" in m:
-        return False, "Morrigan's handler did not extract: %s" % (
-            m.get("undecoded") if m else "missing")
-    for k, want in MORRIGAN_ORACLE.items():
-        if m.get(k) != want:
-            return False, "Morrigan %s = %s, hand decode says %s" % (k, m.get(k), want)
-    return True, "reproduces the hand-decoded Morrigan values"
+    if m and "undecoded" not in m:
+        for k, want in MORRIGAN_ORACLE.items():
+            if m.get(k) != want:
+                problems.append("Morrigan %s = %s, hand decode says %s"
+                                % (k, m.get(k), want))
+    if problems:
+        return False, "; ".join(problems)
+    return True, "all three mechanisms reproduce their live anchor"
 
 
 def char_map():
@@ -208,42 +534,62 @@ def char_map():
     return out
 
 
+NAMES = ["Bulleta", "Demitri", "Gallon", "Victor", "Zabel", "Morrigan",
+         "Anakaris", "Felicia", "Bishamon", "Aulbath", "Sasquatch",
+         "RandomSelect", "Q-Bee", "Lei-Lei", "Lilith", "Jedah"]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--lua", action="store_true", help="emit the Lua DECODED table")
+    ap.add_argument("--check", action="store_true",
+                    help="exit non-zero unless every anchor reproduces")
+    ap.add_argument("--paths", action="store_true",
+                    help="per-path constants, for a writeup")
     a = ap.parse_args()
 
     cmap = char_map()
-    results = {h: extract(h) for h in sorted(cmap)}
+    results = {h: extract(h, cmap[h]) for h in sorted(cmap)}
     ok, why = gate(results)
 
-    if not a.lua:
-        print("%d distinct handlers for 16 base characters\n" % len(cmap))
-        for h in sorted(cmap, key=lambda x: -len(cmap[x])):
-            r = results[h]
-            chars = ",".join(str(c) for c in cmap[h])
-            if "undecoded" in r:
-                print("  0x%06X  %2d char(s) [%s]  UNDECODED: %s"
-                      % (h, len(cmap[h]), chars, r["undecoded"]))
-            else:
-                sl = ("%d" % r["slide"]) if r["slide"] is not None else "anim"
-                print("  0x%06X  %2d char(s) [%s]  kind=%-9s slide=%-4s getup=0x%02X "
-                      "toward=0x%02X away=0x%02X recovery=0x%02X"
-                      % (h, len(cmap[h]), chars, r["kind"], sl, r["getup"],
-                         r["toward"], r["away"], r["recovery"]))
-        print("\nGATE: %s -- %s" % ("PASS" if ok else "FAIL", why))
+    if a.check:
+        print("GATE: %s -- %s" % ("PASS" if ok else "FAIL", why))
         return 0 if ok else 1
 
-    if not ok:
-        print("refusing to emit: %s" % why, file=sys.stderr)
-        return 1
-    print("-- GENERATED by tools/roll_handlers_from_rom.py")
-    for h in sorted(cmap):
+    print("%d distinct handlers for 16 base slots\n" % len(cmap))
+    print("  handler    chars                       n  kind       slide  "
+          "roll: 0->%s" % "state")
+    for h in sorted(cmap, key=lambda x: -len(cmap[x])):
         r = results[h]
+        who = ",".join(NAMES[c] for c in cmap[h])
         if "undecoded" in r:
-            print("-- 0x%06X undecoded: %s" % (h, r["undecoded"]))
-    return 0
+            print("  0x%06X  %-26s UNDECODED: %s" % (h, who[:26], r["undecoded"]))
+            continue
+        print("  0x%06X  %-26s %d  %-9s %-5s  0->%d, slides in %d%s"
+              % (h, who[:26], r["n_phases"], r["kind"],
+                 r["slide"] if r["slide"] is not None else "?",
+                 r["roll_next_state"], r["slide_state"],
+                 ("  hop v=%+.3f a=%+.4f" % (r["y_vel"] / 65536.0,
+                                             r["y_acc"] / 65536.0))
+                 if r["kind"] == "physics" and r["y_vel"] else ""))
+
+    if a.paths:
+        print()
+        for h in sorted(cmap):
+            r = results[h]
+            if "undecoded" in r:
+                continue
+            print("0x%06X %s" % (h, ",".join(NAMES[c] for c in cmap[h])))
+            for anim, st in sorted(r["paths"].items()):
+                s = st["stores"]
+                print("    anim 0x%02X  next=%s  xv=%s yv=%s ya=%s"
+                      % (anim,
+                         st["landed_set"] if st["landed_set"] is not None
+                         else "+%s" % st["landed_delta"],
+                         s.get(OFF_X_VEL), s.get(OFF_Y_VEL), s.get(OFF_Y_ACC)))
+
+    print("\nGATE: %s -- %s" % ("PASS" if ok else "FAIL", why))
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

@@ -281,5 +281,265 @@
       "bytes": "522d0081611c",
       "view": "code"
     }
+  },
+  "0x024836": {
+    "label": "MoveSubstate_00_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 0 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 492 bytes. Writes: +0x007 LANDED_STATE; +0x159; +0x15C MASH_TIMER; +0x117; +0x118; +0x18E; +0x146; +0x140 MOVE_SUBSTATE; +0x038 AIR_STATE; +0x190 DARK_FORCE_ON_CRAB; +0x14E GUARD_CANCEL_MOVE_VALUE_ALT; +0x054 GET_HIT_TYPE; +0x166; +0x05A KNOCKDOWN_TYPE; +0x11B DISABLE_GROUND_ROLL; +0x145; +0x040 X_VELOCITY; +0x048 X_ACCELERATION. Calls: 0x003C0E, 0x027DE4, 0x027EC0, 0x0260AC. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x024D1C": {
+    "label": "MoveSubstate_06_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 6 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 218 bytes. Writes: +0x007 LANDED_STATE; +0x105 IS_ATTACKING; +0x121 IS_CROUCHING; +0x038 AIR_STATE; +0x190 DARK_FORCE_ON_CRAB; +0x026 CHARSELECT_TIMER; +0x040 X_VELOCITY; +0x048 X_ACCELERATION; +0x044 Y_VELOCITY; +0x04C Y_ACCELERATION; +0x145; +0x180. Calls: 0x028386, 0x0273E2, 0x06E940, 0x027D1A, 0x00394A, 0x02986A, 0x027D52. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x024DF6": {
+    "label": "MoveSubstate_08_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 8 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 102 bytes. Writes: +0x007 LANDED_STATE; +0x026 CHARSELECT_TIMER; +0x11E; +0x117; +0x118; +0x18E. Calls: 0x027DE4. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x024F60": {
+    "label": "MoveSubstate_12_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 12 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 102 bytes. Writes: +0x007 LANDED_STATE; +0x026 CHARSELECT_TIMER; +0x180. Calls: 0x02986A, 0x027D1A, 0x027D52. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x024FC6": {
+    "label": "MoveSubstate_14_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 14 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 232 bytes. Writes: +0x007 LANDED_STATE; +0x105 IS_ATTACKING; +0x121 IS_CROUCHING; +0x038 AIR_STATE; +0x190 DARK_FORCE_ON_CRAB; +0x180; +0x18E; +0x026 CHARSELECT_TIMER. Calls: 0x028386, 0x02986A, 0x0273E2, 0x00394A, 0x027D1A, 0x027D52. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x0250AE": {
+    "label": "MoveSubstate_16_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 16 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 472 bytes. Writes: +0x007 LANDED_STATE; +0x105 IS_ATTACKING; +0x121 IS_CROUCHING; +0x147 INVULN_TIMER; +0x038 AIR_STATE; +0x190 DARK_FORCE_ON_CRAB; +0x144; +0x044 Y_VELOCITY; +0x026 CHARSELECT_TIMER; +0x140 MOVE_SUBSTATE; +0x117; +0x054 GET_HIT_TYPE; +0x040 X_VELOCITY. Calls: 0x028386, 0x0273E2. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x025286": {
+    "label": "MoveSubstate_18_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 18 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 82 bytes. Writes: +0x143 THROW_INVULN_TIMER; +0x040 X_VELOCITY; +0x00A ROLL_DIRECTION; +0x038 AIR_STATE. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "2d7c02000602",
+      "view": "code"
+    }
+  },
+  "0x0252D8": {
+    "label": "MoveSubstate_20_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 20 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 366 bytes. Writes: +0x007 LANDED_STATE; +0x038 AIR_STATE; +0x190 DARK_FORCE_ON_CRAB; +0x040 X_VELOCITY; +0x11E; +0x016; +0x001 CHAR_ACTIVE; +0x145; +0x15C MASH_TIMER; +0x18E. Calls: 0x0273E2, 0x00394A, 0x0039F2, 0x0260AC. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x025446": {
+    "label": "MoveSubstate_22_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 22 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 216 bytes. Writes: +0x007 LANDED_STATE; +0x05A KNOCKDOWN_TYPE; +0x038 AIR_STATE; +0x190 DARK_FORCE_ON_CRAB; +0x156 CURSE_TIMER; +0x014 Y_POS; +0x147 INVULN_TIMER; +0x026 CHARSELECT_TIMER; +0x1A0; +0x016. Calls: 0x028386, 0x0273E2, 0x027D1A, 0x027D52, 0x02986A. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x02551E": {
+    "label": "MoveSubstate_24_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 24 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 144 bytes. Writes: +0x007 LANDED_STATE; +0x105 IS_ATTACKING; +0x121 IS_CROUCHING; +0x038 AIR_STATE; +0x190 DARK_FORCE_ON_CRAB; +0x016; +0x026 CHARSELECT_TIMER; +0x11B DISABLE_GROUND_ROLL; +0x14E GUARD_CANCEL_MOVE_VALUE_ALT; +0x18E. Calls: 0x0273E2. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x0255AE": {
+    "label": "MoveSubstate_26_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 26 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 144 bytes. Writes: +0x007 LANDED_STATE; +0x105 IS_ATTACKING; +0x121 IS_CROUCHING; +0x038 AIR_STATE; +0x190 DARK_FORCE_ON_CRAB; +0x016; +0x026 CHARSELECT_TIMER; +0x11B DISABLE_GROUND_ROLL; +0x14E GUARD_CANCEL_MOVE_VALUE_ALT; +0x18E. Calls: 0x0273E2. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x02563E": {
+    "label": "MoveSubstate_28_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 28 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 50 bytes. Writes: +0x007 LANDED_STATE; +0x026 CHARSELECT_TIMER; +0x18E. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x025670": {
+    "label": "MoveSubstate_30_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 30 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 48 bytes. Writes: +0x140 MOVE_SUBSTATE; +0x007 LANDED_STATE; +0x054 GET_HIT_TYPE; +0x026 CHARSELECT_TIMER; +0x001 CHAR_ACTIVE; +0x11B DISABLE_GROUND_ROLL. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "1d7c00040140",
+      "view": "code"
+    }
+  },
+  "0x0256A0": {
+    "label": "MoveSubstate_32_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 32 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 118 bytes. Writes: +0x007 LANDED_STATE; +0x026 CHARSELECT_TIMER; +0x105 IS_ATTACKING; +0x121 IS_CROUCHING; +0x040 X_VELOCITY; +0x048 X_ACCELERATION; +0x038 AIR_STATE; +0x044 Y_VELOCITY; +0x016; +0x18E. Calls: 0x0273E2. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x025716": {
+    "label": "MoveSubstate_34_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 34 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 128 bytes. Writes: +0x007 LANDED_STATE; +0x180; +0x026 CHARSELECT_TIMER. Calls: 0x02986A, 0x027D1A, 0x027D52. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x025796": {
+    "label": "MoveSubstate_36_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 36 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 150 bytes. Writes: +0x007 LANDED_STATE; +0x016; +0x026 CHARSELECT_TIMER; +0x027 CHARSELECT_TIME_LIMIT; +0x054 GET_HIT_TYPE; +0x140 MOVE_SUBSTATE; +0x117; +0x145. Calls: 0x0273E2, 0x0260AC. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x025860": {
+    "label": "MoveSubstate_38_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 38 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 180 bytes. Writes: +0x007 LANDED_STATE; +0x026 CHARSELECT_TIMER; +0x038 AIR_STATE; +0x190 DARK_FORCE_ON_CRAB; +0x016; +0x180. Calls: 0x028386, 0x02986A, 0x0273E2, 0x027D1A, 0x00394A, 0x027D52. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x025914": {
+    "label": "MoveSubstate_40_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 40 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 250 bytes. Writes: +0x007 LANDED_STATE; +0x026 CHARSELECT_TIMER; +0x038 AIR_STATE; +0x190 DARK_FORCE_ON_CRAB; +0x180. Calls: 0x016FBA, 0x028386, 0x02986A, 0x0273E2, 0x027D1A, 0x027D52. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x025A0E": {
+    "label": "MoveSubstate_42_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 42 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 268 bytes. Writes: +0x007 LANDED_STATE; +0x038 AIR_STATE; +0x190 DARK_FORCE_ON_CRAB; +0x001 CHAR_ACTIVE; +0x016; +0x026 CHARSELECT_TIMER; +0x145; +0x146; +0x18E. Calls: 0x028386, 0x0273E2, 0x00394A. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x025B1A": {
+    "label": "MoveSubstate_44_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 44 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 284 bytes. Writes: +0x007 LANDED_STATE; +0x038 AIR_STATE; +0x190 DARK_FORCE_ON_CRAB; +0x026 CHARSELECT_TIMER; +0x016; +0x180. Calls: 0x0273E2, 0x00394A, 0x02986A, 0x027D1A, 0x027D52. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x025C36": {
+    "label": "MoveSubstate_46_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 46 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 278 bytes. Writes: +0x007 LANDED_STATE; +0x016; +0x026 CHARSELECT_TIMER; +0x180; +0x038 AIR_STATE; +0x190 DARK_FORCE_ON_CRAB; +0x040 X_VELOCITY. Calls: 0x076F66, 0x02986A, 0x027D1A, 0x027D52. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x025D4C": {
+    "label": "MoveSubstate_48_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 48 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 206 bytes. Writes: +0x007 LANDED_STATE; +0x117; +0x145; +0x038 AIR_STATE; +0x016; +0x180; +0x026 CHARSELECT_TIMER. Calls: 0x0273E2, 0x028386, 0x02986A, 0x027D1A, 0x00394A, 0x027D52. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x025E1A": {
+    "label": "MoveSubstate_50_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 50 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 130 bytes. Writes: +0x007 LANDED_STATE; +0x145; +0x038 AIR_STATE; +0x016; +0x026 CHARSELECT_TIMER; +0x180; +0x117; +0x054 GET_HIT_TYPE. Calls: 0x027EC0, 0x027D52, 0x02986A. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x025E9C": {
+    "label": "MoveSubstate_52_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 52 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 180 bytes. Writes: +0x007 LANDED_STATE; +0x14E GUARD_CANCEL_MOVE_VALUE_ALT; +0x021 ANIM_NEW_FLAG; +0x140 MOVE_SUBSTATE; +0x054 GET_HIT_TYPE; +0x117; +0x11E; +0x038 AIR_STATE; +0x016. Calls: 0x0770DA, 0x004818, 0x027F70, 0x02D62A. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x025F50": {
+    "label": "MoveSubstate_54_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 54 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 512 bytes. Writes: +0x026 CHARSELECT_TIMER; +0x007 LANDED_STATE; +0x14E GUARD_CANCEL_MOVE_VALUE_ALT; +0x014 Y_POS; +0x143 THROW_INVULN_TIMER; +0x186 GROUND_ROLL_FLAG; +0x201; +0x202; +0x144; +0x145; +0x05C HITFREEZE_TIMER; +0x11F; +0x11E; +0x180; +0x18E; +0x191; +0x117; +0x19E; +0x140 MOVE_SUBSTATE; +0x19F; +0x054 GET_HIT_TYPE; +0x1BA; +. Calls: 0x026058, 0x02766A, 0x0270DC, 0x02C7C0, 0x02D43C, 0x02D62A, 0x00AFD4, 0x00D6F2, 0x014E8A. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
+  },
+  "0x02582C": {
+    "label": "MoveSubstate_56_Handler",
+    "comment": "MOVE_SUBSTATE (+0x140) == 56 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 52 bytes. Writes: +0x027 CHARSELECT_TIME_LIMIT; +0x052 RED_LIFE. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
+    "override": true,
+    "source": "phobos tools/dispatch_map.py 0x0247FA",
+    "verify": {
+      "bytes": "000060002690",
+      "view": "code"
+    }
   }
 }
