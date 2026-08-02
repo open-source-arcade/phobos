@@ -128,6 +128,7 @@ function WakeupModel.decoded_for(char_id)
     kind            = rec.kind,
     slide_state     = rec.slide_state,
     recovery_state  = rec.recovery_state,
+    getup_state     = rec.getup_state,
     multi_segment   = rec.multi_segment,
     recovery_anim_driven = rec.recovery_anim_driven,
     getup_anim_driven    = rec.getup_anim_driven,
@@ -474,7 +475,12 @@ function WakeupModel.lanes(s)
     -- measured fact" when it was the whole animation, not what is left of it.
     -- Same gate: Victor, Felicia and Q-Bee exit the get-up on +0x23, not on
     -- ANIM_NEW_FLAG, so their remainder is not the animation's.
-    local left = dec.getup_anim_driven and anim_remaining(dec, s, { "getup" }) or nil
+    -- Exact only while actually IN the get-up phase, and only where that phase
+    -- exits on the animation's sign bit. Victor gets up in phase 6 and Felicia
+    -- in phase 10, not phase 2 -- the phase is per-character like every other.
+    local in_getup = (dec.getup_state == nil) or (landed == dec.getup_state)
+    local left = (dec.getup_anim_driven and in_getup)
+                 and anim_remaining(dec, s, { "getup" }) or nil
     local whole = dec.anims.getup and dec.anims.getup.ticks or nil
     add(lane(WakeupModel.KIND.getup, "getup", left or whole,
              { exact = left ~= nil, pending = left == nil }))

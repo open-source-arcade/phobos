@@ -148,6 +148,7 @@ WakeupRom.DECODED = {
     kind = "animation", slide_state = 6, roll_next_state = 4, n_phases = 4,
     recovery_state = 2,
     multi_segment = false,
+    getup_state = 2,
     recovery_anim_driven = true, getup_anim_driven = true,
     chars = {
       [4] = { -- Zabel
@@ -231,7 +232,8 @@ WakeupRom.DECODED = {
     kind = "physics", slide_state = 4, roll_next_state = 2, n_phases = 4,
     recovery_state = 6,
     multi_segment = false,
-    recovery_anim_driven = true, getup_anim_driven = true,
+    getup_state = 2,
+    recovery_anim_driven = true, getup_anim_driven = false,
     -- hop: Y velocity +4.0000, Y acceleration -0.33333 (16.16)
     y_vel = 262144, y_acc = -21845,
     own_ground_test = false,
@@ -257,7 +259,8 @@ WakeupRom.DECODED = {
     kind = "physics", slide_state = 4, roll_next_state = 2, n_phases = 3,
     recovery_state = nil,
     multi_segment = false,
-    recovery_anim_driven = false, getup_anim_driven = true,
+    getup_state = 2,
+    recovery_anim_driven = false, getup_anim_driven = false,
     -- hop: Y velocity +4.0000, Y acceleration -0.33333 (16.16)
     y_vel = 262144, y_acc = -21845,
     own_ground_test = false,
@@ -283,6 +286,7 @@ WakeupRom.DECODED = {
     kind = "animation", slide_state = 4, roll_next_state = 4, n_phases = 3,
     recovery_state = 2,
     multi_segment = false,
+    getup_state = 2,
     recovery_anim_driven = true, getup_anim_driven = true,
     chars = {
       [2] = { -- Gallon
@@ -306,7 +310,8 @@ WakeupRom.DECODED = {
     kind = "physics", slide_state = 4, roll_next_state = 2, n_phases = 4,
     recovery_state = 6,
     multi_segment = false,
-    recovery_anim_driven = true, getup_anim_driven = false,
+    getup_state = 6,
+    recovery_anim_driven = true, getup_anim_driven = true,
     -- hop: Y velocity +5.3333, Y acceleration -0.44444 (16.16)
     y_vel = 349525, y_acc = -29127,
     own_ground_test = false,
@@ -332,6 +337,7 @@ WakeupRom.DECODED = {
     kind = "timer", slide_state = 6, roll_next_state = 4, n_phases = 4,
     recovery_state = 2,
     multi_segment = false,
+    getup_state = 2,
     recovery_anim_driven = true, getup_anim_driven = true,
     chars = {
       [5] = { -- Morrigan
@@ -355,6 +361,7 @@ WakeupRom.DECODED = {
     kind = "physics", slide_state = 4, roll_next_state = 2, n_phases = 7,
     recovery_state = nil,
     multi_segment = true,
+    getup_state = 10,
     recovery_anim_driven = false, getup_anim_driven = false,
     -- hop: Y velocity +4.5714, Y acceleration -0.65306 (16.16)
     y_vel = 299593, y_acc = -42799,
@@ -377,6 +384,7 @@ WakeupRom.DECODED = {
     kind = "physics", slide_state = 6, roll_next_state = 4, n_phases = 4,
     recovery_state = nil,
     multi_segment = false,
+    getup_state = 2,
     recovery_anim_driven = false, getup_anim_driven = true,
     -- hop: Y velocity +4.5714, Y acceleration -0.32652 (16.16)
     y_vel = 299593, y_acc = -21399,
@@ -403,6 +411,7 @@ WakeupRom.DECODED = {
     kind = "timer", slide_state = 4, roll_next_state = 4, n_phases = 3,
     recovery_state = 2,
     multi_segment = false,
+    getup_state = 2,
     recovery_anim_driven = false, getup_anim_driven = false,
     chars = {
       [12] = { -- Q-Bee
@@ -426,6 +435,7 @@ WakeupRom.DECODED = {
     kind = "anim-or-timer", slide_state = 2, roll_next_state = 2, n_phases = 3,
     recovery_state = 4,
     multi_segment = false,
+    getup_state = 2,
     recovery_anim_driven = true, getup_anim_driven = true,
     chars = {
       [13] = { -- Lei-Lei
@@ -449,6 +459,7 @@ WakeupRom.DECODED = {
     kind = "timer", slide_state = 6, roll_next_state = 4, n_phases = 4,
     recovery_state = 2,
     multi_segment = false,
+    getup_state = 2,
     recovery_anim_driven = true, getup_anim_driven = true,
     chars = {
       [14] = { -- Lilith

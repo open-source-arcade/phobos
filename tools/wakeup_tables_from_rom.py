@@ -301,6 +301,7 @@ def build():
             "kind": r["kind"], "slide_state": r["slide_state"],
             "recovery_state": r.get("recovery_state"),
             "multi_segment": r.get("multi_segment", False),
+            "getup_state": r.get("getup_state"),
             "recovery_anim_driven": r.get("recovery_anim_driven", False),
             "getup_anim_driven": r.get("getup_anim_driven", False),
             "roll_next_state": r["roll_next_state"], "n_phases": r["n_phases"],
@@ -440,6 +441,9 @@ def render(d):
         # animation remainder is exact; where they do not (+0x23) the timing is
         # not decoded and the model must withhold. Q-Bee's recovery and the
         # get-ups of Victor, Felicia and Q-Bee are the exceptions.
+        # Where the no-roll GET-UP runs. Victor's is phase 6, not 2.
+        A("    getup_state = %s,"
+          % (rec["getup_state"] if rec["getup_state"] is not None else "nil"))
         A("    recovery_anim_driven = %s, getup_anim_driven = %s,"
           % ("true" if rec["recovery_anim_driven"] else "false",
              "true" if rec["getup_anim_driven"] else "false"))

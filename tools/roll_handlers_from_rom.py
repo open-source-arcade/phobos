@@ -432,7 +432,20 @@ def classify_phase(idx, lo, hi):
             # carry the integrator returned. Felicia does; nobody else does.
             out["own_ground_test"] = True
         elif re.match(r"tst\.b 0x21\(a6\)$", asm):
-            out["anim_exit"] = True
+            # THE BRANCH DECIDES THE MEANING, not the byte.
+            #
+            #   bpl / bmi   the SIGN test: bit 0x80, "the animation block has
+            #               ended". This is the exit an animation remainder
+            #               describes.
+            #   bne / beq   "is ANIM_NEW_FLAG non-zero", which clears a few
+            #               ticks into a block, nowhere near its end.
+            #
+            # Detecting only the tst treated the second as the first, and put a
+            # 23-tick countdown on Bulleta's 9-tick get-up wait and a 32-tick
+            # one on Demitri's.
+            follow = idx.get(nxt) if nxt else None
+            if follow and re.match(r"b(pl|mi)\.[bw] ", follow[0]):
+                out["anim_exit"] = True
         elif re.match(r"subq\.b 0x1, 0x26\(a6\)$", asm):
             out["timer_tick"] = True
         else:
@@ -660,8 +673,19 @@ def extract(handler, char_ids):
             return False
         return bool(classify_phase(idx, *b)["anim_exit"])
 
+    # WHERE THE GET-UP RUNS is per-character too, exactly like the slide and the
+    # recovery. Phase 0's no-roll branch says so: most characters advance to
+    # phase 2, but Victor writes `move.b #6, 0x7(a6)` and gets up in phase 6.
+    # Hardcoding 2 checked a phase he never enters and found nothing to measure.
+    getup_state = None
+    if getup is not None:
+        if getup["landed_set"] is not None:
+            getup_state = getup["landed_set"]
+        elif getup["landed_delta"] is not None:
+            getup_state = getup["landed_delta"]      # from phase 0
+
     recovery_anim_driven = tests_anim(recovery_state)
-    getup_anim_driven = tests_anim(2)
+    getup_anim_driven = tests_anim(getup_state)
 
     rec = classify_phase(idx, *body(slide_state)) if body(slide_state) else None
     recovery = None
@@ -687,6 +711,7 @@ def extract(handler, char_ids):
         # Felicia's ticks. A correct total is not the same as a correct rule.
         "own_ground_test": own_test, "recovery_state": recovery_state,
         "multi_segment": multi_segment,
+        "getup_state": getup_state,
         "recovery_anim_driven": recovery_anim_driven,
         "getup_anim_driven": getup_anim_driven,
         "getup": 0x44, "toward": 0x45, "away": 0x47, "recovery": recovery,
