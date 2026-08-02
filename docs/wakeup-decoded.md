@@ -321,9 +321,62 @@ variation is entirely data: which record `+0x5A` selects, and which animation
 
 ### Not established
 
-`[OPEN]` The contents of `0x028756` and `0x0287A0` have not been read — the
-indexing is decoded, the values are not. `[OPEN]` States 6-14 beyond the first
+`[VERIFIED 2026-08-01]` ~~The contents of `0x028756` and `0x0287A0` have not
+been read.~~ Both are read, and the chain **predicts a real interaction
+exactly** — see §9. `[OPEN]` States 6-14 beyond the first
 instructions. `[OPEN]` What sets `+0x5A` (knockdown type) and `+0x11B`.
 `[OPEN]` Whether "no tech" means `+0x117` non-zero at the landing test; the
 wiki names it "Throw-Tech Failed Indicator" and the pursuit gate requires it
 non-zero, which is consistent, but it has not been observed on a sweep.
+
+
+---
+
+## 9. The tables, and a prediction that held `[ROM]` + `[VERIFIED]`
+
+Both tables are below `0x100000` and must be read in the **data** view. The
+code view there yields record indices up to 251 and velocities in the
+billions; the data view yields contiguous indices 0..49 and clean kinematics
+in the same magnitude family as the jump table. That is the disambiguation,
+and it is not a matter of taste.
+
+- `0x028756` — 37 knockdown types, 2 bytes each: `{launch record, bounce record}`
+- `0x0287A0` — 50 records, 16 bytes each: `{X vel, X accel, Y vel, Y accel}`
+
+Record 1 (Y vel 2.06 px, 11 ticks) is the shared bounce for 25 of the 37
+types. Five records (15, 18, 22, 34, 37) carry a NEGATIVE Y velocity and land
+in one tick — downward spikes rather than launches.
+
+### Demitri 2HK on Morrigan, predicted from ROM before measuring
+
+`scripts/verify_knockdown_prediction.lua`. The prediction table is generated
+out of the ROM and is not fitted to the observation.
+
+```
+knockdown type +0x5A      = 0
+  launch record 0   Y vel 524288 (8.00 px)  Y acc -30720 (-0.469 px)  -> 34 ticks
+  bounce record 1   Y vel 135168 (2.06 px)  Y acc -24576 (-0.375 px)  -> 11 ticks
+  TOTAL                                                                  45 ticks
+
+measured airborne window                                                 45 ticks
+delta                                                                     0
+```
+
+**The first version of this check FAILED, and the failure is what found the
+bounce.** It predicted the launch arc only: 34 against a measured 45. The
+residual was 11 — exactly the bounce record. `AIR_STATE` spans both arcs
+because knockdown-machine state 4 relaunches through `0x28386` with `d0 = 1`
+before it settles, which was already decoded in §8 and simply not modelled.
+
+The probe now asserts BOTH that the total matches AND that the launch alone
+does *not*, so a future change that quietly drops the bounce fails instead of
+passing for the wrong reason.
+
+### Still open for a full actionable prediction
+
+The airborne term is solved. What remains between this and "Morrigan is
+actionable at tick N": the animation length on the no-tech branch
+(`HIT_TYPE_ANIM[+0x54]+1`, taken when `+0x117` is non-zero), whether more than
+one bounce can occur, and knockdown-machine states 6-14. `0x024BDE` is the
+single site that returns `+0x007` to 0, so it is the anchor to measure the
+whole span against.
