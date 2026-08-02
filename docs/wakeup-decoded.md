@@ -1137,3 +1137,63 @@ internal branches are not attributed; that is the next layer down, not this one.
 
 `[OPEN]` What `+0x156` (the second guard) holds, and what `0x00D680` does
 immediately before the dispatch.
+
+### The mid-slide countdown, for all fifteen `[MEASURED]`
+
+`[MEASURED]` 2026-08-02, `scripts/probes/wakeup/verify_slide_countdown.lua`.
+
+The countdown used to exist only for the **timer** kind, because the model's
+only remainder was `+0x26`. It now exists for every character, because the other
+two mechanisms publish their remainder too — just not in a byte:
+
+| kind | remainder read from |
+|---|---|
+| timer | `+0x26`, which IS the countdown |
+| animation | the frame cursor `+0x1C` and its ticks-left `+0x20`, plus the rest of the block from ROM |
+| physics | running the integrator forward from the CURRENT Y velocity and position — the same four adds and a compare the game runs |
+
+None of it is an estimate: each reads the bytes the game itself reads to make
+the same decision.
+
+**Checked in the strongest form available.** At every tick of the slide, the
+model's claim must equal the ticks actually remaining, which the recording knows
+afterwards: `claimed(i) == last_slide_tick - i + 1`. No tolerance. All fifteen
+characters, every tick:
+
+```
+Morrigan 24/24   Zabel 20/20    Bulleta 24/24   Gallon 21/21   Lei-Lei 21/21
+Demitri  24/24   Bishamon 28/28 Felicia 13/13   Q-Bee 24/24    Victor 24/24
+Anakaris 24/24   Aulbath 24/24  Sasquatch 24/24 Jedah 24/24    Lilith 24/24
+```
+
+### Four bugs it found, none of which a total would have shown
+
+1. **Six characters crashed the model.** Demitri, Gallon, Felicia, Bishamon,
+   Q-Bee and Lei-Lei have no *literal* recovery animation id — their handlers
+   compute it (`move.b 0x27(a6), d0 / addq.b #1, d0`) — and every use went
+   through `dec.anims.roll_recovery.ticks` unguarded. The feed would have thrown
+   for 6 of 15 in live play. The recovery is now **derived** as roll id + 1,
+   which both ROM idioms agree on, and it is kept **per direction** because
+   three characters disagree across it: Q-Bee 59 vs 52, Demitri 22 vs 26,
+   Bishamon 25 vs 27.
+2. **`ROLL_DIRECTION` was read as unsigned.** The game branches on `bmi`, so a
+   negative byte is *away* — but `0xFF > 0` selected *toward*. Invisible while
+   the two directions matched in length; not once the recovery split them.
+3. **Adjacent blocks alias.** Sasquatch's toward block is `0x1F2C12` with twelve
+   frames, so one past its end is `0x1F2D32` — exactly where his *away* block
+   starts. Accepting a terminator match in the same sweep as interior frames
+   answered "1 tick left" on the FIRST tick of an away roll, off by 23. Interior
+   matches now win everywhere before any terminator match is accepted.
+4. **The recovery claimed to be the slide.** Matching `landed >= slide_state`
+   caught every phase at or after the slide, so for Bulleta the model ran the
+   integrator forward from a body already on the ground and reported "roll
+   slide: 1 tick, exact" through all five ticks of her recovery. A confident
+   wrong number — precisely what rule 2 exists to prevent — and the countdown
+   probe could not see it, because it only samples ticks where `LANDED_STATE`
+   equals the slide phase. Caught by the panel test instead, where Bulleta
+   showed 29 exact ticks against a 24-tick slide.
+
+Felicia's `own_ground_test` also had to be threaded through `decoded_for`, whose
+explicit field list silently dropped it; the slide TOTAL was right the whole
+time because the extractor applies the flag internally, so only a per-tick check
+could expose it — uniformly +1 across all thirteen of her ticks.

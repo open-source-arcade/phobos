@@ -118,6 +118,13 @@ function WakeupModel.decoded_for(char_id)
     n_phases        = rec.n_phases,
     y_vel           = rec.y_vel,
     y_acc           = rec.y_acc,
+    -- Felicia's slide phase re-tests the floor itself -- no velocity condition
+    -- and an INCLUSIVE floor -- so simulating her arc with the shared strict
+    -- test is one tick long. Omitted from this list at first, which is a
+    -- flattening that drops a field rather than a wrong value: the countdown
+    -- was then +1 on all thirteen of her slide ticks, uniformly, which is
+    -- exactly what a missing branch looks like and nothing like noise.
+    own_ground_test = rec.own_ground_test,
     slide           = per.slide,
     hurt_table      = per.hurt_table,
     anims           = per.anims,
@@ -140,6 +147,159 @@ end
 local function airborne_for(kd_type)
   if type(kd_type) ~= "number" then return nil end
   return Rom.AIRBORNE[kd_type]
+end
+
+-- ---------------------------------------------------------------------
+-- How much of the slide is LEFT
+-- ---------------------------------------------------------------------
+--
+-- One question, three arithmetics, because the three roll mechanisms stop for
+-- three different reasons. Each reads the same bytes the GAME reads to make the
+-- same decision, so none of this is an estimate:
+--
+--   timer      +0x26 IS the countdown. Read it.
+--   animation  the cursor says which frame record is current (+0x1C) and how
+--              many ticks are left of it (+0x20); the rest of the block is in
+--              ROM. Remainder = those ticks + every later frame's duration.
+--   physics    the arc is deterministic, so run the integrator forward from the
+--              CURRENT velocity and position -- the same four adds and a
+--              compare the game runs, and the same loop the ROM extractor uses
+--              offline to derive the total.
+--
+-- This is what lets twelve of the fifteen characters have a countdown at all.
+-- Before it, only the timer kind could say anything mid-slide.
+
+-- ROLL_DIRECTION (+0x0A) is SIGNED, and the game branches on `bmi`: a negative
+-- byte is AWAY, anything positive is TOWARD. Read as a plain byte, 0xFF is 255
+-- and `> 0` calls it toward -- the wrong branch for every away roll. It went
+-- unnoticed because the two directions agree in length for most characters;
+-- they do NOT for the recovery (Q-Bee 59 vs 52, Demitri 22 vs 26).
+local function rolled_away(roll_dir)
+  return type(roll_dir) == "number" and roll_dir >= 0x80
+end
+
+local function anim_dir(dec, toward_key, away_key, roll_dir)
+  local a = dec.anims or {}
+  return rolled_away(roll_dir) and a[away_key] or a[toward_key]
+end
+
+local function signed32(v)
+  if type(v) ~= "number" then return nil end
+  return v >= 0x80000000 and v - 0x100000000 or v
+end
+
+-- The +1 IS THE EXIT TICK, and it is measured rather than reasoned.
+-- ANIM_NEW_FLAG goes negative on the tick AFTER the block's last frame is
+-- spent, and the handler is still in the slide phase when it reads it. Aulbath
+-- at his first phase-6 tick: anim_t 1, eleven 2-tick frames left, phase ran 24
+-- more ticks == 1 + 22 + 1.
+local function anim_remaining(dec, s)
+  local ptr, left = s.anim, s.anim_t
+  if type(ptr) ~= "number" or type(left) ~= "number" then return nil end
+  -- TWO PASSES, and the order is not cosmetic. The blocks sit CONSECUTIVELY in
+  -- ROM, so "one past the end of the toward block" is the same address as "the
+  -- first frame of the away block" -- Sasquatch's toward block is 0x1F2C12 with
+  -- twelve frames, and 0x1F2C12 + 12*0x18 is 0x1F2D32, which is his away block.
+  -- Matching terminators in the same sweep as interior frames therefore
+  -- answered "1 tick left" on the FIRST tick of an away roll, off by 23.
+  --
+  -- So: any interior match anywhere wins first, and a terminator match is only
+  -- accepted once no block claims the cursor as a real frame. The
+  -- direction-appropriate block is tried first within each pass, which makes
+  -- the common case exact without relying on ROLL_DIRECTION being right.
+  local order = rolled_away(s.roll_dir)
+    and { "roll_away", "roll_toward" } or { "roll_toward", "roll_away" }
+
+  for _, key in ipairs(order) do
+    local a = dec.anims and dec.anims[key]
+    if a and a.durations and a.block then
+      local i = (a and (ptr - a.block) / 0x18) or -1
+      if i >= 0 and i < #a.durations and i == math.floor(i) then
+        local rest = 0
+        for k = i + 2, #a.durations do rest = rest + a.durations[k] end
+        return left + rest + 1
+      end
+    end
+  end
+
+  for _, key in ipairs(order) do
+    local a = dec.anims and dec.anims[key]
+    if a and a.durations and a.block then
+      -- ON THE TERMINATOR FRAME: exactly one tick left, this one.
+      --
+      -- The two terminators leave the cursor in different places on the exit
+      -- tick, which is the same 0x40/0x80 asymmetry the block lengths have. A
+      -- 0x40 block counts its terminator, so the cursor is still on the last
+      -- counted frame and the pass above answers. A 0x80 block does NOT count
+      -- it, so the cursor steps onto index n -- past every duration held here
+      -- -- and without this that final tick came back as "cannot say" on a
+      -- countdown that was otherwise exact. Zabel: 19 of 20 right, the 20th nil.
+      local i = (ptr - a.block) / 0x18
+      if i == #a.durations then return 1 end
+    end
+  end
+  return nil
+end
+
+-- Run the game's own integrator forward. Y_POS is compared as its HIGH word
+-- against FLOOR_Y, which is why the full 16.16 position is needed: a fractional
+-- velocity moves the value for several ticks before that word changes.
+local function hop_remaining(dec, s)
+  local v = signed32(s.y_vel)
+  local p = signed32(s.y_full)
+  local a = signed32(s.y_acc) or dec.y_acc
+  local floor = s.floor
+  if not (v and p and a and type(floor) == "number") or a >= 0 then return nil end
+  for t = 1, 600 do
+    v = v + a
+    p = p + v
+    local high = math.floor(p / 0x10000)
+    if dec.own_ground_test then
+      -- Felicia tests the floor herself: no velocity condition, and INCLUSIVE.
+      if high <= floor then return t end
+    elseif v < 0 and high < floor then
+      return t
+    end
+  end
+  return nil   -- never lands within the bound: say nothing, do not clamp
+end
+
+-- The recovery animation's length, or nil when this character's is not known.
+--
+-- SIX of the fifteen have no decoded recovery: their handler computes the id at
+-- runtime (`move.b 0x27(a6), d0 / addq.b #1, d0`) instead of loading a literal,
+-- so the extractor has no id to resolve a block from. Every use below went
+-- through `dec.anims.roll_recovery.ticks` unguarded, which is a nil index --
+-- the model CRASHED for Demitri, Gallon, Felicia, Bishamon, Q-Bee and Lei-Lei
+-- rather than withholding. A model whose whole point is refusing to answer must
+-- not die when it cannot.
+local function recovery_ticks(dec, roll_dir)
+  local a = anim_dir(dec, "roll_recovery_toward", "roll_recovery_away", roll_dir)
+  return a and a.ticks or nil
+end
+
+-- Add two lengths where BOTH must be known. nil + anything is nil, which is
+-- rule 2 in arithmetic form: a total is only offered when every term is real.
+local function add_known(a, b)
+  if type(a) ~= "number" or type(b) ~= "number" then return nil end
+  return a + b
+end
+
+local function slide_remaining(dec, s)
+  if dec.kind == "timer" then
+    return (type(s.timer) == "number" and s.timer > 0) and s.timer or nil
+  elseif dec.kind == "physics" then
+    return hop_remaining(dec, s)
+  elseif dec.kind == "animation" or dec.kind == "anim-or-timer" then
+    -- anim-or-timer stops at whichever fires first, so the honest remainder is
+    -- the smaller of the two. Lei-Lei's block is 20 and her timer 24, so the
+    -- animation wins -- but that is a fact about her constants, not a rule.
+    local anim = anim_remaining(dec, s)
+    local timer = (type(s.timer) == "number" and s.timer > 0) and s.timer or nil
+    if anim and timer then return math.min(anim, timer) end
+    return anim or (dec.kind == "anim-or-timer" and timer or nil)
+  end
+  return nil
 end
 
 -- ---------------------------------------------------------------------
@@ -242,11 +402,11 @@ function WakeupModel.lanes(s)
     if dec then
       local after, dispatch
       if rolling then
-        after = dec.slide + dec.anims.roll_recovery.ticks
+        after = add_known(dec.slide, recovery_ticks(dec, s.roll_dir))
         dispatch = DISPATCH_ROLL
         add(lane(WakeupModel.KIND.roll_slide, "roll slide", dec.slide, { pending = true }))
         add(lane(WakeupModel.KIND.roll_recovery, "roll recovery",
-                 dec.anims.roll_recovery.ticks, { pending = true }))
+                 recovery_ticks(dec, s.roll_dir), { pending = true }))
       else
         after = dec.anims.getup.ticks
         dispatch = DISPATCH_GETUP
@@ -284,26 +444,41 @@ function WakeupModel.lanes(s)
     add(lane(WakeupModel.KIND.getup, "getup", dec.anims.getup.ticks, { exact = true }))
     add(lane(WakeupModel.KIND.reversal, "reversal", REVERSAL_TICKS, { pending = true }))
     out.actionable = { frames = dec.anims.getup.ticks, exact = false }
-  elseif landed >= 6 then
-    -- phase 6: the slide is running and +0x26 is its countdown, so what
-    -- remains IS known exactly -- the one place in the roll where it is.
-    local remaining = (type(s.timer) == "number" and s.timer > 0) and s.timer or nil
+  elseif landed > (dec.slide_state or 6) then
+    -- PAST the slide: this is the recovery, and the slide is over.
+    --
+    -- Matched with `>=` this fell into the slide branch, which then ran the
+    -- integrator forward from a body already on the ground and reported "roll
+    -- slide: 1 tick, exact" for every tick of Bulleta's five-tick recovery. A
+    -- confident wrong number, which is the one thing rule 2 exists to stop --
+    -- and the countdown probe could not see it, because it only samples ticks
+    -- where LANDED_STATE equals the slide phase.
+    add(lane(WakeupModel.KIND.roll_recovery, "roll recovery",
+             recovery_ticks(dec, s.roll_dir), { pending = true }))
+    out.actionable = { frames = nil, exact = false }
+  elseif landed == (dec.slide_state or 6) then
+    -- THE SLIDE PHASE, which is NOT always 6. Phase 0 picks its own successor,
+    -- so Bishamon slides in 6, Bulleta and Demitri in 4, Lei-Lei in 2. Keyed to
+    -- 6 this branch labelled Bulleta's RECOVERY as her slide and never saw the
+    -- slide itself.
+    local remaining = slide_remaining(dec, s)
     add(lane(WakeupModel.KIND.roll_slide, "roll slide",
              remaining or dec.slide, { exact = remaining ~= nil }))
     add(lane(WakeupModel.KIND.roll_recovery, "roll recovery",
-             dec.anims.roll_recovery.ticks, { pending = true }))
+             recovery_ticks(dec, s.roll_dir), { pending = true }))
     if remaining then
-      out.actionable = { frames = remaining + dec.anims.roll_recovery.ticks, exact = true }
+      local total = add_known(remaining, recovery_ticks(dec, s.roll_dir))
+      out.actionable = { frames = total, exact = total ~= nil }
     else
       out.actionable = { frames = nil, exact = false }
     end
   else
     -- phases 0/4: the roll animation is up but the slide has not been armed.
-    local which = (s.roll_dir or 0) > 0 and dec.anims.roll_toward or dec.anims.roll_away
+    local which = anim_dir(dec, "roll_toward", "roll_away", s.roll_dir)
     add(lane(WakeupModel.KIND.roll_slide, "roll slide", dec.slide, { pending = true }))
     add(lane(WakeupModel.KIND.roll_recovery, "roll recovery",
-             dec.anims.roll_recovery.ticks, { pending = true }))
-    out.actionable = { frames = which and (dec.slide + dec.anims.roll_recovery.ticks) or nil,
+             recovery_ticks(dec, s.roll_dir), { pending = true }))
+    out.actionable = { frames = which and add_known(dec.slide, recovery_ticks(dec, s.roll_dir)) or nil,
                        exact = false }
   end
 

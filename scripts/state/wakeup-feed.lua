@@ -52,6 +52,15 @@ local function observe(base)
     roll_norm = memory.readbyte(base + P.ROLL_FACING_NORM),
     timer     = memory.readbyte(base + P.DOWN_TIMER),
     freeze    = memory.readbyte(base + P.HITFREEZE_TIMER),
+    -- The animation cursor and the integrator's inputs, so the model can say
+    -- how much of the slide is LEFT rather than only how long it was. Which of
+    -- these matters depends on the character's roll mechanism.
+    anim      = memory.readdword(base + P.ANIM_FRAME_PTR),
+    anim_t    = memory.readbyte(base + P.ANIM_TIMER),
+    y_full    = memory.readdword(base + P.Y_POS),
+    y_vel     = memory.readdword(base + P.Y_VELOCITY),
+    y_acc     = memory.readdword(base + P.Y_ACCELERATION),
+    floor     = memory.readword(base + P.FLOOR_Y),
   }
 end
 

@@ -597,6 +597,12 @@ def extract(handler, char_ids):
         "handler": handler, "table": tbl, "phases": phases,
         "n_phases": len(phases), "kind": kind, "slide": slide, "slides": slides,
         "slide_state": slide_state, "roll_next_state": nxt,
+        # EXPORTED, not just used locally. The slide length above already
+        # honours this flag, so the number was right while the flag itself was
+        # not returned -- and a consumer simulating the arc for a LIVE remainder
+        # then used the wrong test and ran one tick long on every one of
+        # Felicia's ticks. A correct total is not the same as a correct rule.
+        "own_ground_test": own_test,
         "getup": 0x44, "toward": 0x45, "away": 0x47, "recovery": recovery,
         # The ACCUMULATED values, not phase 0's -- Felicia arms her arc in
         # phase 2, so reporting the phase-0 stores gives her kind=physics with

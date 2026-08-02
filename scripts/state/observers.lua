@@ -263,11 +263,20 @@ Observers.define{
 
 Observers.define{
   id = "physics",
-  about = "position and the floor the integrator (0x0273E2) compares against",
+  about = "position, the floor, and the integrator's (0x0273E2) own inputs",
   fields = {
     { key = "x",     at = "X_POS",   size = 2 },
     { key = "y",     at = "Y_POS",   size = 2 },
     { key = "floor", at = "FLOOR_Y", size = 2 },
+    -- The FULL 16.16 Y position, plus the velocity and acceleration the
+    -- integrator actually reads. `y` above is the high word -- what the ground
+    -- test compares -- and is the right thing to draw, but it cannot be
+    -- integrated forward: a fractional velocity moves the full value for
+    -- several ticks before the word changes at all. Predicting the remaining
+    -- arc needs all three at full width.
+    { key = "y_full", at = "Y_POS",          size = 4 },
+    { key = "y_vel",  at = "Y_VELOCITY",     size = 4 },
+    { key = "y_acc",  at = "Y_ACCELERATION", size = 4 },
   },
 }
 

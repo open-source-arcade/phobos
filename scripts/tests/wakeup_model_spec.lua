@@ -153,7 +153,7 @@ H.test("wakeup: the mid-slide countdown IS exact", function()
   -- +0x26 is the slide's own countdown.
   local m = M.lanes({ char = MORRIGAN, substate = 10, landed = 6,
                       roll_dir = 0xFF, timer = 7 })
-  eq(m.actionable.frames, 7 + M.decoded_for(MORRIGAN).anims.roll_recovery.ticks)
+  eq(m.actionable.frames, 7 + M.decoded_for(MORRIGAN).anims.roll_recovery_away.ticks)
   ok(m.actionable.exact)
 end)
 
@@ -273,7 +273,11 @@ H.test("wakeup: the ROM tables carry the measured constants", function()
   local d = M.decoded_for(MORRIGAN)
   eq(d.slide, 24)
   eq(d.anims.getup.ticks, 25)
-  eq(d.anims.roll_recovery.ticks, 20)
+  -- Recovery is DIRECTIONAL now (roll id + 1: 0x46 toward, 0x48 away). They
+  -- agree for Morrigan, and three characters they do not agree for are pinned
+  -- below -- that disagreement is why one value would not do.
+  eq(d.anims.roll_recovery_toward.ticks, 20)
+  eq(d.anims.roll_recovery_away.ticks, 20)
   eq(d.anims.roll_toward.ticks, 9)
   eq(d.anims.roll_away.ticks, 9)
   eq(Rom.AIRBORNE[0].launch, 34)

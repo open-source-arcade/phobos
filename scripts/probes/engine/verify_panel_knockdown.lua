@@ -183,32 +183,25 @@ end
 Dev.check(run, saw_slide,
   "a 'roll slide' lane reached the panel -- it is the ROLL being drawn")
 
--- AN EXACT COUNTDOWN IS A PROPERTY OF THE MECHANISM, not of the panel, and
--- asserting it unconditionally was wrong.
+-- EVERY mechanism now gives the panel an exact countdown.
 --
--- The model's mid-slide figure comes from +0x26 counting down
--- (wakeup-model.lua, `remaining = s.timer`). Only the TIMER kind arms that byte
--- as a slide counter -- Morrigan, Lilith, Q-Bee. The ANIMATION kind exits on
--- ANIM_NEW_FLAG and the PHYSICS kind on the floor test, and neither leaves a
--- per-tick remainder anywhere the model reads, so mid-slide the remaining time
--- genuinely is not knowable from one sample. Rule 2 then says: no figure.
+-- This check used to assert the opposite for the animation and physics kinds,
+-- and it was right at the time: the model's only remainder was +0x26 counting
+-- down, which only the timer kind arms. That is no longer the boundary. The
+-- animation kind's remainder comes from the frame cursor (+0x1C/+0x20) plus the
+-- rest of the block, and the physics kind's from running the integrator forward
+-- -- both the game's own arithmetic on bytes already on screen, and both
+-- verified tick by tick for all fifteen characters
+-- (scripts/probes/wakeup/verify_slide_countdown.lua).
 --
--- So this asserts the mechanism's OWN behaviour in both directions. Demanding a
--- number from a character that cannot supply one is how a plausible fabricated
--- countdown gets added to satisfy a test.
+-- So the assertion inverts: a figure is expected, whoever is loaded.
 local dec = WakeupModel.decoded_for(memory.readbyte(P1 + P.CHAR_ID))
 Dev.check(run, dec ~= nil, "the ROM decode covers the loaded character")
 if dec then
   log(("# this character's roll is kind=%s"):format(dec.kind))
-  if dec.kind == "timer" then
-    Dev.check(run, exact_claims > 0,
-      ("a TIMER-kind roll gives the panel an exact countdown (%d tick(s))")
-        :format(exact_claims))
-  else
-    Dev.check(run, exact_claims == 0,
-      ("a %s-kind roll offers NO mid-slide figure, and the panel is not given one (%d)")
-        :format(dec.kind, exact_claims))
-  end
+  Dev.check(run, exact_claims > 0,
+    ("a %s-kind roll gives the panel an exact countdown (%d tick(s))")
+      :format(dec.kind, exact_claims))
 end
 
 Dev.finish(run)
