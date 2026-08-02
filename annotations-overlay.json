@@ -1339,5 +1339,55 @@
       "bytes": "1d7c00040140",
       "view": "code"
     }
+  },
+  "0x027AF4": {
+    "label": "Pursuit_LoadDefenderAnim",
+    "comment": "movea.l 0x1c(a4),a3 -- loads the DEFENDER's current animation-frame pointer (a4 = 0x32(a6) = the player being pursued). Everything the gate tests about pursuability comes out of that frame record, not out of a hitbox: pursuit is NOT a hurtbox test.",
+    "override": true,
+    "source": "phobos commits 9372d4c, eb1aee6; docs/animation-pipeline-decoded.md",
+    "verify": {
+      "bytes": "266c001c4a2b",
+      "view": "code"
+    }
+  },
+  "0x027AF8": {
+    "label": "Pursuit_TestFrameFlag",
+    "comment": "tst.b 0x0b(a3) -- reads frame byte +0x0B, the pursuit-eligibility flag. This is the byte that makes the 'knockdown box' actually the PURSUIT box. It is conditions 5 and 6 of the nine-condition gate at 0x027ACC, NOT the whole test -- treating it as 'is this frame pursuable' is what made the timeline panel light a band over frames that are not.",
+    "override": true,
+    "source": "phobos commits 9372d4c, eb1aee6; docs/animation-pipeline-decoded.md",
+    "verify": {
+      "bytes": "4a2b000b6a6a",
+      "view": "code"
+    }
+  },
+  "0x027AFC": {
+    "label": "Pursuit_BailIfFlagClear",
+    "comment": "bpl -- bit 7 clear (a POSITIVE byte) means this frame cannot be pursued, and the gate returns. So bit 7 set = pursuable. MEASURED across validated runs: 0xFE carries the flag on 464 frames.",
+    "override": true,
+    "source": "phobos commits 9372d4c, eb1aee6; docs/animation-pipeline-decoded.md",
+    "verify": {
+      "bytes": "6a6a0c2b00fd",
+      "view": "code"
+    }
+  },
+  "0x027AFE": {
+    "label": "Pursuit_ExcludeFD",
+    "comment": "cmpi.b #0xFD, 0x0b(a3) -- an explicit carve-out excluding one flag value. DEAD IN SHIPPED DATA: a ROM-wide scan finds 0xFD on ZERO real animation frames (its only two occurrences fall inside an offset table, not frame records), while 0xFE appears on 464. The carve-out is real code that never fires, which is worth knowing before anyone reasons from its existence -- a first pass took the carve-out as evidence that more than one bit was meaningful.",
+    "override": true,
+    "source": "phobos commits 9372d4c, eb1aee6; docs/animation-pipeline-decoded.md",
+    "verify": {
+      "bytes": "0c2b00fd000b",
+      "view": "code"
+    }
+  },
+  "0x027B04": {
+    "label": "Pursuit_BailIfFD",
+    "comment": "beq -- taken when the frame flag is exactly 0xFD, ending the gate. Unreachable in practice; see 0x027AFE.",
+    "override": true,
+    "source": "phobos commits 9372d4c, eb1aee6; docs/animation-pipeline-decoded.md",
+    "verify": {
+      "bytes": "67620c2c0004",
+      "view": "code"
+    }
   }
 }
