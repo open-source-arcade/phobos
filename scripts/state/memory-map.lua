@@ -174,7 +174,23 @@ MemoryMap.Player = {
   -- 0xFF857A/0xFF897A exists. Kept named so the next person finds the
   -- explanation rather than re-deriving the search. See wakeup-decoded.md #7.
   WAKEUP_GATE            = 0x17A, -- byte, never set; sub-state 48 unreachable
-  ROLL_DIRECTION         = 0x00A, -- byte, write-only: 0x01 toward, 0xFF away, 0x00 none (rolling.lua, resolved to PlayerRoles.dummy_num())
+  -- 0x01 toward, 0xFF away, 0x00 none. NOT write-only -- that was wrong, and
+  -- the reads are the whole mechanism: Set_Player_Roll_Data (0x02986A) tests
+  -- it FIRST and returns early when it is already non-zero, which is exactly
+  -- why trainers/rolling.lua can force a roll by writing it. Also read by
+  -- GroundRollCheck (0x027D3A, picks the down-time table) and by the
+  -- per-character roll handler (Morrigan 0x039126 / 0x0391CA, picks the
+  -- animation and the X-velocity sign). Same byte as the jump type; the wiki
+  -- calls it "Jump Type/Ground-Roll Type". See wakeup-decoded.md #11.
+  ROLL_DIRECTION         = 0x00A, -- byte, r/w (rolling.lua resolves the side)
+  DISABLE_GROUND_ROLL    = 0x11B, -- byte, non-zero -> Set_Player_Roll_Data returns early
+  GROUND_ROLL_FLAG       = 0x186, -- byte, set to 1 by the roll branch (0x039134 fwd / 0x039150 back)
+  -- Set by Set_Player_Roll_Data from FACING vs ROLL_DIRECTION (0x0298DE /
+  -- 0x029906). Its only known consumer is GroundRollCheck, choosing between
+  -- the two ROLL down-time tables. Both read 9 for hit type 73, so a run
+  -- against that hit cannot tell them apart.
+  ROLL_FACING_NORM       = 0x1A8, -- byte
+  CPU_ROLL_LATCH         = 0x20D, -- byte, once-per-knockdown gate on the CPU/RNG roll path (0x0298A6)
 
   -- The 29-handler sub-state machine: dispatch at 0x0247FA, jump table at
   -- 0x0247FE, indexed by this byte UNSCALED (word offsets relative to the
@@ -184,9 +200,17 @@ MemoryMap.Player = {
   -- case_-labelled block (0x0238FC..0x0243A6), so sub-states are assigned a
   -- level up rather than by the handlers.
   --
-  -- Value 10 is the AIRBORNE-HIT state -- its only entry point in the whole
-  -- ROM is Air_Hit+0x8 (0x027D5A). It was called the "rising/wakeup phase"
-  -- here for a week; that was inference from one capture's sprite counts.
+  -- Value 10 is the DOWNED/GETUP state, and it is where the tech roll runs.
+  -- Its only entry point is still 0x027D5A (Ghidra "Air_Hit"), but the name
+  -- misled twice: it was called the "rising/wakeup phase" from sprite counts,
+  -- then "AIRBORNE-HIT" from the entry label. MEASURED: Morrigan is in it with
+  -- AIR_STATE == 0, on the ground, for 26-56 ticks after a sweep. Its handler
+  -- (0x024E5C) increments PURSUIT_COUNT and then dispatches PER CHARACTER
+  -- through Roll_Handlers (0x0BD47A, CHAR_ID*4), which is where roll-vs-getup
+  -- is decided. See wakeup-decoded.md #11 and docs/dasm/roll.asm.
+  --
+  -- 0x027D52's `move.l #0x02020200, 0x4(a6)` writes FOUR bytes, and the last
+  -- IS LANDED_STATE -- so entering this state silently resets +0x007 to 0.
   --
   -- DISTINCT from ACTION_SUB_STATE (+0x006), which is a different machine
   -- with its own dispatch. How the two constrain each other is unestablished.
@@ -277,7 +301,17 @@ MemoryMap.Player = {
   -- object-table entry -- this is where the game gets them FROM.
   GFX_BANK               = 0x018, -- word; page = (value & 0x6000) << 3
 
+  -- PHASE-DEPENDENT. On the select screen this is the char-select timer; in a
+  -- match it is the knockdown/roll countdown, loaded twice from different
+  -- places and counted down by whichever machine is running:
+  --   GroundRollCheck (0x027D1A) -> the DOWN-TIME, from one of three tables at
+  --     0x028BE0 / 0x028C40 / 0x028CA0 by GET_HIT_TYPE. MEASURED 10 no-roll,
+  --     9 rolling, for hit type 73.
+  --   Morrigan roll phase 4 (0x03919A) -> 0x18 = the 24-tick roll SLIDE.
+  -- Measure it as the countdown's LENGTH: its first sampled value is
+  -- sampling-phase dependent and read 9 for a loaded 10. See wakeup-decoded #11.
   CHARSELECT_TIMER       = 0x026, -- only ever referenced commented-out (gameState.lua)
+  DOWN_TIMER             = 0x026, -- in-match alias for the same byte
   CHARSELECT_TIME_LIMIT  = 0x027, -- only ever referenced commented-out ("infinite char select time")
 
   AIR_STATE              = 0x038, -- byte, ~= 0 means airborne

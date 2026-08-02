@@ -420,3 +420,137 @@ the animation authoritative will fail here instead of passing quietly.
 and verified to the tick (45 = 34 launch + 11 bounce, §9). The grounded phase
 is not: the animation is a 6-tick loop and something else decides when it
 stops. `0x024BDE` is still the single site that returns `+0x007` to 0.
+
+---
+
+## 11. The tech roll, and the grounded phase that §10 left open `[ROM]` + `[VERIFIED]`
+
+§10 ended with "the animation is a 6-tick loop and something else decides when
+it stops". The something else is a **third machine**, and it is also where the
+roll lives. Listing: `docs/dasm/roll.asm`. Probe:
+`scripts/verify_roll_timeline.lua` (23 checks, 3 rollouts).
+
+### The chain is three machines, not one
+
+```
+MOVE_SUBSTATE 4   knockdown       0x024B24   8 phases on LANDED_STATE
+MOVE_SUBSTATE 10  downed/getup    0x024E5C   dispatches PER CHARACTER
+<character>       roll handler    0x039112   Morrigan, 4 phases
+```
+
+Two handoffs are easy to miss, and both are silent:
+
+- **`0x027D52` is the handoff**, not an "air hit" (its Ghidra label). It sets
+  `MOVE_SUBSTATE = 10` and `ACTION_STATE = 0x02020200`.
+- That `move.l` writes **four bytes, and the last one is `LANDED_STATE`**. So
+  the next machine enters at phase 0, not at the 8 the knockdown machine left.
+  Nothing explicitly resets it. Reading Morrigan's dispatch table without
+  knowing this makes index 8 look live, and it points into another character's
+  code.
+
+### Where the durations come from `[ROM]`
+
+`GroundRollCheck` (`0x027D1A`) is **the load site for `+0x26`** — the counter
+§8 recorded as "I never found the load site". It runs when the defender lands
+from the bounce (knockdown state 6, `0x024C52`) and picks one of three tables
+by `GET_HIT_TYPE`:
+
+| selector | table | for hit type 73 |
+|---|---|---|
+| `ROLL_DIRECTION == 0` and `+0x1A8 == 0` | `0x028BE0` | **10** |
+| rolling, `+0x1A8 == 0` | `0x028C40` | **9** |
+| `+0x1A8 != 0` | `0x028CA0` | **9** |
+
+All three are near-uniform — 10/9/9 everywhere except index 3. **The down-time
+is not where rolling costs you time.**
+
+### Morrigan's roll handler, and what each branch costs `[ROM]`
+
+`Roll_Handlers` at `0x0BD47A` is a per-character pointer array (`CHAR_ID*4`,
+pattern-2, DATA view) — 32 entries, but only **11 distinct handlers**; six
+characters share a default at `0x024EA4`, and ids `0x10`-`0x1B` alias to their
+base character. Morrigan (5) → `0x039112`, itself a dispatch on `LANDED_STATE`:
+
+```
+phase 0  ROLL_DIRECTION == 0 -> anim 0x44, phase 2          (no roll, 25 ticks)
+         ROLL_DIRECTION  > 0 -> anim 0x45, phase 4, Xvel -6.00   (toward)
+         ROLL_DIRECTION  < 0 -> anim 0x47, phase 4, Xvel +6.00   (away)
+phase 4  waits on +0x23, then +0x26 = 0x18 (24), FACING applied to Xvel here
+phase 6  slides 24 ticks, then anim 0x46 (20 ticks), phase 2
+phase 2  animation ends -> ACTION_STATE = 0x02020400, REVERSAL(+0x174) = 5
+```
+
+### Measured, Demitri 2HK on Morrigan, three runs from one savestate
+
+Run A gives P2 no input at all; B and C are byte-identical except P2 mashes a
+direction plus a button. **Landing → `0x02020400`:**
+
+| run | roll | down-time | slide | recovery anim | total |
+|---|---|---|---|---|---|
+| A | none | **10** | — | `0x44`, 25 | **36** |
+| B | away (`0xFF`, anim `0x47`) | **9** | 24 | `0x46`, 20 | **55** |
+| C | toward (`0x01`, anim `0x45`) | **9** | 24 | `0x46`, 20 | **56** |
+
+Every ROM constant reproduced exactly in the clean run: down-time 10 vs 9,
+slide 24, `0x44` = 25 ticks, `0x46` = 20 ticks.
+
+**Rolling costs ~19-20 ticks**, which is the wiki's "you are on the ground
+longer" as a number. And it is *not* the down-time (which rolling shortens by
+1) — it is the 24-tick slide plus the 20-tick recovery replacing a 25-tick
+getup.
+
+**Away and toward take the SAME time.** The 55/56 split is sampling noise, not
+game behaviour: the ROM branches differ only in animation id and the sign of X
+velocity, and the same rollout that read 56 also read the slide as 24 where
+the other read 23. The probe asserts `|delta| <= 1` for exactly this reason,
+so a real asymmetry would still fail it.
+
+### Two things the instrument got wrong first, both fixed `[MEASURED]`
+
+- **`+0x26`'s first sampled value is not its loaded value** — run A read 9 for
+  a table value of 10. The countdown's *length* (landing → `MOVE_SUBSTATE 10`)
+  is exact: 10/9/9. Assert on the span, never the first sample.
+- **The slide detector looked for the literal `0x18` and never found it**, for
+  the same reason. Detect the reload as the value jumping *up*.
+
+Neither produced a wrong pass — both reported "not seen". That is the only
+reason they were caught.
+
+### `[OPEN]`
+
+- **What "actionable" means is still not settled by name.** `memory-map.lua`
+  calls `0x02020400` "hit" and `0x02020200` "waking"; the ROM writes
+  `0x02020200` on the way *in* to the downed state and `0x02020400` at the
+  *end* of getup beside a reversal timer. The behavioural evidence favours the
+  ROM reading: in runs B and C, Morrigan — who is mashing — actually acts
+  (`+0x006` → `0x0A`) 2-3 ticks after `0x02020400` and never before it. Status 1
+  (`+0x004`) stays `0x02` throughout all three runs and never returns to `0x00`,
+  so it is **not** a usable back-to-neutral signal, which is what the probe
+  originally assumed.
+- `+0x23`, the phase-4 gate. Goes non-zero on the first animation frame, so the
+  roll animation runs *through* the slide. Where it is written is not decoded.
+- `+0x1A8`, which picks between the two roll down-time tables. Set by
+  `Set_Player_Roll_Data` from facing vs roll direction; both tables read 9 for
+  hit type 73, so this run cannot distinguish them.
+- The other 10 characters' roll handlers, and the shared default at `0x024EA4`.
+- `GET_HIT_TYPE 0x3B`, special-cased at `0x024C36` into a `LANDED_STATE = 0x0E`
+  path with `+0x26 = 0x28`.
+
+### A rule in CLAUDE.md needs a qualifier `[MEASURED]`
+
+"Tables below `0x100000` are the DATA view" is right for tables reached through
+an address register and **wrong for a table read PC-relative** — the 68000
+issues PC-relative reads in *program* space, so they see decrypted bytes. Both
+conventions appear in this one routine:
+
+```
+0x0298D8  move.b 0x298f6(pc,d0.w),0xa(a6)   -> CODE view: 01 x12, FF x4
+0x027D2C  lea 0x28ca0(pc),a0                -> DATA view: 6..10, tick counts
+0x027D4A  move.b (a0,d0.w),0x26(a6)            (the lea is program space; the
+                                                READ is through A0)
+```
+
+Both were settled by reading both views and taking the one whose values fell in
+the field's own domain. The discriminator is mechanical: **is the indexed read
+itself PC-relative, or through an address register?** This is consistent with
+§9's verified result — `0x028756`/`0x0287A0` are read through A0 and are DATA.
