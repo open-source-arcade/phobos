@@ -830,3 +830,132 @@ instruction says `% (frameskip_pattern.length() - 1)`, which reads as 31 and
 yields 8/31 = 0.258 for a rate that is really 8/32 = 0.250. The instruction wins
 over the comment; this one cost an afternoon and is now corrected in the
 annotation overlay, so the debugger no longer tells the wrong story.
+
+---
+
+## 17. Three roll mechanisms, all fifteen characters, and the airborne closed
+
+`[ROM]` + `[MEASURED]` 2026-08-02. Corrects §13's "TWO implementations", §15's
+seven unexplained characters, and §12's open airborne launch.
+
+### There are THREE mechanisms, not two
+
+`tools/roll_handlers_from_rom.py` now decodes **all eleven** handlers (it
+refused eight). Its two refusal reasons both described the tool:
+
+- **"table too short"** was a range heuristic — a phase target had to land
+  within `0x400` bytes of the handler. The table states its own length: entry 0
+  points at the first phase body, which sits immediately after the table, so
+  **`entries = table[0] / 2`**. Demitri, Gallon, Q-Bee and Lei-Lei genuinely
+  have **three** phases; Felicia has **seven**.
+- **"phase 4 arms 0 timers"** assumed phase 6 is the slide. Phase 0 picks its
+  own successor and characters disagree.
+
+| kind | ends when | characters |
+|---|---|---|
+| `timer` | `+0x26` armed with a literal, counted down | Morrigan, Lilith, Q-Bee |
+| `animation` | `ANIM_NEW_FLAG` (`+0x21`) goes negative | shared `0x024EA4`, Gallon, Lei-Lei |
+| `physics` | a ballistic **hop** — `Physics_IntegrateAndGroundTest` (`0x0273E2`) reports the floor | Bulleta, Demitri, Victor, Bishamon, Felicia |
+
+The physics kind is computable: the integrator is four adds and a compare
+(verified instruction by instruction, not taken from its Ghidra comment), so
+simulating it with phase 0's constants gives the tick count exactly.
+
+### The whole cast, predicted from ROM and then measured
+
+Fifteen runs, tick clock, no tolerance. Every one matched.
+
+| char | slide | kind | phase | `LANDED_STATE` while downed |
+|---|---|---|---|---|
+| Bulleta | 24 | physics | 4 | `0 → 2 → 4×24 → 6×5` |
+| Demitri | 24 | physics | 4 | `0 → 2 → 4×24` |
+| Gallon | 20 | animation | 4 | `0 → 4×21 → 2×9` |
+| Victor | 24 | physics | 4 | `0 → 2 → 4×24 → 6×4` |
+| Zabel | 20 | animation | 6 | `0 → 4×1 → 6×20 → 2×16` |
+| Morrigan | 24 | timer | 6 | `0 → 4×1 → 6×24 → 2×21` |
+| Anakaris | 24 | animation | 6 | `0 → 4×1 → 6×24 → 2×20` |
+| Felicia | 13 | physics | 4 | `0 → 2×3 → 4×13 → 6×3 → 8×13 → 10×4 → 12×15` |
+| Bishamon | 28 | physics | 6 | `0 → 4×1 → 6×28` |
+| Aulbath | 24 | animation | 6 | `0 → 4×1 → 6×24 → 2×7` |
+| Sasquatch | 24 | animation | 6 | `0 → 4×1 → 6×24 → 2×21` |
+| Q-Bee | 24 | timer | 4 | `0 → 4×24 → 2×16` |
+| Lei-Lei | 20 | anim-or-timer | 2 | `0 → 2×21 → 4×7` |
+| Lilith | 24 | timer | 6 | `0 → 4×1 → 6×24 → 2×21` |
+| Jedah | 24 | animation | 6 | `0 → 4×1 → 6×24 → 2×13` |
+
+**§15's seven "unexplained" characters were a mismeasurement, not a gap.**
+Bulleta's "5" and Victor's "4" are visible above as `6×5` and `6×4` — their
+**recovery**, one phase after a 24-tick slide. The four that "never entered
+phase 6" have three-phase handlers and slide in phase 4. The probe was watching
+the wrong phase; nothing was missing.
+
+**Felicia rolls by hopping twice** — `4×13`, a 3-tick re-arm, then `8×13`. That
+is what her seven-entry table is for.
+
+### Three off-by-ones, found only because the check carried no tolerance
+
+- **Felicia 14 → 13.** Her slide phase discards the integrator's carry and
+  re-compares: `move.w 0x3a(a6),d0 / cmp.w 0x14(a6),d0 / bcs`. No Y-velocity
+  condition, and the floor is **inclusive**. Her arc reaches exactly `p == 0` on
+  tick 13.
+- **Gallon and Lei-Lei 20 → 21.** The animation kind's clock starts at **phase
+  0**, where `SetHurtAnimationById` is called — not at the slide phase — and the
+  exit costs one tick *more* than the block, because `ANIM_NEW_FLAG` goes
+  negative on the tick after the last frame is spent and the handler is still in
+  the slide phase when it reads it. **Aulbath only looked exact** against the
+  bare block length because his one-tick wait in phase 4 absorbed the exit tick:
+  two errors of one, cancelling. The invariant that holds for all of them is
+  *phase-0 successor through end-of-slide = block + 1*.
+
+### The airborne launch was never wrong — the addition was
+
+Closes §12. The launch integration gives **34** for `KNOCKDOWN_TYPE 0` and 34 is
+correct. The first `AIR_STATE` run measures 45 and decomposes against an
+observable:
+
+```
+12 ticks  HITFREEZE (+0x45) counting 11 → 0, AIR_STATE set, Y_POS not moving
+33 ticks  the launch flying (the 34-tick arc; its last tick is the landing,
+          and already reads AIR_STATE 0)
+```
+
+The bounce is a separate 11-tick run seven grounded ticks later and matches its
+record. So `34 + 11 = 45` was two unrelated decompositions landing on one
+number: 45 is **freeze + flight**, not launch + bounce. Checked tick by tick —
+`freeze + launch` equals the ticks remaining until the landing tick for all
+twelve frozen ticks, 45 down to 34.
+
+The model claims a figure again, but only while the freeze is counting: at
+freeze 0 the last frozen tick and the first flying tick are indistinguishable
+and differ by the whole launch.
+
+**No record integrates to 45**, so §12's "wrong launch record index" hypothesis
+is dead — recorded so it is not tried again.
+
+### A twelfth handler, and the tick clock
+
+- **`0x053CC0`** is a twelfth roll handler, reached only by alias slot 24
+  (`0x18`). Every other alias `0x10`–`0x1F` dispatches to its base character's
+  handler; 24 does not, so it resolves to nothing rather than inheriting
+  Bishamon's hop.
+- **`MainGameLoop` owns the logic tick.** `0xFF8081` has a second incrementer at
+  `0x005050` and it does **not execute during a match at all** (0 hits over 120
+  ticks) — settling the `[OPEN]` in `docs/game-loop.md` §13.
+
+### Where this is checked
+
+```bash
+python3 tools/roll_handlers_from_rom.py --check   # 8 anchors, all 3 mechanisms
+python3 tools/wakeup_tables_from_rom.py --check   # generated tables vs ROM
+lua scripts/tests/run.lua                         # 492
+
+VSAV_ROLL_CHAR=<slug> lemalta test --alongside \
+  --lua scripts/probes/wakeup/record_animation_roll.lua \
+  --log record_animation_roll-<slug>.log --marker ANIM_ROLL_DONE --timeout 300
+```
+
+The extractor's gate went from one anchor to eight, keyed by `(handler,
+char_id)` rather than by handler — five characters share `0x024EA4` and each
+brings their own animation block, so a per-handler gate lets one character's
+number stand for the group. Made to fail once: Aulbath's anchor perturbed
+24 → 23 reports FAIL, exit 1.

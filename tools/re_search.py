@@ -87,8 +87,29 @@ def norm_addr(text: str) -> int | None:
 
 # Each search_* returns a list of (provenance, line, addr_or_None).
 
+def annotations_path():
+    """Prefer the HARDWARE-keyed export, fall back to Ghidra's raw one.
+
+    TWO REASONS, and the first one silently defeated a whole subsystem.
+
+    1. `vsavj-hw.json` is where our OWN names live. It is what
+       tools/rewrite_annotations_hw.py produces by merging
+       annotations-overlay.json into the Ghidra export, and CLAUDE.md's gate 6
+       says every routine this project decodes gets named there. Reading the raw
+       export instead meant this tool -- the gate 1 tool, the first thing anyone
+       runs -- could not see any of them: all eleven roll handlers still came
+       back as `case_0`..`case_10` minutes after being named.
+
+    2. Ghidra's image is SHIFTED against hardware above 0x15C000, so an --addr
+       lookup against the raw export is answering a different question than the
+       one asked for 4416 of the entries. Below that boundary the two agree,
+       which is exactly why this went unnoticed.
+    """
+    return find_annotations("vsavj-hw") or find_annotations("vsavj")
+
+
 def search_annotations(pat, addr, limit):
-    path = find_annotations()
+    path = annotations_path()
     if path is None:
         return None
     data = json.loads(path.read_text())

@@ -139,60 +139,66 @@ serves five real characters: Zabel, Anakaris, Aulbath, Sasquatch, Jedah.
 
 ## 4. What to do next, in order of value
 
-1. **Chase the three suspect readings** (Bulleta 5, Victor 4, Felicia 3) and
-   the four characters that never enter phase 6 (Demitri, Gallon, Q-Bee,
-   Lei-Lei). ~~Settle the animation-driven slide~~ — **done**, and then some:
-   the slide is now measured for the whole cast (`wakeup-decoded.md` §15).
-   The clean results all enter phase 6 at row 141; the three suspects enter at
-   157-165 and leave after 3-5 ticks, so they are reaching `LANDED_STATE 6` by
-   some other path. Dump their `LANDED_STATE` progression rather than trusting
-   the duration. `VSAV_ROLL_CHAR=<slug>` selects any of the fifteen.
-2. **Unblock the remaining nine handlers.** Two failure reasons, both real:
-   `phase 4 arms 0 timers and phase 6 does not integrate` (4 handlers — likely a
-   THIRD kind, decode one to find out) and `table too short` (4 handlers, whose
-   dispatch tables yield fewer than four in-range targets).
-3. **Resolve the airborne launch integration** (§5 below).
-4. **Feed the C++ panel from the Lua model** and correct its `MOVE_SUBSTATE 10`
-   label, which still says "air-hit reaction" and is the DOWNED state.
-5. **A per-tick C++ recorder for LIVE play.** Observable rollouts do nothing for
-   live capture, and the panel still loses ticks at turbo. This is ~5 lines —
-   see §5's note on `CallLuaExec`.
+**Everything section 4 previously listed is done** (`wakeup-decoded.md` §17).
+All eleven roll handlers are decoded, all fifteen characters measured against
+their ROM prediction, the airborne launch closed, the panel fed from the Lua
+model, its `MOVE_SUBSTATE 10` label corrected, and live capture moved onto the
+tick clock. What is left:
 
----
+1. **Watch the panel receive a real knockdown.** `verify_panel_feed.lua` checks
+   the transport with literals and proves the publication expires, and the
+   model's knockdown rules have their own specs — but no run yet drives a sweep
+   and asserts the roll lanes arrive. `record_animation_roll.lua` already builds
+   exactly that situation; the two need joining. This is the only untested link
+   in the chain from ROM to pixels.
+2. **Decode `0x053CC0`**, the twelfth roll handler. It is reached only by alias
+   slot 24 (`0x18`) and no base character uses it, so it is almost certainly a
+   secret/EX variant. `decoded_for(24)` correctly returns nothing today.
+3. **Give the recovery and get-up the same treatment as the slide.** The slide
+   is now predicted from ROM for every character; the phases either side of it
+   are still read from animation blocks without a live check per character. The
+   `LANDED_STATE` tables in §17 already show the recovery durations — they are
+   measured but not yet asserted against ROM.
+4. **`0x02020400`'s meaning is still unsettled** (§5 below).
 
 ## 5. Wrong, unknown, or easy to get wrong
 
-**The airborne "delta 0" was a false confirmation.** `docs/wakeup-decoded.md` §9
-reported launch 34 + bounce 11 = 45 against a measured 45. The per-tick
-recording shows two arcs of **45 and 11** separated by 7 ticks of ground
-contact. The bounce is right; the launch is not; the real total is 56. The old
-probe measured only the first `AIR_STATE` run, and `34 + 11` coincidentally
-equalled that run's true length. **The model now claims no airborne length.**
-`[OPEN]` why the launch integrates to 34 — the bounce integrating correctly says
-the integrator and record layout are both fine, so suspect the launch record
-index or a velocity overwritten after `0x28386` loads it.
+**The airborne "delta 0" was a false confirmation — now CLOSED** (§17). The
+launch integration is correct at 34; what was wrong was adding it to the bounce.
+The first `AIR_STATE` run is 45 = **12 ticks of HITFREEZE** (counting 11 → 0,
+`AIR_STATE` already set and `Y_POS` not moving) **+ 33 ticks of flight**. So
+`34 + 11 = 45` was two unrelated decompositions landing on one number. The
+bounce is a separate 11-tick run and always did match. The model claims a figure
+again while the freeze is counting, and goes pending at freeze 0 where the last
+frozen tick and the first flying tick are indistinguishable. Both hypotheses
+recorded there are dead: **no record integrates to 45**, and nothing overwrites
+the velocity — do not re-open either.
 
 **`0x02020400`'s meaning is unsettled.** Measurably the actionable moment (a
 mashing player acts 2-3 ticks after it, never before); `memory-map.lua` calls it
 "hit". Key on the measured transition, and note the ambiguity.
 
-**Do not trust these two labels.** Ghidra's `Air_Hit` at `0x027D52` misled two
-sessions — it is the handoff to the downed state. And `MOVE_SUBSTATE 10` is the
-DOWNED state, not "airborne hit"; corrected in `memory-map.lua`, still wrong in
-the C++ panel.
+**Both bad labels are now fixed at the source.** `0x027D52` is renamed
+`Enter_Downed_State` in `annotations-overlay.json`, and the C++ panel's
+`MOVE_SUBSTATE 10` is `VSAV_SUB_DOWNED` / "downed/get-up" rather than
+"air-hit". They misled two sessions each; the fix is in the artifacts a
+successor actually reads, not only in prose.
 
-**Only 2 of 11 roll handlers are decoded.** `wakeup-model.lua` rule 4 makes an
-undecoded handler withhold its total while still projecting the down-time
-(which comes from a shared table and is legitimately known). Keep that
-property; it is tested, and the test was made to fail.
+**All 11 roll handlers are decoded now, and rule 4 still matters.** It was
+vindicated rather than retired: the handlers use three different mechanisms,
+slide in three different phases, and disagree on length even when sharing code
+(Zabel 20 where the four characters on his own handler are 24). No shipping
+character exercises the withholding path any more, so a spec removes a record
+synthetically to keep it tested — do not delete that spec as dead weight.
 
-**The findings doc's claim that "there is no C++ exec-hook surface" is wrong.**
-`m68k_set_pc_changed_callback(CallLuaExec)` (`src/cpu/m68000_intf.cpp:1198`)
-already routes execution into the bridge on every instruction in every build,
-and `CallLuaExec` (`:1063`) is a three-line function — a natural seam. A C++
-consumer must self-gate on `SpecIsResim()` (the core knows nothing about
-speculation) and dedupe on the tick counter moving forward, not on
-`SpecConfirmedFrame()`.
+**The exec-hook seam is now USED, and the obvious hook point was wrong.**
+`CallLuaExec` (`src/cpu/m68000_intf.cpp`) calls `VsavTimelineNoteTick`, which
+samples on `0x008E26` — MainGameLoop's POST-dispatch point. `0x008E10` is the
+instruction that advances the tick counter and is the natural pick, but it runs
+BEFORE the dispatch, and a pre-dispatch sample agrees with the PREVIOUS tick 199
+of 199. It would have recorded every tick one tick stale, which a recording does
+not show. Every instruction in that nine-instruction loop runs once per tick, so
+a hit rate can never choose between them — only where in the tick can.
 
 **Two ROM-reading traps that produced clean, wrong data here.**
 `struct.unpack('>i')` is already signed — running it through a sign-extend

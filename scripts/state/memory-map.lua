@@ -190,13 +190,24 @@ MemoryMap.Player = {
   -- the two ROLL down-time tables. Both read 9 for hit type 73, so a run
   -- against that hit cannot tell them apart.
   ROLL_FACING_NORM       = 0x1A8, -- byte, facing XOR roll direction; picks which of the two ROLL down-time tables GroundRollCheck reads
-  -- The per-character roll handler is Roll_Handlers[CHAR_ID] (0x0BD47A), and
-  -- there are TWO implementations, not one: a timer kind that arms a fixed
-  -- slide in +0x26, and an animation kind (0x024EA4, shared by five) that
-  -- slides for exactly ONE CYCLE of the roll animation. MEASURED for the whole
-  -- cast 2026-08-02: 24 ticks for Morrigan, Lilith, Anakaris, Aulbath,
-  -- Sasquatch and Jedah; 20 for Zabel; 28 for Bishamon. See wakeup-decoded.md
-  -- #14-15, docs/dasm/roll.asm, tools/roll_handlers_from_rom.py.
+  -- The per-character roll handler is Roll_Handlers[CHAR_ID] (0x0BD47A). There
+  -- are THREE implementations, not two: a TIMER kind arming a fixed slide in
+  -- +0x26 (Morrigan, Lilith, Q-Bee); an ANIMATION kind exiting when
+  -- ANIM_NEW_FLAG (+0x21) goes negative, one cycle of that character's own roll
+  -- block (0x024EA4 shared by five, plus Gallon and Lei-Lei); and a PHYSICS
+  -- kind that HOPS -- phase 0 loads Y velocity and gravity and the slide phase
+  -- runs Physics_IntegrateAndGroundTest (0x0273E2) until it reports the floor
+  -- (Bulleta, Demitri, Victor, Bishamon, Felicia).
+  --
+  -- The slide phase is NOT always LANDED_STATE 6: phase 0 picks its own
+  -- successor, so Bishamon goes 0->4->6, Demitri 0->2->4, Lei-Lei slides in 2,
+  -- and four characters have no phase 6 at all.
+  --
+  -- MEASURED for the whole cast 2026-08-02, every value predicted from ROM
+  -- first: 24 ticks for Morrigan, Lilith, Q-Bee, Anakaris, Aulbath, Sasquatch,
+  -- Jedah, Bulleta, Demitri and Victor; 20 for Zabel, Gallon and Lei-Lei; 28
+  -- for Bishamon; 13 for Felicia, who hops TWICE. See wakeup-decoded.md #14-17,
+  -- docs/dasm/roll.asm, tools/roll_handlers_from_rom.py.
   CPU_ROLL_LATCH         = 0x20D, -- byte, once-per-knockdown gate on the CPU/RNG roll path (0x0298A6)
 
   -- The 29-handler sub-state machine: dispatch at 0x0247FA, jump table at
