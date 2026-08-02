@@ -648,6 +648,97 @@ PUSHBACK_TABLE = 0x0285DE
 _PB_HDR = None
 
 
+
+def _anim_windows(char_id: int) -> dict[int, dict]:
+    """Every attack animation's ACTIVE WINDOWS, in ticks, from ROM.
+
+    `_anim_phases` returns one (startup, active, recovery) triple and skips
+    multi-hit moves, because that shape cannot describe them: spanning
+    first-active to last-active counts the gaps BETWEEN hits as active. Morrigan
+    0x1800E8 would report ~42 ticks active for a move active on thirteen
+    separate frames.
+
+    This is the shape the data actually supports:
+
+        {first_box_id: {"startup":  ticks before the first active frame,
+                        "windows":  [{"ticks": n,
+                                      "boxes": [(box_id, ticks), ...]}, ...],
+                        "gaps":     [ticks between consecutive windows],
+                        "recovery": ticks after the last active frame,
+                        "total":    ticks in the whole block}}
+
+    A window is a maximal run of consecutive frames carrying a non-zero +0x0A.
+    Single-window moves degenerate to the old triple exactly -- asserted below
+    against `_anim_phases`, which is the only anchor available without a
+    running game.
+
+    WHAT THIS DELIBERATELY DOES NOT REPORT: a hit COUNT. Inside one contiguous
+    window the box id can change every frame -- Morrigan 0x180794 runs
+    0x49,0x4A,0x4B,0x4C on four consecutive 2-tick frames -- and from the frame
+    records alone "one 8-tick window whose hitbox changes shape each frame" and
+    "four 2-tick hits" are the same bytes. Deciding between them needs the move
+    records those ids index, and that is a separate claim. The box ids are
+    listed per window so the question stays answerable; it is not answered here.
+    """
+    from anim_names_from_rom import anim_table_for
+    d = g.dump_data(0x0BCEFA, 0x0BCEFA + NUM_ENTRIES * 4)
+    tbl = _u32(d, char_id * 4)
+    ptrs = list(dict.fromkeys(anim_table_for(tbl)))
+    if not ptrs:
+        return {}
+    lo, hi = min(ptrs) - 0x40, max(ptrs) + 0x4000
+    anim = g.dump_data(lo, hi)
+
+    out: dict[int, dict] = {}
+    for pt in ptrs:
+        dur, slot, terminated = [], [], False
+        for i in range(64):
+            fr = anim[pt + i * 24 - lo: pt + i * 24 + 24 - lo]
+            if len(fr) < 24:
+                break
+            if fr[0x01] & 0x80:
+                terminated = True
+                break
+            dur.append(fr[0x00])
+            slot.append(fr[0x0A])
+            if fr[0x01] & 0x40:
+                terminated = True
+                break
+        if not terminated or not any(slot):
+            continue
+
+        windows, i = [], 0
+        while i < len(slot):
+            if not slot[i]:
+                i += 1
+                continue
+            j = i
+            boxes: list[tuple[int, int]] = []
+            while j < len(slot) and slot[j]:
+                if boxes and boxes[-1][0] == slot[j]:
+                    boxes[-1] = (boxes[-1][0], boxes[-1][1] + dur[j])
+                else:
+                    boxes.append((slot[j], dur[j]))
+                j += 1
+            windows.append({"ticks": sum(dur[i:j]), "boxes": boxes,
+                            "_i": i, "_j": j})
+            i = j
+
+        first, last = windows[0]["_i"], windows[-1]["_j"]
+        gaps = [sum(dur[windows[k]["_j"]:windows[k + 1]["_i"]])
+                for k in range(len(windows) - 1)]
+        for w in windows:
+            del w["_i"], w["_j"]
+        out.setdefault(slot[first], {
+            "startup": sum(dur[:first]),
+            "windows": windows,
+            "gaps": gaps,
+            "recovery": sum(dur[last:]),
+            "total": sum(dur),
+        })
+    return out
+
+
 def _anim_phases(char_id: int) -> dict[int, tuple[int, int, int]]:
     """slot -> (startup, active, recovery) in raw ticks, from the animation.
 

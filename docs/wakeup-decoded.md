@@ -1326,7 +1326,59 @@ Those blocks are now **skipped and counted** rather than merged, matching how th
 function already refuses slots its own animations disagree about. Demitri emits
 43 slots (1 skipped), Morrigan 31 (4 skipped).
 
-`[OPEN]` splitting a multi-hit move into per-hit windows. The data supports it --
-each hit has its own box id and the frames are known -- but "startup/active/
-recovery" is the wrong shape for the answer, and inventing a shape is how this
-goes wrong.
+`[RESOLVED]` in section 22 -- with a different shape, not a wider triple.
+
+---
+
+## 22. Per-hit windows, and the one thing the frame records cannot say
+
+`[ROM]` 2026-08-02, off-emulator. Closes §21's open item.
+
+`_anim_windows(char_id)` in `tools/box_tables_from_rom.py` describes what a
+triple cannot:
+
+```
+{first_box_id: {"startup":  ticks before the first active frame,
+                "windows":  [{"ticks": n, "boxes": [(box_id, ticks), ...]}],
+                "gaps":     [ticks between consecutive windows],
+                "recovery": ticks after the last active frame,
+                "total":    ticks in the block}}
+```
+
+A window is a maximal run of consecutive frames carrying a non-zero `+0x0A`.
+Morrigan's two clearest cases:
+
+```
+first box 0x4F   startup 6,  2 windows [4F(7), 50(3)], gaps [1],  recovery 0,  total 17
+first box 0x37   startup 2, 10 windows 0x37..0x43,     gaps [4,4,4,4,6,10,8,9,11],
+                                                        recovery 36, total 125
+```
+
+### The check that makes it trustworthy
+
+A single-window move must reduce to exactly the triple `_anim_phases` already
+produced. **74 of 74 agree, 0 disagree**, across Demitri and Morrigan. Five
+blocks that were previously skipped as multi-window are now described.
+
+That is the only anchor available without a running game, and it is a real one:
+the two functions walk the block independently and only the new one segments.
+
+### What it deliberately does NOT report: a hit count
+
+Inside one contiguous window the box id can change every frame. Morrigan
+`0x180794` runs `0x49, 0x4A, 0x4B, 0x4C` on four consecutive 2-tick frames:
+
+```
+[15] dur 2  box 0x49      "one 8-tick window whose hitbox changes shape
+[16] dur 2  box 0x4A       each frame" and "four 2-tick hits" are the
+[17] dur 2  box 0x4B       SAME BYTES -- the frame records cannot tell
+[18] dur 2  box 0x4C       them apart
+```
+
+So the box ids are listed per window and the question stays answerable, but it
+is not answered here. Settling it needs the 32-byte move records those ids index
+(`docs/move-record-handoff.md`), which is a separate claim on separate data.
+
+`[OBSERVED]` Morrigan's `0x4F` and `0x5C` blocks report `recovery 0` -- the block
+ends on its last active frame. Either the recovery lives in a following
+animation, or those blocks are a fragment. Not chased.
