@@ -52,67 +52,111 @@
     "label": "Roll_Handler_Animation_Shared",
     "comment": "ANIMATION-kind roll handler, shared by five characters (Zabel, Anakaris, Aulbath, Sasquatch, Jedah; slot 11 is Random Select, not a fighter). Phase 0 sets LANDED_STATE 4; phase 6 does X_POS += X_VELOCITY and exits when ANIM_NEW_FLAG (+0x21) goes negative, so the slide is ONE CYCLE of that character's OWN roll block -- the length is NOT a property of this handler. MEASURED: Zabel 20, the other four 24. The exit costs one tick more than the block (the flag goes negative the tick after the last frame is spent); here the one-tick wait in phase 4 absorbs it, which is why the phase-6 duration equals the bare block length.",
     "override": true,
-    "source": "phobos docs/wakeup-decoded.md #17"
+    "source": "phobos docs/wakeup-decoded.md #17",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
   },
   "0x039112": {
     "label": "Roll_Handler_Morrigan",
     "comment": "TIMER-kind roll handler. Phase 4 arms +0x26 = 0x18 and phase 6 counts it down: a FIXED 24-tick slide. MEASURED 24. Hand-decoded first and used as the extractor's original gate.",
     "override": true,
-    "source": "phobos docs/wakeup-decoded.md #17"
+    "source": "phobos docs/wakeup-decoded.md #17",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
   },
   "0x04DB5A": {
     "label": "Roll_Handler_Lilith",
     "comment": "TIMER-kind roll handler, same shape as Morrigan's. MEASURED slide 24, in LANDED_STATE 6.",
     "override": true,
-    "source": "phobos docs/wakeup-decoded.md #17"
+    "source": "phobos docs/wakeup-decoded.md #17",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
   },
   "0x042F2E": {
     "label": "Roll_Handler_Bishamon",
     "comment": "PHYSICS-kind roll handler: the roll is a ballistic HOP. Phase 0 loads Y velocity 0x49249 (+4.571) and Y acceleration 0xFFFFAC69 (-0.3265) and jumps to LANDED_STATE 4 via addq.b #4; phase 6 runs Physics_IntegrateAndGroundTest (0x0273E2) until it reports the floor. Simulating that integrator with these constants gives 28, and 28 is what a live per-tick capture measures -- the anchor for the physics kind.",
     "override": true,
-    "source": "phobos docs/wakeup-decoded.md #17"
+    "source": "phobos docs/wakeup-decoded.md #17",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
   },
   "0x02DE24": {
     "label": "Roll_Handler_Bulleta",
     "comment": "PHYSICS-kind roll handler (ballistic hop). Phase 0 loads Y velocity 0x40000 (+4.000) and Y acceleration 0xFFFFAAAB (-0.3333) and advances to LANDED_STATE 2; phase 4 integrates via 0x0273E2 until the floor. MEASURED slide 24 in PHASE 4. Phase 6 is the 5-tick RECOVERY -- an earlier probe measured phase 6 for every character and reported Bulleta's slide as 5.",
     "override": true,
-    "source": "phobos docs/wakeup-decoded.md #17"
+    "source": "phobos docs/wakeup-decoded.md #17",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
   },
   "0x03103E": {
     "label": "Roll_Handler_Demitri",
     "comment": "PHYSICS-kind roll handler (ballistic hop) with only THREE phases (LANDED_STATE 0/2/4). Same constants as Bulleta: Y velocity 0x40000, Y acceleration 0xFFFFAAAB. MEASURED slide 24 in phase 4. He has NO phase 6, which is why a probe watching phase 6 reported no slide at all.",
     "override": true,
-    "source": "phobos docs/wakeup-decoded.md #17"
+    "source": "phobos docs/wakeup-decoded.md #17",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
   },
   "0x0334A2": {
     "label": "Roll_Handler_Gallon",
     "comment": "ANIMATION-kind roll handler with only THREE phases (LANDED_STATE 0/2/4). Phase 0 jumps straight to state 4, which integrates X and exits when ANIM_NEW_FLAG goes negative. Roll block is 20 ticks; the slide phase lasts 21, because the flag goes negative the tick AFTER the block is spent and there is no intervening phase to absorb it. MEASURED 21.",
     "override": true,
-    "source": "phobos docs/wakeup-decoded.md #17"
+    "source": "phobos docs/wakeup-decoded.md #17",
+    "verify": {
+      "bytes": "7000102e0007",
+      "view": "code"
+    }
   },
   "0x035A0A": {
     "label": "Roll_Handler_Victor",
     "comment": "PHYSICS-kind roll handler (ballistic hop). Y velocity 0x55555 (+5.333), Y acceleration 0xFFFF8E39 (-0.4444). MEASURED slide 24 in PHASE 4; phase 6 is the 4-tick recovery. His no-roll branch sets LANDED_STATE 6 directly.",
     "override": true,
-    "source": "phobos docs/wakeup-decoded.md #17"
+    "source": "phobos docs/wakeup-decoded.md #17",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
   },
   "0x04086C": {
     "label": "Roll_Handler_Felicia",
     "comment": "PHYSICS-kind roll handler with SEVEN phases -- she rolls by hopping TWICE. Y velocity 0x49249, Y acceleration 0xFFFF58D1 (-0.6531), armed in phase 2 rather than phase 0. Her slide phase also DISCARDS the integrator's carry and re-tests the floor itself (move.w 0x3A(a6),d0 / cmp.w 0x14(a6),d0 / bcs): no Y-velocity condition and an INCLUSIVE floor, so her arc ends at 13 where the shared strict test would say 14. MEASURED 4x13, a 3-tick re-arm in 6, then 8x13.",
     "override": true,
-    "source": "phobos docs/wakeup-decoded.md #17"
+    "source": "phobos docs/wakeup-decoded.md #17",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
   },
   "0x04A6FA": {
     "label": "Roll_Handler_QBee",
     "comment": "TIMER-kind roll handler with only THREE phases (LANDED_STATE 0/2/4). Phase 0 arms +0x26 = 0x18 and jumps straight to state 4, which integrates X and counts the timer down. MEASURED slide 24 in phase 4 -- she has no phase 6.",
     "override": true,
-    "source": "phobos docs/wakeup-decoded.md #17"
+    "source": "phobos docs/wakeup-decoded.md #17",
+    "verify": {
+      "bytes": "7000102e0007",
+      "view": "code"
+    }
   },
   "0x04D0A2": {
     "label": "Roll_Handler_LeiLei",
     "comment": "Roll handler with THREE phases whose slide runs in LANDED_STATE 2 -- the earliest of any character. Phase 2 tests BOTH exits: ANIM_NEW_FLAG negative first, then +0x26 (armed to 0x18) counting down, so whichever fires first ends it. Her roll block is 20 and the timer 24, so the animation wins; the phase lasts 21, the block plus the one-tick exit. MEASURED 21.",
     "override": true,
-    "source": "phobos docs/wakeup-decoded.md #17"
+    "source": "phobos docs/wakeup-decoded.md #17",
+    "verify": {
+      "bytes": "102e0007323b",
+      "view": "code"
+    }
   },
   "0x03919A": {
     "label": "Morrigan_Roll_Arm_Slide_Timer",
@@ -502,12 +546,48 @@
     "label": "Roll_Handler_AliasSlot24",
     "comment": "A TWELFTH roll handler, reached only by Roll_Handlers entry 24 (0x18). Every other alias id 0x10-0x1F dispatches to its base character's handler; this one does not, so slot 24 is NOT Bishamon's. Undecoded -- almost certainly a secret or EX variant. Consumers must resolve it to nothing rather than inheriting the base character's numbers.",
     "override": true,
-    "source": "phobos docs/wakeup-decoded.md #17"
+    "source": "phobos docs/wakeup-decoded.md #17",
+    "verify": {
+      "bytes": "4ef900042f2e",
+      "view": "code"
+    }
   },
   "0x0273E2": {
     "label": "Physics_IntegrateAndGroundTest",
     "comment": "Semi-implicit Euler integrator, four adds and a compare, VERIFIED instruction by instruction rather than from this comment: X_VEL += X_ACC; X_POS += X_VEL; Y_VEL += Y_ACC; Y_POS += Y_VEL. Then tst.w on the Y-velocity HIGH word and cmp.w Y_POS's high word against FLOOR_Y (+0x3A) -- landed iff Y velocity < 0 AND Y_POS < FLOOR_Y, carry SET meaning landed. Callers bcc to Animate_Frame to keep falling. This is what makes the PHYSICS-kind roll handlers computable offline: simulating it with a handler's phase-0 constants gives the slide length exactly, including integer rounding. Note Felicia (0x04086C) ignores the returned carry and re-tests the floor herself with different semantics. 0x027412 is the same routine again for the opponent via a4.",
     "override": true,
-    "source": "phobos docs/wakeup-decoded.md #17"
+    "source": "phobos docs/wakeup-decoded.md #17",
+    "verify": {
+      "bytes": "202e0048d1ae",
+      "view": "code"
+    }
+  },
+  "0x027ACC": {
+    "label": "Pursuit",
+    "override": true,
+    "comment": "The pursuit gate. NINE conditions in order, a6 = the PURSUER, a4 = 0x32(a6) = the defender being pursued. Bails when: (1) pursuer +0x18A OTG restriction timer non-zero; (2) pursuer +0x111/+0x110 Dark Force mismatch; (3) pursuer +0x190 Dark Force on crab non-zero; (4) defender +0x11F K.O. flag non-zero; (5) defender anim+0x0B bit 7 clear (bpl); (6) defender anim+0x0B == 0xFD; (7) defender +0x1A7 pursuit counter > 4 (bhi); (8) defender +0x117 Throw-Tech Failed Indicator == 0 (beq); (9) pursuer +0x123 bit 3 with input mask &0x77, canPlayerDoGroundedSpecialMove. THE FRAME FLAG IS CONDITION 5-6, NOT THE TEST -- treating anim+0x0B as 'is this frame pursuable' is what made the timeline panel light a band over frames that are not. Condition 8 is the interesting one for players: a pursuit only lands on someone who FAILED to tech, never on a clean recovery.",
+    "source": "phobos docs/animation-pipeline-decoded.md (pursuit gate, MEASURED)",
+    "verify": {
+      "bytes": "4a2e018a6600",
+      "view": "code"
+    }
+  },
+  "0x024E84": {
+    "label": "Pursuit_Count_Increment",
+    "comment": "addq.b #1, 0x1a7(a6) -- increments PURSUIT_COUNT, the infinite-prevention cap that condition 7 of the pursuit gate (0x027ACC) refuses above 4. Lives inside the MOVE_SUBSTATE == 10 handler. An earlier note called that sub-state the rising/wakeup one; it is the DOWNED/getup state (see 0x024E5C). +0x1A7 is absent from both the wiki player table (which jumps 0x1A4 straight to 0x1AA) and the Ghidra annotations, so this counter existed nowhere until it was decoded here.",
+    "source": "phobos docs/animation-pipeline-decoded.md; verified by disassembly",
+    "verify": {
+      "bytes": "522e01a77000",
+      "view": "code"
+    }
+  },
+  "0x027D7C": {
+    "label": "Pursuit_Count_Clear",
+    "comment": "clr.b 0x1a7(a6) -- resets PURSUIT_COUNT. Paired with the increment at 0x024E84; together they bound how many times one knockdown can be pursued.",
+    "source": "phobos docs/animation-pipeline-decoded.md; verified by disassembly",
+    "verify": {
+      "bytes": "422e01a7422e",
+      "view": "code"
+    }
   }
 }
