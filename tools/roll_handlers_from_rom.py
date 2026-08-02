@@ -552,6 +552,7 @@ def extract(handler, char_ids):
     # are not the slide -- measuring one of those is what produced "3-5 ticks".
     slide_state, slide, kind, own_test = None, None, None, False
     recovery_state = None
+    multi_segment = False
     # Carried forward across phases, because the phase that ARMS is often not
     # the phase that spends: Morrigan arms +0x26 in phase 4 and counts it in
     # phase 6, Felicia arms her arc in phase 2 and flies it in phase 4.
@@ -626,6 +627,42 @@ def extract(handler, char_ids):
     vals = set(slides.values())
     slide = vals.pop() if len(vals) == 1 else None
 
+    # IS THE PHASE AFTER THE SLIDE A RECOVERY, OR ANOTHER SEGMENT OF THE ROLL?
+    #
+    # Felicia's is not a recovery: it RE-ARMS the arc (writes Y velocity and Y
+    # acceleration again) and hands off to a further phase that integrates, so
+    # her roll is two hops with a wait between them -- which is what her
+    # seven-entry phase table is for. Treated as a recovery it is asked for an
+    # animation remainder it does not have, and answers "cannot say" on every
+    # tick while looking like a broken countdown.
+    #
+    # Detected from what the phase DOES, not from the character.
+    if recovery_state is not None:
+        b = body(recovery_state)
+        c2 = classify_phase(idx, *b) if b else None
+        if c2 and (c2["y_vel"] is not None or c2["physics"]):
+            multi_segment = True
+            recovery_state = None
+
+    # DOES THE RECOVERY / GET-UP ACTUALLY WAIT ON THE ANIMATION?
+    #
+    # Not universally, and assuming so put a 53-tick countdown on a phase that
+    # runs 16. Most handlers exit these phases on ANIM_NEW_FLAG (+0x21), so an
+    # animation remainder is exact -- but Q-Bee's recovery and the get-ups of
+    # Victor, Felicia and Q-Bee test +0x23 instead, a different completion flag
+    # whose timing is not decoded. Those must withhold rather than answer from
+    # an animation that is not what the phase is watching.
+    def tests_anim(state):
+        if state is None:
+            return False
+        b = body(state)
+        if not b:
+            return False
+        return bool(classify_phase(idx, *b)["anim_exit"])
+
+    recovery_anim_driven = tests_anim(recovery_state)
+    getup_anim_driven = tests_anim(2)
+
     rec = classify_phase(idx, *body(slide_state)) if body(slide_state) else None
     recovery = None
     for st in range(slide_state, 2 * len(phases), 2):
@@ -649,6 +686,9 @@ def extract(handler, char_ids):
         # then used the wrong test and ran one tick long on every one of
         # Felicia's ticks. A correct total is not the same as a correct rule.
         "own_ground_test": own_test, "recovery_state": recovery_state,
+        "multi_segment": multi_segment,
+        "recovery_anim_driven": recovery_anim_driven,
+        "getup_anim_driven": getup_anim_driven,
         "getup": 0x44, "toward": 0x45, "away": 0x47, "recovery": recovery,
         # The ACCUMULATED values, not phase 0's -- Felicia arms her arc in
         # phase 2, so reporting the phase-0 stores gives her kind=physics with

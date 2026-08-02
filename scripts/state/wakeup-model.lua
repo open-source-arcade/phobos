@@ -128,6 +128,9 @@ function WakeupModel.decoded_for(char_id)
     kind            = rec.kind,
     slide_state     = rec.slide_state,
     recovery_state  = rec.recovery_state,
+    multi_segment   = rec.multi_segment,
+    recovery_anim_driven = rec.recovery_anim_driven,
+    getup_anim_driven    = rec.getup_anim_driven,
     roll_next_state = rec.roll_next_state,
     n_phases        = rec.n_phases,
     y_vel           = rec.y_vel,
@@ -469,12 +472,27 @@ function WakeupModel.lanes(s)
     -- The lane used to carry the block's FULL length marked `exact = true`
     -- while the total was marked inexact -- which read as "this lane is a
     -- measured fact" when it was the whole animation, not what is left of it.
-    local left = anim_remaining(dec, s, { "getup" })
+    -- Same gate: Victor, Felicia and Q-Bee exit the get-up on +0x23, not on
+    -- ANIM_NEW_FLAG, so their remainder is not the animation's.
+    local left = dec.getup_anim_driven and anim_remaining(dec, s, { "getup" }) or nil
     local whole = dec.anims.getup and dec.anims.getup.ticks or nil
     add(lane(WakeupModel.KIND.getup, "getup", left or whole,
              { exact = left ~= nil, pending = left == nil }))
     add(lane(WakeupModel.KIND.reversal, "reversal", REVERSAL_TICKS, { pending = true }))
     out.actionable = { frames = left, exact = left ~= nil }
+  elseif dec.multi_segment and landed > dec.slide_state then
+    -- STILL ROLLING, between segments. Felicia's roll is two hops with a
+    -- re-arm between them, so the phases after her slide are more roll -- not a
+    -- recovery, and not the pre-slide state either. Falling through to the
+    -- generic branch below labelled them "roll slide, pending, 13 ticks", which
+    -- is the slide she has already finished.
+    --
+    -- No figure: the second hop's remainder IS derivable the same way the
+    -- first's is, but which segment is running and how they chain is not
+    -- decoded yet, so this says so instead of guessing. [OPEN]
+    add(lane(WakeupModel.KIND.roll_slide, "roll (multi-segment)", nil,
+             { pending = true }))
+    out.actionable = { frames = nil, exact = false }
   elseif dec.recovery_state and landed == dec.recovery_state then
     -- PAST the slide: this is the recovery, and the slide is over.
     --
@@ -490,8 +508,12 @@ function WakeupModel.lanes(s)
     -- cursor, and it is EXACT rather than pending. When it expires the handler
     -- writes 0x02020400 and REVERSAL = 5, which is the actionable moment, so
     -- the recovery's remainder IS the time to actionable.
-    local left = anim_remaining(dec, s,
-                   { "roll_recovery_toward", "roll_recovery_away" })
+    -- ONLY when this handler's recovery actually waits on ANIM_NEW_FLAG.
+    -- Q-Bee's waits on +0x23 instead, and answering from her animation block
+    -- put a 53-tick countdown on a phase that measured 16 -- a confident wrong
+    -- number derived from an animation the phase is not watching.
+    local left = dec.recovery_anim_driven and anim_remaining(dec, s,
+                   { "roll_recovery_toward", "roll_recovery_away" }) or nil
     add(lane(WakeupModel.KIND.roll_recovery, "roll recovery",
              left or recovery_ticks(dec, s.roll_dir),
              { exact = left ~= nil, pending = left == nil }))

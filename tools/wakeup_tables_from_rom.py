@@ -300,6 +300,9 @@ def build():
         decoded[h] = {
             "kind": r["kind"], "slide_state": r["slide_state"],
             "recovery_state": r.get("recovery_state"),
+            "multi_segment": r.get("multi_segment", False),
+            "recovery_anim_driven": r.get("recovery_anim_driven", False),
+            "getup_anim_driven": r.get("getup_anim_driven", False),
             "roll_next_state": r["roll_next_state"], "n_phases": r["n_phases"],
             "y_vel": r["y_vel"], "y_acc": r["y_acc"],
             "own_ground_test": r.get("own_ground_test", False), "chars": chars,
@@ -428,6 +431,18 @@ def render(d):
         # at all, which is true for Demitri and Bishamon.
         A("    recovery_state = %s,"
           % (rec["recovery_state"] if rec["recovery_state"] is not None else "nil"))
+        # true when the phase after the slide RE-ARMS the arc instead of
+        # recovering -- Felicia rolls in two hops, so what follows her slide is
+        # another segment of the roll, not the end of it.
+        A("    multi_segment = %s,"
+          % ("true" if rec["multi_segment"] else "false"))
+        # Whether these phases exit on ANIM_NEW_FLAG (+0x21). Where they do, an
+        # animation remainder is exact; where they do not (+0x23) the timing is
+        # not decoded and the model must withhold. Q-Bee's recovery and the
+        # get-ups of Victor, Felicia and Q-Bee are the exceptions.
+        A("    recovery_anim_driven = %s, getup_anim_driven = %s,"
+          % ("true" if rec["recovery_anim_driven"] else "false",
+             "true" if rec["getup_anim_driven"] else "false"))
         if rec["kind"] == "physics":
             A("    -- hop: Y velocity %+.4f, Y acceleration %+.5f (16.16)"
               % (rec["y_vel"] / 65536.0, rec["y_acc"] / 65536.0))

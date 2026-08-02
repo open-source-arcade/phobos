@@ -65,7 +65,21 @@ local P = MemoryMap.Player
 
 local p2_toward = (memory.readword(P2 + P.X_POS) > memory.readword(P1 + P.X_POS))
                   and 4 or 6
-local APPROACH, HORIZON = 60, 130
+-- BUDGET REBALANCED, NOT LENGTHENED, and the difference matters.
+--
+-- The tail has to outlast the LONGEST phase, not the average one: at 130 the
+-- recording cut Q-Bee's 53-tick recovery off after 16 ticks, and a truncated
+-- run makes the ORACLE wrong rather than the model -- it read as the model
+-- claiming 53 where "only 16 remained", when 16 was merely where the recording
+-- stopped.
+--
+-- The obvious fix -- a longer rollout -- does not work. spec.rollout cost is
+-- badly superlinear in steps: 190 steps completes in about a minute, while 230
+-- and 270 both fail to finish inside 380 seconds. So the TOTAL stays at the
+-- known-good 190 and the approach is shortened instead, moving 30 ticks from
+-- the walk (which only has to close distance) to the tail (which has to outlast
+-- a 53-tick recovery). See docs/harness.md on rollout cost.
+local APPROACH, HORIZON = 30, 160
 local plan = {}
 for i = 1, APPROACH do plan[i] = Scenario.row{ p2 = { dir = p2_toward } } end
 for i = 1, HORIZON do
@@ -138,16 +152,28 @@ end
 -- Zabel's sixteen-tick recovery went unchecked while the run still reported
 -- everything green. `recovery_state` comes from the slide phase's own exit
 -- write, and is nil for the two characters who have no recovery phase at all.
+-- Returns the lane to watch, a label, and whether the model is SUPPOSED to be
+-- able to put a number on it.
+--
+-- Not every phase is derivable, and that is a fact about the ROM rather than a
+-- shortcoming: Q-Bee's recovery and the get-ups of Victor, Felicia and Q-Bee
+-- exit on +0x23, a completion flag whose timing is not decoded, so no animation
+-- remainder describes them. Demanding a number there is how a wrong one gets
+-- added to make a test pass -- it already produced a 53-tick countdown on a
+-- 16-tick phase. So a non-derivable phase is checked just as hard, in the
+-- opposite direction: the model must WITHHOLD on every tick of it.
 local function lane_for(state)
-  -- The GET-UP path has one phase worth counting: phase 2, which waits on the
-  -- 0x44 animation exactly as the recovery waits on its own.
   if mode == "getup" then
-    if state == 2 then return WakeupModel.KIND.getup, "getup" end
+    if state == 2 then
+      return WakeupModel.KIND.getup, "getup", dec.getup_anim_driven
+    end
     return nil
   end
-  if state == dec.slide_state then return WakeupModel.KIND.roll_slide, "slide" end
+  if state == dec.slide_state then
+    return WakeupModel.KIND.roll_slide, "slide", true
+  end
   if dec.recovery_state and state == dec.recovery_state then
-    return WakeupModel.KIND.roll_recovery, "recovery"
+    return WakeupModel.KIND.roll_recovery, "recovery", dec.recovery_anim_driven
   end
   return nil
 end
@@ -158,9 +184,18 @@ local MIN_TICKS = 3
 
 local total_checked, total_wrong, phases = 0, 0, 0
 for _, r0 in ipairs(runs) do
-  local kind, label = lane_for(r0.state)
+  local kind, label, derivable = lane_for(r0.state)
   local n = r0.last - r0.first + 1
-  if kind and n >= MIN_TICKS then
+    -- A run that reaches the end of the recording is TRUNCATED: its real length
+    -- is unknown, so `last - i + 1` is not the ticks remaining, it is the ticks
+    -- remaining *in the recording*. Using it as ground truth marks a correct
+    -- model wrong. Skipped and reported, never silently dropped.
+  local complete = r0.last < #rec.rows
+  if kind and n >= MIN_TICKS and not complete then
+    log(("# state %d (%s): TRUNCATED at the end of the recording (%d ticks) -- not checked")
+      :format(r0.state, label, n))
+  end
+  if kind and n >= MIN_TICKS and complete then
     local checked, wrong, first_wrong = 0, 0, nil
     local prev, monotone = nil, true
     for i = r0.first, r0.last do
@@ -169,13 +204,15 @@ for _, r0 in ipairs(runs) do
       for _, l in ipairs(m.lanes) do
         if l.kind == kind and l.exact then claim = l.frames end
       end
-      local truth = r0.last - i + 1
+      -- Derivable: the claim must be the remaining ticks. Not derivable: the
+      -- claim must be absent. Same loop, opposite expectation.
+      local truth = derivable and (r0.last - i + 1) or nil
       checked = checked + 1
       if claim ~= truth then
         wrong = wrong + 1
         if not first_wrong then
-          first_wrong = ("row %d: claimed %s, actually %d left")
-            :format(i, tostring(claim), truth)
+          first_wrong = ("row %d: claimed %s, expected %s")
+            :format(i, tostring(claim), tostring(truth))
         end
       end
       if prev and claim and claim >= prev then monotone = false end
@@ -184,14 +221,20 @@ for _, r0 in ipairs(runs) do
 
     phases = phases + 1
     total_checked, total_wrong = total_checked + checked, total_wrong + wrong
-    log(("# state %d (%s): %d tick(s), %d wrong%s")
-      :format(r0.state, label, checked, wrong,
-              first_wrong and ("  -- " .. first_wrong) or ""))
-    Dev.check(run, wrong == 0,
-      ("%s (LANDED_STATE %d) counts down exactly on every tick (%d of %d wrong)")
-        :format(label, r0.state, wrong, checked))
-    Dev.check(run, monotone,
-      ("%s decreases every tick -- a countdown, not noise"):format(label))
+    log(("# state %d (%s, %s): %d tick(s), %d wrong%s")
+      :format(r0.state, label, derivable and "derivable" or "NOT derivable",
+              checked, wrong, first_wrong and ("  -- " .. first_wrong) or ""))
+    if derivable then
+      Dev.check(run, wrong == 0,
+        ("%s (LANDED_STATE %d) counts down exactly on every tick (%d of %d wrong)")
+          :format(label, r0.state, wrong, checked))
+      Dev.check(run, monotone,
+        ("%s decreases every tick -- a countdown, not noise"):format(label))
+    else
+      Dev.check(run, wrong == 0,
+        ("%s (LANDED_STATE %d) exits on +0x23, so the model WITHHOLDS on all %d tick(s)")
+          :format(label, r0.state, checked))
+    end
   end
 end
 
