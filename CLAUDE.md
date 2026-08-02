@@ -100,22 +100,55 @@ in *this* repo are for how our tooling works; anything true about **Vampire
 Savior itself** — an address, a data structure, a RAM field, a corrected
 assumption — belongs in the wiki as well, in the same change that found it.
 
-**THE WIKI IS `vsavwiki_tiddlywiki.html`, a single-file TiddlyWiki. That is the
-source of truth.** `vsav-wiki-clean/*.md` is a STALE MIRROR — it reads like the
-wiki, it is the thing text search finds first, and editing it does nothing.
-This cost a whole session's findings on 2026-08-01: the jump-kinematics table
-at `0x0BDB7A`, the Anakaris jump outlier and the `+0x140` sub-state machine
-were all written into the mirror and reported as "the wiki debt is cleared".
-They were not in the wiki at all, and neither is any of the knockdown work
-that followed.
+**FOUR artifacts there look like "the wiki" and they hold DIFFERENT content.**
+Picking the wrong one publishes nothing, and that has now happened twice, in
+two different directions:
+
+| artifact | what it actually is | engine RE? |
+|---|---|---|
+| `site/out/` + `tools/build_site.py` | the **generated, published site** | **YES — this one** |
+| `vsavwiki_tiddlywiki.html` | single-file TiddlyWiki, **PalMod/palette data** | no |
+| `vsav-wiki-clean/*.md` | scraped Mizuumi mirror | no, editing does nothing |
+| `wiki/*.json` | per-character framedata | no |
+
+**Engine RE is published by editing `scripts/state/memory-map.lua` HERE,
+committing here, then regenerating in vsav-knowledge:**
+
+```bash
+python3 tools/gen_memory_map.py     # memory-map.lua  -> data/memory-map.json
+python3 tools/build_site.py         # data/*.json     -> site/out/
+python3 tools/check_all.py          # must be 5/5
+```
+
+No HTML and no Markdown is ever hand-edited. **Commit in phobos first** — the
+generator deletes what phobos does not yet have.
+
+Both failures cost real work:
+
+- **2026-08-01, wrote the mirror.** The jump-kinematics table at `0x0BDB7A`,
+  the Anakaris outlier and the `+0x140` sub-state machine went into
+  `vsav-wiki-clean/*.md` and were reported as "the wiki debt is cleared".
+  Nothing was published.
+- **2026-08-02, this file said the TiddlyWiki was the source of truth.** It is
+  not, for engine work. Measured before correcting it: a full-text search of
+  all 74 tiddlers for `Ground-Roll`, `Throw-Tech`, `0xFF84`, `Get-Hit`,
+  `Hitbox`, `Player struct` and `Frame Data` returns **zero** hits. It is
+  characters, stages, `sGame_PaletteDataset`, `ColMode formats`.
 
 Practical rules:
 
-- Confirm which artifact you are editing before you claim a finding is
-  published. `vsav-wiki-clean/` and `vsavwiki.html` are not it.
-- A single-file TiddlyWiki is not safe to hand-splice: a malformed store
-  division corrupts it silently. Use the TiddlyWiki tooling, or ask.
-- `wiki/*.json` is per-character framedata, a third thing again.
+- **Name the artifact and confirm the finding is in it** before claiming
+  anything is published. Grep the built page, not your intent.
+- For **palette / sprite / stage** knowledge the TiddlyWiki *is* right — use
+  `~/dev/anita/vsav-rewiki/twctl.py` (private,
+  `open-source-arcade/vsav-rewiki`). It routes writes through the official
+  TiddlyWiki CLI, never writes in place, backs up first, and refuses to write
+  if any tiddler would be lost. **Never hand-splice the HTML**: a malformed
+  store corrupts it silently — it still opens, and tiddlers are just gone.
+- `check_all.py` failing is a real signal, not background noise. On 2026-08-02
+  its `gen_lua_api` failure was dismissed as another repo's churn; it was
+  actually *our own* API surface (`spec.*`, `savestate.library*`) missing from
+  the published reference — 23 → 28 modules, purely additive, zero removals.
 
 **Amending what is already there is half the job, not a bonus.** The wiki
 carried `0xbce7a | ? animations` for years; it is the master animation-table
@@ -134,9 +167,12 @@ Two mechanical traps to respect when quoting addresses (both documented on the
 page now): the program ROMs are byte-swapped per 16-bit word, and below
 `0x100000` opcode and data views are different bytes entirely.
 
-The wiki has a **public remote** (`open-source-arcade/vsav-knowledge`). Commit
-freely; **do not push without asking** — publishing to a shared repo is the
-user's call, not ours.
+`open-source-arcade/vsav-knowledge` is **private as of 2026-08-02** (it was
+public; one push carried 66 files of scraped Mizuumi assets, an ad script
+among them, which is reason enough). Commit freely; **do not push without
+asking** —
+publishing to a shared repo is the user's call, not ours, whatever its
+visibility. Its default branch is `master`, not `main`.
 
 ## A probe should either use existing tooling or become some
 
