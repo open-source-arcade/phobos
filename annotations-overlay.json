@@ -589,5 +589,75 @@
       "bytes": "422e01a7422e",
       "view": "code"
     }
+  },
+  "0x008E14": {
+    "label": "MainLoop_Frameskip_Decision",
+    "comment": "bsr 0x8E32 -- the frameskip decision. Its shared rts at 0x008E6A is the per-TICK hook point the tick stream uses. Decides whether this computed tick is also DRAWN; at turbo one tick in four is computed and never displayed, which is why a frame-clock sampler is structurally blind to some state.",
+    "override": true,
+    "source": "phobos docs/game-loop.md sections 2-7; commit 8bb458f",
+    "verify": {
+      "bytes": "611c4eb90001",
+      "view": "code"
+    }
+  },
+  "0x008E16": {
+    "label": "MainLoop_BufferInput_PreLogic",
+    "comment": "jsr 0x14E52 -- DO NOT HOOK THIS FOR STATE SAMPLING. Every instruction in MainGameLoop fires exactly once per logical tick BY CONSTRUCTION, so rate cannot choose between them and rate is all an earlier probe measured. What matters is WHERE IN THE TICK you sample: this runs BEFORE the game-mode dispatch at 0x008E22, so a recorder here reads state this tick's handlers have not touched yet. Every transition is reported one tick LATE and a one-tick state can be missed entirely. Sample after 0x008E22 instead.",
+    "override": true,
+    "source": "phobos docs/game-loop.md sections 2-7; commit 8bb458f",
+    "verify": {
+      "bytes": "4eb900014e52",
+      "view": "code"
+    }
+  },
+  "0x008E1C": {
+    "label": "MainLoop_ObjectDriver_Call",
+    "comment": "jsr 0x091564 -- a single-slot object driver on 0xFF8180: tst.b (a6), then dispatch on 0x2(a6) through the table at 0x91582. Three valid handlers (0x9158E, 0x9169A, 0x917FE); the rest of that table is code, not entries. [OPEN] what this object actually is.",
+    "override": true,
+    "source": "phobos docs/game-loop.md sections 2-7; commit 8bb458f",
+    "verify": {
+      "bytes": "4eb900091564",
+      "view": "code"
+    }
+  },
+  "0x008E22": {
+    "label": "MainLoop_GameMode_Dispatch",
+    "comment": "bsr 0x8F3C -- the game-mode dispatch, which reaches the in-match tick. THIS IS THE TICK'S LOGIC. Anything sampled before it belongs to the previous tick; anything after it sees this tick's result.",
+    "override": true,
+    "source": "phobos docs/game-loop.md sections 2-7; commit 8bb458f",
+    "verify": {
+      "bytes": "610001184eb9",
+      "view": "code"
+    }
+  },
+  "0x008E26": {
+    "label": "MainLoop_CreditDisplay_PostLogic",
+    "comment": "jsr 0x0014B2 -- reads credits (0xFF8076 + 0xFF8073) and sets bits 4-5 of 0xFF806B when the total is <= 9. Coin/credit display state, NOT gameplay. It earns a name because it is the FIRST instruction after the game-mode dispatch at 0x008E22, which makes it the first point in the loop where this tick's logic has already run -- the correct place to sample state, as against 0x008E16 which samples one tick stale.",
+    "override": true,
+    "source": "phobos docs/game-loop.md sections 2-7; commit 8bb458f",
+    "verify": {
+      "bytes": "4eb9000014b2",
+      "view": "code"
+    }
+  },
+  "0x008E2C": {
+    "label": "MainLoop_FrameGate",
+    "comment": "bsr 0x8EB2 -- the frame gate, which is NOT a renderer. See docs/game-loop.md section 7.",
+    "override": true,
+    "source": "phobos docs/game-loop.md sections 2-7; commit 8bb458f",
+    "verify": {
+      "bytes": "6100008460da",
+      "view": "code"
+    }
+  },
+  "0x008E30": {
+    "label": "MainLoop_Repeat",
+    "comment": "bra 0x008E0C -- back to the top of MainGameLoop. Nine instructions in the whole spine, so each fires exactly once per logical tick.",
+    "override": true,
+    "source": "phobos docs/game-loop.md sections 2-7; commit 8bb458f",
+    "verify": {
+      "bytes": "60da422d0134",
+      "view": "code"
+    }
   }
 }

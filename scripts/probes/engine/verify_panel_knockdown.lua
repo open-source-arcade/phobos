@@ -1,0 +1,180 @@
+--[[
+  Does the PANEL receive the roll lanes during a real knockdown?
+
+  THE LAST UNTESTED LINK. verify_panel_feed.lua checks the transport with
+  literals and proves a publication expires; wakeup_model_spec.lua checks the
+  knockdown rules with literals; record_animation_roll.lua drives a real roll and
+  checks the slide against ROM. Nothing yet joins them: no run drives a sweep and
+  asserts that what the panel ends up holding is the roll.
+
+  That gap matters because it is exactly where a silent failure lives. If
+  wakeup-feed's observe() read one wrong offset -- a stale field name, a byte
+  that moved -- every unit test above still passes and the panel just quietly
+  shows nothing during a knockdown. "The panel draws" and "the panel draws the
+  right thing" are different claims.
+
+  WHAT IT DOES. Drives the same sweep record_animation_roll.lua uses, and
+  subscribes a second callback to the tick service alongside the recorder's --
+  the service is a subscribe model, so this does not displace the recording.
+  Each tick it publishes through the real feed and reads back what the panel
+  would draw, then compares the two afterwards.
+
+  THE CONTROL IS THE NEUTRAL STRETCH. "The panel had lanes during the
+  knockdown" is worth nothing on its own: a feed that published a fixed lane
+  every tick would pass it. The first sixty ticks of this scenario are neutral
+  approach, and the panel must hold NOTHING through them. Lanes appearing is
+  only evidence if their absence was also observed.
+
+  PUBLISHING INSIDE A ROLLOUT is fine here and is not what a live session does.
+  The Lua tier is forced to OBSERVER for the rollout's duration, which refuses
+  memory WRITES; publishing reads memory and calls into C++, so it is allowed.
+  A real session publishes from live play instead.
+
+    lemalta test --alongside --lua scripts/probes/engine/verify_panel_knockdown.lua \
+      --log panel_knockdown.log --marker PANEL_KD_DONE --timeout 300
+]]
+local Dev       = require 'scripts.dev.harness'
+local MemoryMap = require 'scripts.state.memory-map'
+local Observers = require 'scripts.state.observers'
+local Recorder  = require 'scripts.dev.recorder'
+local Scenario  = require 'scripts.dev.scenario'
+local Feed      = require 'scripts.state.wakeup-feed'
+
+local run = Dev.begin{
+  title = "the panel receives the roll lanes during a real knockdown",
+  log = "panel_knockdown.log", marker = "PANEL_KD_DONE",
+  savestate = "zabel",
+  streams = true,
+  require = { in_match = true },
+}
+if not run then return end
+local log = run.log
+
+if not (type(emu) == "table" and emu.in_rollout) then
+  Dev.check(run, false, "needs observable-rollout support"); Dev.finish(run); return
+end
+if type(vsav) ~= "table" or not vsav.publishlanes or not vsav.publishedlanes then
+  Dev.check(run, false, "this build exposes vsav.publishlanes / publishedlanes")
+  Dev.finish(run); return
+end
+
+local P1, P2 = MemoryMap.P1_BASE, MemoryMap.P2_BASE
+local P = MemoryMap.Player
+
+local p2_toward = (memory.readword(P2 + P.X_POS) > memory.readword(P1 + P.X_POS))
+                  and 4 or 6
+
+local APPROACH, HORIZON = 60, 130
+local plan = {}
+for i = 1, APPROACH do plan[i] = Scenario.row{ p2 = { dir = p2_toward } } end
+for i = 1, HORIZON do
+  local p1 = (i > 12) and { dir = p2_toward, lp = (i % 2 == 0) } or nil
+  plan[APPROACH + i] = Scenario.row{
+    p1 = p1, p2 = { dir = i < 4 and 2 or 5, hk = i < 4 },
+  }
+end
+
+local rec = Recorder.open{ run = run, base = P1,
+                           observers = Observers.WAKEUP, name = "panel_kd" }
+
+-- A SECOND subscriber on the same tick service the recorder uses. Publish, then
+-- read back what the panel would draw, and keep both next to the state that
+-- produced them so a disagreement can be pointed at a tick.
+local seen = {}
+local frameskip = require 'scripts.core.frameskip-service'
+if frameskip.registerStart then frameskip.registerStart() end
+local unsub = frameskip.get_current_frame_frameskip_data():subscribe(function()
+  Feed.publish()
+  local got = vsav.publishedlanes(0, 4)
+  local labels = {}
+  if got then
+    for _, l in ipairs(got.lanes) do labels[#labels + 1] = l.label end
+  end
+  seen[#seen + 1] = {
+    substate  = memory.readbyte(P1 + P.MOVE_SUBSTATE),
+    landed    = memory.readbyte(P1 + P.LANDED_STATE),
+    n         = got and #got.lanes or 0,
+    labels    = table.concat(labels, "+"),
+    actionable = got and got.actionable and got.actionable.frames or nil,
+  }
+end)
+
+rec:start()
+local r = rec:rollout{ steps = APPROACH + HORIZON, inputs = plan }
+rec:stop()
+if unsub then unsub() end
+
+Dev.check(run, r and r.restored, "the rollout restored the machine")
+Dev.check(run, #seen > 0, ("the feed ran during the rollout (%d ticks)"):format(#seen))
+if #seen == 0 then Dev.finish(run); return end
+
+-- Did the knockdown happen at all? Without this the lane checks below could
+-- pass vacuously on a run where nobody got hit.
+local kd, downed = false, false
+for _, s in ipairs(seen) do
+  if s.substate == 4  then kd = true end
+  if s.substate == 10 then downed = true end
+end
+Dev.check(run, kd, "P1 was knocked down (MOVE_SUBSTATE 4)")
+Dev.check(run, downed, "P1 reached the downed/get-up machine (MOVE_SUBSTATE 10)")
+
+-- THE CONTROL. Neutral must publish nothing, or "lanes during the knockdown"
+-- is not evidence of anything.
+local neutral_ticks, neutral_with_lanes = 0, 0
+for _, s in ipairs(seen) do
+  if s.substate == 0 then
+    neutral_ticks = neutral_ticks + 1
+    if s.n > 0 then neutral_with_lanes = neutral_with_lanes + 1 end
+  end
+end
+log(("# neutral: %d tick(s), %d of them published lanes")
+  :format(neutral_ticks, neutral_with_lanes))
+Dev.check(run, neutral_ticks > 10,
+  ("there was a neutral stretch to act as the control (%d ticks)"):format(neutral_ticks))
+Dev.check(run, neutral_with_lanes == 0,
+  ("a neutral player publishes NO lanes (%d did)"):format(neutral_with_lanes))
+
+-- The measurement: what did the panel hold while P1 was down?
+local downed_ticks, downed_with_lanes, max_lanes = 0, 0, 0
+local label_set, exact_claims = {}, 0
+for _, s in ipairs(seen) do
+  if s.substate == 10 then
+    downed_ticks = downed_ticks + 1
+    if s.n > 0 then
+      downed_with_lanes = downed_with_lanes + 1
+      if s.n > max_lanes then max_lanes = s.n end
+      label_set[s.labels] = (label_set[s.labels] or 0) + 1
+    end
+    if s.actionable then exact_claims = exact_claims + 1 end
+  end
+end
+
+log(("# downed: %d tick(s), %d published lanes, max %d lane(s) at once")
+  :format(downed_ticks, downed_with_lanes, max_lanes))
+for combo, n in pairs(label_set) do
+  log(("#   lanes '%s' on %d tick(s)"):format(combo, n))
+end
+log(("# the panel carried an exact actionable figure on %d downed tick(s)")
+  :format(exact_claims))
+
+Dev.check(run, downed_with_lanes > 0,
+  "the panel received lanes while P1 was DOWN -- the model reaches the panel")
+Dev.check(run, downed_with_lanes >= downed_ticks // 2,
+  ("lanes were held for most of the knockdown (%d of %d)")
+    :format(downed_with_lanes, downed_ticks))
+
+-- The roll specifically, not just "something". The model labels the slide
+-- "roll slide"; seeing it is the difference between the panel showing A model
+-- and showing THIS one.
+local saw_slide = false
+for combo in pairs(label_set) do
+  if combo:find("roll slide", 1, true) then saw_slide = true end
+end
+Dev.check(run, saw_slide,
+  "a 'roll slide' lane reached the panel -- it is the ROLL being drawn")
+
+Dev.check(run, exact_claims > 0,
+  ("the panel carried an exact actionable figure at least once (%d)")
+    :format(exact_claims))
+
+Dev.finish(run)
