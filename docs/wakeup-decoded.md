@@ -1258,6 +1258,62 @@ would rather know before anything is published from them.
   tripwire: it passed on fewer claims rather than failing.
 - Per-character frame data and box tables are yours; I stopped at the mechanism.
 
-`[OPEN]` for me either way: whether `+0x0A` (attack slot) is the right splitter
-for active frames, which is what turns durations into startup/active/recovery
-rather than just a block length.
+`[RESOLVED]` -- the `+0x0A` splitter question below is now answered off-emulator
+(section 21). The live check above is still wanted: it verifies the DURATIONS,
+which section 21 does not.
+
+---
+
+## 21. `+0x0A` is a sound active-frame splitter, except for multi-hit moves
+
+`[ROM]` 2026-08-02, off-emulator. Answers §20's open question.
+
+The claim under test: `_anim_phases` splits a block into startup / active /
+recovery by which frames carry a non-zero `+0x0A` (attack box id). If that byte
+meant something else, the split would be meaningless.
+
+**First, a dead end worth recording.** `vsav-knowledge/wiki/*.json` is listed as
+per-character framedata and looked like an independent anchor. It is scraped
+Mizuumi prose -- matchup notes, no numbers. There is no community frame data in
+this repo to check against.
+
+### The structural check
+
+If `+0x0A` marks active frames, then non-zero frames should form ONE contiguous
+run in an attacking animation, and be absent entirely from idle and movement.
+Both hold:
+
+| character | blocks | all-zero | one contiguous run | scattered |
+|---|---:|---:|---:|---:|
+| Demitri | 97 | 53 | **43** | 1 |
+| Morrigan | 86 | 45 | **37** | 4 |
+
+About half of every character's animations carry no attack box at all -- idle,
+walk, jump, hurt -- and of those that do, 43 of 44 (Demitri) and 37 of 41
+(Morrigan) have a single contiguous window. That is what an active window looks
+like, and it is not what an unrelated byte would look like.
+
+### The exceptions are real, and they break the TRIPLE, not the splitter
+
+Every scattered block is a MULTI-HIT move, and each hit carries its **own
+ascending box id**:
+
+```
+Morrigan 0x1800E8   37 . . 38 . . 39 . . 3A . . 3B . . . 3C ... 43     13 hits
+Demitri  0x1302EA   ... 4D . 4E . . . 4F . . . . 50                     4 hits
+Morrigan 0x181014   . . . . . 4F 4F . 50                                2 hits
+```
+
+So `+0x0A` is doing exactly its job. What breaks is `_anim_phases`'s triple,
+which spans first-active to last-active: for `0x1800E8` that reports ~42 ticks
+of "active" for a move that is active on thirteen separate frames, and the gaps
+between hits are recovery-then-startup, not active.
+
+Those blocks are now **skipped and counted** rather than merged, matching how the
+function already refuses slots its own animations disagree about. Demitri emits
+43 slots (1 skipped), Morrigan 31 (4 skipped).
+
+`[OPEN]` splitting a multi-hit move into per-hit windows. The data supports it --
+each hit has its own box id and the frames are known -- but "startup/active/
+recovery" is the wrong shape for the answer, and inventing a shape is how this
+goes wrong.

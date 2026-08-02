@@ -690,6 +690,7 @@ def _anim_phases(char_id: int) -> dict[int, tuple[int, int, int]]:
     anim = g.dump_data(lo, hi)
     res: dict[int, tuple[int, int, int]] = {}
     unterminated = 0
+    multi_window = 0
     for pt in ptrs:
         dur, slot = [], []
         # 64 is a RUNAWAY GUARD, not the length. Blocks end at +0x17 == 0xFF,
@@ -730,6 +731,23 @@ def _anim_phases(char_id: int) -> dict[int, tuple[int, int, int]]:
         act = [i for i, sl in enumerate(slot) if sl]
         if not act:
             continue
+        # ONE ACTIVE WINDOW, OR NO TRIPLE. `ph` below spans first-active to
+        # last-active, which is only "active" if the non-zero frames are
+        # contiguous. MEASURED across the cast: they usually are -- Demitri 43
+        # of 44 attacking blocks, Morrigan 37 of 41 -- and the exceptions are
+        # MULTI-HIT moves, where each hit carries its OWN ascending box id.
+        # Morrigan 0x1800E8 has thirteen (0x37..0x43) spread over 43 frames; a
+        # merged triple would report ~42 ticks of "active" for a move that is
+        # active on thirteen separate frames, and the gaps between hits are
+        # recovery-then-startup, not active.
+        #
+        # Skipped and counted rather than merged, matching how this function
+        # already treats slots its own animations disagree about: the caller
+        # sees nothing rather than a confident wrong number. Splitting these
+        # into per-hit windows is real work and is [OPEN].
+        if act != list(range(act[0], act[-1] + 1)):
+            multi_window += 1
+            continue
         f0, f1 = act[0], act[-1]
         ph = (sum(dur[:f0]), sum(dur[f0:f1 + 1]), sum(dur[f1 + 1:]))
         res.setdefault(slot[f0], []).append(ph)
@@ -748,6 +766,8 @@ def _anim_phases(char_id: int) -> dict[int, tuple[int, int, int]]:
             dropped += 1
     if dropped:
         _AMBIGUOUS[char_id] = dropped
+    if multi_window:
+        _MULTI_WINDOW[char_id] = multi_window
     if unterminated:
         # Reported, never swallowed: an unterminated block means a misread
         # pointer, and staying silent about it is what would let the number of
@@ -758,6 +778,7 @@ def _anim_phases(char_id: int) -> dict[int, tuple[int, int, int]]:
 
 # slot -> how many characters had a slot used by animations that disagreed.
 _UNTERMINATED: dict[int, int] = {}
+_MULTI_WINDOW: dict[int, int] = {}
 _AMBIGUOUS: dict[int, int] = {}
 
 _CODE_FOR = {0: "BU", 1: "DE", 2: "GA", 3: "VI", 4: "ZA", 5: "MO", 6: "AN",
