@@ -1062,3 +1062,78 @@ consistent with the classification above rather than an accident of the runs.
 `[OPEN]` The assigner block's 57 sites have not been attributed to conditions.
 That, not more captures, is where the graph's real structure is: 2 runs produced
 6 edges, and no realistic number of runs will enumerate a 70-site machine.
+
+---
+
+## 19. The assigner is a switch on GET_HIT_TYPE
+
+`[ROM]` 2026-08-02, off-emulator. Closes §18's `[OPEN]`.
+
+§18 found that 57 of the 70 `MOVE_SUBSTATE` write sites live in one block at
+`0x0238FC..0x0243A6`, assigned "a level above" the handlers, and left what
+selects them open. It is a single switch, and the selector is **`GET_HIT_TYPE`
+(`+0x054`)**:
+
+```
+0x023836  jsr    0x00D680
+0x02383C  cmpi.b #0xFF, 0x54(a6)     ; 0xFF = no hit
+0x023842  beq.w  ...                 ;   -> skip the whole assigner
+0x023846  tst.w  0x156(a6)
+0x02384A  bne.w  ...                 ;   -> skip
+0x02384E  move.b 0x54(a6), d0        ; GET_HIT_TYPE
+0x023852  add.w  d0, d0
+0x023854  move.w 0x6(pc,d0.w), d1    ; table at 0x02385C
+0x023858  jmp    0x2(pc,d1.w)
+```
+
+So the hit type does not merely pick a down-time (`0x028BE0`) and an animation
+(`0x028D00`) — **it picks the reaction sub-state itself**. That is what makes
+`GET_HIT_TYPE` the master selector for the whole hit-reaction system.
+
+### The table is 80 entries, not 64
+
+`tools/dispatch_map.py` reports 64 and that is an undercount — its entry count
+is a heuristic. The table starts at `0x02385C` and the nearest target is
+`0x0238FC`, so it can hold `(0x0238FC - 0x02385C) / 2 = 80` entries, and all of
+entries 64..79 resolve to real targets inside the block. **Verify a dispatch's
+length against its first target before trusting the count.**
+
+That mattered here: everything measured in §11-15 used **hit type 73**, which a
+64-entry reading places outside the table entirely.
+
+### The confirmation worth having
+
+Entry `[73]` is offset `0x014C` -> `0x0239A8`, whose only `MOVE_SUBSTATE` write
+is `= 4` — the knockdown machine. Every live capture of that sweep landed in
+sub-state 4. The static path predicts the measurement, derived from the other
+direction and without being told the answer.
+
+### The map
+
+There are 52 distinct assigner cases for 80 hit types. Grouped by the sub-state
+they assign:
+
+```
+MOVE_SUBSTATE  4   <- 23 hit types (incl. 73, the sweep)   the knockdown machine
+MOVE_SUBSTATE  0   <- 6,11,13,22,29,30,39,40,41,56,64
+MOVE_SUBSTATE 32   <- 32,33,34,35,52,53,61,62,63
+MOVE_SUBSTATE  0/18/2 <- 0,1,2,44,65,67,71,78,79          (branches within the case)
+MOVE_SUBSTATE  6   <- 10,68,76        MOVE_SUBSTATE 14/4 <- 23,31,43
+MOVE_SUBSTATE  8   <- 9,58            MOVE_SUBSTATE 20   <- 20,36
+MOVE_SUBSTATE 42   <- 49,66           MOVE_SUBSTATE 12   <- 15
+MOVE_SUBSTATE 14   <- 17              MOVE_SUBSTATE 16   <- 19
+MOVE_SUBSTATE 24   <- 25              MOVE_SUBSTATE 26   <- 26
+MOVE_SUBSTATE 28   <- 27              MOVE_SUBSTATE 30   <- 28
+MOVE_SUBSTATE 34   <- 42              MOVE_SUBSTATE 36   <- 45
+MOVE_SUBSTATE 38   <- 46              MOVE_SUBSTATE 40   <- 47
+MOVE_SUBSTATE 44   <- 50              MOVE_SUBSTATE 46   <- 51
+MOVE_SUBSTATE 50   <- 54              MOVE_SUBSTATE 52   <- 60
+MOVE_SUBSTATE 54/22 <- 24
+```
+
+Cases listing more than one value branch internally, so the mapping is
+hit-type -> case, and only usually case -> one sub-state. `[OPEN]` those
+internal branches are not attributed; that is the next layer down, not this one.
+
+`[OPEN]` What `+0x156` (the second guard) holds, and what `0x00D680` does
+immediately before the dispatch.
