@@ -16,6 +16,7 @@
 
 local P1, P2 = 0xFF8400, 0xFF8800
 local X_POS  = 0x10
+local SPEED  = 0xFF8116   -- game_speed; 0 draws every tick, higher skips
 
 -- Same matching rules as scripts/utilities/joypad-keys.lua: the player tag is
 -- matched CASE-INSENSITIVELY, because FBNeo names keys "P2 Weak Punch" and a
@@ -64,8 +65,16 @@ if type(savestate.library_load) == "function" then
 else
   print("savestate.library_load missing -- build is older than step 3")
 end
+-- PIN NORMAL SPEED. The rig boots at game_speed 6, which is turbo: the game
+-- computes logic ticks faster than it renders frames, the recorder samples per
+-- RENDERED frame, and the strip legitimately reports a fifth of the ticks as
+-- never sampled. Reading the bars under that is reading frameskip, not state -
+-- which is exactly what a first pass here did (959 of 5179 ticks unsampled).
+local prior_speed = memory.readbyte(SPEED)
+memory.writebyte(SPEED, 0)
 for _ = 1, 30 do emu.frameadvance() end
-print(("after load: P1 char_id=%d  gap=%d"):format(memory.readbyte(P1 + 0x382), gap()))
+print(("after load: P1 char_id=%d  gap=%d  game_speed %d -> %d")
+  :format(memory.readbyte(P1 + 0x382), gap(), prior_speed, memory.readbyte(SPEED)))
 
 -- Walk into range. Bounded, so a wrong direction ends rather than hangs.
 local walked = 0

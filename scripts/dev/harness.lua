@@ -350,8 +350,39 @@ function Harness.begin(opts)
           :format(okr and tostring(v) or "?"))
   end
 
+  --[[ INFINITE TIME.
+
+    The round clock is a hidden deadline on every long capture. A knockdown
+    battery, a per-character sweep or an idling panel driver can all outlive
+    the round, and when the round ends the players stop being players: states
+    reset, the savestate's situation is gone, and the tail of the recording is
+    of something else entirely. That failure reads as "the data got weird near
+    the end" rather than as a timeout, which is the expensive kind.
+
+    Not new address knowledge -- MemoryMap.Match.ROUND_TIMER (0xFF8109) and the
+    0x63 sentinel are already named, and scripts/trainers/roundTimer.lua writes
+    exactly this. What is new is that it now applies by DEFAULT to every
+    harness run, instead of each probe remembering.
+
+    Written once here and re-assertable via Dev.hold(run) for long captures,
+    because the game rewrites the byte on round start -- the same reason the
+    speed pin above is described as "held once at start and re-asserted".
+    Pass infinite_time = false to opt out (a probe measuring round-end
+    behaviour genuinely wants the clock to run).
+  ]]
+  local TIMER_ADDR = MemoryMap.SYSTEM_BASE + MemoryMap.Match.ROUND_TIMER
+  local freeze_timer = opts.infinite_time ~= false
+  if freeze_timer then
+    local okt = pcall(memory.writebyte, TIMER_ADDR, 0x63)
+    log(okt and "# round timer: frozen at 0x63 (infinite time)"
+             or "# round timer: could not write 0xFF8109 -- the round CAN expire")
+  else
+    log("# round timer: NOT frozen -- the round can expire mid-capture")
+  end
+
   log("# preconditions ok")
   local run = {
+    timer_addr = TIMER_ADDR, freeze_timer = freeze_timer,
     log = log, marker = marker, keys = keys,
     frame = 0, passed = 0, failed = 0,
     speed_addr = SPEED_ADDR, prior_speed = prior_speed,
@@ -384,6 +415,25 @@ end
 
 -- Record a check inside the run, so the final SUMMARY reflects real assertions
 -- rather than just "it reached the end".
+-- Re-assert the environment the run was set up with. Both the game-speed pin
+-- and the round-timer freeze are single writes at begin(), and the game
+-- rewrites both bytes on round start and menu transitions -- so a capture that
+-- outlives a round silently stops being pinned. Long-running probes and any
+-- script that idles (a panel driver, a battery) should call this each tick.
+--
+-- Cheap and idempotent: two byte writes, only when they have drifted.
+function Harness.hold(run)
+  if not run then return end
+  if run.speed_addr and run.prior_speed ~= nil then
+    local ok, v = pcall(memory.readbyte, run.speed_addr)
+    if ok and v ~= 0 then pcall(memory.writebyte, run.speed_addr, 0) end
+  end
+  if run.freeze_timer and run.timer_addr then
+    local ok, v = pcall(memory.readbyte, run.timer_addr)
+    if ok and v ~= 0x63 then pcall(memory.writebyte, run.timer_addr, 0x63) end
+  end
+end
+
 function Harness.check(run, condition, description)
   if condition then
     run.passed = run.passed + 1
