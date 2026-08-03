@@ -30,6 +30,7 @@ Reimplementing them in Python would be two copies to keep in agreement.
 
 import argparse
 import json
+import re
 import sys
 from collections import OrderedDict
 from pathlib import Path
@@ -148,6 +149,48 @@ def tick_key(row):
     """
     v = row.get("tick_abs")
     return v if isinstance(v, int) else row.get("tick")
+
+
+def runlength(rows):
+    """LANDED_STATE run-lengths while downed, in the notation docs already use.
+
+    docs/wakeup-decoded.md records every character's downed machine as e.g.
+    `0 -> 4x1 -> 6x24 -> 2x21`, measured across fifteen runs on the tick clock
+    with no tolerance -- by a DIFFERENT probe (record_animation_roll.lua) from
+    the one that writes these tapes.
+
+    That makes it an oracle this renderer can be checked against: if the picture
+    disagrees with the table, one of them is wrong and the disagreement is the
+    finding. A view that cannot be checked against an independent measurement is
+    exactly the "accurate but not trustworthy" problem this whole exercise is
+    about.
+
+    A run of one is written bare, matching the doc (`0 -> 2 -> 4x24`).
+    """
+    runs = []
+    for r in rows:
+        if r.get("substate") != 10:
+            continue
+        v = r.get("landed")
+        if runs and runs[-1][0] == v:
+            runs[-1][1] += 1
+        else:
+            runs.append([v, 1])
+    return " -> ".join(
+        ("%s" % v) if n == 1 else ("%sx%d" % (v, n)) for v, n in runs)
+
+
+def normalise_rle(s):
+    """Compare the doc's notation and ours without arguing about glyphs.
+
+    The doc writes `0 → 4×1 → 6×24`; a terminal and a CLI argument are easier
+    with ASCII. Only the numbers and their order carry meaning.
+    """
+    t = s.replace("→", "->").replace("×", "x").replace(" ", "").strip()
+    # `4x1` and a bare `4` are the same run. The doc uses BOTH -- Morrigan is
+    # written `0 -> 4x1 -> ...` and Bulleta `0 -> 2 -> ...` -- so comparing the
+    # glyphs would report a disagreement that is only typography.
+    return re.sub(r"x1(?![0-9])", "", t)
 
 
 def series_max(rows, key):
@@ -280,6 +323,12 @@ def render_terminal(take, data, width):
                      label, scale))
         if len(lanes) and i + width < len(strip):
             print("")
+
+    # The doc's own notation, so the picture can be compared with the table in
+    # docs/wakeup-decoded.md without translating anything by hand.
+    rle = runlength(rows)
+    if rle:
+        print("   downed run-lengths: %s" % rle)
 
     # Transitions, which is what a strip is actually read for.
     print("   transitions:")
@@ -457,6 +506,12 @@ def main():
     ap.add_argument("--take", help="render only this take")
     ap.add_argument("--width", type=int, default=100, help="cells per terminal row")
     ap.add_argument("--html", help="write a standalone page here instead")
+    ap.add_argument("--check", metavar="RLE",
+                    help="assert the downed run-lengths equal this, in the "
+                         "notation docs/wakeup-decoded.md uses "
+                         "(e.g. '0 -> 4x1 -> 6x24 -> 2x21'). Exits 1 on "
+                         "disagreement. This is what makes the picture "
+                         "falsifiable against an independent measurement.")
     a = ap.parse_args()
 
     takes = load(a.ndjson)
@@ -468,6 +523,24 @@ def main():
             print("no take %r (have: %s)" % (a.take, ", ".join(takes)), file=sys.stderr)
             return 1
         takes = {a.take: takes[a.take]}
+
+    # --check first: it is an assertion, and a run that fails one should not
+    # also quietly write a page that looks fine.
+    if a.check:
+        bad = 0
+        for take, data in takes.items():
+            got = runlength(fill(data["tape"]))
+            ok = normalise_rle(got) == normalise_rle(a.check)
+            print("%-22s %s" % (take, got))
+            if not ok:
+                print("  MISMATCH: expected %s" % a.check, file=sys.stderr)
+                bad += 1
+        if bad:
+            print("%d take(s) disagree with the expected run-lengths" % bad,
+                  file=sys.stderr)
+            return 1
+        print("run-lengths match the expected measurement")
+        return 0
 
     if a.html:
         render_html(takes, a.html, Path(a.ndjson).name)
