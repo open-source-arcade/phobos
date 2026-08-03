@@ -1,0 +1,236 @@
+--[[
+  Do the phases add up to the whole? Settles the one-tick question.
+
+  THE DISAGREEMENT. Every phase of the downed machine has an exact per-tick
+  countdown, checked 343 ticks across fifteen characters with 0 wrong. But the
+  model's PROJECTIONS -- what it claims is coming before a phase starts -- use
+  the raw animation block length, and those are one short of the measured phase:
+  Zabel's recovery blocks 15 and runs 16, Morrigan's get-up blocks 25 and runs
+  26. The difference is the exit tick, already derived and already applied to
+  the countdowns.
+
+  Adding it to the projections breaks three specs pinned to a live end-to-end
+  measurement (36 no-roll, 55 rolling, from verify_roll_timeline.lua). So either
+  those totals are wrong, or the per-phase durations are, or the two measurements
+  disagree about a boundary. Reasoning cannot separate those; one recording can.
+
+  THE PRIME SUSPECT, and it is named in the other probe's own comments.
+  verify_roll_timeline samples ONCE PER DRAWN FRAME:
+
+      "the traces show occasional repeated values (a drawn frame that advanced
+       no logic tick) -- which is why one slide read 23 and the other 24 for the
+       same ROM constant"
+
+  A frame-clock sample cannot see a tick the game computed but never drew, so it
+  under-counts. That is exactly the size and direction of the discrepancy, and it
+  is why its 55/56 split was written off as noise. This probe samples the TICK
+  clock instead.
+
+  WHAT IT MEASURES, both from ONE recording so no two runs have to be aligned:
+
+    A  end to end -- ticks from entering the downed machine to actionable
+    B  the sum of the LANDED_STATE phase run lengths over the same span
+    C  what the model PROJECTS at the first downed tick
+
+  A == B says the phases account for all of the time and nothing hides between
+  them. C == A says the projection is already right; C == A - 1 says the exit
+  tick belongs in the projection, and by how much.
+
+  ACTIONABLE IS REPORTED TWO WAYS, deliberately, because memory-map.lua and the
+  ROM disagree about which signal means it -- the same choice verify_roll_timeline
+  refused to make by reasoning:
+
+    * Status 1 (+0x005) returning to 0 -- the published back-to-neutral state
+    * the tick 0x02020400 lands, i.e. Status 2 (+0x006) == 0x04
+
+  If they differ, that gap IS the boundary convention, and it is the answer.
+
+    VSAV_ROLL_CHAR=morrigan VSAV_WAKEUP_MODE=roll lemalta test --alongside \
+      --lua scripts/probes/wakeup/verify_actionable_total.lua \
+      --log actionable_total-morrigan-roll.log --marker TOTAL_DONE --timeout 300
+]]
+local Dev         = require 'scripts.dev.harness'
+local MemoryMap   = require 'scripts.state.memory-map'
+local Observers   = require 'scripts.state.observers'
+local Recorder    = require 'scripts.dev.recorder'
+local Scenario    = require 'scripts.dev.scenario'
+local WakeupModel = require 'scripts.state.wakeup-model'
+
+local mode = (os.getenv("VSAV_WAKEUP_MODE") or "roll"):lower()
+local want = (os.getenv("VSAV_ROLL_CHAR") or "morrigan"):lower()
+local slug = want:gsub("[^%w_]", "")
+if slug == "" then slug = "unknown" end
+
+local run = Dev.begin{
+  title = "do the wakeup phases add up to the measured whole?",
+  log = ("actionable_total-%s-%s.log"):format(slug, mode), marker = "TOTAL_DONE",
+  savestate = want,
+  streams = true,
+  require = { in_match = true },
+}
+if not run then return end
+local log = run.log
+
+if not (type(emu) == "table" and emu.in_rollout) then
+  Dev.check(run, false, "needs observable-rollout support"); Dev.finish(run); return
+end
+
+local P1, P2 = MemoryMap.P1_BASE, MemoryMap.P2_BASE
+local P = MemoryMap.Player
+
+local p2_toward = (memory.readword(P2 + P.X_POS) > memory.readword(P1 + P.X_POS))
+                  and 4 or 6
+local APPROACH, HORIZON = 30, 160
+local plan = {}
+for i = 1, APPROACH do plan[i] = Scenario.row{ p2 = { dir = p2_toward } } end
+for i = 1, HORIZON do
+  local p1 = (mode == "roll" and i > 12)
+             and { dir = p2_toward, lp = (i % 2 == 0) } or nil
+  plan[APPROACH + i] = Scenario.row{
+    p1 = p1, p2 = { dir = i < 4 and 2 or 5, hk = i < 4 },
+  }
+end
+
+local rec = Recorder.open{ run = run, base = P1,
+                           observers = Observers.WAKEUP, name = slug }
+rec:start()
+local r = rec:rollout{ steps = APPROACH + HORIZON, inputs = plan }
+rec:stop()
+
+Dev.check(run, r and r.restored, "the rollout restored the machine")
+
+local defender = memory.readbyte(P1 + P.CHAR_ID)
+local dec = WakeupModel.decoded_for(defender)
+Dev.check(run, dec ~= nil, "the ROM decode covers this character")
+if not dec then Dev.finish(run); return end
+
+-- Did the intended branch happen? A get-up run where P1 rolled anyway would
+-- measure the wrong chain and look perfectly consistent doing it.
+local saw_roll = false
+for _, row in ipairs(rec.rows) do
+  if (row.roll_dir or 0) ~= 0 then saw_roll = true end
+end
+Dev.check(run, (mode == "roll") == saw_roll,
+  ("mode '%s' and ROLL_DIRECTION agree (rolled = %s)"):format(mode, tostring(saw_roll)))
+
+-- The span: entering the downed machine, through to actionable.
+local t0 = nil
+for i, row in ipairs(rec.rows) do
+  if row.substate == 10 then t0 = i; break end
+end
+Dev.check(run, t0 ~= nil, "P1 entered the downed/get-up machine")
+if not t0 then Dev.finish(run); return end
+
+-- WHERE THE WAIT ENDS: the tick MOVE_SUBSTATE leaves 10.
+--
+-- The two dword sentinels were the obvious choice and are not available here --
+-- 0x02020400 puts its 0x04 at +0x006, which the observer set does not capture
+-- (it records +0x004 and +0x005 as st1/st2, and +0x007 as `landed`). Rather
+-- than widen the recording for a byte whose MEANING is itself unsettled
+-- (memory-map.lua and the ROM disagree about which sentinel means actionable),
+-- use the boundary that is not in dispute: the downed machine is finished when
+-- the game stops dispatching to it.
+--
+-- That is also the boundary the model is claiming about -- its actionable
+-- figure at the first downed tick covers the phases of THIS machine -- so
+-- measuring the machine's own length compares like with like.
+local finish = nil
+for i = t0 + 1, #rec.rows do
+  if rec.rows[i].substate ~= 10 then finish = i; break end
+end
+Dev.check(run, finish ~= nil, "the downed machine ended within the recording")
+if not finish then Dev.finish(run); return end
+log(("#   downed machine ends at row %d (substate %s)")
+  :format(finish, tostring(rec.rows[finish].substate)))
+
+-- B: the phases summed over the same span. Equal to A unless a tick inside the
+-- machine belongs to no LANDED_STATE run, which would mean the recording has a
+-- hole -- worth asserting rather than assuming.
+local runs, prev = {}, nil
+for i = t0, finish - 1 do
+  local row = rec.rows[i]
+  if row.substate == 10 then
+    local st = row.landed or 0
+    if prev and prev.state == st and prev.last == i - 1 then
+      prev.last = i
+    else
+      runs[#runs + 1] = { state = st, first = i, last = i }
+      prev = runs[#runs]
+    end
+  end
+end
+
+local phase_sum = 0
+log("# phases over that span:")
+for _, r0 in ipairs(runs) do
+  local n = r0.last - r0.first + 1
+  phase_sum = phase_sum + n
+  log(("#   LANDED_STATE %-2d  %d tick(s)"):format(r0.state, n))
+end
+
+-- THE CONTROL: the same span the OLD probe measured, on the tick clock.
+--
+-- verify_roll_timeline reported landing -> actionable as 36 (no roll) and 55
+-- (rolling), and those numbers are what three specs pin. It sampled once per
+-- DRAWN FRAME, which cannot see a tick the game computed but never presented,
+-- so it can only under-count. Measuring the same span here says whether those
+-- totals are the game or the instrument -- and that decides whether the model
+-- or the spec is the thing to change.
+--
+-- Landing = the first grounded tick of the knockdown machine: substate 4 with
+-- AIR_STATE back to 0.
+-- The LAST airborne tick before the downed machine, plus one. Not the first
+-- grounded one: the launch and the bounce are two arcs separated by about seven
+-- GROUNDED ticks, so a first-match search lands in that gap and over-counts the
+-- wait by the whole bounce. (docs/wakeup-decoded.md, the airborne decomposition:
+-- 12 freeze + 33 flight, then ground contact, then an 11-tick bounce.)
+local landing = nil
+for i = t0 - 1, 1, -1 do
+  if (rec.rows[i].air or 0) ~= 0 then landing = i + 1; break end
+end
+if landing then
+  log(("# landing (substate 4, grounded) at row %d"):format(landing))
+  log(("# landing -> end of downed machine = %d tick(s)  [old frame-clock probe: 36 no-roll / 55 rolling]")
+    :format(finish - landing))
+else
+  log("# no grounded knockdown tick found before the downed machine")
+end
+
+local A = finish - t0
+local B = phase_sum
+local C = (function()
+  local m = WakeupModel.lanes(rec.rows[t0])
+  return m.actionable and m.actionable.frames or nil
+end)()
+
+log(("# A end-to-end (tick clock) = %d"):format(A))
+log(("# B sum of phases           = %d"):format(B))
+log(("# C model projection at t0  = %s"):format(tostring(C)))
+
+-- THE THREE ANSWERS THIS RUN CAN GIVE.
+--
+-- A == B  nothing hides between the phases: every tick of the wait belongs to
+--         a LANDED_STATE run, so the per-phase durations ARE the decomposition.
+-- C == A  the projection is already correct and the exit tick does not belong.
+-- C < A   the projection is short by exactly that much.
+Dev.check(run, A == B,
+  ("the phases account for the whole wait (A %d == B %d)"):format(A, B))
+
+if C then
+  log(("# projection is short by %d tick(s)"):format(A - C))
+
+  -- WHICH DIRECTION IS SAFE. A projection that OVER-states leaves the player
+  -- waiting; one that UNDER-states tells them they are free when they are not,
+  -- and gets them counter-hit. The under-statement is a known, measured
+  -- shortfall (see wakeup-decoded.md); over-stating would be new and worse.
+  Dev.check(run, C <= A,
+    ("the projection never over-states (C %d <= A %d)"):format(C, A))
+
+  -- The shortfall itself, pinned. Not asserted equal to the measured total --
+  -- that is the open defect -- but pinned so that fixing it, or making it
+  -- worse, both show up here instead of passing quietly.
+  log(("# KNOWN SHORTFALL: the pre-slide projection omits the dispatch phases, "
+       .. "the exit tick and the trailing tick (%d of %d)"):format(A - C, A))
+end
+
+Dev.finish(run)

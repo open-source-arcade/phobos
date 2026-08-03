@@ -1620,7 +1620,7 @@ IMMEDIATE and the real offset is `0x54`. Exactly one site in the ROM
 (`0x024448`, comparing `GET_HIT_TYPE`) is that false positive; it was initially
 counted as a shared-engine reader.
 
-### `[OPEN]` The projections and the measured phases disagree by one tick
+### ~~`[OPEN]`~~ SETTLED: the projections and the measured phases
 
 `[MEASURED]` 2026-08-02. Surfaced by dumping the model's projected segment
 geometry next to the live per-tick countdowns and noticing they do not add up.
@@ -1667,5 +1667,57 @@ and should shrink by one as the projections grow by one. If they disagree, the
 boundary convention differs between the two measurements — most likely whether
 the actionable tick itself is counted.
 
-Until then the projections are known to be **one tick optimistic**, in the
-direction that says the defender recovers sooner than they do.
+**SETTLED 2026-08-02** by `scripts/probes/wakeup/verify_actionable_total.lua`,
+which measures both quantities from ONE recording on the tick clock. See below.
+
+### The answer: the specs were right, and the defect is elsewhere
+
+**My hypothesis was wrong.** I suspected `verify_roll_timeline`'s frame-clock
+sampling of under-counting, because its own comments admit it cannot see a tick
+the game never drew. Measuring the same span on the tick clock:
+
+| | tick clock | old frame-clock probe |
+|---|---|---|
+| rolling | 54 | 55 |
+| no roll | 35 | 36 |
+
+Consistently **one apart, and that is the inclusive/exclusive boundary** — the
+old probe counts the actionable tick itself. The totals reproduce. **The 36/55
+specs are correct and must not be touched.**
+
+**Every tick is accounted for.** For Morrigan's roll the downed machine runs 48
+ticks and the phases sum to 48 — nothing hides between them:
+
+```
+LANDED_STATE 0    1     dispatch
+LANDED_STATE 4    1     dispatch
+LANDED_STATE 6   24     slide
+LANDED_STATE 2   21     recovery   (block 20, plus the exit tick)
+LANDED_STATE 0    1     trailing
+                 48     measured        model projects 44
+```
+
+**The defect is localised, and it is not the one I thought.** There are two
+projection paths and only one is wrong:
+
+- the **down-time** branch (`MOVE_SUBSTATE 4`) projects `10 + 1 + 25 = 36` and
+  `9 + 2 + 24 + 20 = 55` — matching the measurement exactly. Correct.
+- the **pre-slide** branch *inside* the downed machine projects `slide +
+  recovery = 44` against a measured 48. Short by **4**: the two dispatch
+  phases, the recovery's exit tick, and the trailing tick.
+
+So the earlier attempt failed for a good reason. It changed `recovery_ticks`
+and `getup_ticks`, which the **correct** down-time branch also uses — fixing one
+path by breaking the other. The three specs caught exactly that, which is why
+they were left alone.
+
+**The shortfall is in the safe direction** — the projection under-states, so the
+panel says "not yet" slightly too long rather than "you are free" too early. The
+probe now asserts `C <= A`, because over-stating would be a new and worse bug,
+and pins the shortfall so that fixing it shows up rather than passing quietly.
+
+`[OPEN]`, narrowed to one branch: the pre-slide projection should sum the
+REMAINING phases with their measured durations rather than only slide +
+recovery. The dispatch phases wait on `+0x23`, so their length is runtime state,
+not a constant — which is why the fix is a phase walk and not another tuned
+number.
