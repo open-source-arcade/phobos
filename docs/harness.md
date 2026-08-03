@@ -397,6 +397,43 @@ silent about that, and the only live symptom is a run that never reaches its
 marker. One `pcall` with a stubbed `gui` reports it in a second — 280 seconds
 was the alternative.
 
+### Looking at a knockdown in detail `[MEASURED 2026-08-03]`
+
+```bash
+VSAV_ROLL_CHAR=morrigan lemalta test --alongside \
+  --lua scripts/probes/wakeup/record_wakeup_detail.lua \
+  --log wakeup_detail-morrigan-roll.log --marker DETAIL_DONE --timeout 250
+
+python3 tools/timeline.py scripts/probes/wakeup/wakeup_detail-morrigan-roll.ndjson
+python3 tools/timeline.py <the .ndjson> --html docs/wakeup-timeline.html
+python3 tools/timeline.py <the .ndjson> --check "0 -> 4x1 -> 6x24 -> 2x21 -> 0"
+```
+
+`Observers.WAKEUP_FULL` records every column the map names — the countdowns on
+the ROM's decrement ladder, the real Status 2, the +0x023 cue, X velocity, and
+the game's own input words. **`WAKEUP` is frozen** and a spec fails if anyone
+widens it: eleven probes pass it and several have numbers pinned to live
+measurements.
+
+**`--check` is what makes the picture trustworthy.** It derives the downed
+`LANDED_STATE` run-lengths and asserts them against the table in
+`docs/wakeup-decoded.md`, which was measured by a *different* probe. A view that
+cannot be checked against an independent measurement is the "accurate but I
+can't trust it" problem in a nicer font. It has already earned itself: it caught
+that the cast-wide table omits the trailing tick its own per-phase section
+records.
+
+**Two ways to write a check here that encodes the wrong claim**, both hit:
+
+- *"every new column must move."* `+0x022` is an X displacement present only in
+  some move code, and `+0x023` is the exit condition only for the phases that
+  watch it — it moves for Morrigan (timer kind) and holds still for Zabel
+  (animation kind, exits on `ANIM_NEW_FLAG`). Demanding a specific byte move is
+  a claim about the character; what proves the READ is that **two of the four
+  bytes in the `0x020..0x023` longword move**.
+- *"a constant column is a wrong offset."* Often it is. Report the held VALUE
+  too — a frozen `0` and a frozen `0x40` say different things.
+
 ## 4. `spec.rollout` samples per FRAME unless you ask otherwise
 
 `spec.rollout{watch=…}` fires `collect` once per **step**, i.e. once per

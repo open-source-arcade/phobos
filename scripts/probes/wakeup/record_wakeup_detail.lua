@@ -147,7 +147,13 @@ end
 -- The input words MUST move: this sweep drives P1 into a roll, so the game's
 -- own view of the pad cannot be constant. A frozen in_held is the difference
 -- between recording what the GAME saw and recording nothing.
-local MUST_MOVE = { status2 = true, cue = true, x_vel = true, x_acc = true,
+-- `cue` (+0x023) is NOT here, and that is a correction. It moved for Morrigan
+-- and held still for Zabel, and both are right: +0x023 is the exit condition
+-- only for the phases that WATCH it (Q-Bee's roll recovery, the get-ups of
+-- Victor/Felicia/Q-Bee). Zabel's roll is the ANIMATION kind and exits on
+-- ANIM_NEW_FLAG instead, so a constant cue is his mechanism, not a bad offset.
+-- Demanding it move encoded a claim about the character rather than the read.
+local MUST_MOVE = { status2 = true, x_vel = true, x_acc = true,
                     in_held = true, in_pressed = true }
 local frozen = {}
 for _, k in ipairs(still) do if MUST_MOVE[k] then frozen[#frozen + 1] = k end end
@@ -157,10 +163,18 @@ Dev.check(run, #frozen == 0,
     :format(#frozen > 0 and table.concat(frozen, ", ") or "none"))
 
 -- The longword check that licenses the paragraph above.
-Dev.check(run, spread("anim_t") > 1 and spread("anim_new") > 1 and spread("cue") > 1,
-  ("+0x020..0x023 is one longword and three of its four bytes move, so the "
-   .. "read lands on it (anim_t %d, anim_new %d, cue %d distinct)")
-    :format(spread("anim_t"), spread("anim_new"), spread("cue")))
+-- AT LEAST TWO of the four bytes, not three named ones. The longword read is
+-- what is being checked; which of its bytes carry signal is per-character and
+-- naming them turns a wiring check into a mechanism claim.
+local moving = 0
+for _, k in ipairs({ "anim_t", "anim_new", "anim_b2", "cue" }) do
+  if spread(k) > 1 then moving = moving + 1 end
+end
+Dev.check(run, moving >= 2,
+  ("+0x020..0x023 is one longword and %d of its four bytes move, so the read "
+   .. "lands on it (anim_t %d, anim_new %d, anim_b2 %d, cue %d distinct)")
+    :format(moving, spread("anim_t"), spread("anim_new"),
+            spread("anim_b2"), spread("cue")))
 
 -- THE MODEL STREAM, carrying the lanes rather than a count of them.
 local claims, with_lanes = 0, 0

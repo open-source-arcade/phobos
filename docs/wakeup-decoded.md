@@ -865,6 +865,29 @@ simulating it with phase 0's constants gives the tick count exactly.
 
 Fifteen runs, tick clock, no tolerance. Every one matched.
 
+**THIS TABLE OMITS THE TRAILING TICK** `[MEASURED 2026-08-03]`. Every one of
+these chains ends with `LANDED_STATE` returning to 0 for one tick before the
+machine hands back, and none of the rows below shows it. The same trailing tick
+is recorded in this document's own per-phase breakdown further down (§ the
+actionable total), where Morrigan reads `0/1, 4/1, 6/24, 2/21, 0/1 = 48` — so
+the two sections disagree with each other, and the more detailed one is right.
+
+Re-measured with `record_wakeup_detail.lua` and checked with
+`tools/timeline.py --check`, which derives these run-lengths from a recording
+and asserts them:
+
+```
+morrigan   0 -> 4 -> 6x24 -> 2x21 -> 0
+zabel      0 -> 4 -> 6x20 -> 2x16 -> 0
+bulleta    0 -> 2 -> 4x24 -> 6x5  -> 0
+```
+
+Three characters, three different phase layouts (Morrigan slides in 6, Bulleta
+in 4), all with the trailing tick. **The remaining twelve rows have not been
+re-measured** — add ` → 0` to a row only after running that character, because
+the table already shows Bishamon ending `6×28` and Demitri `4×24`, and those may
+be real differences rather than the same omission. `[OPEN]`
+
 | char | slide | kind | phase | `LANDED_STATE` while downed |
 |---|---|---|---|---|
 | Bulleta | 24 | physics | 4 | `0 → 2 → 4×24 → 6×5` |
