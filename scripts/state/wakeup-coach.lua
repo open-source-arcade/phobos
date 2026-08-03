@@ -146,10 +146,18 @@ function WakeupCoach.observe(player)
               and vsav.publishedlanes(player, 8) or nil
 
   return {
-    -- 4 is the knockdown reaction, 10 the downed/get-up machine. Both are
-    -- "on the floor" as far as a player is concerned, and the window they are
-    -- being judged on runs across the pair.
-    downed     = (substate == 4 or substate == 10),
+    -- SUB-STATE 10 ONLY -- the downed/get-up machine. Not 4.
+    --
+    -- 4 is the knockdown REACTION, and it spans the airborne launch and the
+    -- bounce before the body is on the floor. The model's actionable figure
+    -- there covers that flight, which does not decrement one per tick, so
+    -- `now + remaining` is not constant across it: pinning the boundary during
+    -- 4 fixed it ~50 ticks too early and every later answer disagreed. Measured
+    -- as drift 42 on one knockdown, by the counter that exists for exactly this.
+    --
+    -- 10 is also the window a wakeup trainer is about: the roll, the get-up, and
+    -- the reversal the player is trying to time.
+    downed     = (substate == 10),
     actionable = pub and pub.actionable and pub.actionable.frames or nil,
     pressed    = WakeupCoach.pressed_now(player),
   }
