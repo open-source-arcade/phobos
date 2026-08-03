@@ -173,6 +173,42 @@ longer than ~4 s crosses it, and plain subtraction gives `-241` instead of `16`.
 
 ---
 
+### Macros are frame-keyed, and inputs cannot be per-tick `[MEASURED 2026-08-03]`
+
+Same trap, one layer down, and it decides what a scenario can promise.
+
+Macro rows are indexed by the **emulated frame** (`pos = frame - s_baseFrame`,
+`MacroUpdate`) and inputs are staged into the input ring per frame
+(`injectRow(frame + i, ...)`). Above `game_speed` 0 a frame computes one or two
+logic ticks, so **the same rows replayed at a different speed land on different
+game time** — a reversal recorded on the tick after wakeup arrives early or
+late.
+
+**Keying the playhead to ticks does not fix it.** A frame that computes two
+ticks stages exactly ONE input block, so both ticks receive the same input
+whatever the playhead counts. Tick-keying corrects the duration while dropping
+or repeating rows; it cannot make replay tick-exact. True per-tick input needs
+the game's own input read hooked per tick — `memory.hookexec` exists now, but
+that is a different mechanism from the macro system.
+
+So a take only reproduces at **the speed it was recorded at**. That is now
+enforced rather than assumed: macro file v5 stores a timing key, and
+
+```lua
+macro.timing_mismatch()          -- true when the machine is in another regime
+require('scripts.state.macro-timing').mismatch()   -- ...and why, in words
+```
+
+Key 0 means "the take said nothing" — every macro from before v5 — and cannot
+disagree with anything. `scripts/state/macro-timing.lua` encodes `game_speed + 1`
+because **0 is reserved and speed 0 is the harness default**; encoding it
+directly would make every macro recorded at normal speed look unkeyed and the
+check would never fire.
+
+Related, and wrong in the UI until now: a macro row's `drawn` flag is the
+**host's** `bDraw`, not the game's frameskip. Two different mechanisms that do
+not have to agree.
+
 ## 4. `spec.rollout` samples per FRAME unless you ask otherwise
 
 `spec.rollout{watch=…}` fires `collect` once per **step**, i.e. once per
