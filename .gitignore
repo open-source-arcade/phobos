@@ -25,6 +25,10 @@
 # only what a reducer distills from them is (e.g. dev-scripts/css_grid_map.lua).
 *.log
 *.ndjson
+# ...and savestates a probe drops beside itself. playground_hold_knockdown
+# writes one to pin a frame for photographing; it is scratch, and an untracked
+# file sitting in the tree is how someone else's commit sweeps it up.
+scripts/probes/**/*.fs
 logs/
 
 # --- generated and cached ----------------------------------------------------
