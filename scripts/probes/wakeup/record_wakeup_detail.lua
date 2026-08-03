@@ -48,7 +48,9 @@ local mode = (os.getenv("VSAV_WAKEUP_MODE") or "roll"):lower()
 
 local run = Dev.begin{
   title = "one knockdown, every column, per tick",
-  log = ("wakeup_detail-%s-%s.log"):format(slug, mode), marker = "DETAIL_DONE",
+  log = ("wakeup_detail-%s-%s-%s.log"):format(
+          slug, mode, (os.getenv("VSAV_DOWNED") or "p1"):lower()),
+  marker = "DETAIL_DONE",
   savestate = want,
   streams = true,
   require = { in_match = true },
@@ -63,22 +65,56 @@ end
 local P1, P2 = MemoryMap.P1_BASE, MemoryMap.P2_BASE
 local P = MemoryMap.Player
 
-local p2_toward = (memory.readword(P2 + P.X_POS) > memory.readword(P1 + P.X_POS))
-                  and 4 or 6
+-- WHICH SIDE ENDS UP ON THE FLOOR. VSAV_DOWNED=p1|p2, default p1 unchanged --
+-- see Scenario.sides() for why the default must not move.
+--
+-- The three things that have to swap TOGETHER are the recorded base, the input
+-- plan's roles, and the facing. Swapping two of the three walks the attacker
+-- away and the run passes having measured nothing.
+local S = Scenario.sides()
+local toward = Scenario.toward_downed(S)
+
 local APPROACH, HORIZON = 30, 160
 local plan = {}
-for i = 1, APPROACH do plan[i] = Scenario.row{ p2 = { dir = p2_toward } } end
+for i = 1, APPROACH do
+  plan[i] = Scenario.row{ [S.attacker_key] = { dir = toward } }
+end
 for i = 1, HORIZON do
-  local p1 = (mode == "roll" and i > 12)
-             and { dir = p2_toward, lp = (i % 2 == 0) } or nil
+  local rolling = (mode == "roll" and i > 12)
+                  and { dir = toward, lp = (i % 2 == 0) } or nil
   plan[APPROACH + i] = Scenario.row{
-    p1 = p1, p2 = { dir = i < 4 and 2 or 5, hk = i < 4 },
+    [S.downed_key]   = rolling,
+    [S.attacker_key] = { dir = i < 4 and 2 or 5, hk = i < 4 },
   }
 end
 
-local rec = Recorder.open{ run = run, base = P1,
+-- THE SAVESTATES ARE NOT MIRROR MATCHES, and assuming they were would produce
+-- a confidently mislabelled artifact.
+--
+-- Every state is P1 = the roster character, P2 = Morrigan
+-- (scripts/probes/css/css_make_savestate.lua: "P2 = Morrigan -- the default P2
+-- cursor position, so P2 costs zero taps every round"). Only the MORRIGAN state
+-- is a mirror.
+--
+-- So VSAV_DOWNED=p2 with VSAV_ROLL_CHAR=zabel would record MORRIGAN's wakeup
+-- into a file named for Zabel, and every number taken from it would be wrong
+-- while looking perfectly reasonable. Refuse instead.
+local downed_char   = memory.readbyte(S.downed + P.CHAR_ID)
+local attacker_char = memory.readbyte(S.attacker + P.CHAR_ID)
+log(("# downed side %s: char_id %d ; attacker: char_id %d")
+  :format(S.label, downed_char, attacker_char))
+Dev.check(run, S.label == "p1" or downed_char == attacker_char,
+  ("VSAV_DOWNED=p2 needs a MIRROR savestate -- every state is P1=<char>, "
+   .. "P2=Morrigan, so studying P2 here would record char_id %d while the run "
+   .. "is named for char_id %d. Use VSAV_ROLL_CHAR=morrigan, or make a "
+   .. "vsavj_p2_<char> state first."):format(downed_char, attacker_char))
+if not (S.label == "p1" or downed_char == attacker_char) then
+  Dev.finish(run); return
+end
+
+local rec = Recorder.open{ run = run, base = S.downed,
                            observers = Observers.WAKEUP_FULL,
-                           name = ("%s_%s"):format(slug, mode) }
+                           name = ("%s_%s_%s"):format(slug, mode, S.label) }
 rec:start()
 local r = rec:rollout{ steps = APPROACH + HORIZON, inputs = plan }
 rec:stop()
@@ -190,7 +226,7 @@ for _, row in ipairs(rec.rows) do
       lens[li]   = l.frames or false   -- never 0: that reads as "over already"
       pend[li]   = l.pending and true or false
     end
-    run.streams:emit(("%s_%s.model"):format(slug, mode), {
+    run.streams:emit(("%s_%s_%s.model"):format(slug, mode, S.label), {
       tick = row.tick, tick_abs = row.tick_abs,
       phase = m.phase, span = m.span,
       handler_known = m.handler_known,

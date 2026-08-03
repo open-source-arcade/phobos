@@ -434,6 +434,27 @@ records.
 - *"a constant column is a wrong offset."* Often it is. Report the held VALUE
   too — a frozen `0` and a frozen `0x40` say different things.
 
+### Every savestate is `P1 = the character, P2 = Morrigan` `[MEASURED 2026-08-03]`
+
+Not a mirror match. `scripts/probes/css/css_make_savestate.lua` picks Morrigan
+for P2 deliberately — it is where the P2 cursor already sits, so it costs zero
+taps per round — and the filename only names the P1 side.
+
+**The trap:** studying the P2 side of `vsavj_p1_zabel.fs` records *Morrigan*,
+while the log, the artifact name and `Dev.begin`'s filename-derived precondition
+all say Zabel. Every number taken from it would be wrong and plausible.
+
+`VSAV_DOWNED=p1|p2` (`Scenario.sides()`) switches which side the wakeup probes
+put on the floor, and `record_wakeup_detail.lua` **refuses** `p2` unless the two
+char ids match — so it works on the Morrigan state and stops on the other
+fourteen. Studying another character on the P2 side needs a `vsavj_p2_<char>`
+set, which does not exist; the generator is symmetric
+(`CharSelect.request(p1_id, p2_id)`), so making one is emulator time, not design.
+
+**Default `p1`, unchanged.** Probes have numbers pinned to live measurements, and
+moving what they record by default would move those numbers — after which the
+specs get "fixed" to agree and the measurement becomes a tautology.
+
 ## 4. `spec.rollout` samples per FRAME unless you ask otherwise
 
 `spec.rollout{watch=…}` fires `collect` once per **step**, i.e. once per

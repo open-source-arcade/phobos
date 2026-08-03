@@ -118,6 +118,54 @@ function Scenario.toward()
   return (memory.readword(ATK + P.X_POS) <= memory.readword(DEF + P.X_POS)) and 6 or 4
 end
 
+-- WHICH SIDE ENDS UP ON THE FLOOR, for the wakeup probes.
+--
+-- TWO CONVENTIONS LIVE IN THIS REPO AND THEY DISAGREE ON PURPOSE. The battery
+-- scenarios above use ATK = P1 / DEF = P2, kept so their definitions port
+-- across unchanged. The WAKEUP probes do the opposite: they drive P2 as the
+-- attacker so the knocked-down side is P1, which is the side a savestate's
+-- filename names and the side Dev.begin derives its character precondition
+-- from. Neither is wrong; naming them is what stops the next reader assuming
+-- one.
+--
+-- VSAV_DOWNED picks which side the wakeup probes put on the floor.
+--
+-- DEFAULT p1, DELIBERATELY UNCHANGED. Several probes have numbers pinned to
+-- live measurements -- verify_actionable_total asserts per tick against
+-- `finish - i`, and wakeup_model_spec pins 38 and 57. Moving what they record
+-- by default would move those numbers, and the specs would then be "fixed" to
+-- agree, which is how a measurement quietly becomes a tautology.
+--
+-- The savestates are MIRROR MATCHES (P1 and P2 are the same character), which
+-- is why either side can be studied without a new state and without the
+-- filename-derived precondition becoming a lie.
+function Scenario.sides()
+  local want = (os.getenv("VSAV_DOWNED") or "p1"):lower()
+  local downed_p1 = (want ~= "p2")
+  return {
+    downed       = downed_p1 and P1 or P2,
+    attacker     = downed_p1 and P2 or P1,
+    downed_key   = downed_p1 and "p1" or "p2",
+    attacker_key = downed_p1 and "p2" or "p1",
+    -- For log and artifact names. A recording of the other side that lands on
+    -- the same filename destroys the evidence it was meant to add -- this
+    -- project has already lost captures twice that way, once to a missing
+    -- character and once to a missing mode.
+    label        = downed_p1 and "p1" or "p2",
+  }
+end
+
+-- Which numpad direction walks the ATTACKER toward the DOWNED side, for a
+-- sides() assignment rather than the battery's fixed one.
+--
+-- Reversing the roles without reversing this is the failure worth naming: the
+-- attacker walks AWAY, nothing connects, and the run reports a clean pass
+-- having measured a knockdown that never happened.
+function Scenario.toward_downed(s)
+  return (memory.readword(s.attacker + P.X_POS)
+          <= memory.readword(s.downed + P.X_POS)) and 6 or 4
+end
+
 local function gap_of(row) return math.abs(row.atk_x - row.def_x) end
 
 -- Everything a gate is allowed to read, derived from the RECORDING.
