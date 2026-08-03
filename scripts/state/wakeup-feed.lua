@@ -23,6 +23,7 @@
 ]]
 local WakeupModel = require 'scripts.state.wakeup-model'
 local MemoryMap   = require 'scripts.state.memory-map'
+local Frameskip   = require 'scripts.state.frameskip'
 
 local WakeupFeed = {}
 
@@ -64,6 +65,30 @@ local function observe(base)
   }
 end
 
+-- WHICH OF THE TICKS AHEAD WILL NEVER BE DRAWN.
+--
+-- Read here rather than in the panel for the same reason the lane rules are:
+-- it is a rule about the GAME (a 32-bit pattern indexed by the tick counter),
+-- and it already exists, specced, in scripts/state/frameskip.lua. The panel
+-- gets an answer, not a second implementation to keep in agreement.
+--
+-- Bounded at 32 because that is the pattern's period AND the width the panel
+-- stores; past it the honest answer is "no claim", which `skip_span` carries.
+local SKIP_HORIZON = 32
+
+local function skips_ahead(extent)
+  if not (extent and extent > 0) then return nil, 0 end
+  local speed = memory.readbyte(Frameskip.SPEED_ADDR)
+  local tick  = memory.readbyte(Frameskip.COUNTER_ADDR)
+  local n = extent < SKIP_HORIZON and extent or SKIP_HORIZON
+  local list = Frameskip.upcoming_skips(speed, tick, n)
+  -- nil means the speed has no known pattern. Publishing an empty list there
+  -- would claim every one of those ticks is drawn, which is a stronger
+  -- statement than "I do not know".
+  if not list then return nil, 0 end
+  return list, n
+end
+
 -- Publish both players. Call once per logic tick.
 function WakeupFeed.publish()
   if type(vsav) ~= "table" or not vsav.publishlanes then return false end
@@ -91,10 +116,16 @@ function WakeupFeed.publish()
         pending = l.pending,
       }
     end
+    -- Over the projection's own extent: shading ticks beyond what is being
+    -- claimed would decorate time the model says nothing about.
+    local skips, skip_span = skips_ahead(m.span)
+
     vsav.publishlanes{
       player = player - 1,           -- ipairs is 1-based, the panel is 0-based
       lanes  = lanes,
       span   = m.span,
+      skips      = skips,
+      skip_span  = skip_span,
       actionable = m.actionable and {
         frames = m.actionable.exact and m.actionable.frames or nil,
         exact  = m.actionable.exact,

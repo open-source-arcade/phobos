@@ -74,6 +74,48 @@ if got then
     "the actionable claim survived, exact")
 end
 
+-- 1b. THE SKIP CLAIM round-trips, and its two "nothing" cases stay distinct.
+--
+-- The panel shades ticks the game computes but never draws. An empty list and
+-- no claim at all look identical in the data and mean opposite things -- "all
+-- of these are drawn" versus "I did not look" -- so `skip_span` carries the
+-- difference and this checks it survives rather than collapsing.
+vsav.publishlanes{
+  player = 0,
+  lanes = { { label = "roll", frames = 12, kind = kinds.envelope } },
+  span = 12,
+  skips = { 1, 3, 7 }, skip_span = 12,
+}
+local sk = vsav.publishedlanes(0)
+Dev.check(run, sk ~= nil and sk.skip_span == 12,
+  ("the skip horizon survived (%s)"):format(sk and tostring(sk.skip_span)))
+Dev.check(run, sk and sk.skips and #sk.skips == 3
+               and sk.skips[1] == 1 and sk.skips[2] == 3 and sk.skips[3] == 7,
+  "the skipped offsets come back as they went in, in order")
+
+-- NO CLAIM. Publishing without skips must not read back as "everything ahead
+-- is drawn": span 0 is what says nothing was asserted.
+vsav.publishlanes{
+  player = 0,
+  lanes = { { label = "roll", frames = 12, kind = kinds.envelope } },
+  span = 12,
+}
+local nc = vsav.publishedlanes(0)
+Dev.check(run, nc ~= nil and nc.skip_span == 0 and nc.skips and #nc.skips == 0,
+  "publishing no skips reads back as NO CLAIM, not as 'none are skipped'")
+
+-- An offset past the horizon is not stored as a bit that will be read back
+-- inside a shorter span later. Out of range is dropped, not wrapped.
+vsav.publishlanes{
+  player = 0,
+  lanes = { { label = "roll", frames = 12, kind = kinds.envelope } },
+  span = 12, skips = { 0, 40, -3 }, skip_span = 8,
+}
+local oo = vsav.publishedlanes(0)
+Dev.check(run, oo and oo.skips and #oo.skips == 1 and oo.skips[1] == 0,
+  ("out-of-range offsets are dropped, not wrapped (%d kept)")
+    :format(oo and oo.skips and #oo.skips or -1))
+
 -- 2. Exactness is not taken on the caller's word. A caller claiming exact
 --    while omitting the number gets "?" rather than a zero -- rule 2.
 vsav.publishlanes{

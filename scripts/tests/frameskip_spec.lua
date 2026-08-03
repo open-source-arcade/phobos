@@ -72,3 +72,49 @@ H.test("frameskip: every table entry is a real 32-bit pattern", function()
       ("speed %d has a usable pattern (%s)"):format(speed, tostring(n)))
   end
 end)
+
+H.test("frameskip: the next N ticks can be asked which of them are drawn", function()
+  -- The timeline needs this for the region RIGHT of the playhead: a projection
+  -- runs over ticks that have not happened, and at turbo some of them will
+  -- never be shown. A reversal window can open and close inside those.
+  --
+  -- It is a lookup, not a forecast -- the pattern is a fixed mask indexed by
+  -- the counter -- so the answer for a future tick is exactly as good as the
+  -- answer for this one.
+
+  -- Speed 0 draws everything, so the list is EMPTY. Empty and nil must not be
+  -- confused: empty claims "all of these are drawn", nil claims nothing.
+  local none = FS.upcoming_skips(0, 0, 32)
+  H.assert.eq(#none, 0, "speed 0 skips none of the next 32")
+  H.assert.ok(none ~= nil, "and says so with a list, not with nil")
+
+  -- Top speed skips half of them.
+  H.assert.eq(#FS.upcoming_skips(14, 0, 32), 16, "speed 14 skips half")
+
+  -- IT AGREES WITH will_skip TICK BY TICK. Two ways to ask one question; if
+  -- they can disagree, one of them is decoration.
+  for speed = 0, 15 do
+    local list = FS.upcoming_skips(speed, 7, 32)
+    local set = {}
+    for _, off in ipairs(list) do set[off] = true end
+    for i = 0, 31 do
+      H.assert.eq(set[i] == true, FS.will_skip(speed, 7 + i),
+        ("speed %d offset %d agrees with will_skip"):format(speed, i))
+    end
+  end
+
+  -- OFFSETS ARE FROM NOW, not absolute counters. Starting the walk one tick
+  -- later must shift the answers by one, or the shading lands on the wrong
+  -- ticks -- which looks plausible and is off by a frame.
+  local a = FS.upcoming_skips(14, 0, 8)
+  local b = FS.upcoming_skips(14, 1, 8)
+  local shifted = true
+  for _, off in ipairs(b) do
+    if not FS.will_skip(14, 1 + off) then shifted = false end
+  end
+  H.assert.ok(shifted, "offsets are relative to the counter passed in")
+  H.assert.ok(#a > 0 and #b > 0, "and both windows had something to say")
+
+  -- A window of zero is empty, not an error: the caller has nothing projected.
+  H.assert.eq(#FS.upcoming_skips(14, 0, 0), 0, "a zero-length window is empty")
+end)

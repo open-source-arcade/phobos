@@ -101,6 +101,32 @@ function Frameskip.will_skip(speed, frame_counter)
   return bit_at(pattern, frame_counter % 32)
 end
 
+-- WHICH OF THE NEXT `n` TICKS WILL NOT BE DRAWN.
+--
+-- Offsets from now: 0 is this tick, 1 the next. Returns a list, empty at speeds
+-- that skip nothing, and nil when the speed has no known pattern -- nil and
+-- empty mean different things and a caller must not collapse them, since an
+-- empty list claims "all of these are drawn".
+--
+-- WHY THIS IS ANSWERABLE AT ALL: the pattern is a fixed 32-bit mask indexed by
+-- the frame counter, so a future tick's fate is a lookup, not a prediction. It
+-- is what lets the timeline shade the ticks a player will never be shown --
+-- during which a reversal window can open and close with nothing on screen.
+--
+-- The counter is the GAME's (0xFF8081), which advances once per logic tick, so
+-- the caller must pass a tick counter and not a frame count. Those differ by
+-- up to a factor of two at turbo, which is the entire reason this exists.
+function Frameskip.upcoming_skips(speed, frame_counter, n)
+  if not Frameskip.PATTERNS[speed % 16] then return nil end
+  local out = {}
+  for i = 0, (n or 0) - 1 do
+    if Frameskip.will_skip(speed, frame_counter + i) then
+      out[#out + 1] = i
+    end
+  end
+  return out
+end
+
 -- How many of the 32 ticks are skipped at this speed.
 function Frameskip.skips_per_cycle(speed)
   local pattern = Frameskip.PATTERNS[speed % 16]
