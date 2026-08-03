@@ -247,6 +247,47 @@ the window does not score a perfect reversal.
 
 → `scripts/probes/macro/verify_macro_open_regions.lua`
 
+### A policy filling an open row must aim ONE ROW AHEAD `[MEASURED 2026-08-03]`
+
+`scripts/state/fill-policy.lua` supplies input where a macro declines — live
+(decline), neutral (hold nothing), a second take, or a dummy that tech-rolls.
+All of them hit the same trap:
+
+**Filling at `macro.playhead()` presses everything exactly one frame late.**
+Two offsets compose, both pointing the same way:
+
+- `macro.playhead()` is the row the **last** frame applied, so a script reading
+  it is already one behind.
+- a `joypad.set` does **not** affect the frame it is written in —
+  `lua_joypads[]` is drained at the top of the *next* frame, before that frame's
+  block is encoded. True for both `registerbefore` and the `frameadvance`
+  coroutine style.
+
+So a policy aims at `playhead + 1`: the row its input will actually reach.
+
+**Three steps to find it, because the first two can't tell "not arriving" from
+"arriving wrong":**
+
+| step | result |
+|---|---|
+| scan the offset against a shifted baseline | no shift fits — **wrong measurement**: a one-frame-late *press* does not produce a shifted *trace* |
+| issue the same presses by hand | reproduced the baseline exactly → the input path works, the fault is yours |
+| log step number against `playhead` | raw pressed on steps 10–24, the policy filled on 11–25 |
+
+**And the dummy is NOT a wrapper around `scripts/trainers/rolling.lua`.** That
+trainer writes `ROLL_DIRECTION` in RAM and never presses anything, so wrapping
+it would bypass the input region entirely — the region would look filled while
+no input ever went through it.
+
+**Two ways a check here passes while proving nothing**, both hit before they
+were fixed: a "policy" that presses exactly what the recording pressed (of
+course it matches), and comparing two difference *counts* against a common
+baseline — both saturate, because once the character does something else every
+later frame differs whatever that something was. Compare the two runs **head to
+head**.
+
+→ `scripts/probes/macro/verify_fill_policies.lua`
+
 ### `gui.savescreenshot()` is a STUB `[ROM-free, read the source 2026-08-03]`
 
 ```c
