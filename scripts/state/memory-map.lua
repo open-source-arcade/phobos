@@ -458,8 +458,36 @@ MemoryMap.Player = {
   -- isolated hit of all six Demitri normals. See docs/move-record-notes.md.
   -- (That measurement is immune to the run-ahead double-firing described at
   -- ExecHooks: zero fires stays zero under any multiplier.)
-  RENDA_WINDOW           = 0x15E, -- byte ~= 0 opens the accumulation branch
+  -- A WORD, not a byte. Corrected 2026-08-03 from the ROM: the decrement
+  -- ladder does `tst.w`/`subq.w` at 0x0224A0, the reader at 0x01829E is
+  -- `tst.w`, and every immediate writer is a `move.w` (#$7FFF at 0x023532,
+  -- 0x023570, 0x02377A and six more; #$200 at 0x04365E, 0x047EDA).
+  --
+  -- This said `byte`, which is not a harmless mislabel: a byte read returns the
+  -- HIGH half, so anything under 0x100 -- i.e. almost the entire countdown --
+  -- reads as 0. Any consumer using readbyte here was silently wrong.
+  --
+  -- The values are also much larger than "window" suggests (512 to 32767), so
+  -- treat the name as the ROM's framing rather than a duration. [OPEN]
+  RENDA_WINDOW           = 0x15E, -- WORD ~= 0 opens the accumulation branch
   RENDA_COUNTER          = 0x161, -- byte, running total RENDA_STEP is added into
+  -- The accumulator's LIFETIME, decoded 2026-08-03. Reloaded to 0xF0 (240) at
+  -- 0x0182BC every time RENDA_COUNTER is added to, and when it reaches 0 the
+  -- ladder clears RENDA_COUNTER at 0x0224C0. Distinct from RENDA_WINDOW, which
+  -- gates whether accumulation happens at all -- hence "decay", not "timer".
+  RENDA_DECAY_TIMER      = 0x162, -- byte
+  -- On the same ladder at 0x02248C, where Ghidra names it "Block-Stun Timer".
+  -- Written as 14 at 0x023960, in the same straight-line block that enters the
+  -- block sub-state (MOVE_SUBSTATE = 2); cleared on the get-hit path.
+  --
+  -- TWO THINGS NOT TO RESTATE WITHOUT MEASURING. The wiki says this runs 11
+  -- ticks regardless of strength; the ROM writes 14, and 11 is exactly the
+  -- length of pushback curve 0 -- a coincidence suspicious enough to re-measure
+  -- rather than repeat. And nothing in the sub-state machine READS it to leave
+  -- block: its only readers are this ladder and twenty guard-cancel/special
+  -- gates, so "the countdown to actionable" is not supported. It is the window
+  -- guard cancels stay open for, which merely coincides with block-stun. [OPEN]
+  BLOCK_STUN_TIMER       = 0x158, -- byte
   -- Live distance to the opponent. Annotated "Distance from Opponent" and read
   -- by the proximity-normal dispatch (see MemoryMap.ProximityDispatch) as
   -- `cmp.w 0x130(a6),Dn` against a per-character threshold. Unsigned.
@@ -473,13 +501,40 @@ MemoryMap.Player = {
   -- `move.b 0x123(a6),d0 / andi.w #3,d0 / move.b d0,0x103(a6)`. So whatever
   -- selects Zabel's standing-normal variant ultimately comes from here.
   -- Unannotated and unidentified. [OPEN]
-  -- Edge-detected input, computed at 0x02218E each tick: +0x126 is what was
-  -- PRESSED this tick, +0x128 what was released. Note the facing-left remap
-  -- documented there -- the low two attack bits are swapped through a table
-  -- at 0x0221C8 -- so a bit pattern is a stable key for "which attack" but
-  -- is NOT a reliable button LABEL without decoding that remap. [OPEN]
-  INPUT_PRESSED          = 0x126, -- word
-  INPUT_RELEASED         = 0x128, -- word
+  -- Input, as the GAME sees it. Big-endian words whose HIGH byte is buttons and
+  -- LOW byte is directions -- which is why the ROM's two masks everywhere are
+  -- 0x7700 (buttons) and 0x000F (directions).
+  --
+  --   +0x122  HELD this tick, facing-normalised
+  --   +0x124  held last tick (the edge detector's `prev`)
+  --   +0x126  PRESSED this tick   = 0x122 AND NOT 0x124   (0x0221B4)
+  --   +0x128  RELEASED this tick  = 0x124 AND NOT 0x122   (0x0221C2)
+  --
+  -- BIT LAYOUT, decoded 2026-08-03 from the port reads at 0x008EE4/0x008EFE and
+  -- Cps2FightingInputList (fbneo-rr d_cps2.cpp):
+  --
+  --   bit 0 BACK   bit 1 FORWARD   bit 2 Down   bit 3 Up
+  --   bit 8 LP     bit 9 MP        bit 10 HP
+  --   bit 12 LK    bit 13 MK       bit 14 HK
+  --   bits 4-7, 11, 15 unused -- the meaningful payload is `raw & 0x770F`
+  --
+  -- THE REMAP AT 0x0221C8 IS THE DIRECTION BITS, NOT THE ATTACK BITS. This
+  -- comment said "the low two attack bits are swapped", which was wrong on both
+  -- counts: `andi.w #3` at 0x022198 masks the low two bits of the WORD, i.e.
+  -- the direction byte, and Ghidra's own name for the routine is
+  -- Input_ApplyFacingToDirection. The attack bits (0x7700) are never touched.
+  --
+  -- The remap makes the field MORE readable, not less: the table is 00 02 01 03
+  -- (a bit0<->bit1 swap) applied on one facing only, so post-remap bit 1 is
+  -- FORWARD and bit 0 is BACK on BOTH sides, always. Corroborated independently
+  -- by Jump_StartUp (0x027A50) selecting its kinematics entry from `0x123 & 3`
+  -- with btst #1 -> the forward entry.
+  --
+  -- So label these forward/back, NEVER left/right: they are already
+  -- facing-normalised, and left/right would be wrong on one side.
+  INPUT_HELD             = 0x122, -- word, this tick's stick+buttons
+  INPUT_PRESSED          = 0x126, -- word, rising edge
+  INPUT_RELEASED         = 0x128, -- word, falling edge
   TECHHIT_INPUT_STATE    = 0x123, -- byte, low 2 bits feed NORMAL_VARIANT_SELECT
   -- Punch-vs-kick discriminator on the FUSED proximity dispatch sites (Zabel's
   -- and Lilith's dash attacks): zero selects base 0, nonzero base 6, so one

@@ -171,7 +171,8 @@ H.test("observers: WAKEUP_FULL adds the columns nobody was recording", function(
   --   x_vel    the roll SLIDE is an X motion and neither X field was recorded
   --   invuln   defined in `block`, which was never in a wakeup set
   for _, k in ipairs({ "status2", "cue", "anim_b2", "x_vel", "x_acc",
-                       "invuln", "pushback", "red" }) do
+                       "invuln", "pushback", "red",
+                       "in_held", "in_pressed", "in_released" }) do
     ok(keys[k], "WAKEUP_FULL includes " .. k)
   end
 end)

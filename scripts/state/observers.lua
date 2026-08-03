@@ -335,6 +335,54 @@ Observers.define{
   },
 }
 
+Observers.define{
+  id = "stun",
+  about = "the per-tick decrement ladder at 0x02246E (Reduce_Player_Timers)",
+  fields = {
+    -- Every one of these is a genuine COUNTDOWN -- the ladder tests each and
+    -- subtracts one, with no shared gate, so a value here is ticks remaining.
+    --
+    -- The ladder is EIGHTEEN fields, not the eight this project had listed, and
+    -- a hitfreeze guard at 0x0224C4 skips three of the later ones while
+    -- hit-stop runs. These are the ones a wakeup study wants.
+    { key = "throw_inv",  at = "THROW_INVULN_TIMER", size = 1 },
+    { key = "blockstun",  at = "BLOCK_STUN_TIMER",   size = 1 },
+    { key = "techhit",    at = "TECH_HIT_TIMER",     size = 1 },
+    -- A WORD. Read as a byte it returns the high half, so almost the whole
+    -- countdown reads as 0 -- see memory-map.lua.
+    { key = "renda_win",  at = "RENDA_WINDOW",       size = 2 },
+    { key = "renda_dec",  at = "RENDA_DECAY_TIMER",  size = 1 },
+    -- NOT +0x160. Its mechanism is decoded -- a countdown index into the table
+    -- at 0x028AC0 driving a per-frame X jitter (+0x10C) during hit-stop -- but
+    -- NO writer anywhere in the image sets it non-zero, so a column for it
+    -- would read 0 forever. A mystery number that never moves is worse than no
+    -- column. [OPEN]: watch 0xFF8560/0xFF8960 for writes across a full match;
+    -- if none fire, it is vestigial and stays out.
+  },
+}
+
+Observers.define{
+  id = "input",
+  about = "what the GAME saw the player press, not what a probe asked for",
+  fields = {
+    -- Until now the only input in a tape was Tape:press() -- what the PROBE
+    -- requested. These are the game's own words, computed at 0x02218E every
+    -- tick, so a reversal attempt appears in the same tape as the countdown it
+    -- was aimed at and the two can be compared without joining anything.
+    --
+    -- HELD as well as the two edges: the edges alone cannot say "still holding
+    -- down-back", and holding is most of what a defender does on wakeup.
+    --
+    -- Big-endian words, high byte buttons and low byte directions; the payload
+    -- is `raw & 0x770F` and post-remap bit 1 is FORWARD, bit 0 BACK, on both
+    -- sides. See memory-map.lua at INPUT_HELD for the full layout and for why
+    -- these are labelled forward/back rather than left/right.
+    { key = "in_held",     at = "INPUT_HELD",     size = 2 },
+    { key = "in_pressed",  at = "INPUT_PRESSED",  size = 2 },
+    { key = "in_released", at = "INPUT_RELEASED", size = 2 },
+  },
+}
+
 -- The set a wakeup recording wants. Named so probes ask for an intent rather
 -- than restating a list -- and so adding a field to the study is one edit here.
 Observers.WAKEUP = { "identity", "action", "knockdown", "roll", "anim", "physics" }
@@ -348,7 +396,7 @@ Observers.WAKEUP = { "identity", "action", "knockdown", "roll", "anim", "physics
 -- shape moves under it is not.
 Observers.WAKEUP_FULL = {
   "identity", "action", "status", "knockdown", "roll",
-  "anim", "cue", "physics", "physics_x", "block", "health",
+  "anim", "cue", "physics", "physics_x", "block", "health", "input", "stun",
 }
 
 return Observers

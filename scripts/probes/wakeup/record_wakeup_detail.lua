@@ -118,7 +118,8 @@ local function spread(key)
 end
 
 local NEW = { "status2", "cue", "anim_b2", "x_vel", "x_acc",
-              "invuln", "pushback", "red", "white" }
+              "invuln", "pushback", "red", "white",
+              "in_held", "in_pressed", "in_released" }
 local still = {}
 for _, k in ipairs(NEW) do
   local n = spread(k)
@@ -143,7 +144,11 @@ end
 -- are one longword, loaded together by `move.l (a0), 0x20(a6)` at 0x027EEC, so
 -- if the timer, the new-animation flag and the +0x023 cue all move, the read is
 -- landing on the right longword and a still +0x022 is data.
-local MUST_MOVE = { status2 = true, cue = true, x_vel = true, x_acc = true }
+-- The input words MUST move: this sweep drives P1 into a roll, so the game's
+-- own view of the pad cannot be constant. A frozen in_held is the difference
+-- between recording what the GAME saw and recording nothing.
+local MUST_MOVE = { status2 = true, cue = true, x_vel = true, x_acc = true,
+                    in_held = true, in_pressed = true }
 local frozen = {}
 for _, k in ipairs(still) do if MUST_MOVE[k] then frozen[#frozen + 1] = k end end
 Dev.check(run, #frozen == 0,
