@@ -69,6 +69,7 @@ local specs = {
   "macro_timing_spec",
   "verdict_spec",
   "wakeup_strip_spec",
+  "fill_policy_spec",
   "pointer_panel_spec",
   "moves_panel_spec",
   "moves_state_spec",

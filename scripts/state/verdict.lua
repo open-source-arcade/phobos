@@ -30,18 +30,22 @@
   architecture is that "something" is a policy: given the row index and the
   recorded row, it either writes input for that frame or does nothing.
 
-  Only the first is implemented, and the others are listed here rather than
-  invented later so the seam is the same shape for all four.
+  All four are implemented in scripts/state/fill-policy.lua.
 
     live human    NOTHING TO DO. injectRow builds the block from live inputs
-                  and skips open players, so live input already flows. This is
-                  the policy in use, and it is the one a trainer needs first.
-    dummy policy  scripts/trainers/rolling.lua already drives roll toward /
-                  away / none; a policy wrapper would call it on open frames.
+                  and skips open players, so live input already flows. The
+                  policy DECLINES, which is not the same as writing neutral.
+    dummy         holds a direction and taps, which is what makes a character
+                  tech-roll. NOT a wrapper around scripts/trainers/rolling.lua:
+                  that drives the roll by writing ROLL_DIRECTION in RAM and
+                  never presses anything, so it bypasses the input region
+                  entirely -- the region would look filled while no input ever
+                  went through it.
     second take   fill from another macro's rows at the same index -- the
                   "replay my good attempt against my bad one" case.
     neutral       write nothing pressed, so the region is a hole rather than a
-                  handover.
+                  handover. Measured: identical to nobody pressing at all, and
+                  it OVERRIDES a human who is pressing.
 
   OBSERVABLE IS THE REQUIREMENT, not a nicety: the viewer has to be able to say
   which region was open and what filled it, per repetition, or a run cannot be
@@ -52,10 +56,10 @@
 local Verdict = {}
 
 Verdict.POLICY = {
-  live    = "live",       -- implemented: the pass-through injectRow already does
-  dummy   = "dummy",      -- [OPEN] scripts/trainers/rolling.lua drives this
-  take    = "take",       -- [OPEN] fill from a second recorded macro
-  neutral = "neutral",    -- [OPEN] nothing pressed
+  live    = "live",       -- decline; the pass-through injectRow already does
+  dummy   = "dummy",      -- hold a direction and tap, to tech-roll
+  take    = "take",       -- fill from a second recorded macro
+  neutral = "neutral",    -- nothing pressed, overriding whoever is
 }
 
 Verdict.OUTCOME = {
