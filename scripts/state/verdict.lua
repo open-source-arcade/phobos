@@ -79,12 +79,17 @@ Verdict.OUTCOME = {
 function Verdict.judge(actionable_tick, input_tick, opts)
   opts = opts or {}
 
+  -- THE POLICY TRAVELS ON EVERY VERDICT, including these two.
+  --
+  -- It was dropped on both early returns, which is precisely backwards: "nothing
+  -- was pressed" matters MORE when a policy was supposed to be pressing, and an
+  -- unattributed "no verdict" cannot be told apart from a human who did nothing.
   if type(actionable_tick) ~= "number" then
-    return { outcome = Verdict.OUTCOME.unknown, delta = nil,
+    return { outcome = Verdict.OUTCOME.unknown, delta = nil, policy = opts.policy,
              text = "no verdict: the model would not say when actionable was" }
   end
   if type(input_tick) ~= "number" then
-    return { outcome = Verdict.OUTCOME.none, delta = nil,
+    return { outcome = Verdict.OUTCOME.none, delta = nil, policy = opts.policy,
              text = "nothing was pressed" }
   end
 

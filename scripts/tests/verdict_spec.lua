@@ -133,3 +133,13 @@ H.test("verdict: the fill policy travels with the verdict", function()
   -- would label every unattributed result as a human's.
   H.assert.eq(V.judge(100, 97).policy, nil)
 end)
+
+H.test("verdict: the policy travels on the REFUSALS too", function()
+  -- It was dropped on both early returns, which is backwards: "nothing was
+  -- pressed" matters more when a policy was supposed to be pressing, and an
+  -- unattributed "no verdict" cannot be told from a human who did nothing.
+  H.assert.eq(V.judge(100, nil, { policy = "dummy" }).policy, "dummy",
+    "nothing pressed")
+  H.assert.eq(V.judge(nil, 100, { policy = "take" }).policy, "take",
+    "no boundary to judge against")
+end)

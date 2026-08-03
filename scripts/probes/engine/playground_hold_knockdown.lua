@@ -58,9 +58,26 @@ end
 for _ = 1, 40 do step{ [key("P2 " .. (p2_toward == 4 and "Left" or "Right"))] = true } end
 for _ = 1, 6  do step{ [key("P2 Down")] = true, [key("P2 Strong Kick")] = true } end
 
+-- P1 ROLLS, unless asked not to. A defender who just lies there produces the
+-- get-up chain -- two segments, both pending -- while a roll produces the one
+-- worth looking at: a slide RUNNING and a recovery ahead of it, which is what
+-- the running/ghosted distinction exists to show.
+--
+-- The input is the one the wakeup measurements were taken with: hold toward and
+-- tap through the knockdown.
+local ROLL = (os.getenv("VSAV_HOLD_ROLL") or "1") ~= "0"
+local p1_toward = (p2_toward == 4) and "Right" or "Left"
+local nrolled = 0
+local function rollKeys()
+  if not ROLL then return {} end
+  nrolled = nrolled + 1
+  return { [key("P1 " .. p1_toward)] = true,
+           [key("P1 Weak Punch")] = (nrolled % 2 == 0) }
+end
+
 local downed = false
 for _ = 1, 240 do
-  step{}
+  step(rollKeys())
   if memory.readbyte(P1 + P.MOVE_SUBSTATE) == 10 then downed = true; break end
 end
 
@@ -69,9 +86,22 @@ log(("# P1 substate %d, landed %d"):format(
 Dev.check(run, downed, "P1 reached the downed machine")
 if not downed then Dev.finish(run); return end
 
--- A few ticks in, so the slide is armed and the chain has all its segments
--- rather than only the pre-slide projection.
-for _ = 1, 4 do step{} end
+-- HOLD WHERE THERE IS SOMETHING TO SEE: once LANDED_STATE reaches the slide
+-- phase, so one segment is running and the next is still ahead. Gated on the
+-- state the game publishes rather than "wait N ticks" -- the phase index is
+-- per-character, so a fixed count lands somewhere different for each of them.
+local dec = require('scripts.state.wakeup-model').decoded_for(
+  memory.readbyte(P1 + P.CHAR_ID))
+local want_landed = dec and dec.slide_state or nil
+local reached = false
+for _ = 1, 60 do
+  step(rollKeys())
+  local l = memory.readbyte(P1 + P.LANDED_STATE)
+  if want_landed == nil or l == want_landed then reached = true; break end
+end
+log(("# holding at LANDED_STATE %d (slide phase %s), rolled=%s")
+  :format(memory.readbyte(P1 + P.LANDED_STATE), tostring(want_landed), tostring(ROLL)))
+local _ = reached
 
 if gui.hiresresolution then
   local ok, w, h = pcall(gui.hiresresolution)

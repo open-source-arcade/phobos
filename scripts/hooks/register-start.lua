@@ -32,6 +32,7 @@ local cps2HitboxModule       = require 'scripts.state.cps2-hitboxes'
 local macroLuaModule          = require 'scripts.vendor.macro'
 local wakeupFeed              = require 'scripts.state.wakeup-feed'
 local wakeupStrip             = require 'scripts.ui.wakeup-strip'
+local wakeupCoach             = require 'scripts.state.wakeup-coach'
 
 return function()
 	globals.modules.frameskipService.registerStart()
@@ -53,6 +54,10 @@ return function()
 	-- drift apart -- a strip disagreeing with the panel would be a bug nobody
 	-- could see was a bug.
 	wakeupStrip.attach()
+	-- Judges the wakeup input against the model's actionable tick and hands the
+	-- answer to the strip. Per TICK, not per frame: the verdict is in ticks, and
+	-- at turbo a frame is one or two of them.
+	wakeupCoach.attach()
 
 	-- state-events.lua's delta subjects must exist before any tracker
 	-- subscribes to them.

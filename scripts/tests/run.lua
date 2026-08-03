@@ -70,6 +70,7 @@ local specs = {
   "verdict_spec",
   "wakeup_strip_spec",
   "fill_policy_spec",
+  "wakeup_coach_spec",
   "pointer_panel_spec",
   "moves_panel_spec",
   "moves_state_spec",

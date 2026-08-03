@@ -18,6 +18,8 @@
   four times because they could only be checked by looking at them.
 ]]
 
+local WakeupCoach = require 'scripts.state.wakeup-coach'
+
 local WakeupStrip = {}
 
 -- WHAT TO SHOW. Filters are by LABEL, not by the panel's kind enum -- kind is
@@ -201,6 +203,23 @@ function WakeupStrip.draw()
   for player = 0, 1 do
     local pub = vsav.publishedlanes(player, 8)
     local g = WakeupStrip.layout(pub, WakeupStrip.filters)
+
+    -- THE VERDICT, once the knockdown is over and the strip has nothing left to
+    -- draw. This is the half that makes it a trainer rather than a readout: the
+    -- countdown tells you when you WILL be free, and this tells you what you
+    -- did about it. Shown where the strip was, so the eye does not move.
+    local v = WakeupCoach.showing and WakeupCoach.showing(player) or nil
+    if v and not g then
+      local y = H - math.floor(H * 0.14) - (BAR_H + LINE_H + 3) * (2 - player)
+      local txt = ("P%d  %s"):format(player + 1, v.text)
+      if v.policy then txt = ("%s  [%s]"):format(txt, v.policy) end
+      if fits(txt, w) then
+        pcall(gui.hirestext, margin, y - LINE_H - 2, txt,
+              v.outcome == "exact" and "green" or "white")
+        drew = true
+      end
+    end
+
     if g then
       -- CLEAR OF THE GAME'S OWN HUD. A 4px gap put the second strip straight
       -- through the life and meter bars along the bottom -- legible in the
