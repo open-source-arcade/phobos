@@ -288,6 +288,47 @@ head**.
 
 → `scripts/probes/macro/verify_fill_policies.lua`
 
+### The live coach, and an `[OPEN]` about which clock to trust
+
+`scripts/state/wakeup-coach.lua` is the trainer loop: watch a knockdown, take
+the model's actionable tick, take the first press, print the verdict. It needs
+no macro and no recording — ordinary play. Attached in `register-start`; the
+strip renders the result where the countdown was.
+
+**Arm on `MOVE_SUBSTATE` 10 only, not 4.** Sub-state 4 is the knockdown
+*reaction* and spans the airborne launch and bounce; the model's figure there
+covers flight time that does not decrement one per tick, so `now + remaining` is
+not constant across it. Pinning the boundary during 4 fixed it ~50 ticks early
+and reported a press that was **one tick early** as **52 ticks late**.
+
+**`drift` is why that was found.** The coach pins the actionable tick when first
+known and counts how often the model later implies a different one. That counter
+has no effect on the verdict; it exists to make a disagreement loud, and it
+earned itself immediately (42 on one knockdown).
+
+**`[OPEN]` — two samplers, two answers.** During get-up, a probe stepping with
+`emu.frameadvance()` sees the countdown move `26, 24, 22, 20, 20, 18`, so the
+implied actionable tick alternates by one (drift 12). The same countdown through
+the **frameskip service** is exact — `verify_actionable_total` checks every tick
+against `finish - i` and gets 26 of 26. Same model, same character, opposite
+answers, and it is **not** the game speed (pinned and asserted).
+
+Three candidates, in the order they should be eliminated:
+
+| | |
+|---|---|
+| **A** | a frameadvance boundary is not one tick — then the loop is counting the wrong clock and the drift is the loop's |
+| **B** | the two sample at different points *inside* a tick (the service hooks `0x008E26` post-dispatch; a coroutine resumes at the frame boundary) |
+| **C** | the model really is inconsistent and the existing oracle does not expose it |
+
+`scripts/probes/engine/verify_tick_sampling.lua` settles **A** first — cheapest,
+and it would make B and C moot. It joins both samplers on the game's own tick
+counter (`0xFF8081`, mod 256 so a wrap is not read as a 255-tick jump) rather
+than on any local count, since which local count is wrong is the question.
+
+**The live coach uses the service** — the path that measured exact — so this does
+not affect what is on screen. It does affect any probe that steps frames itself.
+
 ### `gui.savescreenshot()` is a STUB `[ROM-free, read the source 2026-08-03]`
 
 ```c
