@@ -67,6 +67,7 @@ local specs = {
   "frameskip_spec",
   "vsav_test_menu_spec",
   "macro_timing_spec",
+  "verdict_spec",
   "pointer_panel_spec",
   "moves_panel_spec",
   "moves_state_spec",
