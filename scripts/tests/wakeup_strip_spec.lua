@@ -137,3 +137,41 @@ H.test("strip: nothing published draws nothing", function()
   H.assert.eq(S.layout(nil, allFilters()), nil)
   H.assert.eq(S.layout({ lanes = {} }, allFilters()), nil)
 end)
+
+H.test("strip: the DRAWING half runs at all -- forward references included", function()
+  -- NOT a check of what it looks like; a check that it does not throw.
+  --
+  -- draw_one() used LINE_H before that local was declared, so inside the
+  -- function it resolved to a nil GLOBAL and the label line died on arithmetic.
+  -- The file compiles, luac -p is silent, and the only symptom was a live run
+  -- that never reached its marker -- 280 seconds to learn what one offline call
+  -- reports instantly.
+  --
+  -- gui is stubbed, so nothing is drawn and nothing is asserted about pixels.
+  -- The point is that every path through draw_one is EXECUTED.
+  local saved = rawget(_G, "gui")
+  local calls = 0
+  rawset(_G, "gui", {
+    hiresbox        = function() calls = calls + 1 end,
+    hiresline       = function() calls = calls + 1 end,
+    hirestext       = function() calls = calls + 1 end,
+    hiresresolution = function() return 515, 300 end,
+  })
+
+  local g = S.layout(pub{
+    lanes = {
+      { label = "roll slide",    frames = 24, start = 0 },
+      { label = "roll recovery", start = 24, pending = true },   -- no length
+    },
+    skips = { 2, 5 }, skip_span = 8,
+  }, allFilters())
+
+  -- With a label and without: the label branch is the one that threw.
+  local ok1, err1 = pcall(S.draw_one, g, 10, 40, 200, 7, "P1 24")
+  local ok2, err2 = pcall(S.draw_one, g, 10, 40, 200, 7, nil)
+  rawset(_G, "gui", saved)
+
+  H.assert.ok(ok1, "draw_one runs with a label: " .. tostring(err1))
+  H.assert.ok(ok2, "draw_one runs without one: " .. tostring(err2))
+  H.assert.ok(calls > 0, "and it actually drew something")
+end)

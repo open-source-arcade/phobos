@@ -1,0 +1,127 @@
+--[[
+  Hold a knockdown on screen long enough to photograph it.
+
+  WHY THIS EXISTS. The in-game strip draws with gui.hires*, which goes straight
+  into the D3D9 backbuffer -- not into any CPU-side buffer Lua can read back.
+  gui.gdscreenshot() and MakeScreenShot() both capture the GAME frame, so
+  neither can see the overlay, and gui.savescreenshot() is a stub besides.
+
+  What CAN see it is an X11 window grab, which is what `lemalta screenshot`
+  does. The only problem is time: the downed machine runs 48 ticks -- under a
+  second -- so there is nothing to aim at.
+
+  So this pins it. It drives a real knockdown, snapshots the moment P1 is on the
+  ground, and then reloads that snapshot every frame. The game keeps running
+  frames (so the overlay keeps being drawn) while the state never advances, and
+  the strip sits there showing the same projection until the run is killed.
+
+  PLAYGROUND, not a check: it asserts nothing and produces no artifact of its
+  own. The evidence is the PNG someone else takes.
+
+    lemalta test --alongside --lua scripts/probes/engine/playground_hold_knockdown.lua \
+      --setup 'sleep 15; lemalta screenshot ~/Documents/screencaps4claude/strip.png' \
+      --log hold_knockdown.log --marker HOLD_READY --timeout 300
+]]
+local Dev       = require 'scripts.dev.harness'
+local MemoryMap = require 'scripts.state.memory-map'
+local Feed      = require 'scripts.state.wakeup-feed'
+local Strip     = require 'scripts.ui.wakeup-strip'
+
+local run = Dev.begin{
+  title = "hold a knockdown on screen so the strip can be photographed",
+  log = "hold_knockdown.log", marker = "HOLD_READY",
+  savestate = (os.getenv("VSAV_ROLL_CHAR") or "morrigan"):lower(),
+  require = { in_match = true },
+}
+if not run then return end
+local log, KEYS = run.log, run.keys
+local function key(n) return (KEYS and KEYS[n]) or n end
+
+local P1, P2 = MemoryMap.P1_BASE, MemoryMap.P2_BASE
+local P = MemoryMap.Player
+
+-- The strip normally rides on register-start's hooks; a bare probe has none, so
+-- attach both halves here. Publish must run every frame or the panel's
+-- staleness window closes and the strip stops being drawn.
+Strip.attach()
+
+local p2_toward = (memory.readword(P2 + P.X_POS) > memory.readword(P1 + P.X_POS))
+                  and 4 or 6
+local function step(p2set)
+  pcall(joypad.set, p2set or {})
+  Feed.publish()
+  emu.frameadvance()
+end
+
+-- Walk P2 in and knock P1 down. Same shape the other knockdown probes use, but
+-- with live frames rather than a rollout -- a rollout never draws.
+for _ = 1, 40 do step{ [key("P2 " .. (p2_toward == 4 and "Left" or "Right"))] = true } end
+for _ = 1, 6  do step{ [key("P2 Down")] = true, [key("P2 Strong Kick")] = true } end
+
+local downed = false
+for _ = 1, 240 do
+  step{}
+  if memory.readbyte(P1 + P.MOVE_SUBSTATE) == 10 then downed = true; break end
+end
+
+log(("# P1 substate %d, landed %d"):format(
+  memory.readbyte(P1 + P.MOVE_SUBSTATE), memory.readbyte(P1 + P.LANDED_STATE)))
+Dev.check(run, downed, "P1 reached the downed machine")
+if not downed then Dev.finish(run); return end
+
+-- A few ticks in, so the slide is armed and the chain has all its segments
+-- rather than only the pre-slide projection.
+for _ = 1, 4 do step{} end
+
+if gui.hiresresolution then
+  local ok, w, h = pcall(gui.hiresresolution)
+  log(("# hires surface: %s x %s"):format(tostring(ok and w), tostring(ok and h)))
+end
+
+local pub = vsav.publishedlanes and vsav.publishedlanes(0, 8) or nil
+local g   = pub and Strip.layout(pub, Strip.filters) or nil
+log(("# lanes published: %d, strip bars: %d, actionable: %s")
+  :format(pub and #pub.lanes or -1, g and #g.bars or -1,
+          pub and pub.actionable and tostring(pub.actionable.frames) or "none"))
+Dev.check(run, g ~= nil and #g.bars > 0,
+  "the strip has geometry at the moment being held")
+
+Strip.draw()
+local L = Strip.last
+if L then
+  log(("# strip placed: surface %dx%d  bar x=%d..%d y=%d..%d  label %s at y=%s")
+    :format(L.W, L.H, L.x, L.x + L.w, L.y, L.y + L.h,
+            L.label and ("'" .. L.label .. "'") or "none", tostring(L.text_y)))
+  Dev.check(run, L.y + L.h <= L.H and L.y >= 0,
+    "the bar is inside the surface vertically")
+  Dev.check(run, L.x + L.w <= L.W,
+    "the bar is inside the surface horizontally")
+  Dev.check(run, (L.text_y == nil) or (L.text_y >= 0 and L.text_y + 11 <= L.y),
+    "the label sits ABOVE the bar, clear of it, and on the surface")
+end
+
+-- PIN IT. Save here, then reload every frame: frames keep advancing so the
+-- overlay keeps being drawn, while the state never moves on.
+local slot = "hold_knockdown.fs"
+pcall(savestate.save, slot)
+
+-- THE MARKER GOES OUT LAST, and that ordering is the whole trick.
+--
+-- `lemalta test` polls the log for the marker and tears the run down the moment
+-- it appears. Emitting it before the hold killed the emulator instantly -- the
+-- run reported three passes and there was nothing left to photograph. So the
+-- hold runs first and the marker is what says it has finished.
+--
+-- The capture therefore comes from `--setup`, which lemalta runs after the
+-- harness is up and BEFORE it starts polling:
+--
+--   lemalta test --alongside --setup 'sleep 15; lemalta screenshot <path>' ...
+Dev.check(run, true, "holding the frame -- capture during this window")
+
+for _ = 1, 60 * 45 do              -- ~45 seconds of held frames
+  pcall(savestate.load, slot)
+  Feed.publish()
+  emu.frameadvance()
+end
+
+Dev.finish(run)

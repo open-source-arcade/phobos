@@ -102,6 +102,17 @@ end
 
 -- --------------------------------------------------------------- drawing --
 
+-- DECLARED BEFORE THE FIRST USER, which draw_one is.
+--
+-- These sat below draw_one, so `LINE_H` inside it resolved to a nil GLOBAL and
+-- the label line threw on arithmetic. Lua gives no warning for that, the file
+-- compiles, and the failure only shows up as a run that never reaches its
+-- marker -- 280 seconds to learn what `luac -p` cannot tell you and an offline
+-- call can, in about a second. Hence the smoke test in the spec.
+local CHAR_W  = 11    -- measured against the hires font
+local LINE_H  = 11
+local BAR_H   = 7
+
 local COL = {
   track   = 0x101418A0,
   bar     = 0xE0B040FF,
@@ -142,41 +153,82 @@ function WakeupStrip.draw_one(g, x, y, w, h, label)
     pcall(gui.hiresline, ax, y - 2, ax, y + h + 2, "green", 2)
   end
 
-  if label then pcall(gui.hirestext, x, y - 11, label, "white") end
+  -- ABOVE the bar with a full line of clearance. At y - 11 the glyphs landed
+  -- on the bar: the font is about that tall, so the text's own body ran into
+  -- the row below it.
+  if label then pcall(gui.hirestext, x, y - LINE_H - 2, label, "white") end
 end
 
 -- Read the published stream for both players and draw. Safe to call every
 -- frame; draws nothing when nothing is published, which is what a neutral
 -- player should look like.
+-- THE OVERLAY SURFACE IS NOT BIG, and assuming it was is what put the label
+-- through the bar and off the right edge of the game.
+--
+-- Measured on the headless rig: gui.hiresresolution() returns 131 x 76. The
+-- hires font is roughly 11px per character there, so "P1  free in 23" wants
+-- ~153px on a 131px surface -- it overflowed by 32 and nothing in the numeric
+-- checks could see it, because the geometry was all in 0..1 and perfectly
+-- correct. It took a photograph.
+--
+-- So the label is short, the clearance is real, and both are checked against
+-- the surface actually reported rather than a default.
+local function fits(text, w)
+  return (#text * CHAR_W) <= w
+end
+
 function WakeupStrip.draw()
   if type(vsav) ~= "table" or not vsav.publishedlanes then return false end
   if type(gui) ~= "table" or not gui.hiresbox then return false end
 
-  local W, H = 640, 448
+  local W, H = 384, 224
   if gui.hiresresolution then
     local ok, w, h = pcall(gui.hiresresolution)
     if ok and w and h and w > 0 then W, H = w, h end
   end
 
-  local margin = math.floor(W * 0.08)
+  local margin = math.floor(W * 0.06)
+  if margin < 2 then margin = 2 end
   local w = W - margin * 2
-  local h = 7
+  if w < 16 then return false end          -- nowhere to draw; say so by not drawing
+
+  -- Two rows from the bottom, each a bar plus its label line above it. Built
+  -- upward from H so the strip sits over the health bars rather than under the
+  -- screen.
+  local row  = BAR_H + LINE_H + 3
   local drew = false
 
   for player = 0, 1 do
     local pub = vsav.publishedlanes(player, 8)
     local g = WakeupStrip.layout(pub, WakeupStrip.filters)
     if g then
-      local y = (player == 0) and (H - 46) or (H - 28)
+      -- CLEAR OF THE GAME'S OWN HUD. A 4px gap put the second strip straight
+      -- through the life and meter bars along the bottom -- legible in the
+      -- numbers, unreadable on screen. Proportional to the surface because the
+      -- window is whatever size it is: measured at 131x76 and at 515x300 in two
+      -- runs of the same harness.
+      local y = H - math.floor(H * 0.14) - row * (2 - player)
+
+      -- SHORT. "P1 23" is five characters; the long form did not fit and there
+      -- is no width to spend on prose over a game.
       local txt = (player == 0 and "P1" or "P2")
       if pub.actionable and pub.actionable.frames then
-        txt = ("%s  free in %d"):format(txt, pub.actionable.frames)
+        txt = ("%s %d"):format(txt, pub.actionable.frames)
       end
-      -- Lanes that did not fit are said out loud rather than absorbed.
-      if (pub.dropped or 0) > 0 then
-        txt = ("%s  (+%d not shown)"):format(txt, pub.dropped)
-      end
-      WakeupStrip.draw_one(g, margin, y, w, h, txt)
+      if (pub.dropped or 0) > 0 then txt = txt .. ("+%d"):format(pub.dropped) end
+      -- Rather than run off the edge, say less. A truncated label is a wrong
+      -- label, and a number half off the screen is worse than no number.
+      if not fits(txt, w) then txt = (player == 0 and "P1" or "P2") end
+      if not fits(txt, w) then txt = nil end
+
+      WakeupStrip.draw_one(g, margin, y, w, BAR_H, txt)
+      -- What the last draw actually decided, for a probe to read back. The
+      -- geometry is checkable offline; WHERE it was put on a surface of a size
+      -- only the running emulator knows is not, and that is where the label
+      -- ended up through the bar and off the edge.
+      WakeupStrip.last = { W = W, H = H, x = margin, y = y, w = w,
+                           h = BAR_H, label = txt, player = player,
+                           text_y = txt and (y - LINE_H - 2) or nil }
       drew = true
     end
   end

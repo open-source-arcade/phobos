@@ -261,13 +261,39 @@ and passed" is passing on nothing. `gui.gdscreenshot()` does return real pixels,
 but it captures the game framebuffer — **not** the hires `overlay` layer, so it
 cannot see anything drawn by `gui.hires*`.
 
-**So overlay drawing cannot be verified from Lua.** The way round it is the way
-`scripts/ui/wakeup-strip.lua` is built: put every decision in a pure `layout()`
-that returns rectangles, and let `draw()` be nothing but scaling and `gui.*`
-calls. Then the part that can be wrong has a spec, and the part that can't be
-checked can't be wrong either. That split caught a real bug immediately — an
-axis sized to the actionable tick exactly puts the marker at `N/N = 1.0`, flush
-with the right edge, invisible. Ticks `0..N` is `N+1` ticks of time.
+**Not from Lua — but `lemalta screenshot` CAN see it.** It grabs the X11 window,
+which is the composited result, overlay included. Two things make that usable:
+
+```bash
+lemalta --target headless screenshot out.png    # --target is TOP-LEVEL, and
+                                                # defaults to desktop (:1)
+```
+
+and the state has to be **held**, because a knockdown lasts 48 ticks — under a
+second, with nothing to aim at. `scripts/probes/engine/playground_hold_knockdown.lua`
+pins it: snapshot the downed frame, then reload it every frame, so the machine
+never advances while frames keep being drawn. **Emit the marker LAST** — `lemalta
+test` tears the run down the moment it sees one, so a marker before the hold
+kills the emulator with nothing photographed. The capture comes from `--setup`,
+which runs after the harness is up and before polling.
+
+**This is worth doing, not just worth having.** Photographing the strip found
+two bugs that every numeric check passed: the label ran 32px off the right edge
+(the hires font is ~11px/char and the surface was 131px wide — it is 515px on
+another run of the same harness, so nothing about it can be assumed), and it
+overlapped the bar it labelled.
+
+The pure/impure split is still what makes the rest checkable —
+`wakeup-strip.lua` puts every decision in `layout()` returning rectangles and
+leaves `draw()` as scaling plus `gui.*` calls. It caught an axis sized to the
+actionable tick exactly, which puts the marker at `N/N = 1.0`, flush with the
+right edge, invisible. Ticks `0..N` is `N+1` ticks of time.
+
+**And call the drawing half at least once offline.** `LINE_H` used before its
+`local` resolved to a nil global and threw inside `draw_one`; `luac -p` is
+silent about that, and the only live symptom is a run that never reaches its
+marker. One `pcall` with a stubbed `gui` reports it in a second — 280 seconds
+was the alternative.
 
 ## 4. `spec.rollout` samples per FRAME unless you ask otherwise
 
