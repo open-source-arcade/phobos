@@ -258,15 +258,46 @@ H.test("wakeup: span is the extent, not the longest lane", function()
   eq(m.span, m.actionable.frames, "the extent IS the time to actionable")
 end)
 
-H.test("wakeup: a lane that cannot say where it starts stays pending", function()
-  -- Rule 2 applied to the new field. Before the slide is armed there is no
-  -- honest offset for the recovery -- an offset of 0 would claim it is running.
+H.test("wakeup: before the slide, the chain is PROJECTED rather than withheld", function()
+  -- This used to assert the recovery's start defaulted to 0 here, on the
+  -- grounds that nothing was knowable before the slide was armed. That was too
+  -- pessimistic and it cost four ticks: the waits ahead are one tick each
+  -- (measured across the cast) and the slide's length is a ROM constant, so the
+  -- offset is arithmetic, not a guess.
+  --
+  -- Measured for Morrigan: the downed machine runs 48 ticks from LANDED_STATE 0
+  -- -- wait 1, wait 1, slide 24, recovery 21, trailing 1 -- against a
+  -- projection that said 44.
   local m = M.lanes({ char = MORRIGAN, substate = 10, landed = 0,
                       roll_dir = 0xFF, timer = 0 })
   local k = kinds(m)
-  if k.roll_recovery then
-    ok(k.roll_recovery.pending, "the recovery is pending")
-    eq(k.roll_recovery.start, 0, "and its start defaults to 0 rather than a guess")
+  ok(k.roll_slide and k.roll_recovery, "both segments are projected")
+
+  eq(k.roll_slide.start, 2, "two one-tick waits before the slide (phase 0, then 4)")
+  eq(k.roll_recovery.start, 2 + k.roll_slide.frames,
+     "the recovery follows the slide")
+  eq(k.roll_recovery.frames, 21,
+     "and its length is the PHASE, block 20 plus the exit tick")
+
+  -- Still pending: these are projections of a phase that has not begun, and
+  -- `pending` is what says so. A figure being computable does not make it
+  -- observed.
+  ok(k.roll_slide.pending and k.roll_recovery.pending,
+     "both remain pending -- projected, not observed")
+
+  eq(m.actionable.frames, 48, "and the total matches the measured machine")
+  ok(not m.actionable.exact, "while still not claiming to be exact")
+end)
+
+H.test("wakeup: a start that really is unknowable stays 0", function()
+  -- The case the previous spec was reaching for, kept where it genuinely
+  -- holds: in the down-time branch with the countdown stopped there is no
+  -- anchor to measure an offset from, so no offset is claimed.
+  local m = M.lanes(landed({ timer = 0, roll_dir = 0xFF }))
+  local k = kinds(m)
+  if k.roll_slide then
+    ok(k.roll_slide.pending, "the slide is pending")
+    eq(k.roll_slide.start, 0, "and its start is not invented")
   end
 end)
 

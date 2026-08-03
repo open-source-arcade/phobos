@@ -302,6 +302,49 @@ end
 -- the model CRASHED for Demitri, Gallon, Felicia, Bishamon, Q-Bee and Lei-Lei
 -- rather than withholding. A model whose whole point is refusing to answer must
 -- not die when it cannot.
+-- Every wait phase before the slide lasts exactly ONE tick.
+--
+-- Measured across the whole cast, not fitted to a case: every LANDED_STATE run
+-- in the countdown sweep shows `0 x1`, and `4 x1` or `2 x1` wherever a second
+-- wait exists before the slide. They are waits on +0x23, so a longer one is
+-- possible in principle -- which would make this projection short rather than
+-- long, and short is the safe direction.
+local WAIT_TICK = 1
+
+-- And one tick after the last phase's work, LANDED_STATE returns to 0 before
+-- the machine hands back. Visible as the trailing `0 x1` on every sweep.
+local TRAILING_TICK = 1
+
+-- How many one-tick waits are still ahead before the slide runs.
+--
+-- The chain is not simply "+2 each time" -- Zabel goes 0 -> 4 -> 6 while
+-- Bulleta goes 0 -> 2 -> 4 and Gallon's slide IS the phase that phase 0 hands
+-- to -- so it is read from the handler's own successors rather than counted.
+local function waits_before_slide(dec, landed)
+  if landed == dec.slide_state then return 0 end
+  local n = WAIT_TICK                                   -- the phase we are in
+  if landed ~= dec.roll_next_state
+     and dec.roll_next_state ~= dec.slide_state then
+    n = n + WAIT_TICK                                   -- and the one it hands to
+  end
+  return n
+end
+
+-- The recovery PHASE's length, which is the block plus its exit tick -- as
+-- against recovery_ticks below, which is the block alone.
+--
+-- Two names because the two are genuinely different numbers and one of them is
+-- load-bearing elsewhere: the down-time branch's totals are pinned to a live
+-- end-to-end measurement (36 no-roll, 55 rolling) and reproduce exactly with
+-- the BLOCK length, so changing that shared helper fixed this path by breaking
+-- that one. Measured here: Morrigan's recovery block is 20 and the phase runs
+-- 21; Zabel's blocks 15 and runs 16.
+local function recovery_phase_ticks(dec, roll_dir)
+  local a = anim_dir(dec, "roll_recovery_toward", "roll_recovery_away", roll_dir)
+  if not a then return nil end
+  return a.ticks + (dec.recovery_animates_first and 0 or 1)
+end
+
 local function recovery_ticks(dec, roll_dir)
   local a = anim_dir(dec, "roll_recovery_toward", "roll_recovery_away", roll_dir)
   return a and a.ticks or nil
@@ -649,14 +692,31 @@ function WakeupModel.lanes(s)
       out.actionable = { frames = nil, exact = false }
     end
   else
-    -- phases 0/4: the roll animation is up but the slide has not been armed.
+    -- BEFORE THE SLIDE IS ARMED. The roll animation is up, the slide has not
+    -- started, and the whole remaining machine is ahead.
+    --
+    -- This claimed slide + recovery and nothing else, which measured 4 ticks
+    -- short of the truth: it omitted the one-tick waits still ahead, the
+    -- recovery's exit tick, and the trailing tick. Morrigan's downed machine
+    -- runs 48 from here and the projection said 44.
+    --
+    -- The terms are now the phases themselves, in order, each grounded in a
+    -- measurement rather than a constant chosen to make the total land.
     local which = anim_dir(dec, "roll_toward", "roll_away", s.roll_dir)
-    add(lane(WakeupModel.KIND.roll_slide, "roll slide", dec.slide, { pending = true }))
-    -- Neither start is known here -- the slide has not been armed yet, so the
-    -- recovery's offset would be a guess on top of a guess. Both stay pending.
-    add(lane(WakeupModel.KIND.roll_recovery, "roll recovery",
-             recovery_ticks(dec, s.roll_dir), { pending = true }))
-    out.actionable = { frames = which and add_known(dec.slide, recovery_ticks(dec, s.roll_dir)) or nil,
+    local waits = waits_before_slide(dec, landed)
+    local rec_span = recovery_phase_ticks(dec, s.roll_dir)
+
+    add(lane(WakeupModel.KIND.roll_slide, "roll slide", dec.slide,
+             { pending = true, start = waits }))
+    -- The recovery's start IS knowable here even though its phase has not
+    -- begun: the waits are one tick each and the slide's length is a ROM
+    -- constant, so the offset is arithmetic rather than a guess. It stays
+    -- `pending` because the START is a projection, not an observation.
+    add(lane(WakeupModel.KIND.roll_recovery, "roll recovery", rec_span,
+             { pending = true, start = add_known(waits, dec.slide) }))
+
+    local total = which and add_known(add_known(waits, dec.slide), rec_span) or nil
+    out.actionable = { frames = total and (total + TRAILING_TICK) or nil,
                        exact = false }
   end
 

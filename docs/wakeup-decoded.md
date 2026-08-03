@@ -1711,13 +1711,60 @@ and `getup_ticks`, which the **correct** down-time branch also uses — fixing o
 path by breaking the other. The three specs caught exactly that, which is why
 they were left alone.
 
-**The shortfall is in the safe direction** — the projection under-states, so the
-panel says "not yet" slightly too long rather than "you are free" too early. The
-probe now asserts `C <= A`, because over-stating would be a new and worse bug,
-and pins the shortfall so that fixing it shows up rather than passing quietly.
+**The shortfall was in the safe direction** — the projection under-stated, so the
+panel said "not yet" slightly too long rather than "you are free" too early. The
+probe asserts `C <= A` for that reason and still does, because over-stating
+would be a new and worse bug.
 
-`[OPEN]`, narrowed to one branch: the pre-slide projection should sum the
-REMAINING phases with their measured durations rather than only slide +
-recovery. The dispatch phases wait on `+0x23`, so their length is runtime state,
-not a constant — which is why the fix is a phase walk and not another tuned
-number.
+### The fix: walk the phases, do not sum two of them `[MEASURED]`
+
+The pre-slide branch now projects the machine phase by phase, and each term is
+visible in the probe's own per-phase dump rather than being a number chosen
+until the total landed:
+
+| term | where it comes from |
+|---|---|
+| the waits still ahead | **one tick each**, from the handler's own successors |
+| the slide | the ROM constant already decoded per character |
+| the recovery **phase** | the animation block **plus its exit tick** |
+| the trailing tick | `LANDED_STATE` returns to 0 before the machine hands back |
+
+**How many waits are ahead is read, not counted.** The chain is not "+2 each
+time": Zabel goes `0 → 4 → 6`, Bulleta `0 → 2 → 4`, and for Gallon and Lei-Lei
+the phase that phase 0 hands to **is** the slide, so there is only one wait. The
+model takes it from `roll_next_state` against `slide_state`
+(`waits_before_slide`, `scripts/state/wakeup-model.lua`).
+
+**One tick each is measured across the cast, not fitted to a case.** Every
+`LANDED_STATE` run in the countdown sweep shows `0 x1`, and `4 x1` or `2 x1`
+wherever a second wait exists. They are waits on `+0x23`, so a longer one is
+possible in principle — which would make this projection *short* rather than
+long, and short is the safe direction.
+
+**The recovery needed a second name, not a changed one.** `recovery_ticks` is
+the animation BLOCK and is load-bearing in the down-time branch, whose totals
+are pinned to the correct 36/55. `recovery_phase_ticks` is the block plus the
+exit tick and is used only here. Two numbers, two names — collapsing them is
+precisely the earlier attempt that fixed one path by breaking the other.
+
+**Measured, all three exact** (`verify_actionable_total.lua`, tick clock,
+A = end-to-end, B = sum of phases, C = the projection):
+
+```
+morrigan roll    1 + 1 + 24 + 21 + 1   A 48   B 48   C 48
+zabel roll       1 + 1 + 20 + 16 + 1   A 39   B 39   C 39
+morrigan getup   1 +     26 +      1   A 28   B 28   C nil
+```
+
+Both mechanisms (timer and animation) and both branches. The get-up run reports
+`C = nil` **and that is correct**: at the first downed tick the player has not
+chosen roll-or-not, and the two chains differ by twenty ticks, so there is no
+honest figure to give. The probe asserts the withholding rather than skipping
+the block, because "all passed" while verifying no projection at all is how this
+would come back.
+
+```bash
+VSAV_ROLL_CHAR=morrigan VSAV_WAKEUP_MODE=roll lemalta test --alongside \
+  --lua scripts/probes/wakeup/verify_actionable_total.lua \
+  --log actionable_total-morrigan-roll.log --marker TOTAL_DONE --timeout 300
+```

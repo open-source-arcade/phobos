@@ -36,6 +36,23 @@
   them. C == A says the projection is already right; C == A - 1 says the exit
   tick belongs in the projection, and by how much.
 
+  SETTLED, and not the way it was framed above. The frame-clock suspicion was
+  WRONG: on the tick clock the same span reads 54 (rolling) and 27 (no roll)
+  against the old probe's 55 and 36 -- a difference of one, the inclusive
+  boundary, not the frameskip under-count that would have grown with speed. The
+  three pinned specs are right and the per-phase durations are right.
+
+  The defect was localised instead to the pre-slide PROJECTION, which claimed
+  slide + recovery and measured 4 short. Fixed by walking the phases:
+
+    morrigan roll    wait 1 + wait 1 + slide 24 + recovery 21 + trailing 1 = 48
+    zabel roll       wait 1 + wait 1 + slide 20 + recovery 16 + trailing 1 = 39
+    morrigan getup   wait 1 + getup 26 + trailing 1                       = 28
+
+  A == B == C in all three. The get-up runs report C = nil at t0 and that is
+  correct: the player has not chosen roll-or-not yet, so there is nothing
+  honest to project. See docs/wakeup-decoded.md.
+
   ACTIONABLE IS REPORTED TWO WAYS, deliberately, because memory-map.lua and the
   ROM disagree about which signal means it -- the same choice verify_roll_timeline
   refused to make by reasoning:
@@ -226,11 +243,29 @@ if C then
   Dev.check(run, C <= A,
     ("the projection never over-states (C %d <= A %d)"):format(C, A))
 
-  -- The shortfall itself, pinned. Not asserted equal to the measured total --
-  -- that is the open defect -- but pinned so that fixing it, or making it
-  -- worse, both show up here instead of passing quietly.
-  log(("# KNOWN SHORTFALL: the pre-slide projection omits the dispatch phases, "
-       .. "the exit tick and the trailing tick (%d of %d)"):format(A - C, A))
+  -- AND IT IS NOT SHORT EITHER. This was a logged-but-unasserted shortfall of 4
+  -- while the pre-slide projection claimed only slide + recovery. It now walks
+  -- the phases instead -- the one-tick waits ahead, the slide, the recovery
+  -- PHASE (block plus exit tick) and the trailing tick -- and each of those
+  -- four terms is visible in the per-phase dump above rather than being a
+  -- number tuned until the total landed.
+  --
+  -- Asserted equal, in both directions, because "never over-states" alone
+  -- passes for a projection that says 1.
+  Dev.check(run, C == A,
+    ("the projection IS the machine (C %d == A %d)"):format(C, A))
+else
+  -- A NIL PROJECTION IS A RESULT, so it gets an assertion rather than a skipped
+  -- block. Every check above this point still passes when C is nil, which means
+  -- a get-up run reported "all passed" while verifying no projection at all --
+  -- and so would a roll run whose model silently stopped answering.
+  --
+  -- Withholding is CORRECT here and only here: at the first downed tick the
+  -- player has not chosen roll-or-not, and the two chains differ by more than
+  -- twenty ticks, so there is no honest figure to give. Rule 2.
+  log("# C is nil -- the model declined to project at the first downed tick")
+  Dev.check(run, mode ~= "roll",
+    ("a '%s' run may withhold at t0; a roll run may not"):format(mode))
 end
 
 Dev.finish(run)
