@@ -189,12 +189,17 @@ Give, always:
 - **For anything with a UI: where it physically is.** Which window, which dock,
   which tab, and what it should say when it works.
 
-That last one is not padding. This project's second window has **two separate
-tab groups** — a left-hand dock holding VSAV Timeline and VSAV Flow, and a
-bottom-right strip holding the other twelve. Directions of the form "the 8th
-tab" sent the user hunting; "Alt+L, then the left dock" would not have. If you
-have not looked at the thing you are describing, say so rather than guessing at
-its location.
+That last one is not padding, and it is also where confident directions go
+wrong. The second window's panels are **ImGui docks the user can rearrange**:
+the same VSAV Flow tab appeared in a left-hand dock beside VSAV Timeline in one
+screenshot and in the bottom tab strip among a dozen others in the next. So
+"the 8th tab" was wrong, and so was the correction that replaced it.
+
+Give the **stable** part — `Alt+L` opens the second window, then find the tab by
+NAME — and say the layout is arrangeable rather than asserting a position. The
+same applies to sizing: read `GetContentRegionAvail()` instead of designing for
+a width you saw once. **If you have not looked at the thing you are describing,
+say so** rather than inventing its location.
 
 If you cannot state the command, that is a finding about the work, not a
 formatting problem: something is not runnable yet, and saying so is the honest
