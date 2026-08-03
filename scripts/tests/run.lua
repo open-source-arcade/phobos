@@ -65,6 +65,7 @@ local specs = {
   "sync_panel_spec",
   "pipeline_probe_spec",
   "frameskip_spec",
+  "vsav_test_menu_spec",
   "pointer_panel_spec",
   "moves_panel_spec",
   "moves_state_spec",

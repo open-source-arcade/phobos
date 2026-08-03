@@ -22,8 +22,6 @@ local BATS_PER_GAME_OFFSET     = 0xA4
 local EVENT_MODE_OFFSET        = 0xA5
 local AUTO_GUARD_SELECT_OFFSET = 0xBB
 
-local current_speed = nil
-
 local function get_frameskip_value(game_speed)
 	if     game_speed == 3 then return 0x08
 	elseif game_speed == 2 then return 0x07
@@ -41,12 +39,32 @@ local function set_game_speed(game_speed)
 	local game_speed_menu_addr = TEST_MENU_BASE_ADDR + GAME_SPEED_MENU_OFFSET
 	memory.writebyte(frameskip_addr, get_frameskip_value(game_speed))
 	memory.writebyte(game_speed_menu_addr, game_speed)
-	current_speed = game_speed
 end
 
 local vsavTestMenuModule = {
+	-- COMPARE AGAINST RAM, NOT AGAINST A LUA CACHE.
+	--
+	-- This kept the last value it wrote in a module-level `current_speed` and
+	-- skipped the write whenever the config still matched it. A Lua variable
+	-- cannot see the machine being moved in time: a savestate load restores
+	-- 0xFF8116 from the state, the cache still says "already at the configured
+	-- speed", and the write that would put it back never happens. RAM and the
+	-- module then disagree, silently, with the module believing itself right.
+	--
+	-- That matters well beyond the menu. Frameskip decides how many logic ticks
+	-- a frame computes, so a macro replayed after a savestate load can run at a
+	-- speed nobody chose -- and macro playback advances per emulated FRAME, so
+	-- a speed change is a timing change. It is the kind of desync that looks
+	-- like an inconsistent game rather than like a bug here.
+	--
+	-- Reading the byte back is one memory read per frame against a hook that
+	-- already runs every frame, and it cannot go stale by construction.
 	["registerBefore"] = function(game_speed)
-		if current_speed ~= game_speed then
+		local want = get_frameskip_value(game_speed)
+		local frameskip_addr = TEST_MENU_BASE_ADDR + FRAMESKIP_OFFSET
+		local menu_addr      = TEST_MENU_BASE_ADDR + GAME_SPEED_MENU_OFFSET
+		if memory.readbyte(frameskip_addr) ~= want
+		   or memory.readbyte(menu_addr) ~= game_speed then
 			set_game_speed(game_speed)
 		end
 	end
