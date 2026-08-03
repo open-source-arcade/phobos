@@ -173,6 +173,26 @@ dead ends — an unrecorded dead end gets rediscovered at full price.
 
 ## Say how to run it. Every time.
 
+> ### ANY TEST SHIPS WITH A LAUNCH COMMAND AND ITS EXPECTATIONS.
+>
+> **In the file, not in the reply.** A probe, a spec, a check — whatever it is,
+> the header carries the exact line that runs it and what a pass looks like.
+>
+> The conversation that produced it is gone by the next session; the file is
+> not. A test nobody can run is not a test, it is a claim — and a test you can
+> run but cannot judge is worse, because it will be run and its output believed.
+>
+> Both halves are required:
+>
+> - **the command**, complete and pasteable — every flag, the `--log` that
+>   matches `Dev.begin{log=}`, the `--marker`, the timeout, the env vars
+> - **the expectation**, specific enough that a WRONG result is recognisable as
+>   one. "SUMMARY: 8 passed" is not an expectation. "`0 -> 4x1 -> 6x24 -> 2x21`,
+>   matching the table in wakeup-decoded.md" is.
+>
+> If a check's pass condition cannot be stated in advance, it is not ready to be
+> written — that is gate 5 arriving early, and it is cheaper here.
+
 **Never hand back work without the exact way to run or see it.** The reader does
 not know which of 92 probes you just wrote, which tab a panel lives in, or which
 of four log files it wrote. "I added a panel" is not a deliverable; a command
