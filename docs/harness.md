@@ -209,6 +209,44 @@ Related, and wrong in the UI until now: a macro row's `drawn` flag is the
 **host's** `bDraw`, not the game's frameskip. Two different mechanisms that do
 not have to agree.
 
+### Scenarios: open regions and the verdict `[MEASURED 2026-08-03]`
+
+A macro used to answer for every frame it covered, so "wake up and try your
+reversal" could not be expressed — the reversal was part of the recording.
+`MacroRow::open` marks a row the macro deliberately does not answer for, per
+player:
+
+```lua
+local n = macro.set_open(from, to, player, true)   -- 0-based, inclusive, clamped
+assert(n > 0, "the range meant nothing")           -- 0 back is a CALLER bug
+```
+
+Live input flows there with no extra machinery: `injectRow` builds the control
+block from the live inputs and skips open players, which is the same seam an
+unclaimed player already used. **Rows keep the inputs they recorded** — open
+means "do not inject", not "erase" — because that recording is what a verdict is
+measured against.
+
+`scripts/state/verdict.lua` does the comparison, **in ticks**, and refuses twice:
+no actionable figure from the model → no verdict (a "0 ticks early" against an
+unknown boundary reads as a pass), and nothing pressed is its own outcome rather
+than infinitely late. `first_press` is an **edge**, so a button held from before
+the window does not score a perfect reversal.
+
+**Two traps that bite when writing a test for this:**
+
+- **You cannot demand the replay match AFTER an open region.** Once the recorded
+  input stops happening the character does something different and the
+  consequences keep running. The right controls are *before* the region
+  (identical) and *re-closing it* (reproduces the original replay exactly) —
+  the second is what rules out "the runs differed because runs differ".
+- **Staging stops at the first open row** (`FEED_AHEAD`). `injectRow` encodes the
+  live block as it is *now*, so staging an open row twelve frames ahead would
+  freeze the human's input to what they held twelve frames earlier. Run-ahead
+  mispredicting across an open region is correct behaviour.
+
+→ `scripts/probes/macro/verify_macro_open_regions.lua`
+
 ## 4. `spec.rollout` samples per FRAME unless you ask otherwise
 
 `spec.rollout{watch=…}` fires `collect` once per **step**, i.e. once per
