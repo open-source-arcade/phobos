@@ -247,6 +247,28 @@ the window does not score a perfect reversal.
 
 → `scripts/probes/macro/verify_macro_open_regions.lua`
 
+### `gui.savescreenshot()` is a STUB `[ROM-free, read the source 2026-08-03]`
+
+```c
+static int gui_savescreenshot(lua_State *L) {
+	//HK_screenShot(0);
+	return 1;
+}
+```
+
+Body commented out, returns 1 unconditionally. A probe that "took a screenshot
+and passed" is passing on nothing. `gui.gdscreenshot()` does return real pixels,
+but it captures the game framebuffer — **not** the hires `overlay` layer, so it
+cannot see anything drawn by `gui.hires*`.
+
+**So overlay drawing cannot be verified from Lua.** The way round it is the way
+`scripts/ui/wakeup-strip.lua` is built: put every decision in a pure `layout()`
+that returns rectangles, and let `draw()` be nothing but scaling and `gui.*`
+calls. Then the part that can be wrong has a spec, and the part that can't be
+checked can't be wrong either. That split caught a real bug immediately — an
+axis sized to the actionable tick exactly puts the marker at `N/N = 1.0`, flush
+with the right edge, invisible. Ticks `0..N` is `N+1` ticks of time.
+
 ## 4. `spec.rollout` samples per FRAME unless you ask otherwise
 
 `spec.rollout{watch=…}` fires `collect` once per **step**, i.e. once per
