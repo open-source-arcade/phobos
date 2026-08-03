@@ -306,28 +306,48 @@ known and counts how often the model later implies a different one. That counter
 has no effect on the verdict; it exists to make a disagreement loud, and it
 earned itself immediately (42 on one knockdown).
 
-**`[OPEN]` — two samplers, two answers.** During get-up, a probe stepping with
-`emu.frameadvance()` sees the countdown move `26, 24, 22, 20, 20, 18`, so the
-implied actionable tick alternates by one (drift 12). The same countdown through
-the **frameskip service** is exact — `verify_actionable_total` checks every tick
-against `finish - i` and gets 26 of 26. Same model, same character, opposite
-answers, and it is **not** the game speed (pinned and asserted).
+**RESOLVED — compute the model at the service hook, never at the frame
+boundary.** `[MEASURED 2026-08-03]`
 
-Three candidates, in the order they should be eliminated:
+This was open at "two samplers, two answers": a probe stepping with
+`emu.frameadvance()` saw the get-up countdown move `26, 24, 22, 20, 20, 18`
+(drift 12) while the frameskip service saw it exact. Three candidates were
+listed — a frameadvance not being one tick, the two sampling at different points
+inside a tick, or the model being inconsistent. **All three were wrong about
+where the fault lay**, and the measurements that settled it are worth keeping:
 
-| | |
+| checked | result |
 |---|---|
-| **A** | a frameadvance boundary is not one tick — then the loop is counting the wrong clock and the drift is the loop's |
-| **B** | the two sample at different points *inside* a tick (the service hooks `0x008E26` post-dispatch; a coroutine resumes at the frame boundary) |
-| **C** | the model really is inconsistent and the existing oracle does not expose it |
+| is a frameadvance one logic tick? | **yes** — 205 of 205 at speed 0 |
+| does the service fire once per tick? | **yes** — 206 seen once, 0 twice |
+| is the model inconsistent? | **no** |
 
-`scripts/probes/engine/verify_tick_sampling.lua` settles **A** first — cheapest,
-and it would make B and C moot. It joins both samplers on the game's own tick
-counter (`0xFF8081`, mod 256 so a wrap is not read as a 255-tick jump) rather
-than on any local count, since which local count is wrong is the question.
+That third row had been *assumed*, not measured — inherited from the docs and
+from an earlier probe coming out exact, which is consistent with per-tick firing
+but does not establish it. Worth measuring because it is load-bearing: the live
+coach steps off this service.
 
-**The live coach uses the service** — the path that measured exact — so this does
-not affect what is on screen. It does affect any probe that steps frames itself.
+So neither clock is wrong. What differs is **where in the tick the projection is
+computed**. The service hooks `0x008E26`, post-dispatch, after the tick's logic
+has run; a coroutine resumes at the frame boundary, where the animation cursor
+the model reads has not been updated yet.
+
+**One line took drift from 12 to 0** — publish from a frameskip-service
+subscription instead of calling `Feed.publish()` inline in a frameadvance loop.
+The verdict moved with it: a press at countdown 3 read "1 tick early" before and
+"3 ticks early" after, which is correct.
+
+**The rule:** *computing* the model must happen at the service hook. *Reading* a
+publication elsewhere is fine — a boundary read is exactly one tick staler than a
+counter read beside it, a **constant** `+1` on 25 of 25 ticks. Constant means
+both samplers see one countdown and merely label it differently; a spread would
+have meant the model moves under one of them, and that distinction is the check.
+
+The live coach and the strip both compute at the service, which is why the
+on-screen countdown was never affected.
+
+→ `scripts/probes/engine/verify_tick_sampling.lua`
+
 
 ### `gui.savescreenshot()` is a STUB `[ROM-free, read the source 2026-08-03]`
 
