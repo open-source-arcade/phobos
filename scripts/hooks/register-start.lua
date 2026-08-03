@@ -31,6 +31,7 @@ local frameDataModule        = require 'scripts.trainers.framedata'
 local cps2HitboxModule       = require 'scripts.state.cps2-hitboxes'
 local macroLuaModule          = require 'scripts.vendor.macro'
 local wakeupFeed              = require 'scripts.state.wakeup-feed'
+local wakeupStrip             = require 'scripts.ui.wakeup-strip'
 
 return function()
 	globals.modules.frameskipService.registerStart()
@@ -47,6 +48,11 @@ return function()
 	-- case for stock FBNeo; the panel then keeps drawing its own block model and
 	-- nothing else notices.
 	wakeupFeed.attach()
+	-- The in-game surface for the same segment stream the panel gets. It reads
+	-- what the feed published rather than the model directly, so the two cannot
+	-- drift apart -- a strip disagreeing with the panel would be a bug nobody
+	-- could see was a bug.
+	wakeupStrip.attach()
 
 	-- state-events.lua's delta subjects must exist before any tracker
 	-- subscribes to them.

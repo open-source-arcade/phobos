@@ -1,0 +1,139 @@
+--[[
+  Spec for scripts/ui/wakeup-strip.lua's geometry.
+
+  Only layout() is tested, and that is the point of the module being split:
+  drawing calls gui.hires* and can only be checked by looking at it, so
+  everything that DECIDES anything lives on the pure side. The panel's lane
+  rules were wrong four separate times because they could only be checked by
+  looking at them.
+]]
+
+local H = require("harness")
+local S = require("scripts.ui.wakeup-strip")
+
+local function pub(over)
+  local p = {
+    lanes = {
+      { label = "roll slide",    frames = 24, start = 0,  pending = false },
+      { label = "roll recovery", frames = 21, start = 24, pending = true  },
+    },
+    span = 45,
+    actionable = { frames = 46, exact = true },
+    skips = {}, skip_span = 0, dropped = 0,
+  }
+  for k, v in pairs(over or {}) do p[k] = v end
+  return p
+end
+
+local function allFilters(over)
+  local f = { only = nil, hide = {}, hide_empty = true }
+  for k, v in pairs(over or {}) do f[k] = v end
+  return f
+end
+
+H.test("strip: the axis reaches the ACTIONABLE moment, not just the last segment", function()
+  -- span is where the last segment ENDS; actionable is one tick later, because
+  -- the trailing tick belongs to no lane. Using span as the axis puts the
+  -- actionable marker exactly on the right edge -- which is where a marker goes
+  -- to be invisible, and it is the one thing the player is looking for.
+  local g = S.layout(pub(), allFilters())
+  -- Ticks 0..46 is 47 ticks of time. The +1 is inclusivity, not padding.
+  H.assert.eq(g.total, 47, "the axis covers the actionable tick INCLUSIVELY")
+  H.assert.ok(g.actionable < 1.0, "so the marker is inside the strip")
+  H.assert.ok(g.actionable > 0.9, "...but near the end of it")
+
+  -- And the axis is driven by ACTIONABLE, not by the last segment. With span
+  -- alone (45) the marker would sit past the right edge entirely.
+  H.assert.ok(g.total > 45 + 1, "actionable, not span, sets the extent")
+end)
+
+H.test("strip: segments keep their order and do not overlap", function()
+  local g = S.layout(pub(), allFilters())
+  H.assert.eq(#g.bars, 2)
+  H.assert.eq(g.bars[1].x0, 0)
+  H.assert.ok(g.bars[1].x1 <= g.bars[2].x0 + 1e-9,
+    "the recovery starts where the slide ends")
+  H.assert.ok(g.bars[2].x1 <= 1.0, "and nothing runs off the end")
+end)
+
+H.test("strip: a segment that has not started is marked as a prediction", function()
+  local g = S.layout(pub(), allFilters())
+  H.assert.eq(g.bars[1].future, false, "the running one is not ghosted")
+  H.assert.eq(g.bars[2].future, true, "the one ahead is")
+end)
+
+H.test("strip: a lane with no length is a MARK, never a bar of invented width", function()
+  -- "Length not knowable" must not become a bar, because a bar has a width and
+  -- a width is a claim. known=false is how draw_one knows to put a tick there.
+  local g = S.layout(pub{ lanes = {
+    { label = "roll slide", start = 4, pending = true },   -- no frames
+  } }, allFilters())
+  H.assert.eq(#g.bars, 1)
+  H.assert.eq(g.bars[1].known, false)
+  H.assert.eq(g.bars[1].x0, g.bars[1].x1, "it has no width at all")
+end)
+
+H.test("strip: hide_empty drops lanes with nothing to say, but KEEPS pending ones", function()
+  -- A pending lane has something to say: "this is ahead of you, length unknown".
+  -- Hiding it would be hiding the model's own hedge, which is the one thing
+  -- these rules exist to preserve.
+  local p = pub{ lanes = {
+    { label = "roll slide",    frames = 24, start = 0 },
+    { label = "roll recovery", start = 24, pending = true },   -- no frames
+    { label = "reversal",      start = 45 },                   -- neither
+  } }
+  local g = S.layout(p, allFilters{ hide_empty = true })
+  local seen = {}
+  for _, b in ipairs(g.bars) do seen[b.label] = true end
+  H.assert.ok(seen["roll slide"], "a real segment survives")
+  H.assert.ok(seen["roll recovery"], "and so does a pending one")
+  H.assert.ok(not seen["reversal"], "the one with nothing to say does not")
+
+  -- ...and turning the filter off brings it back, without which the check
+  -- above could be passing because the lane never existed.
+  local g2 = S.layout(p, allFilters{ hide_empty = false })
+  H.assert.eq(#g2.bars, 3, "with the filter off, all three are there")
+end)
+
+H.test("strip: hide and only filter by LABEL", function()
+  local g = S.layout(pub(), allFilters{ hide = { ["roll recovery"] = true } })
+  H.assert.eq(#g.bars, 1)
+  H.assert.eq(g.bars[1].label, "roll slide")
+
+  local g2 = S.layout(pub(), allFilters{ only = { ["roll recovery"] = true } })
+  H.assert.eq(#g2.bars, 1)
+  H.assert.eq(g2.bars[1].label, "roll recovery")
+
+  -- hide wins over only, so a lane named in both is hidden. Without a rule the
+  -- answer depends on evaluation order, which is how a filter becomes folklore.
+  local g3 = S.layout(pub(), allFilters{ only = { ["roll slide"] = true },
+                                         hide = { ["roll slide"] = true } })
+  H.assert.eq(g3, nil, "everything filtered out draws nothing")
+end)
+
+H.test("strip: an empty `only` means everything, not nothing", function()
+  -- The difference between "no filter set" and "a filter matching nothing".
+  -- Getting this backwards blanks the strip the moment filters are wired to a
+  -- config that starts empty.
+  local g = S.layout(pub(), allFilters{ only = {} })
+  H.assert.eq(#g.bars, 2)
+end)
+
+H.test("strip: skips are only drawn inside what was CLAIMED", function()
+  -- skip_span 0 means nobody looked. Shading offsets from a list without
+  -- checking the span would turn "I did not look" into "these ticks are
+  -- skipped" -- the same nil-versus-empty confusion the feed guards.
+  local g = S.layout(pub{ skips = { 1, 3 }, skip_span = 0 }, allFilters())
+  H.assert.eq(#g.skips, 0, "no claim means nothing is shaded")
+
+  local g2 = S.layout(pub{ skips = { 1, 3 }, skip_span = 8 }, allFilters())
+  H.assert.eq(#g2.skips, 2, "a real claim is shaded")
+  H.assert.ok(g2.skips[1].x1 > g2.skips[1].x0, "and each covers one tick")
+end)
+
+H.test("strip: nothing published draws nothing", function()
+  -- A neutral player must produce no strip at all -- the same rule the panel
+  -- has, and the reason an idle overlay once showed a phantom window.
+  H.assert.eq(S.layout(nil, allFilters()), nil)
+  H.assert.eq(S.layout({ lanes = {} }, allFilters()), nil)
+end)
