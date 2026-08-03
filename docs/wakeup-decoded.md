@@ -1768,3 +1768,76 @@ VSAV_ROLL_CHAR=morrigan VSAV_WAKEUP_MODE=roll lemalta test --alongside \
   --lua scripts/probes/wakeup/verify_actionable_total.lua \
   --log actionable_total-morrigan-roll.log --marker TOTAL_DONE --timeout 300
 ```
+
+### Then the same defect turned up in three more branches `[MEASURED 2026-08-03]`
+
+Fixing the pre-slide branch made the model **inconsistent with itself**, and the
+geometry dump showed it in one line:
+
+```
+LANDED_STATE 6   roll slide 0..24 | roll recovery 24..44   -> actionable in 44
+```
+
+Phase 6 measures 24 ticks, phase 2 measures 21, then the trailing tick — so the
+true answer there is 46, not 44.
+
+**The check that was missing.** Every claim was verified at the FIRST tick of
+the machine and at no other, so the branches *behind* that tick — different
+code, reached once the slide is armed and again once the recovery runs — were
+never checked at all. Checking every tick against `finish - i`, an oracle from
+the recording:
+
+```
+per-tick: 45 exact claim(s), 45 wrong, 3 withheld
+  first disagreement: row 111  LANDED_STATE 6  claimed 44, truth 46
+```
+
+Four branches describe one wait; three counted to the end of an **animation**
+instead of to the moment the machine hands back:
+
+| branch | claimed | short by |
+|---|---|---|
+| mid-slide | slide left + recovery **block** | 2 |
+| mid-recovery | recovery left | 1 |
+| get-up | get-up left | 1 |
+| down-time (`MOVE_SUBSTATE 4`) | down + dispatch + slide + **block** | 2 |
+
+The missing pieces are the ones the pre-slide branch already had: the
+recovery/get-up **exit tick**, and the **trailing tick**. In the down-time
+branch the lanes drew the block while the total counted the phase, so one tick
+of the wait belonged to neither.
+
+**After, per tick, 0 wrong** — all three roll mechanisms, plus a character whose
+phase layout is not the common one:
+
+```
+morrigan roll   timer      45 claims   machine 48   down-time 54 == 54
+morrigan getup  --         26 claims   machine 28   down-time 35 == 35
+zabel roll      animation  36 claims   machine 39   down-time 45 == 45
+bulleta roll    physics    29 claims   machine 29   down-time 38 == 38
+                           (slides in phase 4, chain 0->2->4)
+```
+
+### The 36 / 55 figures were the instrument, and are now 38 / 57
+
+Three specs pinned 36 (no roll) and 55 (rolling) as *live measurements*, and
+this doc previously said they "must not be touched". That was right about the
+model and wrong about the numbers.
+
+They came from `verify_roll_timeline`, which sampled once per **drawn frame**
+and stopped at the end of the recovery **animation**. Two separate one-tick
+errors, in the same direction, neither visible as a total that looks odd. This
+doc had already caught the first (the inclusive boundary) and attributed the
+whole gap to it.
+
+The replacements are `down timer + the measured machine` — `9 + 48 = 57` and
+`10 + 28 = 38` — so they are not fitted to the model that produces them.
+
+**`span` is no longer equal to `actionable`.** The extent is where the last
+segment ends; actionable is one tick later. The trailing tick belongs to no
+lane, exactly like the dispatch ticks between phases, and asserting the two
+equal is what would quietly push it back out of the total.
+
+**The lesson is the check, not the constant.** A total asserted at one tick and
+nowhere else passed while 45 of 45 were wrong. Any claim that varies over time
+needs an oracle that varies with it.

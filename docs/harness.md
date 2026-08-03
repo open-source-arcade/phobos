@@ -35,6 +35,56 @@ automated run cannot see or kill another instance. Pair it with an explicit
 Only use a bare `nuke` when you mean "tear down every instance of this
 checkout" and have just checked `lemalta status`.
 
+### Two instances break `savestate.load()` `[MEASURED 2026-08-03]`
+
+`--alongside` stops the launcher from killing the other instance. It does not
+make the two coexist. With a second FBNeo running, **every harness that loads a
+savestate dies at the load**:
+
+```
+# loading savestate: ../../../dev-scripts/savestates/vsavj_p1_zabel.fs
+    <- the log stops here, always
+X Error of failed request:  BadWindow (invalid Window parameter)
+  Major opcode of failed request:  10 (X_UnmapWindow)
+```
+
+The process **exits**, so it presents as a hang: no marker, and lemalta collects
+evidence reporting `fbneo windows: 0`.
+
+Confirmed by removing the cause rather than by argument — the same probe, same
+binary, failed six times with another instance up and passed immediately once
+`lemalta status` reported `no FBNeo instances`. X window ids live in the
+wineserver (`status` shows `wineserver x1` shared), and a savestate load
+reinitialises video.
+
+**It cascades, which is the part that wastes an hour.** A timed-out run leaves
+its instance running, and `--alongside` will not clear it — so the *next* run
+now has a co-tenant and fails too, and so does every retry after that. A batch
+loop of four probes failed all four this way. **After any timeout, clear up
+before retrying:**
+
+```bash
+lemalta nuke --on :3          # narrow: the harness display, nothing else
+```
+
+`--on` also keeps the bash safety hook quiet, which asks on a bare `nuke`.
+
+**Telling it apart from your own bug**, which otherwise costs rebuild cycles —
+this was blamed on a panel change, then on another session's uncommitted C++,
+and was neither:
+
+| symptom | says |
+|---|---|
+| log stops **exactly** at the savestate line | not your Lua — it never ran |
+| `summary.txt`: `fbneo windows: 0` | the exe exited; it did not hang |
+| `wine.test.tail.txt` ends with `BadWindow` / `X_UnmapWindow` | this, specifically |
+| probes with **no** savestate still pass | the binary is fine |
+
+That last row is the cheap discriminator:
+`scripts/probes/engine/verify_panel_axis.lua` takes no game state at all, so it
+runs when nothing else will. `--no-wait-window` does not help — the fault is in
+the emulator's own video teardown, not in the launcher waiting for a window.
+
 ### Three flags that fail silently
 
 | flag | trap |
