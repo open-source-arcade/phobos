@@ -113,6 +113,26 @@ local unsub = frameskip.get_current_frame_frameskip_data():subscribe(function()
       if got then for _, l in ipairs(got.lanes) do t[#t + 1] = l.start or 0 end end
       return table.concat(t, ",")
     end)(),
+    -- The same thing as READABLE GEOMETRY: "down 0..9 | slide 11..35". This is
+    -- the check a person can make without pixels -- whether the chain lines up
+    -- end to end and whether its far edge is the actionable moment. A bug that
+    -- puts every segment at 0 is obvious here in a way a count is not.
+    geom = (function()
+      local t = {}
+      if got then
+        for _, l in ipairs(got.lanes) do
+          local st = l.start or 0
+          if l.frames then
+            t[#t + 1] = ("%s %d..%d"):format(l.label, st, st + l.frames)
+          else
+            -- No length means the model is withholding, and the segment has no
+            -- far edge to draw. Say so rather than inventing one.
+            t[#t + 1] = ("%s %d..? pending"):format(l.label, st)
+          end
+        end
+      end
+      return table.concat(t, " | ")
+    end)(),
     span = got and got.span or 0,
   }
 end)
@@ -203,6 +223,28 @@ for _, s0 in ipairs(seen) do
 end
 log(("# ticks whose segments were staggered: %d ; widest span %d")
   :format(staggered, widest))
+
+-- THE GEOMETRY, one line per phase of the downed machine.
+--
+-- Printed at the FIRST tick of each LANDED_STATE run rather than every tick:
+-- inside a phase the numbers just count down, so every tick would bury the one
+-- thing worth reading -- the shape of the chain at each stage. Read it as
+-- "label start..end", offsets in ticks from that moment.
+--
+-- What correct looks like: each segment starting where the previous ends, and
+-- the far edge of the last one equal to the actionable claim. All segments
+-- starting at 0 is the bug this batch fixed.
+log("# segment geometry, at the first tick of each phase:")
+local prev_landed = nil
+for _, s0 in ipairs(seen) do
+  if s0.substate == 10 and s0.landed ~= prev_landed then
+    prev_landed = s0.landed
+    log(("#   LANDED_STATE %-2d  %s%s")
+      :format(s0.landed,
+              s0.geom ~= "" and s0.geom or "(no segments)",
+              s0.actionable and ("   -> actionable in " .. s0.actionable) or ""))
+  end
+end
 Dev.check(run, staggered > 0,
   ("segments arrive with STAGGERED starts, not all from one edge (%d tick(s))")
     :format(staggered))

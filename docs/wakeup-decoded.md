@@ -1619,3 +1619,53 @@ addresses — but also catches `cmpi.b #0x23, 0x54(a6)`, where `0x23` is the
 IMMEDIATE and the real offset is `0x54`. Exactly one site in the ROM
 (`0x024448`, comparing `GET_HIT_TYPE`) is that false positive; it was initially
 counted as a shared-engine reader.
+
+### `[OPEN]` The projections and the measured phases disagree by one tick
+
+`[MEASURED]` 2026-08-02. Surfaced by dumping the model's projected segment
+geometry next to the live per-tick countdowns and noticing they do not add up.
+
+The **live countdowns** are exact for every phase of every character — checked
+tick by tick, 343 ticks, 0 wrong. The **projections** (what the model claims is
+coming, before that phase starts) use the raw animation block length. Those two
+differ by the exit tick:
+
+| | block | measured phase |
+|---|---|---|
+| Zabel roll recovery | 15 | **16** |
+| Morrigan get-up | 25 | **26** |
+| Morrigan roll recovery | 20 | **21** |
+
+A phase that tests its exit condition *before* animating notices one tick late,
+so it runs one longer than the block — that rule is already derived and applied
+to the countdowns.
+
+**Adding it to the projections breaks three regression specs**, each pinned to a
+live end-to-end measurement (`verify_roll_timeline.lua`, 23 checks, Demitri 2HK
+on Morrigan):
+
+```
+no roll   36  (model would say 37)     10 down + 1 dispatch + 25 getup
+rolling   55  (model would say 56)      9 down + 2 dispatch + 24 slide + 20 recovery
+```
+
+So the change was **reverted rather than shipped**, and the specs were not
+adjusted to match it — fitting the oracle to the model is how a decomposition
+gets confirmed by its own arithmetic.
+
+**What the evidence actually says.** The per-phase RLE for Morrigan's roll is
+`0×1 → 4×1 → 6×24 → 2×21`, so the dispatch really is 2 ticks and the recovery
+really runs 21. Substituting measured phases gives 9 + 2 + 24 + 21 = **56**, not
+55. And the model's own note already records a "55/56 split" dismissed as
+sampling noise — **that ambiguity may be exactly this exit tick**, in which case
+56 is right and the tuned constant is the artefact.
+
+**How to settle it, and it needs one run, not reasoning.** Measure landing →
+actionable per tick, and in the *same* recording sum the per-phase `LANDED_STATE`
+run lengths. If the two agree, the dispatch constants are absorbing the exit tick
+and should shrink by one as the projections grow by one. If they disagree, the
+boundary convention differs between the two measurements — most likely whether
+the actionable tick itself is counted.
+
+Until then the projections are known to be **one tick optimistic**, in the
+direction that says the defender recovers sooner than they do.
