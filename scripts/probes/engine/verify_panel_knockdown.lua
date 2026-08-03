@@ -106,6 +106,14 @@ local unsub = frameskip.get_current_frame_frameskip_data():subscribe(function()
     n         = got and #got.lanes or 0,
     labels    = table.concat(labels, "+"),
     actionable = got and got.actionable and got.actionable.frames or nil,
+    -- The segment geometry as the panel receives it, so a chain drawn from a
+    -- common origin is visible in the data rather than only on screen.
+    starts = (function()
+      local t = {}
+      if got then for _, l in ipairs(got.lanes) do t[#t + 1] = l.start or 0 end end
+      return table.concat(t, ",")
+    end)(),
+    span = got and got.span or 0,
   }
 end)
 
@@ -182,6 +190,22 @@ for combo in pairs(label_set) do
 end
 Dev.check(run, saw_slide,
   "a 'roll slide' lane reached the panel -- it is the ROLL being drawn")
+
+-- THE CHAIN ARRIVES AS A CHAIN. Every lane starting at 0 is exactly what the
+-- old shape produced, and it drew a sequence as three simultaneous windows.
+-- At least one downed tick must show a segment that has NOT started yet.
+local staggered, widest = 0, 0
+for _, s0 in ipairs(seen) do
+  if s0.substate == 10 and s0.n > 1 then
+    if s0.starts and s0.starts:find("[1-9]") then staggered = staggered + 1 end
+    if s0.span > widest then widest = s0.span end
+  end
+end
+log(("# ticks whose segments were staggered: %d ; widest span %d")
+  :format(staggered, widest))
+Dev.check(run, staggered > 0,
+  ("segments arrive with STAGGERED starts, not all from one edge (%d tick(s))")
+    :format(staggered))
 
 -- EVERY mechanism now gives the panel an exact countdown.
 --

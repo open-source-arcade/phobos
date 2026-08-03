@@ -79,6 +79,14 @@ function WakeupFeed.publish()
         -- missing count as pending; a zero would read as "free next tick",
         -- which is the opposite of what the model is saying.
         frames  = l.frames,
+        -- WHERE THE SEGMENT STARTS. Rebuilding the lane by naming its fields
+        -- means a field left out is silently dropped, and this one was: the
+        -- model chained its offsets, `span` (passed separately) still showed
+        -- the full 35-tick extent, and every lane arrived at the panel with
+        -- start 0 -- drawn from a common edge, which is the exact bug the
+        -- offsets exist to fix. The same shape of mistake dropped
+        -- own_ground_test out of decoded_for earlier.
+        start   = l.start,
         kind    = lane_kind(kinds, l.kind),
         pending = l.pending,
       }

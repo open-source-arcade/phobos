@@ -47,7 +47,8 @@ vsav.publishlanes{
   player = 0,
   lanes = {
     { label = "down",  frames = 10, kind = kinds.envelope },
-    { label = "slide", kind = kinds.envelope, pending = true },   -- NO frames
+    -- starts where "down" ends: a sequence, not a companion
+    { label = "slide", kind = kinds.envelope, pending = true, start = 10 },
   },
   span = 10,
   actionable = { frames = 34, exact = true },
@@ -62,6 +63,12 @@ if got then
   Dev.check(run, got.lanes[2].pending == true and got.lanes[2].frames == nil,
     "a PENDING lane reads back with no frame count, not zero")
   Dev.check(run, got.span == 10, "the span survived")
+  -- SEGMENT OFFSETS survive the trip. A chain published with starts and read
+  -- back with all-zero starts would render exactly like the bug this replaced:
+  -- every bar from the same edge, a sequence looking simultaneous.
+  Dev.check(run, got.lanes[1].start == 0, "a running segment reads back start 0")
+  Dev.check(run, got.lanes[2].start == 10,
+    ("a future segment keeps its offset (got %s)"):format(tostring(got.lanes[2].start)))
   Dev.check(run, got.actionable ~= nil and got.actionable.frames == 34
                  and got.actionable.exact == true,
     "the actionable claim survived, exact")

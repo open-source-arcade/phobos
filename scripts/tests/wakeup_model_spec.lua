@@ -77,17 +77,42 @@ end)
 -- Rule 1: lanes are concurrent, never summed
 -- ---------------------------------------------------------------------
 
-H.test("wakeup: span is the longest lane, not the sum", function()
+H.test("wakeup: span is the EXTENT, and lengths are never blindly summed", function()
+  -- THIS SPEC USED TO ASSERT `span == the longest lane` AND `span < the sum`.
+  -- Both were true only because every lane started at 0, and both became wrong
+  -- the moment segments carried offsets: the wakeup chain is a SEQUENCE, so its
+  -- extent is 55 while its lengths total 53 -- the difference is the dispatch
+  -- ticks between phases, which are real time that belongs to no lane.
+  --
+  -- Rule 1 is not weakened. Its content is "do not add windows that overlap",
+  -- and it was written for the BLOCK machine, where hit-freeze, block-stun and
+  -- the pushback curve genuinely run together -- summing those overstated
+  -- time-to-actionable by up to +7. That machine lives in C++
+  -- (vsav_timeline_model.cpp) and keeps its own guard. This model has no
+  -- overlapping windows to add, so the honest invariant here is the extent.
   local m = M.lanes(landed({ timer = 9, roll_dir = 0xFF }))
-  local total = 0
-  for _, l in ipairs(m.lanes) do total = total + (l.frames or 0) end
   ok(#m.lanes >= 2, "there are several lanes to confuse")
-  ok(m.span < total, "span (" .. m.span .. ") is not the sum (" .. total .. ")")
-  local longest = 0
+
+  local ends, total = 0, 0
   for _, l in ipairs(m.lanes) do
-    if (l.frames or 0) > longest then longest = l.frames end
+    total = total + (l.frames or 0)
+    if l.frames then
+      local e = (l.start or 0) + l.frames
+      if e > ends then ends = e end
+    end
   end
-  eq(m.span, longest)
+  eq(m.span, ends, "span is where the last segment ends")
+  ok(m.span ~= total,
+     ("and it is not the naive sum of lengths (%d vs %d)"):format(m.span, total))
+
+  -- The guard that still bites: nothing may be counted twice. Overlapping
+  -- segments must collapse into the extent rather than accumulate.
+  for _, l in ipairs(m.lanes) do
+    if l.frames then
+      ok((l.start or 0) + l.frames <= m.span,
+         ("lane '%s' fits inside the span"):format(l.label))
+    end
+  end
 end)
 
 -- ---------------------------------------------------------------------
@@ -191,6 +216,58 @@ H.test("wakeup: an empty input projects nothing", function()
   local m = M.lanes({})
   eq(#m.lanes, 0)
   eq(m.actionable, nil)
+end)
+
+-- ---------------------------------------------------------------------
+-- Segments: a sequence chains, concurrent windows share a start
+-- ---------------------------------------------------------------------
+
+H.test("wakeup: the wakeup chain is SEQUENTIAL, and says so", function()
+  -- The panel draws every lane from the same left edge, so a chain carrying
+  -- only lengths rendered as three things happening at once. down 9, slide 24
+  -- and recovery 16 are one after another; the honest total is 49, and the
+  -- longest bar is 24.
+  local m = M.lanes(landed({ timer = 9, roll_dir = 0xFF }))
+  local k = kinds(m)
+  ok(k.downtime and k.roll_slide and k.roll_recovery, "all three lanes present")
+
+  eq(k.downtime.start, 0, "the down-time is what is running NOW")
+  ok(k.roll_slide.start > 0, "the slide has not started yet")
+  ok(k.roll_recovery.start > k.roll_slide.start,
+     "and the recovery starts after the slide")
+
+  -- Each segment begins where the previous ends, with the dispatch ticks in
+  -- between -- the same terms the actionable total is built from, so the
+  -- offsets cannot drift away from the number beside them.
+  eq(k.roll_recovery.start, k.roll_slide.start + k.roll_slide.frames,
+     "recovery starts exactly where the slide ends")
+  eq(m.actionable.frames, k.roll_recovery.start + k.roll_recovery.frames,
+     "and actionable is where the LAST segment ends")
+end)
+
+H.test("wakeup: span is the extent, not the longest lane", function()
+  -- With every lane at start 0 these are the same number, which is how the old
+  -- form survived. A 49-tick chain must not report a span of 24.
+  local m = M.lanes(landed({ timer = 9, roll_dir = 0xFF }))
+  local longest = 0
+  for _, l in ipairs(m.lanes) do
+    if l.frames and l.frames > longest then longest = l.frames end
+  end
+  ok(m.span > longest,
+     ("span %d exceeds the longest lane %d"):format(m.span, longest))
+  eq(m.span, m.actionable.frames, "the extent IS the time to actionable")
+end)
+
+H.test("wakeup: a lane that cannot say where it starts stays pending", function()
+  -- Rule 2 applied to the new field. Before the slide is armed there is no
+  -- honest offset for the recovery -- an offset of 0 would claim it is running.
+  local m = M.lanes({ char = MORRIGAN, substate = 10, landed = 0,
+                      roll_dir = 0xFF, timer = 0 })
+  local k = kinds(m)
+  if k.roll_recovery then
+    ok(k.roll_recovery.pending, "the recovery is pending")
+    eq(k.roll_recovery.start, 0, "and its start defaults to 0 rather than a guess")
+  end
 end)
 
 -- ---------------------------------------------------------------------

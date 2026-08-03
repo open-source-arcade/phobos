@@ -376,12 +376,29 @@ end
 -- The model
 -- ---------------------------------------------------------------------
 
+-- A lane is a SEGMENT: where it starts as well as how long it is.
+--
+-- `start` is ticks from NOW. It was missing, and its absence was drawn: the
+-- panel renders every lane from the same left edge, so a knockdown appeared as
+-- down(9), slide(24) and recovery(16) all beginning at this instant -- reading
+-- as three things happening at once. They are a sequence, and the honest answer
+-- is 49 ticks, not the longest bar's 24.
+--
+-- Carrying the offset generalises both shapes rather than picking one. The
+-- BLOCK machine's windows really are concurrent -- hit-freeze, block-stun and
+-- the pushback curve all run from impact, and summing them overstated
+-- time-to-actionable by up to +7, which is rule 1 above. Those simply share a
+-- start of 0. A sequence chains its starts. The renderer stops having to know
+-- which kind of thing it is looking at.
 local function lane(kind, label, frames, opts)
   opts = opts or {}
   return {
     kind    = kind,
     label   = label,
     frames  = frames,       -- nil means "length not known", never 0-as-unknown
+    -- Ticks from now until this segment BEGINS. 0 = already running. nil would
+    -- be ambiguous with 0, so an unknown start is expressed by `pending`.
+    start   = opts.start or 0,
     pending = opts.pending or false,
     exact   = opts.exact or false,
   }
@@ -469,18 +486,29 @@ function WakeupModel.lanes(s)
     end
 
     -- What comes after the countdown is only knowable for a decoded handler.
+    --
+    -- These are the SEQUEL to the down-time, not companions to it, so each one
+    -- starts where the previous ends. `remaining` is what is left of the
+    -- countdown right now, then the dispatch ticks, then the slide, then the
+    -- recovery -- exactly the terms the actionable total is built from below,
+    -- which is why the offsets and that total cannot drift apart.
     if dec then
       local after, dispatch
+      local at = (type(remaining) == "number" and remaining > 0) and remaining or nil
       if rolling then
         after = add_known(dec.slide, recovery_ticks(dec, s.roll_dir))
         dispatch = DISPATCH_ROLL
-        add(lane(WakeupModel.KIND.roll_slide, "roll slide", dec.slide, { pending = true }))
+        local slide_at = at and (at + dispatch) or nil
+        add(lane(WakeupModel.KIND.roll_slide, "roll slide", dec.slide,
+                 { pending = true, start = slide_at }))
         add(lane(WakeupModel.KIND.roll_recovery, "roll recovery",
-                 recovery_ticks(dec, s.roll_dir), { pending = true }))
+                 recovery_ticks(dec, s.roll_dir),
+                 { pending = true, start = add_known(slide_at, dec.slide) }))
       else
         after = dec.anims.getup.ticks
         dispatch = DISPATCH_GETUP
-        add(lane(WakeupModel.KIND.getup, "getup", dec.anims.getup.ticks, { pending = true }))
+        add(lane(WakeupModel.KIND.getup, "getup", dec.anims.getup.ticks,
+                 { pending = true, start = at and (at + dispatch) or nil }))
       end
       if type(remaining) == "number" and remaining > 0 then
         out.actionable = { frames = remaining + dispatch + after, exact = true }
@@ -492,9 +520,16 @@ function WakeupModel.lanes(s)
       -- follows it, so no total is offered.
       out.actionable = { frames = nil, exact = false }
     end
+    -- Extent, not longest lane -- see the note at the foot of this function.
+    -- This branch has its own copy because it returns early, and it was the one
+    -- the sequencing spec caught: the chain reported a span of 24 while running
+    -- 55 ticks.
     out.span = 0
     for _, l in ipairs(out.lanes) do
-      if l.frames and l.frames > out.span then out.span = l.frames end
+      if l.frames then
+        local ends = (l.start or 0) + l.frames
+        if ends > out.span then out.span = ends end
+      end
     end
     return out
   end
@@ -540,7 +575,10 @@ function WakeupModel.lanes(s)
     local whole = dec.anims.getup and dec.anims.getup.ticks or nil
     add(lane(WakeupModel.KIND.getup, "getup", left or whole,
              { exact = left ~= nil, pending = left == nil }))
-    add(lane(WakeupModel.KIND.reversal, "reversal", REVERSAL_TICKS, { pending = true }))
+    -- The get-up ENDS by writing REVERSAL = 5 (0x039178 / 0x024CD2), so the
+    -- window opens where the get-up finishes rather than alongside it.
+    add(lane(WakeupModel.KIND.reversal, "reversal", REVERSAL_TICKS,
+             { pending = true, start = left }))
     out.actionable = { frames = left, exact = left ~= nil }
   elseif dec.multi_segment and landed > dec.slide_state then
     -- STILL ROLLING, between segments. Felicia's roll is two hops with a
@@ -598,8 +636,12 @@ function WakeupModel.lanes(s)
     local remaining = slide_remaining(dec, s)
     add(lane(WakeupModel.KIND.roll_slide, "roll slide",
              remaining or dec.slide, { exact = remaining ~= nil }))
+    -- The recovery begins where the slide ends, so it is offset by whatever is
+    -- left of the slide. With no exact remainder there is no honest offset
+    -- either, and `pending` already says the start is unknown.
     add(lane(WakeupModel.KIND.roll_recovery, "roll recovery",
-             recovery_ticks(dec, s.roll_dir), { pending = true }))
+             recovery_ticks(dec, s.roll_dir),
+             { pending = true, start = remaining }))
     if remaining then
       local total = add_known(remaining, recovery_ticks(dec, s.roll_dir))
       out.actionable = { frames = total, exact = total ~= nil }
@@ -610,15 +652,27 @@ function WakeupModel.lanes(s)
     -- phases 0/4: the roll animation is up but the slide has not been armed.
     local which = anim_dir(dec, "roll_toward", "roll_away", s.roll_dir)
     add(lane(WakeupModel.KIND.roll_slide, "roll slide", dec.slide, { pending = true }))
+    -- Neither start is known here -- the slide has not been armed yet, so the
+    -- recovery's offset would be a guess on top of a guess. Both stay pending.
     add(lane(WakeupModel.KIND.roll_recovery, "roll recovery",
              recovery_ticks(dec, s.roll_dir), { pending = true }))
     out.actionable = { frames = which and add_known(dec.slide, recovery_ticks(dec, s.roll_dir)) or nil,
                        exact = false }
   end
 
+  -- SPAN IS THE EXTENT, which is where the last segment ENDS -- not the longest
+  -- one's length. With every lane starting at 0 those are the same number, which
+  -- is why the old form survived; once a chain carries offsets they diverge, and
+  -- a span of 24 would clip a 49-tick sequence to its longest link.
+  --
+  -- Rule 1 is untouched: this is still not a sum. Concurrent windows overlap and
+  -- their extent stays the longest of them.
   out.span = 0
   for _, l in ipairs(out.lanes) do
-    if l.frames and l.frames > out.span then out.span = l.frames end
+    if l.frames then
+      local ends = (l.start or 0) + l.frames
+      if ends > out.span then out.span = ends end
+    end
   end
   return out
 end
