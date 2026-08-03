@@ -345,6 +345,14 @@ local function recovery_phase_ticks(dec, roll_dir)
   return a.ticks + (dec.recovery_animates_first and 0 or 1)
 end
 
+-- The get-up PHASE: its animation block plus the exit tick, the same
+-- distinction recovery_phase_ticks draws and for the same reason.
+local function getup_phase_ticks(dec)
+  local a = dec.anims and dec.anims.getup
+  if not a then return nil end
+  return a.ticks + (dec.getup_animates_first and 0 or 1)
+end
+
 local function recovery_ticks(dec, roll_dir)
   local a = anim_dir(dec, "roll_recovery_toward", "roll_recovery_away", roll_dir)
   return a and a.ticks or nil
@@ -539,18 +547,29 @@ function WakeupModel.lanes(s)
       local after, dispatch
       local at = (type(remaining) == "number" and remaining > 0) and remaining or nil
       if rolling then
-        after = add_known(dec.slide, recovery_ticks(dec, s.roll_dir))
+        -- The recovery PHASE and the trailing tick, matching the branches that
+        -- run later. This said `slide + recovery block` and stopped there,
+        -- which measured two short of the machine -- the same two the mid-slide
+        -- branch was missing. Two branches describing one wait have to agree,
+        -- or the panel's countdown jumps as the player crosses between them.
+        after = add_known(add_known(dec.slide,
+                                    recovery_phase_ticks(dec, s.roll_dir)),
+                          TRAILING_TICK)
         dispatch = DISPATCH_ROLL
         local slide_at = at and (at + dispatch) or nil
         add(lane(WakeupModel.KIND.roll_slide, "roll slide", dec.slide,
                  { pending = true, start = slide_at }))
+        -- The PHASE, so the drawn chain and the number beside it are built
+        -- from the same terms. Showing the block here while the total counted
+        -- the phase put a tick of the wait in neither.
         add(lane(WakeupModel.KIND.roll_recovery, "roll recovery",
-                 recovery_ticks(dec, s.roll_dir),
+                 recovery_phase_ticks(dec, s.roll_dir),
                  { pending = true, start = add_known(slide_at, dec.slide) }))
       else
-        after = dec.anims.getup.ticks
+        -- Likewise the get-up: its block, its exit tick, and the trailing tick.
+        after = add_known(getup_phase_ticks(dec), TRAILING_TICK)
         dispatch = DISPATCH_GETUP
-        add(lane(WakeupModel.KIND.getup, "getup", dec.anims.getup.ticks,
+        add(lane(WakeupModel.KIND.getup, "getup", getup_phase_ticks(dec),
                  { pending = true, start = at and (at + dispatch) or nil }))
       end
       if type(remaining) == "number" and remaining > 0 then
@@ -622,7 +641,8 @@ function WakeupModel.lanes(s)
     -- window opens where the get-up finishes rather than alongside it.
     add(lane(WakeupModel.KIND.reversal, "reversal", REVERSAL_TICKS,
              { pending = true, start = left }))
-    out.actionable = { frames = left, exact = left ~= nil }
+    out.actionable = { frames = add_known(left, TRAILING_TICK),
+                       exact = left ~= nil }
   elseif dec.multi_segment and landed > dec.slide_state then
     -- STILL ROLLING, between segments. Felicia's roll is two hops with a
     -- re-arm between them, so the phases after her slide are more roll -- not a
@@ -670,7 +690,8 @@ function WakeupModel.lanes(s)
     add(lane(WakeupModel.KIND.roll_recovery, "roll recovery",
              left or recovery_ticks(dec, s.roll_dir),
              { exact = left ~= nil, pending = left == nil }))
-    out.actionable = { frames = left, exact = left ~= nil }
+    out.actionable = { frames = add_known(left, TRAILING_TICK),
+                       exact = left ~= nil }
   elseif landed == (dec.slide_state or 6) then
     -- THE SLIDE PHASE, which is NOT always 6. Phase 0 picks its own successor,
     -- so Bishamon slides in 6, Bulleta and Demitri in 4, Lei-Lei in 2. Keyed to
@@ -683,10 +704,12 @@ function WakeupModel.lanes(s)
     -- left of the slide. With no exact remainder there is no honest offset
     -- either, and `pending` already says the start is unknown.
     add(lane(WakeupModel.KIND.roll_recovery, "roll recovery",
-             recovery_ticks(dec, s.roll_dir),
+             recovery_phase_ticks(dec, s.roll_dir),
              { pending = true, start = remaining }))
     if remaining then
-      local total = add_known(remaining, recovery_ticks(dec, s.roll_dir))
+      local total = add_known(add_known(remaining,
+                                        recovery_phase_ticks(dec, s.roll_dir)),
+                              TRAILING_TICK)
       out.actionable = { frames = total, exact = total ~= nil }
     else
       out.actionable = { frames = nil, exact = false }

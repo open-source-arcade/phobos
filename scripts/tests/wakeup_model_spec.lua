@@ -6,16 +6,42 @@
   reliably produce by playing, and it is exactly the state the model has to get
   right.
 
-  The numbers this pins are not invented for the test. They were measured on
-  2026-08-02 (Demitri 2HK on Morrigan, scripts/probes/wakeup/verify_roll_timeline.lua, 23
-  checks over 3 rollouts) and every ROM constant behind them reproduced exactly:
+  The numbers this pins are not invented for the test. They come from a live
+  measurement -- but NOT the one they used to come from, and the difference is
+  the point.
+
+  ORIGINALLY (2026-08-02, verify_roll_timeline.lua, 23 checks over 3 rollouts):
 
       no roll   landing -> actionable   36 ticks  = 10 down + 1 + 25 getup
       roll away                         55 ticks  =  9 down + 2 + 24 + 20
-      roll toward                       56 ticks  (same ROM path; +-1 sampling)
+
+  That probe sampled once per DRAWN FRAME and stopped at the end of the recovery
+  ANIMATION. Both are wrong by a tick each, in the same direction, and neither
+  shows up as a total that looks odd.
+
+  NOW (2026-08-03, verify_actionable_total.lua) the same spans are measured on
+  the TICK clock, and the boundary is the machine handing back -- MOVE_SUBSTATE
+  leaving 10 -- which is a thing the game does rather than a thing the probe
+  decides. In the same recording it also checks the model's claim at EVERY tick
+  against `finish - i`, an oracle taken from the recording and not from the
+  model:
+
+      morrigan roll    45 exact claims, 0 wrong    machine 48 ticks
+      morrigan getup   26 exact claims, 0 wrong    machine 28
+      zabel roll       36 exact claims, 0 wrong    machine 39
+      bulleta roll     29 exact claims, 0 wrong    machine 29 + 5 recovery
+
+  Under that measurement the totals here are 38 and 57, not 36 and 55: the
+  recovery and get-up each own an exit tick, and the machine spends one more
+  tick handing back. Both numbers are `down timer + the measured machine`
+  (9 + 48 = 57, 10 + 28 = 38), so nothing here is fitted.
+
+  A t0-only check let this hide: the old spec asserted the total at the first
+  tick and never at the 45 that follow, where 45 of 45 were wrong.
 
   So this file is a regression test against a live measurement, not against the
-  model's own arithmetic.
+  model's own arithmetic -- and where a case below computes its expectation from
+  the same table the model reads, that is a bug in the spec, not a feature.
 ]]
 
 local H = require("harness")
@@ -44,15 +70,19 @@ end
 -- Against the live measurement
 -- ---------------------------------------------------------------------
 
-H.test("wakeup: no-roll predicts the measured 36 ticks to actionable", function()
+H.test("wakeup: no-roll predicts the measured 38 ticks to actionable", function()
+  -- 10 down + 1 dispatch + 26 get-up phase + 1 trailing. The get-up PHASE, not
+  -- its animation block: 25 + the exit tick.
   local m = M.lanes(landed())
-  eq(m.actionable.frames, 36)
+  eq(m.actionable.frames, 38)
   ok(m.actionable.exact, "the down-timer is counting, so the claim is exact")
 end)
 
-H.test("wakeup: rolling predicts the measured 55 ticks to actionable", function()
+H.test("wakeup: rolling predicts the measured 57 ticks to actionable", function()
+  -- 9 down + 2 dispatch + 24 slide + 21 recovery phase + 1 trailing, and the
+  -- measured machine from the first downed tick is 48 -- so 9 + 48.
   local m = M.lanes(landed({ timer = 9, roll_dir = 0xFF }))
-  eq(m.actionable.frames, 55)
+  eq(m.actionable.frames, 57)
   ok(m.actionable.exact)
 end)
 
@@ -173,13 +203,32 @@ H.test("wakeup: the launch and the bounce are never summed", function()
   eq(M.lanes(landed({ air = 0xFF, timer = 0, freeze = 1 })).actionable.frames, 35)
 end)
 
-H.test("wakeup: the mid-slide countdown IS exact", function()
+H.test("wakeup: the mid-slide countdown reaches ACTIONABLE, not the animation", function()
   -- Phase 6 is the one place inside a roll where the remaining time is known:
   -- +0x26 is the slide's own countdown.
+  --
+  -- This asserted `7 + roll_recovery_away.ticks` and so could not fail for the
+  -- reason it needed to: the expectation was the model's own arithmetic spelled
+  -- out again, so both sides moved together. Measured per tick against the
+  -- recording (verify_actionable_total.lua), the claim was short by two at
+  -- EVERY tick of the slide -- 45 of 45 wrong, first seen as "claimed 44,
+  -- truth 46".
+  --
+  -- What the slide is followed by is the recovery PHASE (its animation block
+  -- plus the exit tick) and then the trailing tick, so:
+  --
+  --     slide left 7  +  recovery phase 21  +  trailing 1  =  29
+  --
+  -- The terms are literal here on purpose. A figure derived from the same table
+  -- the model reads is not an oracle.
   local m = M.lanes({ char = MORRIGAN, substate = 10, landed = 6,
                       roll_dir = 0xFF, timer = 7 })
-  eq(m.actionable.frames, 7 + M.decoded_for(MORRIGAN).anims.roll_recovery_away.ticks)
+  eq(m.actionable.frames, 29)
   ok(m.actionable.exact)
+
+  -- And the recovery's block really is 20, so the 21 above is the block plus
+  -- the exit tick and not a tuned constant.
+  eq(M.decoded_for(MORRIGAN).anims.roll_recovery_away.ticks, 20)
 end)
 
 H.test("wakeup: a stopped timer offers no figure", function()
@@ -241,8 +290,11 @@ H.test("wakeup: the wakeup chain is SEQUENTIAL, and says so", function()
   -- offsets cannot drift away from the number beside them.
   eq(k.roll_recovery.start, k.roll_slide.start + k.roll_slide.frames,
      "recovery starts exactly where the slide ends")
-  eq(m.actionable.frames, k.roll_recovery.start + k.roll_recovery.frames,
-     "and actionable is where the LAST segment ends")
+  -- ...plus the trailing tick, which belongs to no segment. Same shape as the
+  -- dispatch ticks between phases: real time nothing draws. Asserting equality
+  -- here is what would quietly push the trailing tick back out of the total.
+  eq(m.actionable.frames, k.roll_recovery.start + k.roll_recovery.frames + 1,
+     "and actionable is one tick past where the LAST segment ends")
 end)
 
 H.test("wakeup: span is the extent, not the longest lane", function()
@@ -255,7 +307,8 @@ H.test("wakeup: span is the extent, not the longest lane", function()
   end
   ok(m.span > longest,
      ("span %d exceeds the longest lane %d"):format(m.span, longest))
-  eq(m.span, m.actionable.frames, "the extent IS the time to actionable")
+  eq(m.span + 1, m.actionable.frames,
+     "the extent is the last segment's end; actionable is one tick later")
 end)
 
 H.test("wakeup: before the slide, the chain is PROJECTED rather than withheld", function()

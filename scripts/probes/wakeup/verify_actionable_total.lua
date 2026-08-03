@@ -89,7 +89,88 @@ if not run then return end
 local log = run.log
 
 if not (type(emu) == "table" and emu.in_rollout) then
-  Dev.check(run, false, "needs observable-rollout support"); Dev.finish(run); return
+  Dev.check(run, false, "needs observable-rollout support"); -- EVERY TICK, not only the first.
+--
+-- Checking the projection at t0 alone leaves the branches BEHIND it unchecked,
+-- and they are different code: the model answers from a different branch once
+-- the slide is armed, and again once the recovery is running. A t0-only check
+-- passed while both of those were short, which is exactly the shape of a check
+-- that cannot fail where the bug is.
+--
+-- The oracle needs no model: at row i the machine has `finish - i` ticks left,
+-- because `finish` is measured. So every exact claim has a right answer and it
+-- is arithmetic on the recording.
+local checked, wrong, withheld = 0, 0, 0
+local firstBad = nil
+for i = t0, finish - 1 do
+  local row = rec.rows[i]
+  if row.substate == 10 then
+    local m = WakeupModel.lanes(row)
+    local a = m.actionable
+    if a and a.exact and a.frames then
+      checked = checked + 1
+      local truth = finish - i
+      if a.frames ~= truth then
+        wrong = wrong + 1
+        if not firstBad then
+          firstBad = ("row %d  LANDED_STATE %s  claimed %d, truth %d")
+            :format(i, tostring(row.landed), a.frames, truth)
+        end
+      end
+    else
+      withheld = withheld + 1
+    end
+  end
+end
+
+log(("# per-tick: %d exact claim(s), %d wrong, %d withheld")
+  :format(checked, wrong, withheld))
+if firstBad then log("#   first disagreement: " .. firstBad) end
+
+-- Withholding is allowed and is not what this measures -- rule 2 says a model
+-- that cannot say should say nothing. What is NOT allowed is saying a number
+-- and having it be the wrong number.
+Dev.check(run, checked > 0,
+  ("the model made exact claims to check (%d)"):format(checked))
+Dev.check(run, wrong == 0,
+  ("every exact countdown to actionable is right (%d wrong of %d)")
+    :format(wrong, checked))
+
+-- THE DOWN-TIME BRANCH, measured the same way.
+--
+-- Everything above covers MOVE_SUBSTATE 10. The model answers from a different
+-- branch during substate 4 -- the down time, before the machine starts -- and
+-- that branch is pinned by three specs to 36 (no roll) and 55 (rolling), taken
+-- from verify_roll_timeline's FRAME-clock sampling.
+--
+-- On the tick clock the same span measures one less, and the doc calls that the
+-- inclusive/exclusive boundary. That was a fine place to leave it while the two
+-- branches were never compared; it is not now, because the in-machine branches
+-- are measured against `finish - i` and answer in that unit. If this branch
+-- answers in the other, the panel's countdown jumps by a tick as the player
+-- crosses from the down time into the machine -- from one branch to the next,
+-- for no reason the player can see.
+--
+-- ASSERTED, now that the gap turned out not to be a convention at all: the
+-- branch was short by the same two ticks the mid-slide branch was short by --
+-- the recovery's exit tick and the trailing tick -- and `finish - landing` is
+-- an oracle from the recording, not from the model.
+if landing then
+  local m = WakeupModel.lanes(rec.rows[landing])
+  local a = m.actionable
+  local truth = finish - landing
+  log(("# down-time branch at landing: claims %s, machine ends in %d")
+    :format(a and a.frames and tostring(a.frames) or "nothing", truth))
+  if a and a.frames then
+    log(("# down-time vs in-machine convention: %+d tick(s)")
+      :format(a.frames - truth))
+  end
+  Dev.check(run, a ~= nil and a.frames == truth,
+    ("the down-time branch reaches the same moment (%s vs %d)")
+      :format(a and tostring(a.frames) or "nothing", truth))
+end
+
+Dev.finish(run); return
 end
 
 local P1, P2 = MemoryMap.P1_BASE, MemoryMap.P2_BASE
@@ -119,7 +200,88 @@ Dev.check(run, r and r.restored, "the rollout restored the machine")
 local defender = memory.readbyte(P1 + P.CHAR_ID)
 local dec = WakeupModel.decoded_for(defender)
 Dev.check(run, dec ~= nil, "the ROM decode covers this character")
-if not dec then Dev.finish(run); return end
+if not dec then -- EVERY TICK, not only the first.
+--
+-- Checking the projection at t0 alone leaves the branches BEHIND it unchecked,
+-- and they are different code: the model answers from a different branch once
+-- the slide is armed, and again once the recovery is running. A t0-only check
+-- passed while both of those were short, which is exactly the shape of a check
+-- that cannot fail where the bug is.
+--
+-- The oracle needs no model: at row i the machine has `finish - i` ticks left,
+-- because `finish` is measured. So every exact claim has a right answer and it
+-- is arithmetic on the recording.
+local checked, wrong, withheld = 0, 0, 0
+local firstBad = nil
+for i = t0, finish - 1 do
+  local row = rec.rows[i]
+  if row.substate == 10 then
+    local m = WakeupModel.lanes(row)
+    local a = m.actionable
+    if a and a.exact and a.frames then
+      checked = checked + 1
+      local truth = finish - i
+      if a.frames ~= truth then
+        wrong = wrong + 1
+        if not firstBad then
+          firstBad = ("row %d  LANDED_STATE %s  claimed %d, truth %d")
+            :format(i, tostring(row.landed), a.frames, truth)
+        end
+      end
+    else
+      withheld = withheld + 1
+    end
+  end
+end
+
+log(("# per-tick: %d exact claim(s), %d wrong, %d withheld")
+  :format(checked, wrong, withheld))
+if firstBad then log("#   first disagreement: " .. firstBad) end
+
+-- Withholding is allowed and is not what this measures -- rule 2 says a model
+-- that cannot say should say nothing. What is NOT allowed is saying a number
+-- and having it be the wrong number.
+Dev.check(run, checked > 0,
+  ("the model made exact claims to check (%d)"):format(checked))
+Dev.check(run, wrong == 0,
+  ("every exact countdown to actionable is right (%d wrong of %d)")
+    :format(wrong, checked))
+
+-- THE DOWN-TIME BRANCH, measured the same way.
+--
+-- Everything above covers MOVE_SUBSTATE 10. The model answers from a different
+-- branch during substate 4 -- the down time, before the machine starts -- and
+-- that branch is pinned by three specs to 36 (no roll) and 55 (rolling), taken
+-- from verify_roll_timeline's FRAME-clock sampling.
+--
+-- On the tick clock the same span measures one less, and the doc calls that the
+-- inclusive/exclusive boundary. That was a fine place to leave it while the two
+-- branches were never compared; it is not now, because the in-machine branches
+-- are measured against `finish - i` and answer in that unit. If this branch
+-- answers in the other, the panel's countdown jumps by a tick as the player
+-- crosses from the down time into the machine -- from one branch to the next,
+-- for no reason the player can see.
+--
+-- ASSERTED, now that the gap turned out not to be a convention at all: the
+-- branch was short by the same two ticks the mid-slide branch was short by --
+-- the recovery's exit tick and the trailing tick -- and `finish - landing` is
+-- an oracle from the recording, not from the model.
+if landing then
+  local m = WakeupModel.lanes(rec.rows[landing])
+  local a = m.actionable
+  local truth = finish - landing
+  log(("# down-time branch at landing: claims %s, machine ends in %d")
+    :format(a and a.frames and tostring(a.frames) or "nothing", truth))
+  if a and a.frames then
+    log(("# down-time vs in-machine convention: %+d tick(s)")
+      :format(a.frames - truth))
+  end
+  Dev.check(run, a ~= nil and a.frames == truth,
+    ("the down-time branch reaches the same moment (%s vs %d)")
+      :format(a and tostring(a.frames) or "nothing", truth))
+end
+
+Dev.finish(run); return end
 
 -- Did the intended branch happen? A get-up run where P1 rolled anyway would
 -- measure the wrong chain and look perfectly consistent doing it.
@@ -136,7 +298,88 @@ for i, row in ipairs(rec.rows) do
   if row.substate == 10 then t0 = i; break end
 end
 Dev.check(run, t0 ~= nil, "P1 entered the downed/get-up machine")
-if not t0 then Dev.finish(run); return end
+if not t0 then -- EVERY TICK, not only the first.
+--
+-- Checking the projection at t0 alone leaves the branches BEHIND it unchecked,
+-- and they are different code: the model answers from a different branch once
+-- the slide is armed, and again once the recovery is running. A t0-only check
+-- passed while both of those were short, which is exactly the shape of a check
+-- that cannot fail where the bug is.
+--
+-- The oracle needs no model: at row i the machine has `finish - i` ticks left,
+-- because `finish` is measured. So every exact claim has a right answer and it
+-- is arithmetic on the recording.
+local checked, wrong, withheld = 0, 0, 0
+local firstBad = nil
+for i = t0, finish - 1 do
+  local row = rec.rows[i]
+  if row.substate == 10 then
+    local m = WakeupModel.lanes(row)
+    local a = m.actionable
+    if a and a.exact and a.frames then
+      checked = checked + 1
+      local truth = finish - i
+      if a.frames ~= truth then
+        wrong = wrong + 1
+        if not firstBad then
+          firstBad = ("row %d  LANDED_STATE %s  claimed %d, truth %d")
+            :format(i, tostring(row.landed), a.frames, truth)
+        end
+      end
+    else
+      withheld = withheld + 1
+    end
+  end
+end
+
+log(("# per-tick: %d exact claim(s), %d wrong, %d withheld")
+  :format(checked, wrong, withheld))
+if firstBad then log("#   first disagreement: " .. firstBad) end
+
+-- Withholding is allowed and is not what this measures -- rule 2 says a model
+-- that cannot say should say nothing. What is NOT allowed is saying a number
+-- and having it be the wrong number.
+Dev.check(run, checked > 0,
+  ("the model made exact claims to check (%d)"):format(checked))
+Dev.check(run, wrong == 0,
+  ("every exact countdown to actionable is right (%d wrong of %d)")
+    :format(wrong, checked))
+
+-- THE DOWN-TIME BRANCH, measured the same way.
+--
+-- Everything above covers MOVE_SUBSTATE 10. The model answers from a different
+-- branch during substate 4 -- the down time, before the machine starts -- and
+-- that branch is pinned by three specs to 36 (no roll) and 55 (rolling), taken
+-- from verify_roll_timeline's FRAME-clock sampling.
+--
+-- On the tick clock the same span measures one less, and the doc calls that the
+-- inclusive/exclusive boundary. That was a fine place to leave it while the two
+-- branches were never compared; it is not now, because the in-machine branches
+-- are measured against `finish - i` and answer in that unit. If this branch
+-- answers in the other, the panel's countdown jumps by a tick as the player
+-- crosses from the down time into the machine -- from one branch to the next,
+-- for no reason the player can see.
+--
+-- ASSERTED, now that the gap turned out not to be a convention at all: the
+-- branch was short by the same two ticks the mid-slide branch was short by --
+-- the recovery's exit tick and the trailing tick -- and `finish - landing` is
+-- an oracle from the recording, not from the model.
+if landing then
+  local m = WakeupModel.lanes(rec.rows[landing])
+  local a = m.actionable
+  local truth = finish - landing
+  log(("# down-time branch at landing: claims %s, machine ends in %d")
+    :format(a and a.frames and tostring(a.frames) or "nothing", truth))
+  if a and a.frames then
+    log(("# down-time vs in-machine convention: %+d tick(s)")
+      :format(a.frames - truth))
+  end
+  Dev.check(run, a ~= nil and a.frames == truth,
+    ("the down-time branch reaches the same moment (%s vs %d)")
+      :format(a and tostring(a.frames) or "nothing", truth))
+end
+
+Dev.finish(run); return end
 
 -- WHERE THE WAIT ENDS: the tick MOVE_SUBSTATE leaves 10.
 --
@@ -156,7 +399,88 @@ for i = t0 + 1, #rec.rows do
   if rec.rows[i].substate ~= 10 then finish = i; break end
 end
 Dev.check(run, finish ~= nil, "the downed machine ended within the recording")
-if not finish then Dev.finish(run); return end
+if not finish then -- EVERY TICK, not only the first.
+--
+-- Checking the projection at t0 alone leaves the branches BEHIND it unchecked,
+-- and they are different code: the model answers from a different branch once
+-- the slide is armed, and again once the recovery is running. A t0-only check
+-- passed while both of those were short, which is exactly the shape of a check
+-- that cannot fail where the bug is.
+--
+-- The oracle needs no model: at row i the machine has `finish - i` ticks left,
+-- because `finish` is measured. So every exact claim has a right answer and it
+-- is arithmetic on the recording.
+local checked, wrong, withheld = 0, 0, 0
+local firstBad = nil
+for i = t0, finish - 1 do
+  local row = rec.rows[i]
+  if row.substate == 10 then
+    local m = WakeupModel.lanes(row)
+    local a = m.actionable
+    if a and a.exact and a.frames then
+      checked = checked + 1
+      local truth = finish - i
+      if a.frames ~= truth then
+        wrong = wrong + 1
+        if not firstBad then
+          firstBad = ("row %d  LANDED_STATE %s  claimed %d, truth %d")
+            :format(i, tostring(row.landed), a.frames, truth)
+        end
+      end
+    else
+      withheld = withheld + 1
+    end
+  end
+end
+
+log(("# per-tick: %d exact claim(s), %d wrong, %d withheld")
+  :format(checked, wrong, withheld))
+if firstBad then log("#   first disagreement: " .. firstBad) end
+
+-- Withholding is allowed and is not what this measures -- rule 2 says a model
+-- that cannot say should say nothing. What is NOT allowed is saying a number
+-- and having it be the wrong number.
+Dev.check(run, checked > 0,
+  ("the model made exact claims to check (%d)"):format(checked))
+Dev.check(run, wrong == 0,
+  ("every exact countdown to actionable is right (%d wrong of %d)")
+    :format(wrong, checked))
+
+-- THE DOWN-TIME BRANCH, measured the same way.
+--
+-- Everything above covers MOVE_SUBSTATE 10. The model answers from a different
+-- branch during substate 4 -- the down time, before the machine starts -- and
+-- that branch is pinned by three specs to 36 (no roll) and 55 (rolling), taken
+-- from verify_roll_timeline's FRAME-clock sampling.
+--
+-- On the tick clock the same span measures one less, and the doc calls that the
+-- inclusive/exclusive boundary. That was a fine place to leave it while the two
+-- branches were never compared; it is not now, because the in-machine branches
+-- are measured against `finish - i` and answer in that unit. If this branch
+-- answers in the other, the panel's countdown jumps by a tick as the player
+-- crosses from the down time into the machine -- from one branch to the next,
+-- for no reason the player can see.
+--
+-- ASSERTED, now that the gap turned out not to be a convention at all: the
+-- branch was short by the same two ticks the mid-slide branch was short by --
+-- the recovery's exit tick and the trailing tick -- and `finish - landing` is
+-- an oracle from the recording, not from the model.
+if landing then
+  local m = WakeupModel.lanes(rec.rows[landing])
+  local a = m.actionable
+  local truth = finish - landing
+  log(("# down-time branch at landing: claims %s, machine ends in %d")
+    :format(a and a.frames and tostring(a.frames) or "nothing", truth))
+  if a and a.frames then
+    log(("# down-time vs in-machine convention: %+d tick(s)")
+      :format(a.frames - truth))
+  end
+  Dev.check(run, a ~= nil and a.frames == truth,
+    ("the down-time branch reaches the same moment (%s vs %d)")
+      :format(a and tostring(a.frames) or "nothing", truth))
+end
+
+Dev.finish(run); return end
 log(("#   downed machine ends at row %d (substate %s)")
   :format(finish, tostring(rec.rows[finish].substate)))
 
@@ -266,6 +590,87 @@ else
   log("# C is nil -- the model declined to project at the first downed tick")
   Dev.check(run, mode ~= "roll",
     ("a '%s' run may withhold at t0; a roll run may not"):format(mode))
+end
+
+-- EVERY TICK, not only the first.
+--
+-- Checking the projection at t0 alone leaves the branches BEHIND it unchecked,
+-- and they are different code: the model answers from a different branch once
+-- the slide is armed, and again once the recovery is running. A t0-only check
+-- passed while both of those were short, which is exactly the shape of a check
+-- that cannot fail where the bug is.
+--
+-- The oracle needs no model: at row i the machine has `finish - i` ticks left,
+-- because `finish` is measured. So every exact claim has a right answer and it
+-- is arithmetic on the recording.
+local checked, wrong, withheld = 0, 0, 0
+local firstBad = nil
+for i = t0, finish - 1 do
+  local row = rec.rows[i]
+  if row.substate == 10 then
+    local m = WakeupModel.lanes(row)
+    local a = m.actionable
+    if a and a.exact and a.frames then
+      checked = checked + 1
+      local truth = finish - i
+      if a.frames ~= truth then
+        wrong = wrong + 1
+        if not firstBad then
+          firstBad = ("row %d  LANDED_STATE %s  claimed %d, truth %d")
+            :format(i, tostring(row.landed), a.frames, truth)
+        end
+      end
+    else
+      withheld = withheld + 1
+    end
+  end
+end
+
+log(("# per-tick: %d exact claim(s), %d wrong, %d withheld")
+  :format(checked, wrong, withheld))
+if firstBad then log("#   first disagreement: " .. firstBad) end
+
+-- Withholding is allowed and is not what this measures -- rule 2 says a model
+-- that cannot say should say nothing. What is NOT allowed is saying a number
+-- and having it be the wrong number.
+Dev.check(run, checked > 0,
+  ("the model made exact claims to check (%d)"):format(checked))
+Dev.check(run, wrong == 0,
+  ("every exact countdown to actionable is right (%d wrong of %d)")
+    :format(wrong, checked))
+
+-- THE DOWN-TIME BRANCH, measured the same way.
+--
+-- Everything above covers MOVE_SUBSTATE 10. The model answers from a different
+-- branch during substate 4 -- the down time, before the machine starts -- and
+-- that branch is pinned by three specs to 36 (no roll) and 55 (rolling), taken
+-- from verify_roll_timeline's FRAME-clock sampling.
+--
+-- On the tick clock the same span measures one less, and the doc calls that the
+-- inclusive/exclusive boundary. That was a fine place to leave it while the two
+-- branches were never compared; it is not now, because the in-machine branches
+-- are measured against `finish - i` and answer in that unit. If this branch
+-- answers in the other, the panel's countdown jumps by a tick as the player
+-- crosses from the down time into the machine -- from one branch to the next,
+-- for no reason the player can see.
+--
+-- ASSERTED, now that the gap turned out not to be a convention at all: the
+-- branch was short by the same two ticks the mid-slide branch was short by --
+-- the recovery's exit tick and the trailing tick -- and `finish - landing` is
+-- an oracle from the recording, not from the model.
+if landing then
+  local m = WakeupModel.lanes(rec.rows[landing])
+  local a = m.actionable
+  local truth = finish - landing
+  log(("# down-time branch at landing: claims %s, machine ends in %d")
+    :format(a and a.frames and tostring(a.frames) or "nothing", truth))
+  if a and a.frames then
+    log(("# down-time vs in-machine convention: %+d tick(s)")
+      :format(a.frames - truth))
+  end
+  Dev.check(run, a ~= nil and a.frames == truth,
+    ("the down-time branch reaches the same moment (%s vs %d)")
+      :format(a and tostring(a.frames) or "nothing", truth))
 end
 
 Dev.finish(run)
