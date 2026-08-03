@@ -19,6 +19,7 @@ local comboTrackerModule = require 'scripts.trackers.combo-tracker'
 local meterLockModule    = require 'scripts.trainers.meterLock'
 local roundTimerModule   = require 'scripts.trainers.roundTimer'
 local vsavTestMenuModule = require 'scripts.trainers.vsav-test-menu'
+local macroTimingModule  = require 'scripts.state.macro-timing'
 local rollingModule      = require 'scripts.trainers.rolling'
 local controllerModule   = require 'scripts.core.controller'
 local macroLuaModule     = require 'scripts.vendor.macro'
@@ -88,6 +89,12 @@ local function frame()
 	P("roundTimer", roundTimerModule.registerBefore, globals.config.options.infinite_time)
 	P("hitboxes.registerBefore", cps2HitboxModule.registerBefore)
 	P("vsavTestMenu", vsavTestMenuModule.registerBefore, globals.config.options.game_speed)
+	-- IMMEDIATELY AFTER the speed is settled, so the key describes the regime
+	-- the coming frame will actually run under rather than the previous one's.
+	-- Macro rows are indexed by emulated frame, and a frame is one or two logic
+	-- ticks depending on this byte -- so a take replayed at another speed lands
+	-- on different game time, silently. This is what lets that be noticed.
+	P("macroTiming", macroTimingModule.publish)
 	P("rolling", rollingModule.roll)
 
 	globals.state._input = P("controller", controllerModule.registerBefore)
