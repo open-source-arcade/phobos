@@ -171,6 +171,35 @@ dead ends — an unrecorded dead end gets rediscovered at full price.
   recommendation — and land the actual request as well, or state plainly that
   you did not and why.
 
+## Say how to run it. Every time.
+
+**Never hand back work without the exact way to run or see it.** The reader does
+not know which of 92 probes you just wrote, which tab a panel lives in, or which
+of four log files it wrote. "I added a panel" is not a deliverable; a command
+they can paste is.
+
+Give, always:
+
+- **The full command**, not a description of it. For a probe that means the
+  whole `lemalta` line including `--alongside`, the `--log` name that matches
+  the harness's own `Dev.begin{log=}`, the `--marker`, and the timeout.
+- **Where the output lands** — the log, the `.ndjson`, the generated file. Name
+  the path. `bprintf` output, for instance, lands in no file you can grep.
+- **What a pass looks like**, so a wrong result is recognisable as one.
+- **For anything with a UI: where it physically is.** Which window, which dock,
+  which tab, and what it should say when it works.
+
+That last one is not padding. This project's second window has **two separate
+tab groups** — a left-hand dock holding VSAV Timeline and VSAV Flow, and a
+bottom-right strip holding the other twelve. Directions of the form "the 8th
+tab" sent the user hunting; "Alt+L, then the left dock" would not have. If you
+have not looked at the thing you are describing, say so rather than guessing at
+its location.
+
+If you cannot state the command, that is a finding about the work, not a
+formatting problem: something is not runnable yet, and saying so is the honest
+handoff.
+
 ## Gate 6 — write it down, in the same change
 
 **If you learned something that was not already written down, write it down
