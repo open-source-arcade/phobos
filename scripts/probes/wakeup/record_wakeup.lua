@@ -92,12 +92,36 @@ local function take(name, mash_from)
       if m.actionable.exact and not first_exact then first_exact = i end
     end
     if run.streams then
+      -- THE LANES THEMSELVES, not `#m.lanes`.
+      --
+      -- This emitted the COUNT. The model computes named, offset,
+      -- possibly-exact segments for every tick -- which is the entire thing a
+      -- timeline graph would draw -- and the recorder kept an integer. Two
+      -- lossy reductions stood between the data and any picture of it, and this
+      -- was the first one.
+      --
+      -- Flattened to parallel arrays rather than an array of tables: the tape
+      -- and stream format is one flat record per line (streams.lua sorts keys
+      -- so identical records serialise identically), and a nested list makes
+      -- every consumer -- tools/*.py, jq -- unwrap it again.
+      local labels, starts, lens, pend = {}, {}, {}, {}
+      for li, l in ipairs(m.lanes) do
+        labels[li] = l.label
+        starts[li] = l.start or 0
+        -- `false` rather than a number when the length is not known. It must
+        -- not become 0, which reads as "over already".
+        lens[li]   = l.frames or false
+        pend[li]   = l.pending and true or false
+      end
       run.streams:emit(name .. ".model", {
-        tick = row.tick, phase = m.phase, span = m.span,
+        tick = row.tick, tick_abs = row.tick_abs,
+        phase = m.phase, span = m.span,
         handler_known = m.handler_known,
         actionable = m.actionable and m.actionable.frames or nil,
         exact = m.actionable and m.actionable.exact or false,
         lanes = #m.lanes,
+        lane_labels = labels, lane_starts = starts,
+        lane_frames = lens,   lane_pending = pend,
       })
     end
   end

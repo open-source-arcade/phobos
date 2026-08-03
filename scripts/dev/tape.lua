@@ -152,6 +152,18 @@ function Tape:row(row)
     rep = row.rep,
     input = row.input or self.pending_input or "-",
     values = row.values or {},
+    -- STRUCTURAL COLUMNS, emitted but NOT part of the signature.
+    --
+    -- The distinction is load-bearing for a change-only tape. `tick` is already
+    -- excluded from the signature because it moves every tick and would make
+    -- every row "changed", collapsing the compression to nothing. Anything else
+    -- that counts -- an unwrapped tick, the engine frame, an animation counter
+    -- -- has exactly the same problem, and putting it in `values` would turn a
+    -- 190-row tape into one row per tick.
+    --
+    -- So `meta` is for things that DESCRIBE the row rather than being observed
+    -- state. They reach the ndjson; they never decide whether it is written.
+    meta = row.meta,
   }
   self.pending_input = nil
 
@@ -169,6 +181,11 @@ function Tape:row(row)
     -- (tools/tape.py, correlate.py --diff, jq) unwrap it again.
     local out = { tick = rec.tick, phase = rec.phase, rep = rec.rep,
                   input = rec.input }
+    -- Meta first, so the same no-overwrite rule protects it from a watch that
+    -- happens to share a name.
+    for k, v in pairs(rec.meta or {}) do
+      if out[k] == nil then out[k] = v end
+    end
     for k, v in pairs(rec.values) do
       -- Never let an observation silently overwrite a structural column;
       -- a watch named "tick" would otherwise make the tape unreadable.

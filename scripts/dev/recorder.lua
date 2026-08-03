@@ -85,6 +85,16 @@ function Recorder.open(opts)
   -- assumption -- it is the only witness that cannot be faked by the
   -- recorder's own bookkeeping.
   self.first_tick, self.last_tick = nil, nil
+  -- THE TICK COUNTER IS A BYTE and wraps every 256 ticks (~4 seconds), so it is
+  -- not usable as a key. tools/timeline.py keys the model's claims on it
+  -- (`model.get(r["tick"])`), which means on any recording longer than 256
+  -- ticks two real ticks collide onto one claim and the later one wins --
+  -- silently, and a knockdown study is easily that long.
+  --
+  -- `tick_abs` is the same clock unwrapped: monotonic, from 0, for the life of
+  -- this recorder. The wrapped `tick` stays too, because it is what the game
+  -- actually holds and a reader comparing against a live watch window needs it.
+  self.tick_wraps, self.prev_tick = 0, nil
   return self
 end
 
@@ -96,6 +106,29 @@ function Recorder:sample(tickdata)
 
   row.tick  = tickdata and tickdata.logical_frame or nil
   row.frame = (type(emu) == "table" and emu.frame_confirmed) and emu.frame_confirmed() or nil
+
+  -- THE REST OF WHAT THE TICK SERVICE ALREADY SENDS. It emits five fields and
+  -- this consumed one; the other four were computed, handed over and dropped.
+  --
+  -- `skipped` is the one that matters most and it is the whole reason a TICK
+  -- recorder exists: it says the game computed this tick and never showed it.
+  -- A window that opens and closes across skipped ticks is a window no human
+  -- could have used, and until now that was invisible in the tape.
+  if tickdata then
+    row.skipped   = tickdata.last_frame_was_skipped or false
+    row.will_skip = tickdata.next_frame_will_be_skipped or false
+    row.skip_ix   = tickdata.calculated_frameskip_index
+    row.anim_ctr  = tickdata.animation_frame_counter
+  end
+
+  -- The unwrapped clock. See the comment where tick_wraps is initialised.
+  if row.tick then
+    if self.prev_tick and row.tick < self.prev_tick then
+      self.tick_wraps = self.tick_wraps + 1
+    end
+    self.prev_tick = row.tick
+    row.tick_abs = self.tick_wraps * 256 + row.tick
+  end
   -- Whether this tick was observed inside an observable rollout. A recording
   -- that mixes the two without saying so would be exactly the counting hazard
   -- emu.in_rollout() exists to prevent.
@@ -112,8 +145,15 @@ function Recorder:sample(tickdata)
   -- line while the tick of every transition is preserved.
   local values = {}
   for _, f in ipairs(self.plan) do values[f.key] = row[f.key] end
+  -- `skipped` rides in VALUES, not meta: it is an observation about this tick
+  -- and it CHANGES, so a tick that was not drawn is a row worth keeping even if
+  -- nothing else moved. The counters go in meta, where they cannot defeat the
+  -- change-only compression.
+  values.skipped = row.skipped
   self.tape:row{ tick = row.tick, phase = row.in_rollout and "rollout" or "live",
-                 values = values }
+                 values = values,
+                 meta = { tick_abs = row.tick_abs, frame = row.frame,
+                          anim_ctr = row.anim_ctr } }
   return row
 end
 

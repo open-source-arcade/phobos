@@ -289,8 +289,66 @@ Observers.define{
   },
 }
 
+Observers.define{
+  id = "status",
+  about = "the byte the recovery window's handler dispatches on",
+  fields = {
+    -- ACTION_SUB_STATE (+0x006) is the REAL Status 2, and until now it was in
+    -- no group at all. memory-map.lua:120-124 says the recovery window lives
+    -- inside Status 1 == 0x02 and its handler (0x0237C6) dispatches on Status 2
+    -- through a 14-entry table at 0x022614 -- so this is the byte an unmodelled
+    -- window is keyed on, and nothing was recording it.
+    --
+    -- NOTE the key names. The `action` group's `st1` is +0x004 (which is NOT
+    -- Status 1) and its `st2` is +0x005 (which IS). Those keys are load-bearing
+    -- in five probes and in tools/substate_graph.py, so they are left alone;
+    -- these are named for what the memory map calls them, and a reader
+    -- comparing the two columns should know they are offset by one byte.
+    { key = "status2", at = "ACTION_SUB_STATE", size = 1 },
+  },
+}
+
+Observers.define{
+  id = "cue",
+  about = "the per-frame animation cue that several wakeup phases exit on",
+  fields = {
+    -- +0x023 is byte 3 of the animation frame record, loaded with the rest by
+    -- `move.l (a0), 0x20(a6)` at 0x027EEC. In the wakeup handlers it means
+    -- "this phase ends here", and it is why the model WITHHOLDS a countdown for
+    -- Q-Bee's roll recovery and the get-ups of Victor, Felicia and Q-Bee.
+    -- Recording it is the first step to modelling them.
+    { key = "cue",     at = "ANIM_FRAME_MARK", size = 1 },
+    { key = "anim_b2", at = "ANIM_FRAME_B2",   size = 1 },
+  },
+}
+
+Observers.define{
+  id = "physics_x",
+  about = "the X half of the integrator -- the roll SLIDE is an X motion",
+  fields = {
+    -- The physics group records all three Y fields and neither X. The slide is
+    -- horizontal, and the same argument its comment makes for Y applies here:
+    -- a fractional velocity moves the full value for several ticks before the
+    -- word changes, so `x` alone cannot be integrated forward.
+    { key = "x_vel", at = "X_VELOCITY",     size = 4 },
+    { key = "x_acc", at = "X_ACCELERATION", size = 4 },
+  },
+}
+
 -- The set a wakeup recording wants. Named so probes ask for an intent rather
 -- than restating a list -- and so adding a field to the study is one edit here.
 Observers.WAKEUP = { "identity", "action", "knockdown", "roll", "anim", "physics" }
+
+-- EVERYTHING a wakeup study can currently see. A SUPERSET -- WAKEUP is
+-- deliberately left exactly as it was.
+--
+-- Eleven probes pass WAKEUP verbatim and several have numbers pinned to live
+-- measurements; widening it in place would silently change what they record and
+-- what their tapes diff against. A recording is evidence, and evidence whose
+-- shape moves under it is not.
+Observers.WAKEUP_FULL = {
+  "identity", "action", "status", "knockdown", "roll",
+  "anim", "cue", "physics", "physics_x", "block", "health",
+}
 
 return Observers

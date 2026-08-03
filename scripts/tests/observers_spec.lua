@@ -117,3 +117,61 @@ H.test("observers: the WAKEUP set covers the decoded chain", function()
     ok(keys[k], "WAKEUP includes " .. k)
   end
 end)
+
+-- ---------------------------------------------------------------------
+-- WAKEUP_FULL: the superset, and the promise that WAKEUP did not move
+-- ---------------------------------------------------------------------
+
+H.test("observers: WAKEUP is UNCHANGED by the arrival of WAKEUP_FULL", function()
+  -- THE REGRESSION THAT MATTERS. Eleven probes pass WAKEUP verbatim and several
+  -- have numbers pinned to live measurements; a field added to it silently
+  -- changes what they record and what their tapes diff against. Widening the
+  -- study had to be a NEW name, and this is what says so.
+  local want = { "identity", "action", "knockdown", "roll", "anim", "physics" }
+  H.assert.eq(#Observers.WAKEUP, #want, "no group was added to WAKEUP")
+  for i, id in ipairs(want) do
+    H.assert.eq(Observers.WAKEUP[i], id, ("WAKEUP[%d] is still %s"):format(i, id))
+  end
+end)
+
+H.test("observers: WAKEUP_FULL plans, and every field resolves", function()
+  -- Observers.define resolves `at` against MemoryMap.Player when the module
+  -- loads, so a typo is a load-time raise rather than a column of zeros. This
+  -- asserts the whole set plans together -- which is where a DUPLICATE key
+  -- between two groups would surface instead.
+  local plan = Observers.plan(Observers.WAKEUP_FULL)
+  ok(#plan > 0, "the set plans")
+  for _, f in ipairs(plan) do
+    -- A plan entry carries the OFFSET; the base is applied later by
+    -- Observers.watch/read. A nil offset is what a typo'd `at` looks like, and
+    -- it would read as a column of zeros rather than raising.
+    ok(type(f.offset) == "number",
+      ("%s (%s) resolved to an offset"):format(f.key, f.at))
+    ok(f.size == 1 or f.size == 2 or f.size == 4,
+      ("%s has a real width (%s)"):format(f.key, tostring(f.size)))
+  end
+end)
+
+H.test("observers: WAKEUP_FULL is a SUPERSET of WAKEUP", function()
+  -- Otherwise "full" is a lie and a probe switching to it would lose columns.
+  local full, base = {}, Observers.plan(Observers.WAKEUP)
+  for _, f in ipairs(Observers.plan(Observers.WAKEUP_FULL)) do full[f.key] = true end
+  for _, f in ipairs(base) do
+    ok(full[f.key], ("WAKEUP_FULL still carries %s"):format(f.key))
+  end
+end)
+
+H.test("observers: WAKEUP_FULL adds the columns nobody was recording", function()
+  local keys = {}
+  for _, f in ipairs(Observers.plan(Observers.WAKEUP_FULL)) do keys[f.key] = true end
+  -- Each of these was named in memory-map.lua and in no observer group:
+  --   status2  the real Status 2 (+0x006), where the recovery window dispatches
+  --   cue      +0x023, the exit condition that makes the model withhold a
+  --            countdown for five characters
+  --   x_vel    the roll SLIDE is an X motion and neither X field was recorded
+  --   invuln   defined in `block`, which was never in a wakeup set
+  for _, k in ipairs({ "status2", "cue", "anim_b2", "x_vel", "x_acc",
+                       "invuln", "pushback", "red" }) do
+    ok(keys[k], "WAKEUP_FULL includes " .. k)
+  end
+end)
