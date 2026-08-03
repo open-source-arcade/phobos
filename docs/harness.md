@@ -288,7 +288,7 @@ head**.
 
 → `scripts/probes/macro/verify_fill_policies.lua`
 
-### The live coach, and an `[OPEN]` about which clock to trust
+### The live coach, and which clock to compute the model on
 
 `scripts/state/wakeup-coach.lua` is the trainer loop: watch a knockdown, take
 the model's actionable tick, take the first press, print the verdict. It needs
