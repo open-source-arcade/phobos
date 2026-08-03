@@ -52,6 +52,24 @@ local function knockdown(press_at)
   local pressed_tick, actionable_at = nil, nil
   local lastAbs, drifts = nil, {}
 
+  -- PUBLISH FROM THE SERVICE, not from the frame boundary.
+  --
+  -- This used to call Feed.publish() inline below, which COMPUTES the model at
+  -- the boundary -- a different point in the tick from the hook the live stack
+  -- uses (0x008E26, post-dispatch). The countdown read there moved 26, 24, 22,
+  -- 20, 20, 18 while the tick counter advanced by one each time, so the implied
+  -- actionable tick alternated: drift 12.
+  --
+  -- It is not the clock. verify_tick_sampling measured one frameadvance to be
+  -- exactly one logic tick (205 of 205 at speed 0) and the service to fire
+  -- exactly once per tick (206 seen once, none twice). What differs is WHERE in
+  -- the tick the projection is computed.
+  local frameskip = require 'scripts.core.frameskip-service'
+  if frameskip.registerStart then frameskip.registerStart() end
+  local unsubPub = frameskip.get_current_frame_frameskip_data():subscribe(function()
+    Feed.publish()
+  end)
+
   local function tick(keys)
     -- RE-ASSERT THE SPEED EVERY TICK. Dev.begin pins it once and says so:
     -- "the game rewrites this byte on round start and menu transitions", and
@@ -66,7 +84,6 @@ local function knockdown(press_at)
     -- itself has to pin the two together.
     pcall(memory.writebyte, SPEED_ADDR, 0)
     pcall(joypad.set, keys or {})
-    Feed.publish()
     local ev = Coach.observe(0)
     -- WHERE the model moves its own answer, not just how often. `tick + remaining`
     -- is an ABSOLUTE tick and must not change while one knockdown runs.
@@ -104,6 +121,7 @@ local function knockdown(press_at)
     tick(keys)
     if s.phase == "verdict" then break end
   end
+  if unsubPub then unsubPub() end
   return s, pressed_tick, actionable_at, drifts
 end
 
@@ -127,27 +145,18 @@ if early.verdict then
                  and early.verdict.delta >= -6,
     ("and by roughly the offset asked for (delta %s)")
       :format(tostring(early.verdict.delta)))
-  -- DRIFT IS REPORTED, NOT ASSERTED -- and the reason is a finding, not a
-  -- shrug. `[OPEN]`
+  -- DRIFT IS ZERO, AND IT IS ASSERTED. This was `[OPEN]` at 12, logged rather
+  -- than asserted while the cause was unknown; it is now known and fixed above,
+  -- so a return of it is a regression and should say so.
   --
-  -- Measured here: during the get-up phase (LANDED_STATE 2) the countdown moves
-  -- 26, 24, 22, 20, 20, 18 while this probe steps one tick at a time, so the
-  -- absolute actionable tick it implies alternates by one. It is NOT the game
-  -- speed -- that is pinned and checked above.
-  --
-  -- The same countdown, sampled through the frameskip service instead of a
-  -- frameadvance loop, was exact: verify_actionable_total checked every tick of
-  -- a get-up against `finish - i` and got 26 of 26 right. So the two sampling
-  -- paths see different things, and which one the LIVE coach uses matters --
-  -- it uses the service, the same as the probe that came out exact.
-  --
-  -- Asserting 0 here would either be fitting the check to the instrument or
-  -- blocking a working feature on an unrelated question. It is logged so a
-  -- successor can pick it up with the number in hand.
-  log(("# [OPEN] drift %d: the countdown moved its implied actionable tick that "
-       .. "many times under frame-stepping. Exact via the tick service "
-       .. "(verify_actionable_total). Two sampling paths, one question.")
-    :format(early.drift))
+  -- The cause was not the clock -- one frameadvance IS one logic tick at speed
+  -- 0, and the service fires exactly once per tick, both measured in
+  -- verify_tick_sampling. It was WHERE the projection is computed: at the frame
+  -- boundary the countdown read 26, 24, 22, 20, 20, 18 while the tick advanced
+  -- by one each time.
+  Dev.check(run, early.drift == 0,
+    ("the model kept one answer for the whole knockdown (drift %d)")
+      :format(early.drift))
 end
 
 -- 2. THE CONTROL: the same knockdown with nothing pressed. Without this, a coach

@@ -95,6 +95,50 @@ Dev.check(run, #byBoundary > 100 and #byService > 100,
 
 log(("# samples: boundary %d, service %d"):format(#byBoundary, #byService))
 
+-- 0. DOES THE SERVICE ACTUALLY FIRE ONCE PER TICK?
+--
+-- This was ASSUMED, not measured -- inherited from the docs and from
+-- verify_actionable_total coming out exact, which is consistent with per-tick
+-- firing but does not establish it. The assumption is load-bearing: the live
+-- coach steps off this service, so if it fires per FRAME then the coach has
+-- exactly the drift being blamed on frame-stepping probes, and the reassurance
+-- that "the live path is the exact one" is worth nothing.
+--
+-- Measured against the game's own counter: a tick the service saw twice means
+-- it is not per-tick; a tick it never saw means it is missing them.
+local seenTimes = {}
+for _, s0 in ipairs(byService) do
+  seenTimes[s0.tick] = (seenTimes[s0.tick] or 0) + 1
+end
+local twice, once = 0, 0
+for _, n in pairs(seenTimes) do
+  if n > 1 then twice = twice + 1 else once = once + 1 end
+end
+
+-- Ticks the game actually passed through, from the boundary sampler's own
+-- sequence -- it is the one that walks the counter forward.
+local missed = 0
+for i = 2, #byBoundary do
+  local prev, cur = byBoundary[i - 1].tick, byBoundary[i].tick
+  local gap = (cur - prev) % 256
+  for k = 1, gap do
+    local t = (prev + k) % 256
+    if seenTimes[t] == nil then missed = missed + 1 end
+  end
+end
+
+log(("# service firing: %d tick(s) seen once, %d seen MORE than once, "
+     .. "%d tick(s) the game passed and it never saw")
+  :format(once, twice, missed))
+Dev.check(run, twice == 0,
+  ("the frameskip service fires at most ONCE per logic tick (%d ticks got two)")
+    :format(twice))
+-- One unseen tick is the subscription boundary: the first sample is taken
+-- before the callback is attached. More than that would be a real gap.
+Dev.check(run, missed <= 1,
+  ("...and never skips one, bar the tick before it was attached (%d unseen)")
+    :format(missed))
+
 -- A. IS A BOUNDARY ONE TICK? The counter is a byte and wraps at 256, so the
 -- delta is taken mod 256 -- reading a wrap as a 255-tick jump would invent the
 -- very anomaly this is looking for.
@@ -128,12 +172,17 @@ for _, s in ipairs(byService) do
 end
 
 local compared, disagreed, shown = 0, 0, 0
+local offsets = {}
 for _, b in ipairs(byBoundary) do
   local s = svc[b.tick]
   if type(s) == "table" and b.sub == 10 and s.sub == 10 then
     compared = compared + 1
     if s.act ~= b.act then
       disagreed = disagreed + 1
+      if type(s.act) == "number" and type(b.act) == "number" then
+        local d = b.act - s.act
+        offsets[d] = (offsets[d] or 0) + 1
+      end
       if shown < 6 then
         shown = shown + 1
         log(("#   tick %3d landed %d: service says %s, boundary says %s")
@@ -144,10 +193,30 @@ for _, b in ipairs(byBoundary) do
 end
 log(("# comparable downed ticks: %d, disagreeing: %d"):format(compared, disagreed))
 
+local distinct, only = 0, nil
+for d, n in pairs(offsets) do
+  distinct = distinct + 1; only = d
+  log(("#   offset %+d on %d tick(s)"):format(d, n))
+end
+
 Dev.check(run, compared > 10,
   ("there were downed ticks both samplers saw (%d)"):format(compared))
-Dev.check(run, disagreed == 0,
-  ("the two samplers report the SAME countdown on the same tick "
-   .. "(%d of %d disagree)"):format(disagreed, compared))
+
+-- A CONSTANT OFFSET IS A JOIN ARTEFACT; a varying one would be the model.
+--
+-- The boundary sampler reads the tick counter AFTER the frame completes, but
+-- the publication it reads was made by the service DURING that frame -- so it
+-- pairs a newer counter with an older projection and every reading is exactly
+-- one high. That is this probe's join being wrong, not the countdown.
+--
+-- The distinction is the whole point: a single offset means both samplers see
+-- one consistent countdown and merely label it differently; a spread of offsets
+-- would mean the model moves under one of them.
+Dev.check(run, distinct == 1,
+  ("the disagreement is a SINGLE constant offset, not a spread "
+   .. "(%d distinct offsets)"):format(distinct))
+Dev.check(run, only == 1,
+  ("...and it is exactly +1 -- the publication is one tick older than the "
+   .. "counter read beside it (offset %s)"):format(tostring(only)))
 
 Dev.finish(run)
