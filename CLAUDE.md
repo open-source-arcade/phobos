@@ -20,8 +20,21 @@ not a hard problem.
 3. **Verify the premise before you build on it.** If the task rests on "artifact
    X holds Y" or "the doc says Z", measure that *first* — it is usually one
    command.
-4. **Run live work through `lemalta`, always `--alongside`.**
-   → `docs/harness.md`
+4. **Run live work through `lemalta`, always `--alongside`.** → `docs/harness.md`
+
+   **NOTHING ENFORCES THIS ANY MORE.** A `PreToolUse` hook used to downgrade a
+   bare `launch`/`nuke` to a permission prompt; it was removed on 2026-08-04 by
+   request, so the rule is prose again and the two things it caught are back to
+   being yours to remember:
+
+   - a bare `lemalta launch|play|training|versus` **without `--alongside`**
+     auto-tears-down before launching, and that kills **every** instance of this
+     checkout on **any** display. `--target`/`--display` do **not** scope it.
+     This killed another live session's instance three times in one day.
+   - a bare `lemalta nuke` **without `--on <display>`/`--all`/a pid** has the
+     same blast radius, for the same reason.
+
+   `lemalta test --alongside` is unaffected and is what probes use.
 5. **Every check must be able to fail — make it fail once.**
    → `docs/measurement.md`
 6. **Write the finding down in the same change.** → gate 6 below
