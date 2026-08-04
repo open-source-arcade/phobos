@@ -238,6 +238,61 @@ against a cap of eight.
 
 ---
 
+## 6a. The cast sweep, and the five characters it does NOT cover `[MEASURED]`
+
+Both probes were run against all fifteen. They disagree about how far the work
+goes, and that disagreement is the most useful thing on this page.
+
+### `verify_anim_dwell.lua` — clean, all fifteen
+
+```
+516 frames scored, 0 wrong          88 loop-back terminators, all +1, 0 unexplained
+```
+
+So §1 and §2 hold cast-wide. The duration byte and the terminator's extra tick
+are not one character's arrangement.
+
+### `verify_phase_lanes.lua` — ten pass, five fail
+
+The neutral control is clean everywhere (0 lanes across 50 ticks × 15). The
+per-tick boundaries split the cast:
+
+| | characters | ticks |
+|---|---|---|
+| **0 wrong** | Morrigan, Demitri, Zabel, Bulleta, Victor, Bishamon, Sasquatch, Lilith, Gallon, Q-Bee | 77–122 each |
+| **wrong** | Aulbath 99/115 · Anakaris 27/79 · Felicia 25/89 · Jedah 20/95 · Lei-Lei 17/98 | |
+
+**Partly explained.** Four of the five chain **two animation blocks inside one
+attack** — Aulbath `0x1DA89C → 0x1DAA20`, Anakaris `0x18F19C → 0x18F304` —
+where every clean character's attack is a single block. Nothing in a frame
+record says another block follows, so the model cannot see the second one
+coming: it walks the block under the cursor and answers *"what is left of this
+animation"*, which is a narrower question than the oracle asks.
+
+**`[OPEN]`, and do not assume chaining is the whole cause.** Felicia chains
+nothing and is still wrong on 25 of 89; Aulbath's 99 of 115 is far more than one
+extra block should cost. The discriminating step is cheap and specific: dump
+span-against-truth **per tick** for Aulbath and see *where* in the run the
+disagreement sits. Confined to the second block → chaining explains it. Starting
+in the first → something else is wrong and the ten passing characters are
+passing for a narrower reason than they look.
+
+**The probe is left FAILING for those five rather than narrowed until it
+passes.** A green check across a cast it does not actually cover is worth less
+than a red one that names the five.
+
+### What this means for the tool today
+
+The attacker's view is **verified per-tick for ten of fifteen characters** and
+**unverified for five**. It is not wrong for those five so much as incomplete:
+its figure is the current animation's end, which for a chained move is not the
+move's end — and it understates, which for an attacker is the dangerous
+direction. Until §6a's `[OPEN]` is closed, read the attacker's number as *"this
+animation ends in N"*, which is also exactly why it is flagged not-exact and
+why the strip draws no free-at marker.
+
+---
+
 ## 7. Running all of it
 
 ```bash
@@ -261,17 +316,17 @@ every generalisation this project has had to retract was one character's
 arrangement published as a property of the game. Streams land beside the script
 (gitignored — copy one out to keep it).
 
-Measured so far, both probes: **Morrigan, Demitri, Zabel** and (lanes only)
-**Bulleta**. The remaining eleven selectable characters are unrun and it is
-about ninety seconds each. The two hidden characters are a separate last pass,
-as everywhere else here.
+Both probes have now been run against **all fifteen selectable characters**.
+The two hidden characters are a separate last pass, as everywhere else here.
 
 ---
 
 ## 8. Leads, in order of value
 
-1. **Run the other eleven characters** through both probes. Cheap, and the
-   `+1` terminator rule is currently three characters wide.
+1. **Find out why five characters fail `verify_phase_lanes`** (§6a). Start with
+   Aulbath: dump span-against-truth per tick and see whether the disagreement is
+   confined to his second animation block. This is the largest open item and it
+   bounds what the attacker's view can honestly claim.
 2. **Settle the attacker's `+2`** (§6) with
    `investigate_attacker_actionable.lua`. It is the last thing between the
    attack view and an exact free-at marker.

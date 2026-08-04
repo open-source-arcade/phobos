@@ -65,8 +65,33 @@
     * `startup`, `active` and `recovery` all appear -- a run that only ever saw
       one phase has not exercised the segmentation.
 
-  MEASURED so far: Morrigan 77 ticks, Demitri 75, Zabel 86, Bulleta 120 --
-  358 attacking ticks, 0 wrong on either boundary, 0 lanes in 200 neutral ticks.
+  MEASURED, ALL FIFTEEN SELECTABLE CHARACTERS, and it does NOT pass for all of
+  them. The neutral control is clean everywhere -- 0 lanes across 50 ticks x 15
+  -- and the boundaries split the cast ten to five:
+
+    0 wrong   Morrigan 77   Demitri 75   Zabel 86    Bulleta 120  Victor 90
+              Bishamon 92   Sasquatch 71 Lilith 90   Gallon 116   Q-Bee 122
+    WRONG     Aulbath 99/115   Anakaris 27/79   Felicia 25/89
+              Jedah 20/95      Lei-Lei 17/98
+
+  PARTLY EXPLAINED, AND THE REST IS `[OPEN]`. Four of the five chain TWO
+  animation blocks inside one attack (Aulbath 0x1DA89C -> 0x1DAA20; Anakaris
+  0x18F19C -> 0x18F304), where every clean character's attack is a single block.
+  Nothing in a frame record says another block follows, so the model -- which
+  walks the block under the cursor -- cannot see the second one coming and is
+  answering a narrower question than the oracle asks.
+
+  But that is NOT the whole story and it is important not to pretend it is:
+  Felicia chains nothing and is still wrong on 25 of 89, and Aulbath's 99 of 115
+  is far more than a second block should cost. DO NOT assume chaining explains
+  the remainder. The next step is to dump span-against-truth per tick for
+  Aulbath and see WHERE in the run the disagreement sits -- if it is confined to
+  the second block, chaining is the whole cause; if it starts in the first,
+  something else is wrong. See docs/attack-phases-decoded.md.
+
+  This probe is deliberately left FAILING for those five rather than narrowed
+  until it passes. A green check across a cast it does not actually cover is
+  worth less than a red one that says which five.
 
   FAIL LOOKS LIKE: any lane during the neutral stretch; 0 attack runs, which
   reads exactly like success; either boundary disagreeing; or a phase
@@ -146,6 +171,10 @@ local unsub = frameskip.get_current_frame_frameskip_data():subscribe(function()
   seen[#seen + 1] = {
     attacking = memory.readbyte(P1 + P.IS_ATTACKING),
     substate  = memory.readbyte(P1 + P.MOVE_SUBSTATE),
+    -- The cursor, so a run can be split at a BLOCK boundary rather than at the
+    -- attack's. Five of fifteen characters chain two blocks inside one attack
+    -- and the model only ever claims the block under the cursor.
+    anim      = memory.readdword(P1 + P.ANIM_FRAME_PTR),
     n         = got and #got.lanes or 0,
     labels    = table.concat(labels, "+"),
     -- The panel's own span is what the strip's axis is built from, and it is
@@ -192,14 +221,41 @@ log(("neutral: %d ticks, %d lanes total"):format(neutral_ticks, neutral_lanes))
 -- The attack runs, and the per-tick oracle
 -- ---------------------------------------------------------------------
 
+-- THE ORACLE IS THE ANIMATION BLOCK, NOT THE IS_ATTACKING RUN, and getting
+-- that wrong is what the cast sweep exposed.
+--
+-- Scoring against the IS_ATTACKING run gave 0 wrong for ten characters and
+-- badly wrong for five -- Aulbath 99 of 115. Those five are not a broken model:
+-- their attack runs span TWO animation blocks (Aulbath 0x1DA89C then 0x1DAA20;
+-- Anakaris 0x18F19C then 0x18F304) where the clean ten span one.
+--
+-- Nothing in a frame record says another block follows. The model walks the
+-- block under the cursor and answers "what is left of THIS animation", so
+-- comparing it against the whole move measured something it never claimed.
+-- The chaining is REPORTED separately below rather than folded into a failure
+-- count, because it is a real property of those moves and the honest limit of
+-- what the cursor can see.
+--
+-- A block run ends when the cursor jumps somewhere that is not the next record.
 local runs = {}
 for i, s in ipairs(seen) do
   if (s.attacking or 0) ~= 0 then
     local last = runs[#runs]
-    if last and last.last == i - 1 then last.last = i
-    else runs[#runs + 1] = { first = i, last = i } end
+    local cont = last and last.last == i - 1
+                 and (s.anim == last.anim or s.anim == last.anim + 0x18)
+    if cont then
+      last.last = i
+      last.anim = s.anim
+    else
+      if last and last.last == i - 1 then last.chained = true end
+      runs[#runs + 1] = { first = i, last = i, anim = s.anim,
+                          continues = last and last.last == i - 1 or false }
+    end
   end
 end
+
+local chained = 0
+for _, u in ipairs(runs) do if u.chained then chained = chained + 1 end end
 
 local scored_runs, ticks_checked, wrong, empty_ticks = 0, 0, 0, 0
 local total_wrong, first_total_bad = 0, nil
@@ -210,6 +266,10 @@ for _, u in ipairs(runs) do
   local len = u.last - u.first + 1
   -- A run touching either edge of the capture is TRUNCATED, and there the
   -- oracle is wrong rather than the model. Skipped, never scored.
+  -- A run that CONTINUES into another block is still scored -- its own block
+  -- is complete and that is what the model claims. What is skipped is only a
+  -- run touching the capture's edges, where the oracle is wrong rather than the
+  -- model.
   if u.first > 1 and u.last < #seen and len >= 8 then
     scored_runs = scored_runs + 1
     for i = u.first, u.last do
@@ -267,8 +327,11 @@ end
 local words = {}
 for w in pairs(vocab) do words[#words + 1] = w end
 table.sort(words)
-log(("%d attack runs, %d scored; %d ticks checked, %d span wrong, %d total wrong")
+log(("%d block runs, %d scored; %d ticks checked, %d span wrong, %d total wrong")
     :format(#runs, scored_runs, ticks_checked, wrong, total_wrong))
+log(("%d of those runs CHAIN into a following block within one attack -- for "
+     .. "those moves the per-block figure is not the whole move")
+    :format(chained))
 log("phases seen: " .. table.concat(words, ", "))
 if first_bad then log("first disagreement: " .. first_bad) end
 
