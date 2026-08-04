@@ -974,7 +974,7 @@ is dead — recorded so it is not tried again.
 ```bash
 python3 tools/roll_handlers_from_rom.py --check   # 8 anchors, all 3 mechanisms
 python3 tools/wakeup_tables_from_rom.py --check   # generated tables vs ROM
-lua scripts/tests/run.lua                         # 610
+lua scripts/tests/run.lua                         # 616
 
 VSAV_ROLL_CHAR=<slug> lemalta test --alongside \
   --lua scripts/probes/wakeup/record_animation_roll.lua \

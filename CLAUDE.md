@@ -315,7 +315,7 @@ be wrong · `verify_` = asserts a known answer · `record_` = produces an artifa
 ### Tests
 
 ```bash
-lua scripts/tests/run.lua        # must stay 100% passing (610 today)
+lua scripts/tests/run.lua        # must stay 100% passing (616 today)
 luac -p <file>                   # syntax-check any touched Lua
 python3 tools/doc_links.py       # every path a doc names must exist
 python3 tools/deps.py --check    # declared deps present, and no undeclared import

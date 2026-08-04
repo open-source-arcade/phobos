@@ -382,7 +382,7 @@ why the strip draws no free-at marker.
 ## 7. Running all of it
 
 ```bash
-lua scripts/tests/run.lua                          # 610, must stay 100%
+lua scripts/tests/run.lua                          # 616, must stay 100%
 python3 tools/box_tables_from_rom.py --check-phases # 10/10 + 501 agree
 python3 tools/box_tables_from_rom.py --phases --char Demitri
 python3 tools/doc_links.py
