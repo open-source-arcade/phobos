@@ -222,6 +222,22 @@ function PhaseModel.lanes(s, read_byte)
         add(lane(PhaseModel.KIND.recovery, "recovery", ahead.recovery,
                  { start = last and (last.start + last.ticks) or 0,
                    exact = true, pending = true }))
+      elseif n == 0 and ahead.remaining and ahead.remaining > 0 then
+        -- PAST THE LAST ACTIVE FRAME, with nothing else ahead.
+        --
+        -- `ahead.recovery` is nil here BY DESIGN -- with no window ahead there
+        -- is no window to recover FROM, and anim-block is right to withhold it
+        -- rather than name a phase relative to something it cannot see.
+        --
+        -- But an attacker in that state is emphatically not neutral, and this
+        -- branch was missing: verify_phase_lanes.lua measured 50 attacking
+        -- ticks publishing ZERO lanes, which on screen is indistinguishable
+        -- from being free. That is the dangerous direction -- the whole point
+        -- of the view is knowing you are still committed.
+        --
+        -- Everything left in the block is recovery, and its length is exact.
+        add(lane(PhaseModel.KIND.recovery, "recovery", ahead.remaining,
+                 { exact = true }))
       end
 
       -- THE BLOCK'S END, WHICH IS NOT PROVABLY THE ACTIONABLE MOMENT.
@@ -240,8 +256,11 @@ function PhaseModel.lanes(s, read_byte)
       -- would settle an open question by assertion, and claiming nothing would
       -- withhold a number that is right to within a constant and that the
       -- lanes above already show in full.
-      if ahead.remaining then
-        out.actionable = { frames = ahead.remaining, exact = false }
+      -- `block_end`, NOT `remaining`: the cursor sits on a 0x40 terminator for
+      -- its duration plus one, so the duration sum is one short of when the
+      -- move actually ends. [MEASURED] both directions -- see anim-block.lua.
+      if ahead.block_end then
+        out.actionable = { frames = ahead.block_end, exact = false }
       end
     else
       -- Attacking, but the block could not be read. Say that, rather than

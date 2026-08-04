@@ -188,9 +188,33 @@ function AnimBlock.forget() cache = {} end
 --                   is ahead and none is running,
 --     windows     = { {start=, ticks=, boxes={id,...}}, ... } from NOW,
 --     recovery    = ticks after the last active frame ends,
---     remaining   = ticks left in the block from now,
+--     remaining   = ticks left in the block from now, by the DURATION SUM,
+--     block_end   = ticks until the cursor actually LEAVES the block,
 --     truncated   = the walk hit its guard; every figure above is nil,
 --   }
+--
+-- `remaining` AND `block_end` ARE TWO NUMBERS AND NEED TWO NAMES.
+--
+-- [MEASURED 2026-08-04] A frame whose flags carry 0x40 dwells its duration
+-- PLUS ONE. Seen two independent ways: verify_anim_dwell.lua scored 17 of 17
+-- loop-back terminators at exactly +1 across Morrigan, Demitri and Zabel, and
+-- verify_phase_lanes.lua then found every attack projection short by exactly
+-- one against the observed length of the move.
+--
+-- The mechanism is visible in the stream. An interior frame's ANIM_TIMER counts
+-- 3, 2, 1 and the cursor moves -- three ticks, never reaching 0. A 0x40
+-- terminator counts 5, 4, 3, 2, 1, 0 -- six ticks for a duration of five. The
+-- loop-back handling costs the tick where the timer reads 0.
+--
+-- So `block_end` is what an ATTACKER wants (when does this move stop being a
+-- move) and `remaining` is the duration sum, which is what the wakeup phase
+-- constants are anchored on. Collapsing them is the mistake wakeup-model.lua
+-- already made once and had to undo by splitting `recovery_ticks` from
+-- `recovery_phase_ticks`: a phase that tests its exit BEFORE animating can
+-- leave before that extra tick is ever spent, so the same frame legitimately
+-- costs a different number of ticks to two different consumers.
+--
+-- No +1 for a 0x80 terminator: that frame is never spent at all.
 --
 -- Offsets are from the current tick, which is what a lane wants: `start` is
 -- how many ticks from now the window opens.
@@ -221,6 +245,7 @@ function AnimBlock.ahead(read_byte, ptr, timer)
     slot       = ((cur.slot or 0) ~= 0) and cur.slot or nil,
     windows    = {},
     remaining  = nil,
+    block_end  = nil,
     startup    = nil,
     recovery   = nil,
     truncated  = false,
@@ -235,6 +260,19 @@ function AnimBlock.ahead(read_byte, ptr, timer)
     if f.counts then at = at + d end
   end
   out.remaining = at
+  -- The loop-back terminator's extra tick. UNIFORM -- it applies whether that
+  -- frame is still ahead or is the one under the cursor.
+  --
+  -- A `#b.frames > 1` guard was here first, on the theory that sitting ON the
+  -- terminator meant `left` already carried the tick. It does not, and the live
+  -- run said so: 11 of 77 ticks came out one short and every one of them was
+  -- late in the move, which is exactly the stretch spent on the terminator.
+  --
+  -- ANIM_TIMER on a 0x40 frame counts 5, 4, 3, 2, 1, 0 -- so when it reads t
+  -- there are t+1 ticks left on that frame, not t. The +1 is the tick where it
+  -- reads 0, and that tick exists no matter where the cursor is when you ask.
+  out.block_end = at
+  if b.terminator == AnimBlock.FLAG_LOOP then out.block_end = at + 1 end
 
   local i = 1
   while i <= #spans do

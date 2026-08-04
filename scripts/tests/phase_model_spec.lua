@@ -118,7 +118,18 @@ H.test("phase-model: the attacker's actionable claim is NOT marked exact",
     -- it entirely would drop a figure the lanes already show in full. So it is
     -- offered, and flagged.
     local o = PhaseModel.lanes({ attacking = 1, anim = D5HP, anim_t = 2 }, d5hp())
-    H.assert.eq(o.actionable.frames, 35, "the block's own remaining length")
+    -- 36, NOT the 35 the durations sum to. 5HP far ends on a 0x40 loop-back,
+    -- and a loop-back frame dwells its duration PLUS ONE -- [MEASURED] two
+    -- independent ways, see anim-block.lua's note on `block_end`. The lanes
+    -- below still sum to 35, because they are phase lengths; this is the
+    -- moment the cursor leaves the block, which is a different question.
+    H.assert.eq(o.actionable.frames, 36,
+      "the tick the move ends, terminator dwell included")
+    local sum = 0
+    for _, l in ipairs(o.lanes) do sum = sum + (l.frames or 0) end
+    H.assert.eq(sum, 35,
+      "while the PHASES still sum to the duration total -- two numbers, two "
+      .. "names, exactly as recovery_ticks and recovery_phase_ticks had to be")
     H.assert.eq(o.actionable.exact, false,
       "and it does NOT claim to be the actionable tick")
   end)
@@ -126,8 +137,8 @@ H.test("phase-model: the attacker's actionable claim is NOT marked exact",
 H.test("phase-model: mid-move the countdown actually counts down", function()
   local a = PhaseModel.lanes({ attacking = 1, anim = D5HP, anim_t = 2 }, d5hp())
   local b = PhaseModel.lanes({ attacking = 1, anim = D5HP, anim_t = 1 }, d5hp())
-  H.assert.eq(a.actionable.frames, 35, "at the first tick")
-  H.assert.eq(b.actionable.frames, 34, "one tick later")
+  H.assert.eq(a.actionable.frames, 36, "at the first tick")
+  H.assert.eq(b.actionable.frames, 35, "one tick later")
   H.assert.eq(by_label(b, "startup").frames, 7, "and startup shrank with it")
 end)
 
@@ -271,4 +282,24 @@ H.test("phase-model: span is the EXTENT, never the sum of lane lengths",
     H.assert.eq(c.span, 20,
       "concurrent lanes take the LONGEST, not 29 -- summing them overstated "
       .. "time-to-actionable by up to +7 in the model this rule came from")
+  end)
+
+H.test("phase-model: an attacker past the last active frame is NOT silent",
+  function()
+    -- FOUND LIVE. verify_phase_lanes.lua measured 50 attacking ticks that
+    -- published ZERO lanes: once the cursor passes the last active frame
+    -- anim-block withholds `recovery` (with no window ahead there is no window
+    -- to recover FROM, and it is right not to name a phase relative to
+    -- something it cannot see) -- and the model then added nothing at all.
+    --
+    -- On screen that is indistinguishable from being free, which is the
+    -- dangerous direction: the whole point of the view is knowing you are
+    -- still committed.
+    local o = PhaseModel.lanes(
+      -- Cursor on frame 4 (0-based), well past the single active frame.
+      { attacking = 1, anim = D5HP + 4 * 0x18, anim_t = 10 }, d5hp())
+    H.assert.eq(#o.lanes, 1, "one lane, not zero")
+    H.assert.eq(o.lanes[1].label, "recovery", "named for what it is")
+    H.assert.eq(o.lanes[1].frames, 24, "10+7+7 -- everything left in the block")
+    H.assert.eq(o.lanes[1].exact, true, "and it is exact")
   end)

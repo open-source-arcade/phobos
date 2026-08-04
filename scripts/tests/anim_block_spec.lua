@@ -233,3 +233,54 @@ H.test("anim-block: a timer larger than the frame is clamped", function()
   H.assert.eq(a.startup, 8, "clamped to the frame's own duration")
   H.assert.eq(a.remaining, 35, "and the block length is unaffected")
 end)
+
+-- ---------------------------------------------------------------------
+-- The loop-back terminator's extra tick. [MEASURED 2026-08-04]
+-- ---------------------------------------------------------------------
+
+H.test("anim-block: a 0x40 terminator costs ONE TICK MORE than its duration",
+  function()
+    -- Found live, two independent ways, and neither was looking for it:
+    --   verify_anim_dwell.lua   17 of 17 loop-back frames dwelt duration + 1,
+    --                           across Morrigan, Demitri and Zabel
+    --   verify_phase_lanes.lua  every attack projection came out short by
+    --                           exactly one against the observed move length
+    --
+    -- The mechanism is visible in the stream: an interior frame's ANIM_TIMER
+    -- counts 3, 2, 1 and the cursor steps -- three ticks, never reaching 0.
+    -- A 0x40 terminator counts 5, 4, 3, 2, 1, 0 -- six ticks for a five-tick
+    -- frame. The loop-back handling costs the tick where the timer reads 0.
+    AnimBlock.forget()
+    local a = AnimBlock.ahead(rom(0x12D4B2, DEMITRI_5HP_FAR), 0x12D4B2, 2)
+    H.assert.eq(a.remaining, 35, "the durations still sum to 35")
+    H.assert.eq(a.block_end, 36, "but the cursor leaves on tick 36")
+  end)
+
+H.test("anim-block: a 0x80 terminator gets NO extra tick", function()
+  -- That frame is never spent at all, so there is no timer-reads-0 tick to
+  -- pay for. Applying the +1 uniformly is the tempting simplification and it
+  -- would put Zabel's roll block at 21 against a measured 20.
+  AnimBlock.forget()
+  local a = AnimBlock.ahead(rom(0x16E37A, ZABEL_ROLL), 0x16E37A, 4)
+  H.assert.eq(a.remaining, 20, "Zabel's measured slide")
+  H.assert.eq(a.block_end, 20, "and no extra tick -- the stop frame is not spent")
+end)
+
+H.test("anim-block: the extra tick applies ON the terminator too", function()
+  -- A `#frames > 1` guard was here first, on the theory that sitting on the
+  -- terminator meant the timer already carried the tick. The live run refuted
+  -- it: 11 of 77 ticks came out one short and every one was late in the move,
+  -- which is exactly the stretch spent on that frame.
+  --
+  -- ANIM_TIMER counts 5, 4, 3, 2, 1, 0 -- so at t there are t+1 ticks left.
+  AnimBlock.forget()
+  local rb = rom(0x12D4B2, DEMITRI_5HP_FAR)
+  local a = AnimBlock.ahead(rb, 0x12D4B2 + 6 * 0x18, 5)
+  H.assert.eq(a.remaining, 5, "five by the duration sum")
+  H.assert.eq(a.block_end, 6, "six ticks before the cursor actually leaves")
+
+  -- And at the very end: the timer reads 0 and there is still THIS tick.
+  local z = AnimBlock.ahead(rb, 0x12D4B2 + 6 * 0x18, 0)
+  H.assert.eq(z.remaining, 0, "no duration left")
+  H.assert.eq(z.block_end, 1, "but the move ends on the NEXT tick, not this one")
+end)
