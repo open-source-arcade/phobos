@@ -96,6 +96,15 @@ function PhaseStrip.layout(pub, filters)
       -- panel ghosts these; so does this, for the same reason.
       future  = s > 0,
       known   = l.frames ~= nil,
+      -- THE SAME NUMBERS IN TICKS, carried alongside the 0..1 geometry.
+      --
+      -- The caller needs both and they answer different questions: 0..1 is
+      -- where to draw, ticks are what to SAY. Recomputing ticks from x0 * total
+      -- would reintroduce rounding into a figure that is exact, and a label is
+      -- the one place a rounded tick count is indistinguishable from a wrong
+      -- one.
+      frames  = l.frames,
+      start   = s,
     }
   end
   if act then out.actionable = act / total end
@@ -121,17 +130,58 @@ end
 -- call can, in about a second. Hence the smoke test in the spec.
 local CHAR_W  = 11    -- measured against the hires font
 local LINE_H  = 11
-local BAR_H   = 7
+-- 9, WAS 7. The bar is drawn on a ~222px-tall surface and then scaled down to
+-- whatever the window is; at 7 it survived the numbers and disappeared into the
+-- stage art. Photographed before and after.
+local BAR_H   = 9
 
+-- COLOUR BY LABEL, NOT BY THE PANEL'S KIND ENUM.
+--
+-- The same argument the filters at the top of this file make: `kind` has four
+-- bands and several unrelated segments share one, so it cannot tell `active`
+-- from `airborne`. The label is what a person means, it round-trips through
+-- the publication unchanged, and it needs no enum plumbing.
+--
+-- WHY ACTIVE GETS ITS OWN HUE. A photograph of Morrigan's 5HP held at its first
+-- active tick showed one flat amber band: every phase shared `bar`/`ghost`, so
+-- the only visual difference between "my hitbox is out RIGHT NOW" and "I am
+-- 24 ticks of recovery" was opacity. For an attacker the active window is the
+-- entire question, and it was the least visible thing on screen.
 local COL = {
-  track   = 0x101418A0,
+  -- Darker and more opaque than 0x...A0: the ghosted segments sit ON this, and
+  -- a translucent bar over a translucent track over bright stage art was the
+  -- muddy middle grey the photograph showed.
+  track   = 0x0A0D12D0,
+
+  -- The default phase colour, and its future/ghost form.
   bar     = 0xE0B040FF,
-  ghost   = 0xE0B04070,
-  pending = 0x9AA0AD90,
+  -- 0xC0, WAS 0x70. At 44% alpha a 24-tick recovery -- 83% of an attack bar --
+  -- read as background rather than as a segment.
+  ghost   = 0xE0B040C0,
+
+  -- ACTIVE. Hot, and deliberately near-solid even when it has not opened yet:
+  -- "when do I hit" is the question a player is asking, so that segment stays
+  -- legible in both states rather than fading like the rest.
+  active       = 0xFF5A28FF,
+  active_ghost = 0xFF5A28D8,
+
+  pending = 0x9AA0ADC0,
   act     = 0x64E68CFF,
   skip    = 0x785A1E70,
   text    = 0xFFFFFFFF,
 }
+
+-- Which colour pair a segment draws in. Matched on the label's STEM so
+-- `active 3/7` colours like `active` -- a multi-hit move's windows are numbered
+-- and would otherwise fall through to the default.
+local function colours_for(label)
+  if type(label) == "string" and label:sub(1, 6) == "active" then
+    return COL.active, COL.active_ghost
+  end
+  return COL.bar, COL.ghost
+end
+
+PhaseStrip.colours_for = colours_for
 
 local function box(x1, y1, x2, y2, fill)
   if x2 < x1 + 1 then x2 = x1 + 1 end
@@ -150,7 +200,15 @@ function PhaseStrip.draw_one(g, x, y, w, h, label)
       -- No length: a tick mark where it begins, never a bar of invented width.
       box(bx0, y, bx0 + 2, y + h, COL.pending)
     else
-      box(bx0, y + 1, bx1, y + h - 1, b.future and COL.ghost or COL.bar)
+      local solid, ghost = colours_for(b.label)
+      -- ACTIVE IS DRAWN FULL HEIGHT, every other phase is inset by a pixel top
+      -- and bottom. That inset is what makes the track read as a track; giving
+      -- the active window the whole bar makes it stand proud of the others
+      -- without needing more width, which it does not have -- 4 ticks of a
+      -- 29-tick span is 14% of the bar however it is coloured.
+      local hot = solid == COL.active
+      local inset = hot and 0 or 1
+      box(bx0, y + inset, bx1, y + h - inset, b.future and ghost or solid)
     end
   end
 
@@ -185,6 +243,47 @@ end
 -- the surface actually reported rather than a default.
 local function fits(text, w)
   return (#text * CHAR_W) <= w
+end
+
+-- WHAT TO SAY, from facts that are exact.
+--
+-- PURE, and separate from drawing, for the same reason `layout` is: this is
+-- where a wrong number would be believed, and the only way to check a string
+-- built inside a gui call is to photograph it.
+--
+-- The free-at figure is unavailable for an attacker -- `phase-feed.lua` passes
+-- only EXACT figures into `actionable` and whether the block's end IS the
+-- actionable tick is still [OPEN]. That left the label reading just "P1" while
+-- the most useful number on screen went unsaid, because it was attached to the
+-- wrong question.
+--
+-- The ACTIVE WINDOW is exact, it is what an attacker is actually asking about,
+-- and the strip already has it:
+--
+--    P1 hit 3   the box is out NOW, three ticks of it left
+--    P1 in 5    it opens in five
+--    P1 46      an exact free-at claim (a knockdown) -- unchanged
+--    P1         nothing exact to say
+--
+-- Free-at wins when it exists: on a knockdown it IS the question, and two
+-- numbers in eleven characters is one too many.
+function PhaseStrip.label_for(pub, g, player)
+  local txt = (player == 0 and "P1" or "P2")
+  if not pub then return txt end
+
+  if pub.actionable and pub.actionable.frames then
+    return ("%s %d"):format(txt, pub.actionable.frames)
+  end
+
+  -- Nearest active window, which is the first one in lane order: `layout`
+  -- preserves the model's ordering and the model emits windows in time order.
+  for _, b in ipairs((g and g.bars) or {}) do
+    if b.known and b.frames and b.label and b.label:sub(1, 6) == "active" then
+      if b.start == 0 then return ("%s hit %d"):format(txt, b.frames) end
+      return ("%s in %d"):format(txt, b.start)
+    end
+  end
+  return txt
 end
 
 function PhaseStrip.draw()
@@ -251,11 +350,9 @@ function PhaseStrip.draw()
       --
       -- The lanes still carry every phase length exactly. What is withheld is
       -- the one number that would read as "you are free HERE", which is the
-      -- claim that cannot yet be made.
-      local txt = (player == 0 and "P1" or "P2")
-      if pub.actionable and pub.actionable.frames then
-        txt = ("%s %d"):format(txt, pub.actionable.frames)
-      end
+      -- claim that cannot yet be made -- so the label says what IS exact
+      -- instead of nothing. See PhaseStrip.label_for.
+      local txt = PhaseStrip.label_for(pub, g, player)
       if (pub.dropped or 0) > 0 then txt = txt .. ("+%d"):format(pub.dropped) end
       -- Rather than run off the edge, say less. A truncated label is a wrong
       -- label, and a number half off the screen is worse than no number.

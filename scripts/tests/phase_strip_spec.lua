@@ -264,3 +264,98 @@ H.test("phase-strip: a capped multi-hit move keeps its i/n labels", function()
     "and the last shown still says there are seven -- a bounded view that "
     .. "does not say it is bounded reads as complete coverage")
 end)
+
+-- ---------------------------------------------------------------------
+-- Legibility. Added after PHOTOGRAPHING the strip and finding the attack
+-- view close to invisible over a running game (attack-phases-decoded #6b).
+-- Colour and alpha can only be judged by looking; what CAN be pinned here is
+-- that the decisions are made where they can be tested at all.
+-- ---------------------------------------------------------------------
+
+H.test("phase-strip: layout carries TICKS as well as 0..1 geometry", function()
+  -- The caller needs both and they answer different questions: 0..1 is where to
+  -- draw, ticks are what to SAY. Recomputing ticks from x0 * total would put
+  -- rounding into a figure that is exact, and a label is the one place a
+  -- rounded tick count is indistinguishable from a wrong one.
+  local g = S.layout({
+    lanes = { { label = "active", frames = 4, start = 8, pending = false } },
+    span = 12, skips = {}, skip_span = 0, dropped = 0,
+  }, allFilters())
+  H.assert.eq(g.bars[1].frames, 4, "length in ticks")
+  H.assert.eq(g.bars[1].start, 8, "offset in ticks")
+end)
+
+H.test("phase-strip: active gets its own colour, and multi-hit windows too",
+  function()
+    -- A photograph of Morrigan's 5HP held at its first active tick showed one
+    -- flat amber band: every phase shared bar/ghost, so the only difference
+    -- between "my hitbox is out RIGHT NOW" and "24 ticks of recovery" was
+    -- opacity. For an attacker the active window IS the question.
+    local hot = S.colours_for("active")
+    local dflt = S.colours_for("recovery")
+    H.assert.ok(hot ~= dflt, "active does not draw in the default colour")
+    -- Matched on the STEM, or a multi-hit move's numbered windows fall through
+    -- to the default and the numbering makes them LESS visible, not more.
+    H.assert.eq(S.colours_for("active 3/7"), hot, "active 3/7 colours as active")
+    H.assert.eq(S.colours_for("startup"), dflt, "startup does not")
+    H.assert.eq(S.colours_for("then a gap"), dflt, "nor the unencoded gap")
+  end)
+
+-- --------------------------------------------------------------- labels --
+
+H.test("phase-strip: an exact free-at claim still wins the label", function()
+  -- On a knockdown the free-at tick IS the question, and two numbers in eleven
+  -- characters is one too many.
+  local pub = { lanes = {}, span = 45, actionable = { frames = 46, exact = true } }
+  H.assert.eq(S.label_for(pub, nil, 0), "P1 46", "the free-at figure")
+end)
+
+H.test("phase-strip: with no exact claim, the label says the ACTIVE window",
+  function()
+    -- The attacker's free-at figure is withheld -- correctly, the +2 is [OPEN]
+    -- -- which left the label reading just "P1" while the most useful number on
+    -- screen went unsaid, because it was attached to the wrong question.
+    local running = S.layout({
+      lanes = {
+        { label = "active",   frames = 3,  start = 0 },
+        { label = "recovery", frames = 24, start = 3 },
+      }, span = 27, skips = {}, skip_span = 0, dropped = 0,
+    }, allFilters())
+    H.assert.eq(S.label_for({ lanes = {}, span = 27 }, running, 0), "P1 hit 3",
+      "the box is out NOW, three ticks of it left")
+
+    local coming = S.layout({
+      lanes = {
+        { label = "startup", frames = 5, start = 0 },
+        { label = "active",  frames = 3, start = 5 },
+      }, span = 8, skips = {}, skip_span = 0, dropped = 0,
+    }, allFilters())
+    H.assert.eq(S.label_for({ lanes = {}, span = 8 }, coming, 1), "P2 in 5",
+      "it opens in five")
+  end)
+
+H.test("phase-strip: nothing exact to say means the label says nothing", function()
+  -- A defender: every lane is real but no free-at figure exists and there is no
+  -- active window, because they are not the one attacking. "P1" and no number
+  -- is correct; inventing one is what rule 2 exists to stop.
+  local g = S.layout({
+    lanes = {
+      { label = "pushback",  frames = 7, start = 0 },
+      { label = "then a gap", frames = nil, start = 7, pending = true },
+    },
+    span = 7, skips = {}, skip_span = 0, dropped = 0,
+  }, allFilters())
+  H.assert.eq(S.label_for({ lanes = {}, span = 7 }, g, 0), "P1",
+    "no figure, and none invented")
+end)
+
+H.test("phase-strip: a length-less active window is not labelled", function()
+  -- `known` is false, so there is no exact number and "hit nil" must not be
+  -- formatted. The guard is `b.frames`, not the presence of the lane.
+  local g = S.layout({
+    lanes = { { label = "active", frames = nil, start = 0, pending = true } },
+    span = 4, skips = {}, skip_span = 0, dropped = 0,
+  }, allFilters())
+  H.assert.eq(S.label_for({ lanes = {}, span = 4 }, g, 0), "P1",
+    "a pending window says nothing rather than a nil")
+end)

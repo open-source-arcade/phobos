@@ -317,11 +317,48 @@ Three causes, each a consequence of a decision that is individually right:
 between "the tool is verified" and "the tool is usable as a basis for
 verification", which is what it was asked for.
 
-`[OPEN]` and deliberately not fixed here, because two of the three fixes are
-judgement calls a photograph should settle rather than a guess: whether to draw
-a non-exact marker in a different style, whether to give the active window a
-minimum drawn width, and what alpha survives this stage's art. All three need a
-person to look, and the rig to look with now exists.
+### 6c. Fixed, and photographed again `[OBSERVED 2026-08-04]`
+
+`~/Documents/screencaps4claude/strip-attack3.png`. Four changes, each judged by
+looking rather than by a number:
+
+| change | why |
+|---|---|
+| **`active` gets its own hue** (`0xFF5A28`) and draws FULL bar height where every other phase is inset a pixel | the photograph showed one flat amber band: the only visual difference between "my hitbox is out RIGHT NOW" and "24 ticks of recovery" was opacity. For an attacker the active window is the entire question and it was the least visible thing on screen |
+| **ghost alpha `0x70` → `0xC0`** | at 44% a 24-tick recovery — 83% of an attack bar — read as background rather than as a segment |
+| **track darker and more opaque** (`0x...A0` → `0x...D0`) | a translucent bar over a translucent track over bright stage art was the muddy middle grey in the first capture |
+| **bar height 7 → 9** | it is drawn on a ~222px surface and scaled down; at 7 it survived every number and vanished into the art |
+
+**And the label now says something true instead of nothing.** The free-at figure
+is unavailable for an attacker and stays that way — `phase-feed.lua` passes only
+exact figures and the `+2` is `[OPEN]`. That left the label reading `P1` while
+the most useful number on screen went unsaid, *because it was attached to the
+wrong question*. The **active window** is exact, is what an attacker is actually
+asking, and the strip already had it:
+
+```
+P1 hit 4    the box is out NOW, four ticks of it left
+P1 in 5     it opens in five
+P1 46       an exact free-at claim (a knockdown) -- unchanged, and it wins
+P1          nothing exact to say -- a defender, and none is invented
+```
+
+`PhaseStrip.label_for` is pure and specced for all four cases, including a
+length-less active window, which must not format as `hit nil`.
+
+**The knockdown view was re-photographed as the regression check** and is
+unchanged in meaning and slightly more legible.
+
+`[OPEN]`, and smaller than it was:
+
+- **No free-at marker on an attack**, by design, until §6's `+2` is settled. The
+  position is deliberately unavailable in two places — `phase-feed.lua` passes
+  only exact figures, and the C++ binding stores `frames` only when exact. Both
+  were left alone; `hit N` / `in N` compensates.
+- **The reacting role has never been photographed.** Both hold-rigs drive an
+  attacker or a knockdown. Its lanes are specced with literals and are not yet
+  live-verified either (Phase 2 of the plan), so the picture and the check are
+  the same missing run.
 
 **A probe artifact found the same way, and worth knowing.** The first capture
 showed `startup=1@0` while the attack box was already out — which looks exactly
@@ -372,12 +409,9 @@ The two hidden characters are a separate last pass, as everywhere else here.
 
 ## 8. Leads, in order of value
 
-0. **Make the attack view legible** (§6b). It draws and is close to invisible.
-   The rig to judge a fix now exists (`playground_hold_attack.lua` +
-   `lemalta --display :3 screenshot`), and the three candidate changes are a
-   minimum drawn width for the active window, a distinct style for a non-exact
-   marker, and a higher ghost alpha. Ranked first because everything below it
-   improves a tool nobody can read yet.
+0. ~~**Make the attack view legible**~~ — **DONE** (§6c). What is left of it:
+   photograph the **reacting** role, which no hold-rig drives yet, and which is
+   the same missing run as Phase 2 of the plan.
 1. **Find out why five characters fail `verify_phase_lanes`** (§6a). Start with
    Aulbath: dump span-against-truth per tick and see whether the disagreement is
    confined to his second animation block. This is the largest open item and it
