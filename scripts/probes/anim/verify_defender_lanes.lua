@@ -49,9 +49,6 @@
 ]]
 local Dev        = require 'scripts.dev.harness'
 local MemoryMap  = require 'scripts.state.memory-map'
-local Observers  = require 'scripts.state.observers'
-local Recorder   = require 'scripts.dev.recorder'
-local Scenario   = require 'scripts.dev.scenario'
 local Feed       = require 'scripts.state.phase-feed'
 local PhaseModel = require 'scripts.state.phase-model'
 local Strip      = require 'scripts.ui.phase-strip'
@@ -63,7 +60,9 @@ if slug == "" then slug = "unknown" end
 local run = Dev.begin{
   title = "the defender's lanes reach the panel on a real hit",
   log = "defender_lanes-" .. slug .. ".log", marker = "DEFENDER_DONE",
-  savestate = want, streams = true, require = { in_match = true },
+  -- NO `streams`: this probe opens no Recorder. It drives LIVE frames so the
+  -- multi-row strip can be photographed, and a rollout never draws.
+  savestate = want, require = { in_match = true },
 }
 if not run then return end
 local log, KEYS = run.log, run.keys
@@ -125,12 +124,15 @@ end
 -- A LONG NEUTRAL APPROACH FIRST, and it is the control rather than setup.
 -- P1 does nothing at all for these ticks and the panel must hold nothing.
 local NEUTRAL = 50
+log("# neutral approach...")
 for _ = 1, NEUTRAL do step{}; observe() end
+log(("# neutral done, %d ticks"):format(#seen))
 
 -- Walk P2 in and hit P1. P1 holds NOTHING -- a defender who blocks produces the
 -- block machine and one who does not produces hitstun; both are the reacting
 -- role and both are worth seeing, but holding back would bias which.
 for _ = 1, 40 do step{ [key("P2 " .. (p2_toward == 4 and "Left" or "Right"))] = true }; observe() end
+log(("# approach done, %d ticks"):format(#seen))
 for _ = 1, 90 do
   local i = #seen
   step{ [key("P2 Strong Punch")] = (i % 40 < 3) }
