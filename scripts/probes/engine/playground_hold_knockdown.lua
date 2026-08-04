@@ -24,7 +24,7 @@
 ]]
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'
-local Feed      = require 'scripts.state.wakeup-feed'
+local Feed      = require 'scripts.state.phase-feed'
 local Strip     = require 'scripts.ui.wakeup-strip'
 
 local run = Dev.begin{

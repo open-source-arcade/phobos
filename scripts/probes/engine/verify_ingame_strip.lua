@@ -32,7 +32,7 @@ local MemoryMap = require 'scripts.state.memory-map'
 local Observers = require 'scripts.state.observers'
 local Recorder  = require 'scripts.dev.recorder'
 local Scenario  = require 'scripts.dev.scenario'
-local Feed      = require 'scripts.state.wakeup-feed'
+local Feed      = require 'scripts.state.phase-feed'
 local Strip     = require 'scripts.ui.wakeup-strip'
 
 local want = (os.getenv("VSAV_ROLL_CHAR") or "morrigan"):lower()

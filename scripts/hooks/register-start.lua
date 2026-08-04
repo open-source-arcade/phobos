@@ -30,7 +30,7 @@ local stageSelectModule      = require 'scripts.ui.stage-select'
 local frameDataModule        = require 'scripts.trainers.framedata'
 local cps2HitboxModule       = require 'scripts.state.cps2-hitboxes'
 local macroLuaModule          = require 'scripts.vendor.macro'
-local wakeupFeed              = require 'scripts.state.wakeup-feed'
+local phaseFeed              = require 'scripts.state.phase-feed'
 local wakeupStrip             = require 'scripts.ui.wakeup-strip'
 local wakeupCoach             = require 'scripts.state.wakeup-coach'
 
@@ -39,16 +39,17 @@ return function()
 	rawStateServiceModule.registerStart()
 	playerStateServiceModule.registerStart()
 
-	-- The wakeup model, published to fbneo-rr's timeline panel (Alt+L). It
-	-- subscribes to the frameskip service above rather than hooking the tick
-	-- address itself -- the Lua hook table holds ONE function per address, so a
-	-- second registerexec on MAIN_LOOP_POST_DISPATCH would replace the service
-	-- that everything else here depends on.
+	-- The PHASE model -- attacker, defender and downed -- published to
+	-- fbneo-rr's timeline panel (Alt+L). It subscribes to the frameskip service
+	-- above rather than hooking the tick address itself: the Lua hook table
+	-- holds ONE function per address, so a second registerexec on
+	-- MAIN_LOOP_POST_DISPATCH would replace the service that everything else
+	-- here depends on.
 	--
 	-- Returns nil on a build without the vsav.* bridge, which is the normal
 	-- case for stock FBNeo; the panel then keeps drawing its own block model and
 	-- nothing else notices.
-	wakeupFeed.attach()
+	phaseFeed.attach()
 	-- The in-game surface for the same segment stream the panel gets. It reads
 	-- what the feed published rather than the model directly, so the two cannot
 	-- drift apart -- a strip disagreeing with the panel would be a bug nobody

@@ -21,7 +21,7 @@
 ]]
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'
-local Feed      = require 'scripts.state.wakeup-feed'
+local Feed      = require 'scripts.state.phase-feed'
 local Coach     = require 'scripts.state.wakeup-coach'
 
 local run = Dev.begin{

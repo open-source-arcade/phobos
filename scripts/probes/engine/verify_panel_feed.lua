@@ -3,7 +3,7 @@
 
   WHAT THIS COVERS. fbneo-rr's timeline panel now prefers a model published from
   Lua (vsav.publishlanes) over its own, which describes the block machine and
-  knows nothing about knockdowns. scripts/state/wakeup-feed.lua does the
+  knows nothing about knockdowns. scripts/state/phase-feed.lua does the
   publishing. This checks the whole path end to end, without a screenshot:
   publish, read back with vsav.publishedlanes, compare.
 
@@ -23,7 +23,7 @@
       --log panel_feed.log --marker PANEL_FEED_DONE --timeout 200
 ]]
 local Dev  = require 'scripts.dev.harness'
-local Feed = require 'scripts.state.wakeup-feed'
+local Feed = require 'scripts.state.phase-feed'
 
 local run = Dev.begin{
   title = "the wakeup model reaches the panel, and expires when it stops",
@@ -141,7 +141,7 @@ Dev.check(run, after == nil,
 -- 4. And the real feed republishes it, so a running script keeps the panel live.
 Feed.publish()
 Dev.check(run, vsav.publishedlanes(0, 4) ~= nil,
-  "wakeup-feed.publish() restores a fresh publication")
+  "phase-feed.publish() restores a fresh publication")
 
 local live = vsav.publishedlanes(0, 4)
 log(("# live publication: %d lane(s), span %s, actionable %s")

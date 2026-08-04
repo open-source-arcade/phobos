@@ -8,7 +8,7 @@
   asserts that what the panel ends up holding is the roll.
 
   That gap matters because it is exactly where a silent failure lives. If
-  wakeup-feed's observe() read one wrong offset -- a stale field name, a byte
+  phase-feed's observe() read one wrong offset -- a stale field name, a byte
   that moved -- every unit test above still passes and the panel just quietly
   shows nothing during a knockdown. "The panel draws" and "the panel draws the
   right thing" are different claims.
@@ -39,7 +39,7 @@ local MemoryMap = require 'scripts.state.memory-map'
 local Observers = require 'scripts.state.observers'
 local Recorder  = require 'scripts.dev.recorder'
 local Scenario  = require 'scripts.dev.scenario'
-local Feed      = require 'scripts.state.wakeup-feed'
+local Feed      = require 'scripts.state.phase-feed'
 local WakeupModel = require 'scripts.state.wakeup-model'
 
 -- Parameterised the same way record_animation_roll.lua is, and for the same

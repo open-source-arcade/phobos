@@ -34,7 +34,7 @@
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'
 local Frameskip = require 'scripts.state.frameskip'
-local Feed      = require 'scripts.state.wakeup-feed'
+local Feed      = require 'scripts.state.phase-feed'
 
 local run = Dev.begin{
   title = "does a frameadvance boundary equal one logic tick?",

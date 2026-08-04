@@ -1,12 +1,20 @@
 --[[
-  Publish the wakeup model to the C++ timeline panel, once per logic tick.
+  Publish the phase model to the C++ timeline panel, once per logic tick.
+
+  WAS `wakeup-feed.lua`. Renamed because it now publishes the ATTACKER's and
+  the DEFENDER's phases as well as the downed machine's, and a name that
+  describes a third of what a module does is the failure this repo keeps
+  paying for -- `Air_Hit` for the routine that enters the downed state,
+  `CHARSELECT_TIMER` for the in-match down timer. Two sessions each.
 
   WHY THE PANEL DOES NOT COMPUTE THIS. fbneo-rr's vsav_timeline_model.h models
   the BLOCK machine -- hit-freeze, block-stun, the pushback curve -- and has no
-  concept of a knockdown, a down timer, a roll or a get-up. Those are exactly
-  what scripts/state/wakeup-model.lua models, with a spec behind every rule and
-  one rule the panel has no equivalent of: a character whose handler is not
-  decoded projects NOTHING rather than borrowing a neighbour's numbers.
+  concept of a knockdown, a down timer, a roll, a get-up, an active window or
+  an animation block. Those are exactly what scripts/state/phase-model.lua and
+  scripts/state/wakeup-model.lua model, with a spec behind every rule and rules
+  the panel has no equivalent of: a character whose handler is not decoded, or
+  a defender whose post-curve gap is not encoded, projects NOTHING rather than
+  borrowing a plausible number.
 
   Porting those rules into C++ would leave two copies to keep in agreement, and
   both repos have written down why that goes wrong. So the rules stay here and
@@ -21,25 +29,42 @@
   This module is a pure translator: model lanes in, vsav.publishlanes out. It
   decides nothing, so there is nothing here to disagree with the model about.
 ]]
+local PhaseModel  = require 'scripts.state.phase-model'
 local WakeupModel = require 'scripts.state.wakeup-model'
 local MemoryMap   = require 'scripts.state.memory-map'
 local Frameskip   = require 'scripts.state.frameskip'
 
-local WakeupFeed = {}
+local PhaseFeed = {}
 
--- The panel's lane-kind enum is about COLOUR, not meaning: the wakeup model's
--- kinds are richer than the four the panel draws, so this maps intent onto the
--- nearest available band rather than inventing a fifth. `envelope` is the
--- panel's "a window that is running down" band, which is what every wakeup
--- phase is.
+-- The panel's lane-kind enum is about COLOUR, not meaning: it has four bands
+-- and the two models between them emit thirteen kinds. So this maps intent
+-- onto the nearest available band rather than inventing a fifth.
+--
+--   envelope  a window running down -- the default, and what most phases are
+--   freeze    ACTIVE frames. Not an arbitrary pick: an active frame connecting
+--             is precisely what produces hit-freeze, so the band already means
+--             "the moment of contact" in the panel's own model.
+--   stun      committed and unable to act -- recovery, the hurt reaction,
+--             block-stun
+--   invuln    the reversal window
 local function lane_kind(kinds, k)
+  local K = PhaseModel.KIND
   if k == WakeupModel.KIND.reversal then return kinds.invuln end
   if k == WakeupModel.KIND.airborne then return kinds.freeze end
+  if k == K.active then return kinds.freeze end
+  if k == K.recovery or k == K.hurt or k == K.blockstun then return kinds.stun end
   return kinds.envelope
 end
 
--- One player's observed tick, in the shape wakeup-model.lanes expects. Reads
--- only fields memory-map.lua owns; no address is written out here.
+PhaseFeed.lane_kind = lane_kind
+
+-- One player's observed tick, in the shape the models expect. Reads only
+-- fields memory-map.lua owns; no address is written out here.
+--
+-- THE KEYS MATCH scripts/state/observers.lua's, deliberately. A probe reducing
+-- a RECORDING can then feed the same model the same shape with no translation
+-- layer between them -- which is what lets an offline check exercise the live
+-- code path rather than a paraphrase of it.
 local function observe(base)
   local P = MemoryMap.Player
   return {
@@ -56,14 +81,28 @@ local function observe(base)
     -- The animation cursor and the integrator's inputs, so the model can say
     -- how much of the slide is LEFT rather than only how long it was. Which of
     -- these matters depends on the character's roll mechanism.
+    --
+    -- `anim` and `anim_t` are now load-bearing for the attacker and the
+    -- defender too: they ARE the input to the animation-block walk, so this
+    -- one pair drives all three roles.
     anim      = memory.readdword(base + P.ANIM_FRAME_PTR),
     anim_t    = memory.readbyte(base + P.ANIM_TIMER),
     y_full    = memory.readdword(base + P.Y_POS),
     y_vel     = memory.readdword(base + P.Y_VELOCITY),
     y_acc     = memory.readdword(base + P.Y_ACCELERATION),
     floor     = memory.readword(base + P.FLOOR_Y),
+    -- The phase model's role selector and the defender's two clocks. `st2` is
+    -- +0x005 under the name the `action` observer group already uses, so the
+    -- live shape and the recorded shape stay interchangeable.
+    attacking = memory.readbyte(base + P.IS_ATTACKING),
+    st2       = memory.readbyte(base + P.BLOCKING_OR_HIT_FLAG),
+    pushback  = memory.readword(base + P.PUSHBACK_TIMER),
+    strength  = memory.readbyte(base + P.MOVE_STRENGTH_RECEIVED),
+    blockstun = memory.readbyte(base + P.BLOCK_STUN_TIMER),
   }
 end
+
+PhaseFeed.observe = observe
 
 -- WHICH OF THE TICKS AHEAD WILL NEVER BE DRAWN.
 --
@@ -71,6 +110,12 @@ end
 -- it is a rule about the GAME (a 32-bit pattern indexed by the tick counter),
 -- and it already exists, specced, in scripts/state/frameskip.lua. The panel
 -- gets an answer, not a second implementation to keep in agreement.
+--
+-- THIS MATTERS MORE FOR ATTACK PHASES THAN IT DID FOR WAKEUP. Demitri's 5HP is
+-- active for three ticks; at speed 8 one tick in four is computed and never
+-- drawn, so an active window can pass with a third of it invisible -- hit
+-- testing the whole time. A wakeup phase is 20 to 28 ticks and survives that;
+-- a 2-tick window does not. Shading them is the only way it is visible at all.
 --
 -- Bounded at 32 because that is the pattern's period AND the width the panel
 -- stores; past it the honest answer is "no claim", which `skip_span` carries.
@@ -90,12 +135,15 @@ local function skips_ahead(extent)
 end
 
 -- Publish both players. Call once per logic tick.
-function WakeupFeed.publish()
+function PhaseFeed.publish()
   if type(vsav) ~= "table" or not vsav.publishlanes then return false end
   local kinds = vsav.lanekinds()
+  -- Hoisted out of the loop: the block walk calls this once per frame record,
+  -- twice per tick, and this hook runs on every logic tick.
+  local read_byte = function(a) return memory.readbyte(a) end
 
   for player, base in ipairs({ MemoryMap.P1_BASE, MemoryMap.P2_BASE }) do
-    local m = WakeupModel.lanes(observe(base))
+    local m = PhaseModel.lanes(observe(base), read_byte)
     local lanes = {}
     for i, l in ipairs(m.lanes) do
       lanes[i] = {
@@ -149,13 +197,13 @@ end
 -- previous one's.
 --
 -- Returns an unsubscribe function, or nil when there is nothing to attach to.
-function WakeupFeed.attach()
+function PhaseFeed.attach()
   if type(vsav) ~= "table" or not vsav.publishlanes then return nil end
   local frameskip = require 'scripts.core.frameskip-service'
   if not (frameskip and frameskip.get_current_frame_frameskip_data) then return nil end
   return frameskip.get_current_frame_frameskip_data():subscribe(function()
-    WakeupFeed.publish()
+    PhaseFeed.publish()
   end)
 end
 
-return WakeupFeed
+return PhaseFeed

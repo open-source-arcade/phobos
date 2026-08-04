@@ -6,7 +6,7 @@
   a single function and stops. So a second registerexec on the same address
   silently replaced the first: no error, no warning, nothing in a log.
 
-  It was not theoretical. wakeup-feed.lua was about to hook MainGameLoop's
+  It was not theoretical. phase-feed.lua (then wakeup-feed.lua) was about to hook MainGameLoop's
   post-dispatch point (0x008E26) to publish the wakeup model -- the exact
   address scripts/core/frameskip-service.lua already owns, which is the tick
   clock the whole training stack runs on. Wiring it in would have deleted that
