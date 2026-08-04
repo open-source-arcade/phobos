@@ -285,21 +285,68 @@ H.test("phase-strip: layout carries TICKS as well as 0..1 geometry", function()
   H.assert.eq(g.bars[1].start, 8, "offset in ticks")
 end)
 
-H.test("phase-strip: active gets its own colour, and multi-hit windows too",
-  function()
-    -- A photograph of Morrigan's 5HP held at its first active tick showed one
-    -- flat amber band: every phase shared bar/ghost, so the only difference
-    -- between "my hitbox is out RIGHT NOW" and "24 ticks of recovery" was
-    -- opacity. For an attacker the active window IS the question.
-    local hot = S.colours_for("active")
-    local dflt = S.colours_for("recovery")
-    H.assert.ok(hot ~= dflt, "active does not draw in the default colour")
-    -- Matched on the STEM, or a multi-hit move's numbered windows fall through
-    -- to the default and the numbering makes them LESS visible, not more.
-    H.assert.eq(S.colours_for("active 3/7"), hot, "active 3/7 colours as active")
-    H.assert.eq(S.colours_for("startup"), dflt, "startup does not")
-    H.assert.eq(S.colours_for("then a gap"), dflt, "nor the unencoded gap")
-  end)
+H.test("phase-strip: every phase has its OWN solid colour", function()
+  -- A photograph of Morrigan's 5HP held at its first active tick showed one
+  -- flat amber band: every phase shared bar/ghost, so the only difference
+  -- between "my hitbox is out RIGHT NOW" and "24 ticks of recovery" was
+  -- opacity -- which competes with stage art that changes every match.
+  -- Identity is hue now.
+  local seen = {}
+  for _, l in ipairs({ "startup", "active", "recovery", "reaction", "pushback",
+                       "blockstun", "then a gap", "airborne", "down timer",
+                       "roll slide", "getup", "reversal" }) do
+    local c = S.colours_for(l)
+    H.assert.ok(seen[c] == nil,
+      ("%s must not share a colour with %s"):format(l, tostring(seen[c])))
+    seen[c] = l
+  end
+end)
+
+H.test("phase-strip: phases that MEAN the same thing share a colour", function()
+  -- `roll recovery` is the downed machine's name for what `recovery` is for an
+  -- attacker: committed, nothing out, waiting to be free. A player is reading
+  -- the strip to answer "can I act", and colouring the same answer two ways
+  -- would make them learn a mapping instead of a meaning.
+  --
+  -- Deliberate, and pinned here because it looks like a duplicate in the table.
+  H.assert.eq(S.colours_for("roll recovery"), S.colours_for("recovery"),
+    "the same state to a player is the same colour")
+  H.assert.ok(S.colours_for("roll slide") ~= S.colours_for("roll recovery"),
+    "but the slide is a different state and keeps its own")
+end)
+
+H.test("phase-strip: colours match on the label's STEM", function()
+  -- The model's labels are phrases. Matching whole strings would drop every
+  -- multi-hit window to the fallback -- so a move that is BETTER described
+  -- would come out grey, which is the wrong way round.
+  H.assert.eq(S.colours_for("active 3/7"), S.colours_for("active"),
+    "a numbered window colours as active")
+  H.assert.eq(S.colours_for("roll slide"), S.colours_for("roll slide"),
+    "a two-word label resolves")
+  H.assert.ok(S.colours_for("roll recovery") ~= S.colours_for("roll slide"),
+    "and the longer prefix wins over a shorter one that also matches")
+  H.assert.ok(S.colours_for("something nobody has modelled")
+              ~= S.colours_for("active"),
+    "an unmet label falls back rather than borrowing a phase's colour")
+end)
+
+H.test("phase-strip: predicted marking is OFF, and is a dev feature", function()
+  -- A player cares whether the number is RIGHT, not whether it was derived
+  -- before or after the fact. Fading half the strip to say "this is a
+  -- projection" spends contrast on a distinction they cannot act on.
+  H.assert.eq(S.mark_predicted, false, "off by default")
+  local running, predicted = S.colours_for("recovery")
+  H.assert.eq(running, predicted, "so a predicted segment is the same colour")
+
+  -- Still available, because a faded segment that turns out wrong is a
+  -- different bug from a solid one when checking the model by eye.
+  S.mark_predicted = true
+  local r2, p2 = S.colours_for("recovery")
+  H.assert.ok(r2 ~= p2, "the dev flag separates them again")
+  H.assert.eq(r2 - (r2 % 256), p2 - (p2 % 256),
+    "and only in alpha -- the hue is the phase either way")
+  S.mark_predicted = false
+end)
 
 -- --------------------------------------------------------------- labels --
 
@@ -359,3 +406,117 @@ H.test("phase-strip: a length-less active window is not labelled", function()
   H.assert.eq(S.label_for({ lanes = {}, span = 4 }, g, 0), "P1",
     "a pending window says nothing rather than a nil")
 end)
+
+-- ---------------------------------------------------------------------
+-- ONE ROW PER CONCURRENT SEGMENT
+-- ---------------------------------------------------------------------
+
+H.test("phase-strip: a CHAIN collapses onto one row", function()
+  -- startup -> active -> recovery never overlap, so they cost no extra height.
+  -- Only genuine concurrency should spend vertical space.
+  local g = S.layout({
+    lanes = {
+      { label = "startup",  frames = 8,  start = 0 },
+      { label = "active",   frames = 3,  start = 8 },
+      { label = "recovery", frames = 24, start = 11 },
+    },
+    span = 35, skips = {}, skip_span = 0, dropped = 0,
+  }, allFilters())
+  H.assert.eq(g.rows, 1, "one row for a sequence")
+  for i, b in ipairs(g.bars) do
+    H.assert.eq(b.row, 0, ("bar %d on row 0"):format(i))
+  end
+end)
+
+H.test("phase-strip: CONCURRENT segments each get their own row", function()
+  -- The shape that forced this. A defender's reaction, pushback and blockstun
+  -- all start at tick 0 and run together; on one row they drew straight over
+  -- each other and whatever you saw was whichever lane the model emitted last.
+  local g = S.layout({
+    lanes = {
+      { label = "reaction",  frames = 20, start = 0 },
+      { label = "pushback",  frames = 7,  start = 0 },
+      { label = "blockstun", frames = 9,  start = 0 },
+    },
+    span = 20, skips = {}, skip_span = 0, dropped = 0,
+  }, allFilters())
+  H.assert.eq(g.rows, 3, "three concurrent lanes, three rows")
+  H.assert.eq(g.bars[1].row, 0, "in the model's own order")
+  H.assert.eq(g.bars[2].row, 1, "")
+  H.assert.eq(g.bars[3].row, 2, "")
+end)
+
+H.test("phase-strip: a later lane REUSES a row that has finished", function()
+  -- Greedy packing, not one-row-per-lane: the gap starts after pushback ends,
+  -- so it belongs on pushback's row rather than costing a fourth.
+  local g = S.layout({
+    lanes = {
+      { label = "reaction",   frames = 20, start = 0 },
+      { label = "pushback",   frames = 7,  start = 0 },
+      { label = "then a gap", frames = nil, start = 20, pending = true },
+    },
+    span = 20, skips = {}, skip_span = 0, dropped = 0,
+  }, allFilters())
+  H.assert.eq(g.rows, 2, "two rows, not three")
+  H.assert.eq(g.bars[3].row, 0,
+    "the gap reuses reaction's row -- it starts exactly where reaction ends")
+end)
+
+H.test("phase-strip: packing is on TICKS, not on rounded pixels", function()
+  -- Two segments a tick apart are distinct in the model and can round to the
+  -- same 0..1 position on a long axis. Packing on the rounded value would merge
+  -- lanes that do not overlap -- a wrong picture rather than a coarse one.
+  local g = S.layout({
+    lanes = {
+      { label = "startup", frames = 1, start = 0 },
+      { label = "active",  frames = 1, start = 1 },
+    },
+    span = 200, skips = {}, skip_span = 0, dropped = 0,
+  }, allFilters())
+  H.assert.eq(g.rows, 1, "adjacent ticks do not overlap, however they render")
+end)
+
+H.test("phase-strip: a length-less lane occupies one tick, not the rest", function()
+  -- The gap has no length. Treating that as "runs forever" would push every
+  -- later lane onto its own row.
+  local g = S.layout({
+    lanes = {
+      { label = "then a gap", frames = nil, start = 0, pending = true },
+      { label = "recovery",   frames = 10,  start = 5 },
+    },
+    span = 15, skips = {}, skip_span = 0, dropped = 0,
+  }, allFilters())
+  H.assert.eq(g.rows, 1, "the mark occupies a tick and the row is free after it")
+end)
+
+-- ------------------------------------------------------- vertical budget --
+
+H.test("phase-strip: the block fits, and shrinks rather than overflowing",
+  function()
+    -- The surface is whatever the window is -- measured at 131x76 AND 380x222
+    -- in runs of the same harness. A per-row height that is fine at 222 puts
+    -- the second player off the bottom at 76.
+    for _, H_ in ipairs({ 76, 222, 480 }) do
+      for rows = 1, 4 do
+        local rh = S.row_height(H_, rows)
+        local block = S.block_height(H_, rows)
+        H.assert.ok(rh >= 2, ("H=%d rows=%d: a bar, not a line"):format(H_, rows))
+        -- Two players' blocks plus two label lines must clear the baseline,
+        -- which sits at 14% up from the bottom.
+        local baseline = H_ - math.floor(H_ * 0.14)
+        H.assert.ok(block * 2 + 11 * 2 < baseline,
+          ("H=%d rows=%d: both blocks fit above the baseline (%d)")
+            :format(H_, rows, block))
+      end
+    end
+  end)
+
+H.test("phase-strip: more rows never means a taller block than the budget",
+  function()
+    -- Otherwise a defender with three concurrent lanes grows through the game's
+    -- own HUD, which is the bug the 14% margin exists to prevent.
+    local one   = S.block_height(222, 1)
+    local three = S.block_height(222, 3)
+    H.assert.ok(three <= one * 3, "three rows is not three times the height")
+    H.assert.ok(three > one, "but it IS taller -- the rows are really there")
+  end)

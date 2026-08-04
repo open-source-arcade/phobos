@@ -105,8 +105,50 @@ function PhaseStrip.layout(pub, filters)
       -- one.
       frames  = l.frames,
       start   = s,
+      -- Filled in by the row packing below. A bar always has one.
+      row     = 0,
     }
   end
+
+  -- ONE ROW PER CONCURRENT SEGMENT.
+  --
+  -- Everything used to share a single row, which is right for a CHAIN and wrong
+  -- for the shape the defender actually has: `reaction`, `pushback` and
+  -- `blockstun` all start at tick 0 and run together, so on one row they drew
+  -- straight over each other and the last one won. Whatever you saw was
+  -- whichever lane the model happened to emit last.
+  --
+  -- Greedy interval packing, in the model's own lane order: a bar goes on the
+  -- first row whose last bar has already ENDED by the time it starts. So a
+  -- sequence (startup -> active -> recovery) still collapses onto one row and
+  -- costs nothing, and only genuine overlap spends vertical space.
+  --
+  -- IN TICKS, NOT IN 0..1. Two segments a tick apart are distinct in the model
+  -- and can round to the same pixel; packing on the rounded value would merge
+  -- lanes that do not overlap, which is a wrong picture rather than a coarse
+  -- one.
+  local row_end = {}
+  for _, b in ipairs(out.bars) do
+    local s = b.start
+    -- A length-less lane draws as a mark and occupies a single tick, so it can
+    -- share a row with anything that ended before it.
+    local e = b.known and (s + (b.frames or 0)) or (s + 1)
+    local placed = false
+    for r = 1, #row_end do
+      if row_end[r] <= s then
+        b.row = r - 1
+        row_end[r] = e
+        placed = true
+        break
+      end
+    end
+    if not placed then
+      row_end[#row_end + 1] = e
+      b.row = #row_end - 1
+    end
+  end
+  out.rows = #row_end > 0 and #row_end or 1
+
   if act then out.actionable = act / total end
 
   -- Ticks the game will compute but never draw. Only within what was claimed:
@@ -142,43 +184,115 @@ local BAR_H   = 9
 -- from `airborne`. The label is what a person means, it round-trips through
 -- the publication unchanged, and it needs no enum plumbing.
 --
--- WHY ACTIVE GETS ITS OWN HUE. A photograph of Morrigan's 5HP held at its first
--- active tick showed one flat amber band: every phase shared `bar`/`ghost`, so
--- the only visual difference between "my hitbox is out RIGHT NOW" and "I am
--- 24 ticks of recovery" was opacity. For an attacker the active window is the
--- entire question, and it was the least visible thing on screen.
+-- ONE SOLID HUE PER PHASE. Everything used to be the same amber, separated only
+-- by opacity, and a photograph showed the result: a single flat band in which
+-- "my hitbox is out RIGHT NOW" and "24 ticks of recovery" looked the same.
+-- Opacity is a bad carrier for identity -- it competes with the stage art
+-- underneath, which changes every match.
+--
+-- Grouped so the three roles read differently at a glance:
+--   attacker   cool before the hit, hot during it, violet while committed
+--   defender   reds and teals
+--   downed     blues and greens
 local COL = {
-  -- Darker and more opaque than 0x...A0: the ghosted segments sit ON this, and
-  -- a translucent bar over a translucent track over bright stage art was the
-  -- muddy middle grey the photograph showed.
-  track   = 0x0A0D12D0,
+  -- The segments sit ON this, so it is near-opaque. A translucent bar over a
+  -- translucent track over bright stage art was the muddy grey a photograph
+  -- showed before this.
+  track   = 0x0A0D12E0,
 
-  -- The default phase colour, and its future/ghost form.
-  bar     = 0xE0B040FF,
-  -- 0xC0, WAS 0x70. At 44% alpha a 24-tick recovery -- 83% of an attack bar --
-  -- read as background rather than as a segment.
-  ghost   = 0xE0B040C0,
+  -- attacker
+  startup  = 0x3C7FD0FF,   -- committed, nothing out yet
+  active   = 0xFF3B1FFF,   -- the box is out. The one segment that must never
+                           -- be confusable with anything else.
+  recovery = 0xA855D8FF,   -- still committed, nothing out
 
-  -- ACTIVE. Hot, and deliberately near-solid even when it has not opened yet:
-  -- "when do I hit" is the question a player is asking, so that segment stays
-  -- legible in both states rather than fading like the rest.
-  active       = 0xFF5A28FF,
-  active_ghost = 0xFF5A28D8,
+  -- defender
+  hurt      = 0xE04A5FFF,
+  pushback  = 0x1FB9A0FF,
+  blockstun = 0x5C8AA8FF,
+  gap       = 0x8A8F98FF,  -- length UNKNOWN -- deliberately the dullest thing
+                           -- on the strip, because it is the least certain
 
-  pending = 0x9AA0ADC0,
+  -- downed (the wakeup model's own labels)
+  airborne = 0x2FB4D8FF,
+  downtime = 0x3F6FD8FF,
+  slide    = 0x2FC15EFF,
+  getup    = 0x25BE8AFF,
+  reversal = 0xE855A8FF,
+
+  fallback = 0x9AA0ADFF,   -- a label this table has not met
+
+  pending = 0x9AA0ADD0,
   act     = 0x64E68CFF,
   skip    = 0x785A1E70,
   text    = 0xFFFFFFFF,
 }
 
--- Which colour pair a segment draws in. Matched on the label's STEM so
--- `active 3/7` colours like `active` -- a multi-hit move's windows are numbered
--- and would otherwise fall through to the default.
-local function colours_for(label)
-  if type(label) == "string" and label:sub(1, 6) == "active" then
-    return COL.active, COL.active_ghost
+-- PREFIX MATCHES, longest first, because the model's labels are phrases:
+-- `active 3/7` for a multi-hit window, `roll slide` and `roll recovery` for the
+-- downed machine. Matching on the whole string would drop every one of them to
+-- the fallback, and a multi-hit move's numbered windows would come out grey --
+-- less visible for being better described, which is the wrong way round.
+local LABEL_COL = {
+  { "active",        "active"    },
+  { "startup",       "startup"   },
+  { "roll slide",    "slide"     },
+  { "roll recovery", "recovery"  },
+  { "recovery",      "recovery"  },
+  { "reaction",      "hurt"      },
+  { "pushback",      "pushback"  },
+  { "blockstun",     "blockstun" },
+  { "then a gap",    "gap"       },
+  { "airborne",      "airborne"  },
+  { "down",          "downtime"  },
+  { "getup",         "getup"     },
+  { "get-up",        "getup"     },
+  { "reversal",      "reversal"  },
+}
+
+-- MARKING PREDICTED SEGMENTS IS A DEVELOPMENT FEATURE, AND IT IS OFF.
+--
+-- Every segment at `start > 0` has not happened yet, and this module used to
+-- fade those. That is the right instinct for someone auditing the model and the
+-- wrong information for someone playing: a player cares whether the number is
+-- RIGHT, not whether it was derived before or after the fact. Fading half the
+-- strip to say "this part is a projection" spends contrast on a distinction
+-- they cannot act on.
+--
+-- It is kept because it is genuinely useful while checking the model by eye --
+-- a faded segment that turns out wrong is a different bug from a solid one --
+-- and it costs one flag.
+--
+-- HOW ACCURATE THE PREDICTIONS ARE, and what can still make them wrong, is
+-- documented in docs/attack-phases-decoded.md ("What must be predicted").
+-- Short version: a phase ahead in the SAME animation block is ROM arithmetic
+-- and was measured exact on every tick of 358 attacking ticks across ten
+-- characters. What is not covered is interruption -- a cancel, a hit landing,
+-- or a move that chains into a second block -- and the model already withholds
+-- rather than guessing wherever the branch is genuinely unknown.
+PhaseStrip.mark_predicted = false
+
+local PREDICTED_ALPHA = 0xC8
+
+local function solid_for(label)
+  if type(label) == "string" then
+    for _, row in ipairs(LABEL_COL) do
+      if label:sub(1, #row[1]) == row[1] then return COL[row[2]] end
+    end
   end
-  return COL.bar, COL.ghost
+  return COL.fallback
+end
+
+-- Returns {running, predicted} for a label. With the dev flag off these are the
+-- SAME colour, which is the point: the phase's identity is the hue, and whether
+-- it has started yet is already legible from where it sits on the axis.
+--
+-- Predicted is the same hue with the low byte replaced -- computed rather than
+-- tabled, so a colour cannot be changed in one form and forgotten in the other.
+local function colours_for(label)
+  local c = solid_for(label)
+  if not PhaseStrip.mark_predicted then return c, c end
+  return c, (c - (c % 256)) + PREDICTED_ALPHA
 end
 
 PhaseStrip.colours_for = colours_for
@@ -188,37 +302,60 @@ local function box(x1, y1, x2, y2, fill)
   pcall(gui.hiresbox, x1, y1, x2, y2, fill, fill)
 end
 
--- One player's strip at (x, y), `w` wide and `h` tall.
+-- HOW TALL ONE PLAYER'S BLOCK IS, given how many rows it needs.
+--
+-- PURE, so the vertical budget is checkable without a screenshot. The surface
+-- is whatever the window is -- measured at 131x76 and at 380x222 in runs of the
+-- same harness -- and two players' blocks plus their labels have to fit above
+-- the game's own HUD. A per-row height that is fine at 222 puts the second
+-- player off the bottom at 76.
+local ROW_GAP = 1
+function PhaseStrip.row_height(H, rows)
+  rows = (rows and rows > 0) and rows or 1
+  -- The whole strip area gets about a fifth of the surface, shared by two
+  -- players and their label lines.
+  local budget = math.floor(H * 0.09)
+  local rh = math.floor(budget / rows) - ROW_GAP
+  if rh > BAR_H then rh = BAR_H end  -- never taller than the single-row bar was
+  if rh < 2 then rh = 2 end          -- below this it is not a bar, it is a line
+  return rh
+end
+
+function PhaseStrip.block_height(H, rows)
+  rows = (rows and rows > 0) and rows or 1
+  return rows * (PhaseStrip.row_height(H, rows) + ROW_GAP)
+end
+
+-- One player's strip at (x, y), `w` wide, with `h` the height of ONE ROW.
+-- The block occupies `rows * (h + ROW_GAP)` downward from y.
 function PhaseStrip.draw_one(g, x, y, w, h, label)
   if not g then return end
-  box(x, y, x + w, y + h, COL.track)
+  local rows = g.rows or 1
+  local blockh = rows * (h + ROW_GAP)
+  box(x, y, x + w, y + blockh, COL.track)
 
   for _, b in ipairs(g.bars) do
     local bx0 = x + w * b.x0
     local bx1 = x + w * b.x1
+    local ry  = y + (b.row or 0) * (h + ROW_GAP)
     if not b.known then
       -- No length: a tick mark where it begins, never a bar of invented width.
-      box(bx0, y, bx0 + 2, y + h, COL.pending)
+      box(bx0, ry, bx0 + 2, ry + h, COL.pending)
     else
-      local solid, ghost = colours_for(b.label)
-      -- ACTIVE IS DRAWN FULL HEIGHT, every other phase is inset by a pixel top
-      -- and bottom. That inset is what makes the track read as a track; giving
-      -- the active window the whole bar makes it stand proud of the others
-      -- without needing more width, which it does not have -- 4 ticks of a
-      -- 29-tick span is 14% of the bar however it is coloured.
-      local hot = solid == COL.active
-      local inset = hot and 0 or 1
-      box(bx0, y + inset, bx1, y + h - inset, b.future and ghost or solid)
+      local solid, predicted = colours_for(b.label)
+      box(bx0, ry, bx1, ry + h, b.future and predicted or solid)
     end
   end
 
+  -- Skips span every row: a tick the game never draws is not drawn for one
+  -- phase and shown for another.
   for _, s in ipairs(g.skips) do
-    box(x + w * s.x0, y, x + w * s.x1, y + h, COL.skip)
+    box(x + w * s.x0, y, x + w * s.x1, y + blockh, COL.skip)
   end
 
   if g.actionable then
     local ax = x + w * g.actionable
-    pcall(gui.hiresline, ax, y - 2, ax, y + h + 2, "green", 2)
+    pcall(gui.hiresline, ax, y - 2, ax, y + blockh + 2, "green", 2)
   end
 
   -- ABOVE the bar with a full line of clearance. At y - 11 the glyphs landed
@@ -301,15 +438,37 @@ function PhaseStrip.draw()
   local w = W - margin * 2
   if w < 16 then return false end          -- nowhere to draw; say so by not drawing
 
-  -- Two rows from the bottom, each a bar plus its label line above it. Built
-  -- upward from H so the strip sits over the health bars rather than under the
-  -- screen.
-  local row  = BAR_H + LINE_H + 3
+  -- STACKED FROM THE BOTTOM UP, and each player's block is now a DIFFERENT
+  -- HEIGHT, so the two cannot be placed with one fixed stride any more.
+  --
+  -- A player's block is as many rows as they have concurrent segments: an
+  -- attacker's chain is one row, a defender's reaction / pushback / blockstun
+  -- are three. Laying them out with the old `row * (2 - player)` put P1's block
+  -- through P2's the moment either needed more than one.
+  --
+  -- So: resolve both first, then place P2 against the baseline and P1 above
+  -- whatever P2 actually occupies.
   local drew = false
+  local pubs, gs, blocks = {}, {}, {}
+  for player = 0, 1 do
+    pubs[player] = vsav.publishedlanes(player, 8)
+    gs[player] = PhaseStrip.layout(pubs[player], PhaseStrip.filters)
+    blocks[player] = gs[player]
+      and PhaseStrip.block_height(H, gs[player].rows) or 0
+  end
+
+  -- CLEAR OF THE GAME'S OWN HUD. A 4px gap put the second strip straight
+  -- through the life and meter bars along the bottom -- legible in the numbers,
+  -- unreadable on screen. Proportional to the surface because the window is
+  -- whatever size it is: measured at 131x76 and at 380x222 in runs of the same
+  -- harness.
+  local baseline = H - math.floor(H * 0.14)
+  local tops = {}
+  tops[1] = baseline - blocks[1]
+  tops[0] = tops[1] - LINE_H - 2 - blocks[0]
 
   for player = 0, 1 do
-    local pub = vsav.publishedlanes(player, 8)
-    local g = PhaseStrip.layout(pub, PhaseStrip.filters)
+    local pub, g = pubs[player], gs[player]
 
     -- THE VERDICT, once the knockdown is over and the strip has nothing left to
     -- draw. This is the half that makes it a trainer rather than a readout: the
@@ -317,7 +476,9 @@ function PhaseStrip.draw()
     -- did about it. Shown where the strip was, so the eye does not move.
     local v = WakeupCoach.showing and WakeupCoach.showing(player) or nil
     if v and not g then
-      local y = H - math.floor(H * 0.14) - (BAR_H + LINE_H + 3) * (2 - player)
+      -- No block of its own to sit above, so it takes the place a single-row
+      -- block would have had.
+      local y = baseline - PhaseStrip.block_height(H, 1) * (2 - player)
       local txt = ("P%d  %s"):format(player + 1, v.text)
       if v.policy then txt = ("%s  [%s]"):format(txt, v.policy) end
       if fits(txt, w) then
@@ -328,12 +489,8 @@ function PhaseStrip.draw()
     end
 
     if g then
-      -- CLEAR OF THE GAME'S OWN HUD. A 4px gap put the second strip straight
-      -- through the life and meter bars along the bottom -- legible in the
-      -- numbers, unreadable on screen. Proportional to the surface because the
-      -- window is whatever size it is: measured at 131x76 and at 515x300 in two
-      -- runs of the same harness.
-      local y = H - math.floor(H * 0.14) - row * (2 - player)
+      local y  = tops[player]
+      local rh = PhaseStrip.row_height(H, g.rows)
 
       -- SHORT. "P1 23" is five characters; the long form did not fit and there
       -- is no width to spend on prose over a game.
@@ -359,13 +516,18 @@ function PhaseStrip.draw()
       if not fits(txt, w) then txt = (player == 0 and "P1" or "P2") end
       if not fits(txt, w) then txt = nil end
 
-      PhaseStrip.draw_one(g, margin, y, w, BAR_H, txt)
+      PhaseStrip.draw_one(g, margin, y, w, rh, txt)
       -- What the last draw actually decided, for a probe to read back. The
       -- geometry is checkable offline; WHERE it was put on a surface of a size
       -- only the running emulator knows is not, and that is where the label
       -- ended up through the bar and off the edge.
+      --
+      -- `h` is the BLOCK height now, not one row's -- the probes assert the
+      -- block is inside the surface, and a per-row figure would let a
+      -- three-row block hang off the bottom while the check passed.
       PhaseStrip.last = { W = W, H = H, x = margin, y = y, w = w,
-                           h = BAR_H, label = txt, player = player,
+                           h = blocks[player], rows = g.rows, row_h = rh,
+                           label = txt, player = player,
                            text_y = txt and (y - LINE_H - 2) or nil }
       drew = true
     end

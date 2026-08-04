@@ -367,6 +367,53 @@ publishes and *then* advances, so the newest publication described the previous
 tick. One `Feed.publish()` after the loop fixed it. A stale read and a wrong
 model are indistinguishable in a screenshot; check the publication order first.
 
+### 6d. What must be predicted, and how wrong it can be
+
+Asked directly, and worth answering precisely because the strip's default no
+longer distinguishes a projected segment from a running one — a player cares
+whether the number is **right**, not whether it was derived before or after the
+fact. (`PhaseStrip.mark_predicted` restores the distinction for anyone auditing
+the model by eye.) That is only defensible if the projections are actually good,
+so here is the honest breakdown.
+
+**Three tiers, and only the third is a guess.**
+
+| tier | what it is | how good |
+|---|---|---|
+| **Read** | the current phase's remaining ticks | Arithmetic on bytes the game holds *this tick* — `ANIM_FRAME_PTR`, `ANIM_TIMER`, `PUSHBACK_TIMER`, `BLOCK_STUN_TIMER`. Not a prediction at all. |
+| **Projected, deterministic** | phases ahead in the *same* animation block | Fixed in ROM. Nothing can change them **unless the move is interrupted**. Measured exact on **every tick** of 358 attacking ticks across ten characters, no tolerance. |
+| **Genuinely unknown** | the branch has not been taken yet | The model **withholds** — no figure, `pending`, or a grey `then a gap` lane. |
+
+**What is in that third tier, exhaustively:**
+
+- **Roll or no roll.** At the first downed tick the player has not chosen, and
+  the two chains differ by about twenty ticks. `actionable` is `nil` there, and
+  a probe asserts the withholding rather than skipping the case — "all passed"
+  while verifying no projection at all is how this would come back.
+- **The defender's post-curve gap.** Unencoded (§6). No figure, ever, yet.
+- **An attacker's actionable tick.** `block_end` is exact; whether *being
+  actionable* coincides with it is `[OPEN]` by a constant, so the figure is
+  flagged not-exact and the strip draws no free-at marker.
+- **A character whose roll handler is not decoded.** Rule 4 — projects nothing
+  character-specific rather than borrowing a neighbour's numbers.
+
+**The four ways a tier-2 projection can still be wrong, all known:**
+
+1. **Cancellation.** A move cancelled into another abandons its remaining
+   frames. The block length was still correct about how long it *would* have
+   lasted — `verify_anim_dwell` had to separate exactly this, and 16 of 51
+   frames were "wrong" for precisely that reason.
+2. **A move that CHAINS into a second block** — five of fifteen characters
+   (§6a). The model cannot see the second block coming, so it under-states.
+3. **Hit-freeze** stops the animation clock; a projection made before a hit
+   lands does not include the freeze.
+4. **Interruption by being hit.** Everything ahead is discarded.
+
+All four **shorten or replace** what was projected; none makes a *running*
+segment's remaining count wrong. And the direction matters: for an attacker,
+under-stating recovery is the dangerous way to be wrong, which is why cases 2
+and 3 are written down rather than smoothed over.
+
 ### What this means for the tool today
 
 The attacker's view is **verified per-tick for ten of fifteen characters** and
