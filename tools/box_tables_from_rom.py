@@ -660,17 +660,36 @@ def _anim_windows(char_id: int) -> dict[int, dict]:
 
     This is the shape the data actually supports:
 
-        {first_box_id: {"startup":  ticks before the first active frame,
-                        "windows":  [{"ticks": n,
-                                      "boxes": [(box_id, ticks), ...]}, ...],
-                        "gaps":     [ticks between consecutive windows],
-                        "recovery": ticks after the last active frame,
-                        "total":    ticks in the whole block}}
+        {block_addr: {"first_box": the +0x0A of the first active frame,
+                      "startup":  ticks before the first active frame,
+                      "windows":  [{"ticks": n,
+                                    "boxes": [(box_id, ticks), ...]}, ...],
+                      "gaps":     [ticks between consecutive windows],
+                      "recovery": ticks after the last active frame,
+                      "total":    ticks in the whole block}}
 
     A window is a maximal run of consecutive frames carrying a non-zero +0x0A.
     Single-window moves degenerate to the old triple exactly -- asserted below
     against `_anim_phases`, which is the only anchor available without a
     running game.
+
+    KEYED BY BLOCK ADDRESS, and it used to be keyed by `first_box_id` through a
+    `setdefault`. Two reasons that had to change, and the second is the one that
+    matters:
+
+      * It was LOSSY. Morrigan has 86 distinct animation blocks and that keying
+        left 35 entries; Demitri 97 and 44. Some of the difference is the ~half
+        of every character's blocks that carry no attack box at all, but not all
+        of it -- a later block sharing an earlier one's first box id was
+        silently dropped, with `setdefault` making the loss invisible.
+      * A LIVE CONSUMER HOLDS AN ADDRESS, NEVER A BOX ID. `ANIM_FRAME_PTR`
+        (player+0x1C) points into the block; the box id is a byte *inside* the
+        frame the cursor happens to be on, and during startup it is zero. So
+        the old key could not be computed from what the game publishes at the
+        moment you need to look the move up.
+
+    `first_box` is kept as a field because it is what names a move to a human,
+    and it is what the published Demitri frame data is indexed by.
 
     WHAT THIS DELIBERATELY DOES NOT REPORT: a hit COUNT. Inside one contiguous
     window the box id can change every frame -- Morrigan 0x180794 runs
@@ -729,13 +748,17 @@ def _anim_windows(char_id: int) -> dict[int, dict]:
                 for k in range(len(windows) - 1)]
         for w in windows:
             del w["_i"], w["_j"]
-        out.setdefault(slot[first], {
+        # Plain assignment, not setdefault: the key is the block's own address
+        # and two blocks cannot share one, so a collision here would be a bug in
+        # the pointer walk rather than a duplicate to absorb quietly.
+        out[pt] = {
+            "first_box": slot[first],
             "startup": sum(dur[:first]),
             "windows": windows,
             "gaps": gaps,
             "recovery": sum(dur[last:]),
             "total": sum(dur),
-        })
+        }
     return out
 
 
@@ -872,6 +895,142 @@ _UNTERMINATED: dict[int, int] = {}
 _MULTI_WINDOW: dict[int, int] = {}
 _AMBIGUOUS: dict[int, int] = {}
 
+
+# THE ONLY EXTERNAL ANCHOR THIS FILE HAS.  [MEASURED, not by us]
+# ---------------------------------------------------------------
+# Nine of Demitri's normals as published in the community frame data on the
+# wiki's Demitri page -- data nobody in this project produced, which is the
+# whole point of it. `docs/move-record-notes.md` ("Validated 9/9 against an
+# independent source") carries the working.
+#
+#     box id -> (startup, active, recovery) IN TICKS, as this tool derives them
+#
+# WHY THE ROM COLUMN AND NOT THE PUBLISHED ONE. The published numbers differ by
+# a CONSTANT (+1 startup, +2 recovery) across all nine moves and both proximity
+# variants; active frames match EXACTLY, nine times out of nine. A wrong
+# decomposition does not produce a constant offset across nine moves, so the
+# split is right and the offset is a separate question -- and it is still
+# [OPEN]: either a counting convention (numbering from the input frame, plus
+# two frames of returning to neutral) or three real ticks outside the block.
+# `scripts/probes/wakeup/investigate_attacker_actionable.lua` separates them.
+# Anchoring on the published numbers would bake that unsettled offset into a
+# regression check; anchoring here pins what this tool must reproduce.
+#
+# These are what a change to the terminator rule, the +0x0A split or the
+# pointer walk would break -- and did break, before the +0x01 rule landed:
+# `+0x17 == 0xFF` gave 5HP a recovery of 12 against the real 24.
+PUBLISHED_DEMITRI = {
+    0x01: (3, 3, 5),    # 5LP near   published 4/3/7
+    0x02: (3, 3, 5),    # 5LP far    published 4/3/7
+    0x03: (5, 3, 17),   # 5MP near   published 6/3/19
+    0x04: (6, 3, 18),   # 5MP far    published 7/3/20
+    0x05: (7, 5, 24),   # 5HP near   published 8/5/26
+    0x07: (8, 3, 24),   # 5HP far    published 9/3/26
+    0x08: (4, 3, 6),    # 5LK        published 5/3/8
+    0x0A: (5, 3, 20),   # 5MK near   published 6/3/22
+    0x0B: (6, 4, 22),   # 5MK far    published 7/4/24
+    0x0C: (9, 3, 26),   # 5HK        published 10/3/28
+}
+
+
+def _single_window_triples(char_id: int) -> dict[int, tuple[int, int, int]]:
+    """first_box -> (startup, active, recovery), single-window blocks only.
+
+    The bridge between `_anim_windows`' block-keyed output and the box-keyed
+    anchor above. A box id reached by more than one block with DIFFERENT timing
+    is dropped rather than resolved -- same rule `_anim_phases` applies, and for
+    the same reason: picking the first silently is how a recovery of 12 gets
+    published for a move whose real recovery is 24.
+    """
+    seen: dict[int, set[tuple[int, int, int]]] = {}
+    for rec in _anim_windows(char_id).values():
+        if len(rec["windows"]) != 1:
+            continue
+        trip = (rec["startup"], rec["windows"][0]["ticks"], rec["recovery"])
+        seen.setdefault(rec["first_box"], set()).add(trip)
+    return {b: next(iter(t)) for b, t in seen.items() if len(t) == 1}
+
+
+def check_phases() -> int:
+    """Audit the derived attack phases against the published Demitri data.
+
+    MADE TO FAIL ONCE: perturbing 5HP far's recovery 24 -> 23 in
+    PUBLISHED_DEMITRI reports FAIL and exits 1. A check that cannot fail reads
+    exactly like a passing one (docs/measurement.md).
+    """
+    trips = _single_window_triples(0x01)
+    wrong, missing = [], []
+    for box, want in sorted(PUBLISHED_DEMITRI.items()):
+        got = trips.get(box)
+        if got is None:
+            missing.append(box)
+        elif got != want:
+            wrong.append((box, want, got))
+
+    for box, want, got in wrong:
+        print(f"FAIL  box 0x{box:02X}  want {want[0]}/{want[1]}/{want[2]}  "
+              f"got {got[0]}/{got[1]}/{got[2]}", file=sys.stderr)
+    for box in missing:
+        print(f"FAIL  box 0x{box:02X}  not derived at all "
+              f"(no single-window block, or blocks disagree)", file=sys.stderr)
+
+    ok = len(PUBLISHED_DEMITRI) - len(wrong) - len(missing)
+    print(f"published Demitri anchors: {ok}/{len(PUBLISHED_DEMITRI)} exact, "
+          f"{len(wrong)} wrong, {len(missing)} not derived")
+
+    # A SECOND, INDEPENDENT LEG. The anchor above covers one character; this
+    # covers all sixteen, and it is the check docs/wakeup-decoded.md #22
+    # reports as 74/74. The two functions walk the same block separately and
+    # only one of them segments, so agreement is not tautological.
+    # BOUNDED AT NUM_ENTRIES. CHAR_NAMES comes from the CSS map and carries
+    # slots past the 16 this ROM table holds; indexing it with those walked off
+    # the end of the dump.
+    agree = disagree = 0
+    for cid in sorted(c for c in CHAR_NAMES if c < NUM_ENTRIES):
+        try:
+            phases = _anim_phases(cid)
+        except RuntimeError as exc:
+            print(f"FAIL  {CHAR_NAMES[cid]}: {exc}", file=sys.stderr)
+            return 1
+        trips = _single_window_triples(cid)
+        for box, want in phases.items():
+            got = trips.get(box)
+            if got is None:
+                continue          # multi-window or ambiguous; not this leg's business
+            if got == want:
+                agree += 1
+            else:
+                disagree += 1
+                print(f"FAIL  {CHAR_NAMES[cid]} box 0x{box:02X}  "
+                      f"_anim_phases {want}  _anim_windows {got}", file=sys.stderr)
+    print(f"single-window agreement with _anim_phases: {agree} agree, "
+          f"{disagree} disagree")
+
+    if wrong or missing or disagree:
+        return 1
+    print("OK")
+    return 0
+
+
+def phases_report(want: int | None) -> int:
+    """Print every attack block's phases, keyed the way a live consumer sees it."""
+    for cid in sorted(c for c in CHAR_NAMES if c < NUM_ENTRIES):
+        if want is not None and cid != want:
+            continue
+        w = _anim_windows(cid)
+        print(f"\n{CHAR_NAMES[cid]}  (0x{cid:02X})  {len(w)} attacking blocks")
+        print(f"  {'block':10s} {'box':5s} {'start':6s} {'windows':28s} "
+              f"{'gaps':10s} {'recov':6s} total")
+        for pt, r in sorted(w.items()):
+            wins = " ".join(
+                "%d[%s]" % (x["ticks"],
+                            ",".join("%02X" % b for b, _ in x["boxes"]))
+                for x in r["windows"])
+            print(f"  0x{pt:06X}   0x{r['first_box']:02X}  "
+                  f"{r['startup']:<6d} {wins:28s} "
+                  f"{str(r['gaps']):10s} {r['recovery']:<6d} {r['total']}")
+    return 0
+
 _CODE_FOR = {0: "BU", 1: "DE", 2: "GA", 3: "VI", 4: "ZA", 5: "MO", 6: "AN",
              7: "FE", 8: "BI", 9: "AU", 10: "SA", 11: "HZ", 12: "QB",
              13: "LE", 14: "LI", 15: "JE"}
@@ -1007,12 +1166,27 @@ def render_lua() -> str:
     L.append("  -- and recovery by +2 (counting conventions -- the input frame,")
     L.append("  -- and returning to neutral).")
     L.append("  --")
-    L.append("  -- NO TABLE IS EMITTED YET, deliberately. Extracting this")
-    L.append("  -- roster-wide needs a reliable end-of-animation rule and the")
-    L.append("  -- obvious one is wrong: +0x17 == 0xFF truncates Demitri 5HP to")
-    L.append("  -- 12 frames of recovery where the named block gives 24. Shipping")
-    L.append("  -- 553 moves at that accuracy would be worse than shipping none.")
-    L.append("  -- See docs/move-record-notes.md Phase 21.")
+    L.append("  -- NO TABLE IS EMITTED, AND THAT IS NO LONGER A GAP.")
+    L.append("  --")
+    L.append("  -- The old reason was a missing end-of-animation rule:")
+    L.append("  -- +0x17 == 0xFF truncated Demitri 5HP to 12 ticks of recovery")
+    L.append("  -- against a real 24, and 553 moves at that accuracy would have")
+    L.append("  -- been worse than none. That rule was FOUND -- the terminator")
+    L.append("  -- is +0x01, where 0x40 loops back and its duration COUNTS and")
+    L.append("  -- 0x80 stops and its duration does NOT (docs/wakeup-decoded.md")
+    L.append("  -- #14). box_tables_from_rom.py --check-phases now reproduces")
+    L.append("  -- all ten published Demitri anchors exactly.")
+    L.append("  --")
+    L.append("  -- The reason there is still no table is different and better:")
+    L.append("  -- ANIMATION BLOCKS LIVE ABOVE 0x100000, so a live memory.read*")
+    L.append("  -- gets the correct view of them and Lua can walk the block")
+    L.append("  -- itself -- see scripts/state/anim-block.lua. The data-view")
+    L.append("  -- trap that forces the tables above into this generated file")
+    L.append("  -- simply does not apply, and a generated copy would be one more")
+    L.append("  -- thing to keep in agreement with the game.")
+    L.append("  --")
+    L.append("  -- So this tool AUDITS the live walk rather than feeding it, and")
+    L.append("  -- the two are independent readers of the same bytes.")
     L.append("}")
     return "\n".join(L) + "\n"
 
@@ -1034,6 +1208,14 @@ def main() -> int:
                     help="regenerate scripts/state/move-data.lua -- extents, "
                          "thresholds and annotated slot names, which Lua "
                          "cannot read at runtime (see render_lua)")
+    ap.add_argument("--phases", action="store_true",
+                    help="every attack block's startup / active windows / gaps "
+                         "/ recovery, keyed by BLOCK ADDRESS -- which is what a "
+                         "live consumer holds (ANIM_FRAME_PTR), never a box id")
+    ap.add_argument("--check-phases", action="store_true",
+                    help="audit those phases against the published Demitri "
+                         "frame data and against _anim_phases; exits non-zero "
+                         "on any disagreement")
     ap.add_argument("--json", metavar="FILE",
                     help="with --inventory, write machine-readable JSON instead")
     ap.add_argument("--char", help="only this character (hex id, or name like Demitri)")
@@ -1041,6 +1223,9 @@ def main() -> int:
 
     if a.verify:
         return verify()
+
+    if a.check_phases:
+        return check_phases()
 
     if a.bounds:
         return bounds_report()
@@ -1060,6 +1245,9 @@ def main() -> int:
             if want is None:
                 print(f"error: unknown character {a.char!r}", file=sys.stderr)
                 return 2
+
+    if a.phases:
+        return phases_report(want)
 
     if a.inventory:
         return inventory_report(want, a.json)

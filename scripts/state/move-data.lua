@@ -294,10 +294,25 @@ return {
   -- and recovery by +2 (counting conventions -- the input frame,
   -- and returning to neutral).
   --
-  -- NO TABLE IS EMITTED YET, deliberately. Extracting this
-  -- roster-wide needs a reliable end-of-animation rule and the
-  -- obvious one is wrong: +0x17 == 0xFF truncates Demitri 5HP to
-  -- 12 frames of recovery where the named block gives 24. Shipping
-  -- 553 moves at that accuracy would be worse than shipping none.
-  -- See docs/move-record-notes.md Phase 21.
+  -- NO TABLE IS EMITTED, AND THAT IS NO LONGER A GAP.
+  --
+  -- The old reason was a missing end-of-animation rule:
+  -- +0x17 == 0xFF truncated Demitri 5HP to 12 ticks of recovery
+  -- against a real 24, and 553 moves at that accuracy would have
+  -- been worse than none. That rule was FOUND -- the terminator
+  -- is +0x01, where 0x40 loops back and its duration COUNTS and
+  -- 0x80 stops and its duration does NOT (docs/wakeup-decoded.md
+  -- #14). box_tables_from_rom.py --check-phases now reproduces
+  -- all ten published Demitri anchors exactly.
+  --
+  -- The reason there is still no table is different and better:
+  -- ANIMATION BLOCKS LIVE ABOVE 0x100000, so a live memory.read*
+  -- gets the correct view of them and Lua can walk the block
+  -- itself -- see scripts/state/anim-block.lua. The data-view
+  -- trap that forces the tables above into this generated file
+  -- simply does not apply, and a generated copy would be one more
+  -- thing to keep in agreement with the game.
+  --
+  -- So this tool AUDITS the live walk rather than feeding it, and
+  -- the two are independent readers of the same bytes.
 }
