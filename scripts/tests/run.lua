@@ -52,6 +52,7 @@ local specs = {
   "tape_spec",
   "observers_spec",
   "anim_block_spec",
+  "phase_model_spec",
   "wakeup_model_spec",
   "recorder_spec",
   "situation_spec",

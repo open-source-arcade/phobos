@@ -1,0 +1,274 @@
+--[[
+  Spec for scripts/state/phase-model.lua.
+
+  The attack block below is Demitri's 5HP far (0x12D4B2), verbatim ROM bytes,
+  the same one anim_block_spec uses -- so a change that breaks the walk breaks
+  both, and a change that breaks only the model is localised to the model.
+
+  WHAT THIS SPEC IS MOSTLY ABOUT is the WITHHOLDING. Producing lanes when a
+  move is happening is the easy half and a broken model would still do it. The
+  cases that earn their keep are the ones where the honest answer is "no
+  figure": a neutral player, a defender's post-curve gap, an unreadable block,
+  and an attacker's actionable moment whose offset is still [OPEN].
+]]
+
+local H          = require("harness")
+local PhaseModel = require("scripts.state.phase-model")
+
+local function rom(base, frames)
+  local mem = {}
+  for i, f in ipairs(frames) do
+    local at = base + (i - 1) * 0x18
+    mem[at + 0x00] = f.dur
+    mem[at + 0x01] = f.flags or 0
+    mem[at + 0x0A] = f.slot or 0
+  end
+  return function(a) return mem[a] or 0 end
+end
+
+-- Demitri 5HP far: 8 startup / 3 active (box 0x07) / 24 recovery, total 35.
+local D5HP = 0x12D4B2
+local DEMITRI_5HP_FAR = {
+  { dur = 2 }, { dur = 3 }, { dur = 3 },
+  { dur = 3, slot = 0x07 },
+  { dur = 10 }, { dur = 7 },
+  { dur = 7, flags = 0x40 },
+}
+local function d5hp() return rom(D5HP, DEMITRI_5HP_FAR) end
+
+local function labels(o)
+  local out = {}
+  for i, l in ipairs(o.lanes) do out[i] = l.label end
+  return out
+end
+
+local function by_label(o, want)
+  for _, l in ipairs(o.lanes) do if l.label == want then return l end end
+  return nil
+end
+
+-- ------------------------------------------------------------- rule 3 --
+
+H.test("phase-model: a neutral player projects NOTHING", function()
+  -- The control every live probe here leans on. "There were lanes during the
+  -- move" is worth nothing on its own -- a model returning one fixed lane
+  -- always would pass that -- so the absence has to be observable first.
+  local o = PhaseModel.lanes({ attacking = 0, st2 = 0 }, d5hp())
+  H.assert.eq(#o.lanes, 0, "no lanes")
+  H.assert.eq(o.role, "none", "and it says why")
+  H.assert.eq(o.actionable, nil, "and claims nothing")
+  H.assert.eq(o.span, 0, "and occupies no axis")
+end)
+
+H.test("phase-model: a downed player is the wakeup model's, not this one's",
+  function()
+    -- Delegation, not re-derivation. The wakeup model answers this to the tick
+    -- for all fifteen characters; a second implementation would be a second
+    -- thing to keep in agreement.
+    local o = PhaseModel.lanes({ substate = 10, char = 0x05 }, d5hp())
+    H.assert.eq(o.role, "downed", "dispatched to the downed machine")
+    -- handler_known is a wakeup-model field; its presence is the evidence that
+    -- the wakeup model actually ran rather than this file faking the shape.
+    H.assert.ok(o.handler_known ~= nil,
+      "the returned table is the wakeup model's own")
+  end)
+
+H.test("phase-model: downed WINS over attacking and reacting", function()
+  -- A downed player can read Status 1 == 0x02 too. The knockdown machines are
+  -- the more specific answer and are asked first; getting this order wrong
+  -- would hand a knockdown to the attack path, which reads the wrong block.
+  H.assert.eq(PhaseModel.role({ substate = 4, st2 = 2, attacking = 1 }), "downed",
+    "substate 4 is a knockdown whatever else is set")
+  H.assert.eq(PhaseModel.role({ substate = 10, st2 = 2 }), "downed",
+    "so is substate 10")
+end)
+
+-- ---------------------------------------------------------- attacking --
+
+H.test("phase-model: an attack projects its published 8 / 3 / 24", function()
+  local o = PhaseModel.lanes({ attacking = 1, anim = D5HP, anim_t = 2 }, d5hp())
+  H.assert.eq(o.role, "attacking", "role")
+  H.assert.same(labels(o), { "startup", "active", "recovery" },
+    "three lanes, in order")
+
+  local st = by_label(o, "startup")
+  H.assert.eq(st.frames, 8, "2+3+3, the published startup (ROM column)")
+  H.assert.eq(st.exact, true, "and it is a sum of the game's own durations")
+
+  local ac = by_label(o, "active")
+  H.assert.eq(ac.frames, 3, "3 active -- matches the published data EXACTLY")
+  H.assert.eq(ac.start, 8, "opening after the startup, not at the left edge")
+
+  local rc = by_label(o, "recovery")
+  H.assert.eq(rc.frames, 24, "10+7+7")
+  H.assert.eq(rc.start, 11, "8 + 3")
+
+  H.assert.eq(o.span, 35, "the extent is where the LAST segment ends")
+end)
+
+H.test("phase-model: the attacker's actionable claim is NOT marked exact",
+  function()
+    -- The number is a sum of the game's own frame durations and is right to
+    -- within a constant. Whether being actionable coincides with the block
+    -- ending is [OPEN]: the published data is +1 startup / +2 recovery across
+    -- nine moves, and "a counting convention" and "three real ticks outside
+    -- the block" fit that equally well.
+    --
+    -- Marking it exact would settle an open question by assertion. Withholding
+    -- it entirely would drop a figure the lanes already show in full. So it is
+    -- offered, and flagged.
+    local o = PhaseModel.lanes({ attacking = 1, anim = D5HP, anim_t = 2 }, d5hp())
+    H.assert.eq(o.actionable.frames, 35, "the block's own remaining length")
+    H.assert.eq(o.actionable.exact, false,
+      "and it does NOT claim to be the actionable tick")
+  end)
+
+H.test("phase-model: mid-move the countdown actually counts down", function()
+  local a = PhaseModel.lanes({ attacking = 1, anim = D5HP, anim_t = 2 }, d5hp())
+  local b = PhaseModel.lanes({ attacking = 1, anim = D5HP, anim_t = 1 }, d5hp())
+  H.assert.eq(a.actionable.frames, 35, "at the first tick")
+  H.assert.eq(b.actionable.frames, 34, "one tick later")
+  H.assert.eq(by_label(b, "startup").frames, 7, "and startup shrank with it")
+end)
+
+H.test("phase-model: mid-window there is no startup lane at all", function()
+  -- Sitting on the active frame. A "startup" lane here would be describing the
+  -- gap to a window that has already opened.
+  local o = PhaseModel.lanes(
+    { attacking = 1, anim = D5HP + 3 * 0x18, anim_t = 2 }, d5hp())
+  H.assert.eq(by_label(o, "startup"), nil, "no startup lane")
+  H.assert.eq(by_label(o, "active").frames, 2, "2 active ticks left of 3")
+  H.assert.eq(by_label(o, "active").start, 0, "and it is running NOW")
+end)
+
+H.test("phase-model: a multi-hit move numbers its windows and caps them loudly",
+  function()
+    -- Seven windows against a cap of five. The panel holds eight lanes per
+    -- player; Morrigan's 13-hit super would want fifteen. Something has to
+    -- give, and what must NOT happen is giving silently.
+    local frames = { { dur = 4 } }
+    for _ = 1, 7 do
+      frames[#frames + 1] = { dur = 2, slot = 0x40 }
+      frames[#frames + 1] = { dur = 3 }
+    end
+    frames[#frames + 1] = { dur = 5, flags = 0x80 }
+    local o = PhaseModel.lanes(
+      { attacking = 1, anim = 0x500000, anim_t = 4 }, rom(0x500000, frames))
+
+    H.assert.eq(o.windows_dropped, 2, "seven windows, five shown, two DROPPED")
+    H.assert.eq(by_label(o, "active 1/7").frames, 2,
+      "and each says which of how many it is, so the cap is visible")
+    H.assert.eq(by_label(o, "active 6/7"), nil, "the sixth is genuinely absent")
+    -- The lane count must stay inside the binding's own cap, or the truncation
+    -- happens again one layer down where nothing counts it.
+    H.assert.ok(#o.lanes <= 8, "inside VSAV_MAX_LANES")
+  end)
+
+H.test("phase-model: attacking with an unreadable block says so", function()
+  -- Every byte reads 0, so the walk never finds a terminator. Drawing nothing
+  -- would read as NEUTRAL, which is a lie about the state; drawing a shape
+  -- would be inventing one.
+  local o = PhaseModel.lanes({ attacking = 1, anim = 0x600000, anim_t = 1 },
+                             function() return 0 end)
+  H.assert.eq(#o.lanes, 1, "one lane")
+  H.assert.eq(o.lanes[1].label, "attacking", "naming the state, not a phase")
+  H.assert.eq(o.lanes[1].frames, nil, "with no length")
+  H.assert.eq(o.lanes[1].pending, true, "and marked pending")
+  H.assert.eq(o.actionable.frames, nil, "and no figure")
+end)
+
+H.test("phase-model: off-emulator, block lanes are withheld not guessed",
+  function()
+    -- No read_byte at all -- a caller reducing a recording rather than running
+    -- live. The model must degrade to "cannot say", not to a default.
+    local o = PhaseModel.lanes({ attacking = 1, anim = D5HP, anim_t = 2 })
+    H.assert.eq(o.lanes[1].frames, nil, "no length invented without a reader")
+    H.assert.eq(o.actionable.frames, nil, "and no total")
+  end)
+
+-- ----------------------------------------------------------- reacting --
+
+H.test("phase-model: the pushback remainder is a derivation, not an estimate",
+  function()
+    -- Strength 2's curve is 20 frames (move-data.lua, cut at the first
+    -- negative byte -- the game's own `bmi`). PUSHBACK_TIMER ASCENDS, so the
+    -- remainder is length minus index.
+    H.assert.eq(PhaseModel.pushback_remaining({ strength = 2, pushback = 0 }), 20,
+      "at the start of the curve, all of it is ahead")
+    H.assert.eq(PhaseModel.pushback_remaining({ strength = 2, pushback = 13 }), 7,
+      "20 - 13")
+    H.assert.eq(PhaseModel.pushback_remaining({ strength = 2, pushback = 20 }), nil,
+      "past the end there is no remainder, and 0 would read as 'free next tick'")
+  end)
+
+H.test("phase-model: reading the pushback index as a COUNTDOWN is the bug",
+  function()
+    -- It ascends. A model treating it as ticks-remaining would report a number
+    -- that GROWS as the curve runs out.
+    local early = PhaseModel.pushback_remaining({ strength = 2, pushback = 2 })
+    local late  = PhaseModel.pushback_remaining({ strength = 2, pushback = 17 })
+    H.assert.ok(early > late, "the remainder must shrink as the index rises")
+  end)
+
+H.test("phase-model: a defender gets exact lanes and NO actionable figure",
+  function()
+    -- The whole point of rule 4 in this file. The gap between the curve ending
+    -- and being able to act is 20/30/38 for Demitri and its encoding is
+    -- unknown -- most of the answer, unencoded. A total omitting it would be
+    -- wrong in the dangerous direction.
+    local o = PhaseModel.lanes({
+      st2 = 2, strength = 2, pushback = 13, blockstun = 9,
+      anim = 0x16E37A, anim_t = 4,
+    }, rom(0x16E37A, {
+      { dur = 4 }, { dur = 4 }, { dur = 4 }, { dur = 4 }, { dur = 4 },
+      { dur = 4, flags = 0x80 },
+    }))
+    H.assert.eq(o.role, "reacting", "role")
+    H.assert.eq(by_label(o, "pushback").frames, 7, "exact")
+    H.assert.eq(by_label(o, "blockstun").frames, 9, "exact -- a real countdown")
+    H.assert.eq(by_label(o, "reaction").frames, 20, "the block's remainder")
+
+    local gap = by_label(o, "then a gap")
+    H.assert.ok(gap ~= nil, "the unencoded gap IS drawn -- it is not an absence")
+    H.assert.eq(gap.frames, nil, "with no length")
+    H.assert.eq(gap.pending, true, "and marked pending")
+    H.assert.eq(gap.start, 20, "positioned after the longest known lane")
+
+    H.assert.eq(o.actionable.frames, nil,
+      "and therefore NO time-to-actionable claim at all")
+  end)
+
+H.test("phase-model: blockstun 0 is not drawn as a zero-length lane", function()
+  -- 0 would render as "free next tick", which is the opposite of what an
+  -- absent countdown means.
+  local o = PhaseModel.lanes({ st2 = 2, strength = 2, pushback = 3,
+                               blockstun = 0 })
+  H.assert.eq(by_label(o, "blockstun"), nil, "absent, not zero")
+end)
+
+H.test("phase-model: a reacting player with nothing readable draws no gap",
+  function()
+    -- The gap lane exists to say "after all THAT, something more". With no
+    -- lanes at all there is no "that", and a bare gap lane would be a claim
+    -- about a state we cannot see.
+    local o = PhaseModel.lanes({ st2 = 2 })
+    H.assert.eq(#o.lanes, 0, "nothing known, nothing drawn")
+  end)
+
+-- -------------------------------------------------------------- rule 1 --
+
+H.test("phase-model: span is the EXTENT, never the sum of lane lengths",
+  function()
+    local o = PhaseModel.lanes({ attacking = 1, anim = D5HP, anim_t = 2 }, d5hp())
+    -- 8 + 3 + 24 = 35 happens to equal the extent here BECAUSE the lanes chain.
+    -- The check that discriminates is a concurrent pair: two lanes both
+    -- starting at 0 must take the longer, not the sum.
+    H.assert.eq(o.span, 35, "chained lanes: extent == end of the last")
+
+    local c = PhaseModel.lanes({ st2 = 2, strength = 2, pushback = 0,
+                                 blockstun = 9 })
+    -- pushback 20 and blockstun 9 both run from NOW.
+    H.assert.eq(c.span, 20,
+      "concurrent lanes take the LONGEST, not 29 -- summing them overstated "
+      .. "time-to-actionable by up to +7 in the model this rule came from")
+  end)
