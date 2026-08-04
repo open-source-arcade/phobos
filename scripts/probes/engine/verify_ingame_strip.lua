@@ -9,12 +9,12 @@
   the strip is on.
 
   So the module is split, and this checks the half that decides things:
-  WakeupStrip.layout() turns a published model into rectangles, and everything
+  PhaseStrip.layout() turns a published model into rectangles, and everything
   that could be WRONG -- the axis, the ordering, the filters, whether a
   length-less lane becomes a bar -- lives there. Drawing is scaling those
   numbers and calling gui.
 
-  What this adds over the offline spec (scripts/tests/wakeup_strip_spec.lua) is
+  What this adds over the offline spec (scripts/tests/phase_strip_spec.lua) is
   that it runs against REAL published state from a REAL knockdown, rather than
   literals: it is the check that the strip and the panel consume the same stream
   and that the stream actually arrives.
@@ -33,7 +33,7 @@ local Observers = require 'scripts.state.observers'
 local Recorder  = require 'scripts.dev.recorder'
 local Scenario  = require 'scripts.dev.scenario'
 local Feed      = require 'scripts.state.phase-feed'
-local Strip     = require 'scripts.ui.wakeup-strip'
+local Strip     = require 'scripts.ui.phase-strip'
 
 local want = (os.getenv("VSAV_ROLL_CHAR") or "morrigan"):lower()
 local slug = want:gsub("[^%w_]", "")

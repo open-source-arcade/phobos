@@ -386,7 +386,7 @@ another run of the same harness, so nothing about it can be assumed), and it
 overlapped the bar it labelled.
 
 The pure/impure split is still what makes the rest checkable —
-`wakeup-strip.lua` puts every decision in `layout()` returning rectangles and
+`phase-strip.lua` puts every decision in `layout()` returning rectangles and
 leaves `draw()` as scaling plus `gui.*` calls. It caught an axis sized to the
 actionable tick exactly, which puts the marker at `N/N = 1.0`, flush with the
 right edge, invisible. Ticks `0..N` is `N+1` ticks of time.

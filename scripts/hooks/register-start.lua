@@ -31,7 +31,7 @@ local frameDataModule        = require 'scripts.trainers.framedata'
 local cps2HitboxModule       = require 'scripts.state.cps2-hitboxes'
 local macroLuaModule          = require 'scripts.vendor.macro'
 local phaseFeed              = require 'scripts.state.phase-feed'
-local wakeupStrip             = require 'scripts.ui.wakeup-strip'
+local phaseStrip             = require 'scripts.ui.phase-strip'
 local wakeupCoach             = require 'scripts.state.wakeup-coach'
 
 return function()
@@ -54,7 +54,7 @@ return function()
 	-- what the feed published rather than the model directly, so the two cannot
 	-- drift apart -- a strip disagreeing with the panel would be a bug nobody
 	-- could see was a bug.
-	wakeupStrip.attach()
+	phaseStrip.attach()
 	-- Judges the wakeup input against the model's actionable tick and hands the
 	-- answer to the strip. Per TICK, not per frame: the verdict is in ticks, and
 	-- at turbo a frame is one or two of them.

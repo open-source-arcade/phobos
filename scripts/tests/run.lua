@@ -70,7 +70,7 @@ local specs = {
   "vsav_test_menu_spec",
   "macro_timing_spec",
   "verdict_spec",
-  "wakeup_strip_spec",
+  "phase_strip_spec",
   "fill_policy_spec",
   "wakeup_coach_spec",
   "pointer_panel_spec",

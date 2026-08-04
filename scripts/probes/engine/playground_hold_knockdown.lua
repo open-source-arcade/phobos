@@ -25,7 +25,7 @@
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'
 local Feed      = require 'scripts.state.phase-feed'
-local Strip     = require 'scripts.ui.wakeup-strip'
+local Strip     = require 'scripts.ui.phase-strip'
 
 local run = Dev.begin{
   title = "hold a knockdown on screen so the strip can be photographed",

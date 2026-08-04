@@ -1,5 +1,5 @@
 --[[
-  Spec for scripts/ui/wakeup-strip.lua's geometry.
+  Spec for scripts/ui/phase-strip.lua's geometry.
 
   Only layout() is tested, and that is the point of the module being split:
   drawing calls gui.hires* and can only be checked by looking at it, so
@@ -9,7 +9,7 @@
 ]]
 
 local H = require("harness")
-local S = require("scripts.ui.wakeup-strip")
+local S = require("scripts.ui.phase-strip")
 
 local function pub(over)
   local p = {
@@ -174,4 +174,93 @@ H.test("strip: the DRAWING half runs at all -- forward references included", fun
   H.assert.ok(ok1, "draw_one runs with a label: " .. tostring(err1))
   H.assert.ok(ok2, "draw_one runs without one: " .. tostring(err2))
   H.assert.ok(calls > 0, "and it actually drew something")
+end)
+
+-- ---------------------------------------------------------------------
+-- The other two roles. Nothing in layout() was changed to support them --
+-- these exist to PROVE that, so a later "small tidy" to the geometry cannot
+-- quietly break the attacker's view while the wakeup cases still pass.
+-- ---------------------------------------------------------------------
+
+H.test("phase-strip: an ATTACK publication lays out as a chain", function()
+  -- Demitri 5HP far, exactly as phase-model.lua publishes it.
+  local g = S.layout({
+    lanes = {
+      { label = "startup",  frames = 8,  start = 0,  pending = false },
+      { label = "active",   frames = 3,  start = 8,  pending = false },
+      { label = "recovery", frames = 24, start = 11, pending = true  },
+    },
+    span = 35, actionable = nil,
+    skips = {}, skip_span = 0, dropped = 0,
+  }, allFilters())
+
+  H.assert.eq(#g.bars, 3, "all three phases drawn")
+  -- The axis carries one tick of headroom, so the last bar must not be flush
+  -- with the right edge -- the same rule the actionable marker needs.
+  H.assert.eq(g.total, 36, "span 35 plus the inclusive tick")
+  H.assert.ok(g.bars[1].x0 == 0, "startup begins now")
+  H.assert.ok(g.bars[2].x0 > g.bars[1].x0,
+    "the active window opens AFTER the startup, not from the left edge -- "
+    .. "drawing a chain from a common origin is the bug `start` exists to fix")
+  H.assert.ok(g.bars[3].x0 > g.bars[2].x0, "and recovery after that")
+  H.assert.eq(g.bars[2].future, true, "a window that has not opened is a prediction")
+  H.assert.eq(g.bars[1].future, false, "the one that has, is not")
+  H.assert.eq(g.actionable, nil,
+    "and NO free-at marker: the attacker's figure is not exact, so the feed "
+    .. "withholds it rather than drawing a line the player would trust")
+end)
+
+H.test("phase-strip: a DEFENDER's unencoded gap is drawn, not dropped", function()
+  -- The lane that carries no length at all. `hide_empty` must not eat it:
+  -- a pending lane HAS something to say -- "this is ahead of you, length
+  -- unknown" -- and hiding it would hide the model's own hedge.
+  local g = S.layout({
+    lanes = {
+      { label = "reaction",  frames = 20, start = 0,  pending = false },
+      { label = "pushback",  frames = 7,  start = 0,  pending = false },
+      { label = "blockstun", frames = 9,  start = 0,  pending = false },
+      { label = "then a gap", frames = nil, start = 20, pending = true },
+    },
+    span = 20, actionable = nil,
+    skips = {}, skip_span = 0, dropped = 0,
+  }, allFilters())
+
+  H.assert.eq(#g.bars, 4, "the length-less gap survives hide_empty")
+  local gap = g.bars[4]
+  H.assert.eq(gap.known, false, "it has no length")
+  H.assert.eq(gap.x0, gap.x1, "so it is a MARK, never a bar of invented width")
+  H.assert.ok(gap.x0 > 0, "placed after the known lanes, not at the origin")
+end)
+
+H.test("phase-strip: concurrent defender lanes share an origin", function()
+  -- Reaction, pushback and block-stun all run from the moment of impact. They
+  -- are the shape rule 1 came from, and they must NOT chain: summing them
+  -- overstated time-to-actionable by up to +7 in the model this came from.
+  local g = S.layout({
+    lanes = {
+      { label = "pushback",  frames = 20, start = 0 },
+      { label = "blockstun", frames = 9,  start = 0 },
+    },
+    span = 20, skips = {}, skip_span = 0, dropped = 0,
+  }, allFilters())
+  H.assert.eq(g.bars[1].x0, 0, "both begin now")
+  H.assert.eq(g.bars[2].x0, 0, "both begin now")
+  H.assert.eq(g.total, 21, "and the axis is the LONGER of them, not the sum")
+end)
+
+H.test("phase-strip: a capped multi-hit move keeps its i/n labels", function()
+  -- phase-model.lua shows five of seven windows and says so in the labels.
+  -- The strip must carry the label through untouched, or the only signal that
+  -- the view is bounded is lost between the two.
+  local lanes = { { label = "startup", frames = 4, start = 0 } }
+  for i = 1, 5 do
+    lanes[#lanes + 1] = { label = ("active %d/7"):format(i),
+                          frames = 2, start = 4 + (i - 1) * 5 }
+  end
+  local g = S.layout({ lanes = lanes, span = 26,
+                       skips = {}, skip_span = 0, dropped = 0 }, allFilters())
+  H.assert.eq(g.bars[2].label, "active 1/7", "the label survives layout")
+  H.assert.eq(g.bars[6].label, "active 5/7",
+    "and the last shown still says there are seven -- a bounded view that "
+    .. "does not say it is bounded reads as complete coverage")
 end)

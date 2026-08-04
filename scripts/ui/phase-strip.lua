@@ -1,6 +1,14 @@
 --[[
   The slim in-game strip: what the panel shows, on the game screen.
 
+  WAS `wakeup-strip.lua`, renamed with the feed. Nothing in here was ever
+  wakeup-specific -- it renders whatever segments arrive -- so the rename cost
+  one line of behaviour and removed a name that claimed a scope the module does
+  not have. It now draws the attacker's startup / active / recovery and the
+  defender's reaction / pushback / block-stun as readily as a knockdown, and it
+  needed no new code to do it, which is the argument for having split geometry
+  from meaning in the first place.
+
   The ImGui panel lives in a second window, which is the wrong place to read
   during play -- you are looking at the game. This draws the same segments over
   the game itself, on the hires "overlay" layer so a wide strip is not clamped
@@ -20,14 +28,14 @@
 
 local WakeupCoach = require 'scripts.state.wakeup-coach'
 
-local WakeupStrip = {}
+local PhaseStrip = {}
 
 -- WHAT TO SHOW. Filters are by LABEL, not by the panel's kind enum -- kind is
 -- about colour (four bands) and several unrelated segments share one. The label
 -- is the thing a person means when they say "hide the recovery".
 --
 -- An empty `only` means "everything"; `hide` wins over `only`.
-WakeupStrip.filters = {
+PhaseStrip.filters = {
   only       = nil,     -- e.g. { ["roll slide"] = true }
   hide       = {},      -- e.g. { ["reversal"] = true }
   hide_empty = true,    -- drop lanes with nothing to say
@@ -49,9 +57,9 @@ end
 -- the last segment ends and actionable is one tick later (the trailing tick
 -- belongs to no lane). Using span alone puts the actionable marker exactly on
 -- the right edge, or past it, which is where a marker goes to be invisible.
-function WakeupStrip.layout(pub, filters)
+function PhaseStrip.layout(pub, filters)
   if not pub or not pub.lanes then return nil end
-  local f = filters or WakeupStrip.filters
+  local f = filters or PhaseStrip.filters
 
   local bars = {}
   for _, l in ipairs(pub.lanes) do
@@ -131,7 +139,7 @@ local function box(x1, y1, x2, y2, fill)
 end
 
 -- One player's strip at (x, y), `w` wide and `h` tall.
-function WakeupStrip.draw_one(g, x, y, w, h, label)
+function PhaseStrip.draw_one(g, x, y, w, h, label)
   if not g then return end
   box(x, y, x + w, y + h, COL.track)
 
@@ -179,7 +187,7 @@ local function fits(text, w)
   return (#text * CHAR_W) <= w
 end
 
-function WakeupStrip.draw()
+function PhaseStrip.draw()
   if type(vsav) ~= "table" or not vsav.publishedlanes then return false end
   if type(gui) ~= "table" or not gui.hiresbox then return false end
 
@@ -202,7 +210,7 @@ function WakeupStrip.draw()
 
   for player = 0, 1 do
     local pub = vsav.publishedlanes(player, 8)
-    local g = WakeupStrip.layout(pub, WakeupStrip.filters)
+    local g = PhaseStrip.layout(pub, PhaseStrip.filters)
 
     -- THE VERDICT, once the knockdown is over and the strip has nothing left to
     -- draw. This is the half that makes it a trainer rather than a readout: the
@@ -230,6 +238,20 @@ function WakeupStrip.draw()
 
       -- SHORT. "P1 23" is five characters; the long form did not fit and there
       -- is no width to spend on prose over a game.
+      --
+      -- THE NUMBER ONLY APPEARS FOR AN EXACT CLAIM, and for the attacker and
+      -- the defender that means it usually does not appear at all. That is
+      -- correct rather than a gap:
+      --
+      --   * a DEFENDER has no time-to-actionable claim, because the gap after
+      --     the pushback curve is unencoded (phase-model.lua's rule 4);
+      --   * an ATTACKER has a figure but it is flagged not-exact, because
+      --     whether the block ending IS the actionable tick is [OPEN], and
+      --     phase-feed.lua passes only exact figures through to `frames`.
+      --
+      -- The lanes still carry every phase length exactly. What is withheld is
+      -- the one number that would read as "you are free HERE", which is the
+      -- claim that cannot yet be made.
       local txt = (player == 0 and "P1" or "P2")
       if pub.actionable and pub.actionable.frames then
         txt = ("%s %d"):format(txt, pub.actionable.frames)
@@ -240,12 +262,12 @@ function WakeupStrip.draw()
       if not fits(txt, w) then txt = (player == 0 and "P1" or "P2") end
       if not fits(txt, w) then txt = nil end
 
-      WakeupStrip.draw_one(g, margin, y, w, BAR_H, txt)
+      PhaseStrip.draw_one(g, margin, y, w, BAR_H, txt)
       -- What the last draw actually decided, for a probe to read back. The
       -- geometry is checkable offline; WHERE it was put on a surface of a size
       -- only the running emulator knows is not, and that is where the label
       -- ended up through the bar and off the edge.
-      WakeupStrip.last = { W = W, H = H, x = margin, y = y, w = w,
+      PhaseStrip.last = { W = W, H = H, x = margin, y = y, w = w,
                            h = BAR_H, label = txt, player = player,
                            text_y = txt and (y - LINE_H - 2) or nil }
       drew = true
@@ -256,9 +278,9 @@ end
 
 -- Attach to the hires overlay layer. Returns the previous callback, or nil when
 -- there is nothing to attach to.
-function WakeupStrip.attach()
+function PhaseStrip.attach()
   if type(gui) ~= "table" or not gui.registerlayer then return nil end
-  return gui.registerlayer("overlay", function() WakeupStrip.draw() end)
+  return gui.registerlayer("overlay", function() PhaseStrip.draw() end)
 end
 
-return WakeupStrip
+return PhaseStrip
