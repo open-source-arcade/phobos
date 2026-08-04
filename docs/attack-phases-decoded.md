@@ -281,6 +281,55 @@ passing for a narrower reason than they look.
 passes.** A green check across a cast it does not actually cover is worth less
 than a red one that names the five.
 
+### 6b. The strip was PHOTOGRAPHED, and the attack view is not legible yet
+
+`[OBSERVED 2026-08-04]` `scripts/probes/engine/playground_hold_attack.lua`,
+captured to `~/Documents/screencaps4claude/strip-attack2.png`.
+
+Everything above this line is numeric — lane counts, geometry in 0..1, per-tick
+countdowns against an oracle. That is exactly the coverage this strip already
+had when its label ran 32 pixels off the right edge of a 131px surface: *"the
+geometry was all in 0..1 and perfectly correct. It took a photograph."*
+
+So one was taken. **The attack lanes draw, and they are close to invisible over
+a running game.** Side by side with the knockdown capture at the same spot:
+
+| | knockdown | attack |
+|---|---|---|
+| bar | solid, clearly readable | faint, easy to miss |
+| actionable marker | green tick, visible | **none** |
+| label | `P1 46` | `P1` |
+
+Three causes, each a consequence of a decision that is individually right:
+
+1. **No marker, because the figure is not exact.** `phase-feed.lua` passes only
+   exact figures into `actionable`, and the attacker's is flagged not-exact
+   while §6's `+2` is open. Correct, and it removes the single most useful
+   visual anchor on the strip.
+2. **Recovery dominates the axis.** Morrigan 5HP held at its first active tick
+   publishes `active=4@0  recovery=24@4`, span 28 — so the active window, the
+   thing a player is actually looking for, is 14% of the bar.
+3. **Ghost alpha `0x70` is too faint** over bright stage art, and on an attack
+   83% of the bar is ghosted.
+
+**None of this is a correctness bug** — the lanes are exactly what
+`verify_phase_lanes` scores 0 wrong. It is a legibility one, and it is the gap
+between "the tool is verified" and "the tool is usable as a basis for
+verification", which is what it was asked for.
+
+`[OPEN]` and deliberately not fixed here, because two of the three fixes are
+judgement calls a photograph should settle rather than a guess: whether to draw
+a non-exact marker in a different style, whether to give the active window a
+minimum drawn width, and what alpha survives this stage's art. All three need a
+person to look, and the rig to look with now exists.
+
+**A probe artifact found the same way, and worth knowing.** The first capture
+showed `startup=1@0` while the attack box was already out — which looks exactly
+like the model failing to notice an active window. It was not: `step()`
+publishes and *then* advances, so the newest publication described the previous
+tick. One `Feed.publish()` after the loop fixed it. A stale read and a wrong
+model are indistinguishable in a screenshot; check the publication order first.
+
 ### What this means for the tool today
 
 The attacker's view is **verified per-tick for ten of fifteen characters** and
@@ -323,6 +372,12 @@ The two hidden characters are a separate last pass, as everywhere else here.
 
 ## 8. Leads, in order of value
 
+0. **Make the attack view legible** (§6b). It draws and is close to invisible.
+   The rig to judge a fix now exists (`playground_hold_attack.lua` +
+   `lemalta --display :3 screenshot`), and the three candidate changes are a
+   minimum drawn width for the active window, a distinct style for a non-exact
+   marker, and a higher ghost alpha. Ranked first because everything below it
+   improves a tool nobody can read yet.
 1. **Find out why five characters fail `verify_phase_lanes`** (§6a). Start with
    Aulbath: dump span-against-truth per tick and see whether the disagreement is
    confined to his second animation block. This is the largest open item and it

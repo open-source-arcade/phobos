@@ -101,6 +101,13 @@ for _ = 1, 90 do
   end
 end
 
+-- PUBLISH AGAIN BEFORE READING BACK. `step()` publishes and THEN advances, so
+-- the newest publication describes the tick before the one the loop just
+-- stopped on. Reading it without this shows the model a tick stale -- it
+-- reported `startup=1` while the attack box was already out, which looks
+-- exactly like the model failing to notice an active window and is not.
+Feed.publish()
+
 local ptr = memory.readdword(P1 + P.ANIM_FRAME_PTR)
 log(("# P1 attacking=%d, anim=0x%06X, slot=0x%02X after %d frames"):format(
   memory.readbyte(P1 + P.IS_ATTACKING), ptr or 0,
