@@ -1,0 +1,286 @@
+# Attack and hurt phases, live — and the frame duration byte, finally checked
+
+Markers as elsewhere: `[ROM]` decoded from instructions, `[MEASURED]` observed
+live, `[OPEN]` a known unknown.
+
+`docs/wakeup-decoded.md` decoded the **downed** machine to the tick for all
+fifteen selectable characters. This is the other three quarters of a fight:
+throwing a move, and eating one. Written 2026-08-04.
+
+---
+
+## 1. The headline: the `+0x00` duration byte is right `[MEASURED]`
+
+`wakeup-decoded.md` §20 asked for exactly one check and nobody had run it.
+Every startup / active / recovery figure this project derives is a sum of
+animation frame records' `+0x00` durations, and that byte had **never** been
+compared against a running game — *"[OPEN] every phase triple. They are
+plausible, and this project has shipped plausible before."*
+
+`scripts/probes/anim/verify_anim_dwell.lua`:
+
+```
+Morrigan  35 scored, 0 wrong     Demitri  28, 0 wrong     Zabel  37, 0 wrong
+durations spanning 1 to 10 ticks
+```
+
+**The two sides are independent, which is the whole value.** The left is
+*counted* — how many ticks the cursor sat still. The right is *read* — one byte
+of ROM. Nothing computes one from the other, so agreement is evidence rather
+than arithmetic.
+
+```bash
+lemalta test --alongside --lua scripts/probes/anim/verify_anim_dwell.lua \
+  --log anim_dwell-morrigan.log --marker DWELL_DONE --timeout 300
+```
+
+Made to fail: reading the duration from `+0x01` instead of `+0x00` — the exact
+wrong-offset bug this exists to catch — gives 35 wrong of 35.
+
+### The first run reported 16 wrong of 51, and that is how the answer improved
+
+Every disagreement was **short**, never long, and that is the tell: a frame does
+not overrun its timer, it gets **replaced**. The scenario mashes six buttons and
+every cancel abandons a frame partway through — with the duration byte still
+perfectly correct about how long it *would* have lasted.
+
+So the question the probe can honestly ask is narrower than it first looked:
+*does a frame allowed to run out last exactly its duration?* The discriminator
+is mechanical rather than a judgement — the cursor either stepped to
+`ptr + 0x18` or it did not.
+
+Narrowing like that is also how a check gets fitted until it passes, so **the
+exclusion is itself checked**: an interrupted frame can only be *short*, so any
+excluded run that **overran** would mean the exclusion is hiding a phenomenon
+rather than naming one. Seven did.
+
+---
+
+## 2. A `0x40` terminator frame is spent for its duration PLUS ONE `[MEASURED]`
+
+Found because of that guard, then confirmed from a completely different
+direction.
+
+| | evidence |
+|---|---|
+| `verify_anim_dwell.lua` | 17 of 17 loop-back terminators at exactly `+1`, across Morrigan, Demitri and Zabel |
+| `verify_phase_lanes.lua` | every attack projection short by exactly one against the observed length of the move |
+
+**The mechanism is visible in the stream**, and it is not an inference:
+
+```
+interior frame   ANIM_TIMER counts 3, 2, 1 and the cursor steps   -> 3 ticks
+0x40 terminator  ANIM_TIMER counts 5, 4, 3, 2, 1, 0               -> 6 ticks
+```
+
+The loop-back handling costs the tick where the timer reads `0`. An interior
+frame never reaches it.
+
+A whole run, verbatim (Morrigan, `phase_lanes-morrigan.ndjson` rows 99–139):
+
+```
+durations   3 + 3 + 4 + 3 + 2 + 2 + 2 + 10 + 5 + 5   = 39
+terminator  0x40, dur 5, dwelt rows 133..138          =  6
+IS_ATTACKING run                                      = 40 ticks
+```
+
+**No `+1` for a `0x80` terminator** — that frame is never spent at all.
+Applying the rule uniformly is the tempting simplification and it would put
+Zabel's roll block at 21 against a measured 20.
+
+### It changes no published figure, and here is why
+
+This is very likely the same `+1` that `wakeup-decoded.md` §17 derived from the
+other direction — *"the exit costs one tick MORE than the block"* — now visible
+directly on the cursor instead of inferred from a phase length.
+
+It does **not** license changing any block sum. `AnimBlock.total` is anchored on
+measured **slide** lengths (Zabel 20, Aulbath 24), which is what a *phase
+handler* observes, and §23 established that a phase testing its exit **before**
+animating can leave before that tick is ever spent. Two questions about one
+frame, so two names:
+
+| name | means | anchored on |
+|---|---|---|
+| `remaining` | the duration sum ahead of the cursor | measured slide lengths |
+| `block_end` | when the cursor actually leaves the block | the runs above |
+
+That is the same split `wakeup-model.lua` had to make between `recovery_ticks`
+and `recovery_phase_ticks`, for the same reason, after collapsing them fixed one
+path by breaking another.
+
+---
+
+## 3. Read the block live; the data-view trap does not apply here `[ROM]`
+
+`scripts/state/move-data.lua` is a generated file because its tables live
+**below `0x100000`**, where a live `memory.read*` returns the opcode view and
+yields plausible garbage.
+
+**Animation blocks do not.** Checked, not assumed —
+`python3 tools/box_tables_from_rom.py --phases` prints the addresses:
+
+```
+Demitri  0x12D1AE     Morrigan  0x17D17C     Zabel  0x167398    ... and upward
+```
+
+All above `0x100000`, so a live read of a frame record is the same bytes the ROM
+extractor sees. `scripts/state/anim-block.lua` therefore walks the block from
+`ANIM_FRAME_PTR` directly: nothing to generate, nothing to keep in agreement,
+nothing to go stale. The Python side became the **auditor** rather than the
+source, and the two are independent readers of the same bytes.
+
+The terminator rule lives in that one file and nowhere else.
+
+---
+
+## 4. `_anim_windows` had to be re-keyed by block address `[ROM]`
+
+It was keyed by `first_box_id` through a `setdefault`. Two problems, and the
+second is the one that mattered:
+
+- **Lossy.** Morrigan has 86 distinct animation blocks and that keying left 35
+  entries; Demitri 97 and 44. Some of the difference is the ~half of blocks
+  carrying no attack box at all (§21), but not all — a later block sharing an
+  earlier one's first box id was dropped, and `setdefault` made the loss
+  invisible.
+- **Uncomputable live.** A live consumer holds an **address**. The box id is a
+  byte *inside* whichever frame the cursor is on, and during startup it is zero,
+  so the old key could not be derived from what the game publishes at the moment
+  you need the lookup.
+
+`first_box` is kept as a field: it is what names a move to a human and what the
+published frame data is indexed by.
+
+### The audit, on two legs
+
+```bash
+python3 tools/box_tables_from_rom.py --check-phases
+```
+
+```
+published Demitri anchors: 10/10 exact, 0 wrong, 0 not derived
+single-window agreement with _anim_phases: 501 agree, 0 disagree
+```
+
+The first leg is the one that counts: nine normals from the community frame
+data on the wiki's Demitri page, **which nobody here produced**. It anchors on
+the ROM column rather than the published one — see §6.
+
+Made to fail: 5HP far's recovery `24 → 23` reports FAIL and exits 1.
+
+---
+
+## 5. The live view: one role at a time
+
+```
+scripts/state/anim-block.lua    pure block walk, read_byte injected
+scripts/state/phase-model.lua   pure; role dispatch, lanes + actionable
+scripts/state/phase-feed.lua    publishes per TICK, frameskip-shaded
+scripts/ui/phase-strip.lua      the same stream, over the game
+```
+
+Downed, attacking and reacting are different top-level states, so a player is in
+exactly one — which is a fact about the game and also what keeps the published
+set inside the panel's eight-lane cap. The downed role delegates to
+`wakeup-model.lua` untouched.
+
+Both surfaces are already wired in `scripts/hooks/register-start.lua`. **Alt+L**
+opens the second window; find the tab by NAME (the panels are ImGui docks the
+user can rearrange, so no position is stable). The strip draws over the game
+itself, two rows above the life bars.
+
+### Frameskip matters more here than it did for wakeup
+
+Demitri's 5HP is active for **three ticks**, and at speed 8 one tick in four is
+computed and never drawn. A wakeup phase of 20–28 ticks survives that; a 2-tick
+active window can pass with a third of it invisible while it hit-tests the whole
+time. `Frameskip.upcoming_skips` shades them, and that shading is the only thing
+that makes it visible at all.
+
+---
+
+## 6. What is deliberately NOT claimed
+
+**The defender's post-curve gap.** `[OPEN]` The gap between the pushback curve
+ending and actually being able to act is MEASURED at 20 / 30 / 38 ticks for
+light / medium / heavy against Demitri — while the block-stun timer's own
+duration (28) does not change across strengths at all, which is the opposite of
+the obvious assumption. Its **encoding is unknown**: seven strength-scaling
+fields in the 32-byte move record were surveyed and none is it, and `+0x1C`
+looked like it and was disconfirmed at its only read site.
+
+Three numbers, one character, no encoding. So the lane is drawn, labelled
+`then a gap`, and carries no figure — and **no time-to-actionable claim is made
+for a defender at all**, because a total omitting 20 to 38 ticks would be wrong
+by most of the answer, in the dangerous direction.
+
+**The attacker's actionable moment.** `[OPEN]` `block_end` is exact — it is when
+the cursor leaves the block, measured. Whether *being actionable* coincides with
+it is not settled. The published data is a constant `+1` startup / `+2` recovery
+against the ROM sums with active frames matching exactly 9 of 9, and two
+readings fit equally well: a counting convention (numbering from the input
+frame, plus two frames of returning to neutral), or three **real** ticks outside
+the block. ROM cannot separate them.
+
+`block_end`'s `+1` narrows the residual from 3 to 2 but does not resolve it.
+`scripts/probes/wakeup/investigate_attacker_actionable.lua` is written to settle
+it by counting ticks rather than rows. Until then the figure is offered and
+flagged **not exact**, and the strip draws no free-at marker.
+
+**A hit count.** §23 settled that the frame records and the move records cannot
+distinguish "one window whose hitbox changes shape each frame" from "N separate
+hits". Windows and their box ids are reported; the count is not.
+
+**A bounded view says it is bounded.** A multi-hit move shows five windows of N,
+each labelled `active i/n` — Morrigan's 13-hit super would want fifteen lanes
+against a cap of eight.
+
+---
+
+## 7. Running all of it
+
+```bash
+lua scripts/tests/run.lua                          # 610, must stay 100%
+python3 tools/box_tables_from_rom.py --check-phases # 10/10 + 501 agree
+python3 tools/box_tables_from_rom.py --phases --char Demitri
+python3 tools/doc_links.py
+python3 tools/deps.py --check
+
+VSAV_ROLL_CHAR=morrigan lemalta test --alongside \
+  --lua scripts/probes/anim/verify_anim_dwell.lua \
+  --log anim_dwell-morrigan.log --marker DWELL_DONE --timeout 300
+
+VSAV_ROLL_CHAR=morrigan lemalta test --alongside \
+  --lua scripts/probes/anim/verify_phase_lanes.lua \
+  --log phase_lanes-morrigan.log --marker PHASE_DONE --timeout 300
+```
+
+Both probes take `VSAV_ROLL_CHAR=<slug>`; run more than one character, because
+every generalisation this project has had to retract was one character's
+arrangement published as a property of the game. Streams land beside the script
+(gitignored — copy one out to keep it).
+
+Measured so far, both probes: **Morrigan, Demitri, Zabel** and (lanes only)
+**Bulleta**. The remaining eleven selectable characters are unrun and it is
+about ninety seconds each. The two hidden characters are a separate last pass,
+as everywhere else here.
+
+---
+
+## 8. Leads, in order of value
+
+1. **Run the other eleven characters** through both probes. Cheap, and the
+   `+1` terminator rule is currently three characters wide.
+2. **Settle the attacker's `+2`** (§6) with
+   `investigate_attacker_actionable.lua`. It is the last thing between the
+   attack view and an exact free-at marker.
+3. **Decode the defender's post-curve gap.** The single largest unknown in the
+   whole hit-reaction system, and the only reason a defender gets no total.
+4. **Hurt blocks are unexercised.** Both probes drive an attacker; the reacting
+   role's lanes are specced with literals but no live run has yet confirmed
+   the `reaction` / `pushback` / `blockstun` lanes appear on a real hit. The
+   scenario shape is in `verify_panel_knockdown.lua` — P2 attacks, watch P1.
+5. **Bit 7 of the move record's `+0x08`/`+0x09`** (§23) — set on 27 of 100
+   Morrigan records and 23 of 100 Demitri, clustered where specials and supers
+   live. Settling it would close the hit-count question outright.

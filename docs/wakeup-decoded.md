@@ -974,7 +974,7 @@ is dead — recorded so it is not tried again.
 ```bash
 python3 tools/roll_handlers_from_rom.py --check   # 8 anchors, all 3 mechanisms
 python3 tools/wakeup_tables_from_rom.py --check   # generated tables vs ROM
-lua scripts/tests/run.lua                         # 492
+lua scripts/tests/run.lua                         # 610
 
 VSAV_ROLL_CHAR=<slug> lemalta test --alongside \
   --lua scripts/probes/wakeup/record_animation_roll.lua \
@@ -1262,9 +1262,7 @@ does not) and returns **35 slots for Morrigan** as
 - `[MEASURED]` the terminator rule, against block lengths captured live —
   Morrigan anim `0x47` = 9 ticks, Zabel's roll block = 20.
 - `[ROM]` the per-frame `+0x00` durations, summed.
-- `[OPEN]` **every phase triple.** Nothing has checked a startup/active/recovery
-  against a running game. They are plausible, and this project has shipped
-  plausible before.
+- ~~`[OPEN]` **every phase triple.**~~ **SETTLED 2026-08-04** — see below.
 
 ### Why your rig answers it almost for free
 
@@ -1295,8 +1293,39 @@ would rather know before anything is published from them.
 - Per-character frame data and box tables are yours; I stopped at the mechanism.
 
 `[RESOLVED]` -- the `+0x0A` splitter question below is now answered off-emulator
-(section 21). The live check above is still wanted: it verifies the DURATIONS,
-which section 21 does not.
+(section 21).
+
+### The live check RAN. `[MEASURED 2026-08-04]`
+
+The reduction above, exactly as written, is
+`scripts/probes/anim/verify_anim_dwell.lua`. It confirmed the `+0x00` reading,
+so every phase triple derived from it follows:
+
+```
+Morrigan  35 scored, 0 wrong    Demitri  28, 0 wrong    Zabel  37, 0 wrong
+durations spanning 1 to 10 ticks
+```
+
+Two things the check found that the sketch above did not anticipate, and the
+second is a finding rather than a caveat:
+
+- **Most runs are not scorable, and the game says which.** Scoring every run
+  gave 16 wrong of 51, all **short** -- a frame does not overrun its timer, it
+  gets REPLACED, and a mashed cancel abandons it partway through. The
+  discriminator is `next.ptr == ptr + 0x18`. The exclusion is itself checked:
+  an interrupted frame can only be short, so any excluded run that OVERRAN
+  would mean the exclusion is hiding a phenomenon rather than naming one.
+- **Seven overran, and they are all `0x40` terminators, by exactly `+1`.**
+  `ANIM_TIMER` on a loop-back frame counts `5,4,3,2,1,0` -- six ticks for a
+  five-tick frame -- where an interior frame counts `3,2,1` and never reaches
+  zero. This is very likely §17's *"the exit costs one tick MORE than the
+  block"*, now visible directly on the cursor instead of inferred from a phase
+  length. It changes no published figure here, because `total` is anchored on
+  measured SLIDE lengths and a phase that tests before animating leaves before
+  that tick is spent.
+
+Full detail, including what it means for the attacker's view:
+`docs/attack-phases-decoded.md`.
 
 ---
 

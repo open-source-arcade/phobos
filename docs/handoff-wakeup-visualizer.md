@@ -2,7 +2,7 @@
 
 State as of 2026-08-02. Everything below is committed, pushed and green:
 phobos `main`, fbneo-rr `master` (observable rollouts merged, `83d3453d4`),
-488 tests passing, `verify_dasm --check` OK, `wakeup_tables_from_rom --check` OK,
+610 tests passing, `verify_dasm --check` OK, `wakeup_tables_from_rom --check` OK,
 `tools/doc_links.py` OK.
 
 **Read this first if you are picking the work up.** Sections 1-3 are what
@@ -260,7 +260,7 @@ blanket "tables below `0x100000` are data" is right only for the first form.
 ## 6. Running things
 
 ```bash
-lua scripts/tests/run.lua                        # 486, must stay green
+lua scripts/tests/run.lua                        # 610, must stay green
 python3 tools/verify_dasm.py --check             # byte columns vs ROM
 python3 tools/wakeup_tables_from_rom.py --check  # generated tables vs ROM
 python3 tools/roll_handlers_from_rom.py          # all 11 handlers + gate

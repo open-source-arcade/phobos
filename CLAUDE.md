@@ -58,6 +58,9 @@ not a hard problem.
 | addresses | `scripts/state/memory-map.lua` | a restated literal |
 | character ids | `game_memory.get_character()` | a hand-written table |
 | match/CSS phase | `scripts/state/game-phase.lua` | a byte you guessed |
+| an animation block's frames | `scripts/state/anim-block.lua` | your own terminator rule |
+| what a player is committed to | `scripts/state/phase-model.lua` | reading state bytes yourself |
+| attack startup/active/recovery | `tools/box_tables_from_rom.py --phases` | a hand-summed block |
 | to render a recording | `tools/timeline.py` | a new renderer |
 | to check a doc's pointers | `tools/doc_links.py` | trusting them |
 | a dependency, or a missing binary | `pyproject.toml` + `tools/deps.py --check` | discovering it three steps later |
@@ -312,7 +315,7 @@ be wrong · `verify_` = asserts a known answer · `record_` = produces an artifa
 ### Tests
 
 ```bash
-lua scripts/tests/run.lua        # must stay 100% passing (488 today)
+lua scripts/tests/run.lua        # must stay 100% passing (610 today)
 luac -p <file>                   # syntax-check any touched Lua
 python3 tools/doc_links.py       # every path a doc names must exist
 python3 tools/deps.py --check    # declared deps present, and no undeclared import
