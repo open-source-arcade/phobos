@@ -1,0 +1,233 @@
+--[[
+  Do the DEFENDER's lanes reach the panel on a real hit?
+
+  Both existing phase probes drive an ATTACKER. phase_model_spec checks the
+  reacting role with literals, so its rules are tested and its WIRING is not.
+  That gap has a specific shape here: PUSHBACK_TIMER (+0x164) is a WORD, and
+  read as a byte it returns the high half -- almost the whole curve would read
+  0, every offline spec would still pass, and the panel would quietly draw one
+  lane where there should be three.
+
+  THE SIDES ARE SWAPPED from the wakeup probes. P2 attacks, P1 defends, which is
+  the convention scripts/dev/scenario.lua documents for the wakeup rig and the
+  side Dev.begin derives its character precondition from.
+
+  THE CONTROL IS THE NEUTRAL APPROACH, as everywhere else here: P1 must publish
+  NOTHING before the hit lands. "There were lanes during blockstun" is worth
+  nothing on its own -- a feed emitting one fixed lane per tick would pass it.
+
+  WHAT IS DELIBERATELY NOT ASSERTED: any time-to-actionable figure. The gap
+  after the pushback curve is measured 20/30/38 for one character and its
+  encoding is unknown, so phase-model.lua withholds it by rule 4. This probe
+  asserts the WITHHOLDING -- demanding a number everywhere is how a wrong one
+  gets added to make a test pass, and it already had.
+
+  THIS IS ALSO THE ONLY ROLE WITH CONCURRENT LANES. `reaction`, `pushback` and
+  `blockstun` all start at tick 0, so it is the only capture that exercises the
+  strip's row packing (docs/attack-phases-decoded.md #6c). Worth photographing
+  as well as scoring:
+
+    lemalta test --alongside --lua scripts/probes/anim/verify_defender_lanes.lua \
+      --setup 'sleep 18; lemalta --display :3 screenshot ~/Documents/screencaps4claude/strip-defender.png' \
+      ...
+
+    VSAV_ROLL_CHAR=morrigan lemalta test --alongside \
+      --lua scripts/probes/anim/verify_defender_lanes.lua \
+      --log defender_lanes-morrigan.log --marker DEFENDER_DONE --timeout 300
+
+  PASS, all six:
+    * at least 20 genuinely neutral ticks observed on P1;
+    * 0 lanes across every one of them;
+    * at least 10 ticks observed in the reacting role (the hit landed at all);
+    * `pushback` appears and its value DECREASES, never grows;
+    * the unencoded gap lane is drawn;
+    * `actionable` is nil on every reacting tick.
+
+  FAIL LOOKS LIKE: any lane during the neutral approach; 0 reacting ticks, which
+  reads exactly like success; a pushback figure that GROWS (the index ascends --
+  reading it as a countdown is the bug); or any actionable figure for a defender.
+]]
+local Dev        = require 'scripts.dev.harness'
+local MemoryMap  = require 'scripts.state.memory-map'
+local Observers  = require 'scripts.state.observers'
+local Recorder   = require 'scripts.dev.recorder'
+local Scenario   = require 'scripts.dev.scenario'
+local Feed       = require 'scripts.state.phase-feed'
+local PhaseModel = require 'scripts.state.phase-model'
+local Strip      = require 'scripts.ui.phase-strip'
+
+local want = (os.getenv("VSAV_ROLL_CHAR") or "morrigan"):lower()
+local slug = want:gsub("[^%w_]", "")
+if slug == "" then slug = "unknown" end
+
+local run = Dev.begin{
+  title = "the defender's lanes reach the panel on a real hit",
+  log = "defender_lanes-" .. slug .. ".log", marker = "DEFENDER_DONE",
+  savestate = want, streams = true, require = { in_match = true },
+}
+if not run then return end
+local log, KEYS = run.log, run.keys
+local function key(n) return (KEYS and KEYS[n]) or n end
+
+if type(vsav) ~= "table" or not vsav.publishlanes or not vsav.publishedlanes then
+  Dev.check(run, false, "this build exposes vsav.publishlanes / publishedlanes")
+  Dev.finish(run); return
+end
+
+local P1, P2 = MemoryMap.P1_BASE, MemoryMap.P2_BASE
+local P = MemoryMap.Player
+
+-- Direction from RELATIVE POSITION, never from a facing byte: memory-map records
+-- two candidate facing addresses that have never been confirmed, and a probe
+-- that guesses wrong drives the defender INTO the attack while calling it a
+-- block.
+local p2_toward = (memory.readword(P2 + P.X_POS) > memory.readword(P1 + P.X_POS))
+                  and 4 or 6
+
+-- LIVE FRAMES, not a rollout: this run is also photographed, and a rollout
+-- never draws.
+local function step(set)
+  pcall(joypad.set, set or {})
+  Feed.publish()
+  emu.frameadvance()
+end
+
+local seen = {}
+local function observe()
+  local got = vsav.publishedlanes(0, 8)
+  local labels, byname = {}, {}
+  if got then
+    for _, l in ipairs(got.lanes) do
+      labels[#labels + 1] = l.label
+      byname[l.label] = l.frames
+    end
+  end
+  local m = PhaseModel.lanes(Feed.observe(P1),
+                             function(a) return memory.readbyte(a) end)
+  seen[#seen + 1] = {
+    st2        = memory.readbyte(P1 + P.BLOCKING_OR_HIT_FLAG),
+    substate   = memory.readbyte(P1 + P.MOVE_SUBSTATE),
+    attacking  = memory.readbyte(P1 + P.IS_ATTACKING),
+    n          = got and #got.lanes or 0,
+    labels     = table.concat(labels, "+"),
+    pushback   = byname["pushback"],
+    blockstun  = byname["blockstun"],
+    has_gap    = byname["then a gap"] ~= nil,
+    actionable = m.actionable and m.actionable.frames or nil,
+    role       = m.role,
+    rows       = (function()
+      local g = Strip.layout(got, Strip.filters)
+      return g and g.rows or 0
+    end)(),
+  }
+end
+
+-- A LONG NEUTRAL APPROACH FIRST, and it is the control rather than setup.
+-- P1 does nothing at all for these ticks and the panel must hold nothing.
+local NEUTRAL = 50
+for _ = 1, NEUTRAL do step{}; observe() end
+
+-- Walk P2 in and hit P1. P1 holds NOTHING -- a defender who blocks produces the
+-- block machine and one who does not produces hitstun; both are the reacting
+-- role and both are worth seeing, but holding back would bias which.
+for _ = 1, 40 do step{ [key("P2 " .. (p2_toward == 4 and "Left" or "Right"))] = true }; observe() end
+for _ = 1, 90 do
+  local i = #seen
+  step{ [key("P2 Strong Punch")] = (i % 40 < 3) }
+  observe()
+end
+
+log(("%d ticks observed"):format(#seen))
+
+-- ---------------------------------------------------------------------
+-- Control: the neutral stretch
+-- ---------------------------------------------------------------------
+
+local neutral_ticks, neutral_lanes = 0, 0
+for i = 1, math.min(NEUTRAL, #seen) do
+  local s = seen[i]
+  if (s.attacking or 0) == 0 and (s.substate or 0) == 0 and (s.st2 or 0) == 0 then
+    neutral_ticks = neutral_ticks + 1
+    neutral_lanes = neutral_lanes + s.n
+  end
+end
+
+-- ---------------------------------------------------------------------
+-- The reacting stretch
+-- ---------------------------------------------------------------------
+
+local reacting, pushback_seen, blockstun_seen, gap_seen = 0, 0, 0, 0
+local actionable_claims, pushback_grew, max_rows = 0, 0, 0
+local prev_pb = nil
+for _, s in ipairs(seen) do
+  if s.role == "reacting" then
+    reacting = reacting + 1
+    if s.rows > max_rows then max_rows = s.rows end
+    if s.pushback then
+      pushback_seen = pushback_seen + 1
+      -- THE INDEX ASCENDS, so the REMAINDER must shrink. A figure that grows as
+      -- the curve runs out is the bug, and it is invisible in a total.
+      if prev_pb and s.pushback > prev_pb then pushback_grew = pushback_grew + 1 end
+      prev_pb = s.pushback
+    else
+      prev_pb = nil
+    end
+    if s.blockstun then blockstun_seen = blockstun_seen + 1 end
+    if s.has_gap then gap_seen = gap_seen + 1 end
+    if s.actionable ~= nil then actionable_claims = actionable_claims + 1 end
+  end
+end
+
+log(("neutral %d ticks / %d lanes | reacting %d ticks: pushback %d, "
+     .. "blockstun %d, gap %d, actionable claims %d, pushback grew %d, "
+     .. "max strip rows %d")
+    :format(neutral_ticks, neutral_lanes, reacting, pushback_seen,
+            blockstun_seen, gap_seen, actionable_claims, pushback_grew, max_rows))
+
+Dev.check(run, neutral_ticks >= 20,
+  ("observed at least 20 genuinely neutral ticks (got %d) -- the control has to "
+   .. "happen for its silence to mean anything"):format(neutral_ticks))
+
+Dev.check(run, neutral_lanes == 0,
+  ("the panel held NOTHING through the neutral approach (%d lanes)")
+    :format(neutral_lanes))
+
+Dev.check(run, reacting >= 10,
+  ("the hit actually landed -- at least 10 reacting ticks (got %d); 0 reads "
+   .. "exactly like success"):format(reacting))
+
+Dev.check(run, pushback_seen > 0 and pushback_grew == 0,
+  ("the pushback remainder appeared (%d ticks) and never GREW (%d did) -- "
+   .. "PUSHBACK_TIMER ascends, so a remainder that grows is the bug")
+    :format(pushback_seen, pushback_grew))
+
+Dev.check(run, gap_seen > 0,
+  ("the unencoded gap lane was drawn (%d ticks) -- it is a hedge, not an "
+   .. "absence, and dropping it would hide the model's own"):format(gap_seen))
+
+Dev.check(run, actionable_claims == 0,
+  ("NO time-to-actionable was claimed for the defender (%d claims) -- the "
+   .. "post-curve gap is 20 to 38 ticks and unencoded, so a total omitting it "
+   .. "would be wrong by most of the answer, in the dangerous direction")
+    :format(actionable_claims))
+
+-- ---------------------------------------------------------------------
+-- Hold the frame, so the multi-row strip can be photographed
+-- ---------------------------------------------------------------------
+--
+-- This is the only role with CONCURRENT lanes, so it is the only capture that
+-- exercises the row packing at all. The marker goes out last, as in the other
+-- hold rigs: `lemalta test` polls the log and tears the run down the moment it
+-- appears, so emitting it before the hold leaves nothing to photograph.
+if os.getenv("VSAV_HOLD") then
+  local slot = "defender_lanes.fs"
+  pcall(savestate.save, slot)
+  Dev.check(run, true, "holding the frame -- capture during this window")
+  for _ = 1, 60 * 40 do
+    pcall(savestate.load, slot)
+    Feed.publish()
+    emu.frameadvance()
+  end
+end
+
+Dev.finish(run)
