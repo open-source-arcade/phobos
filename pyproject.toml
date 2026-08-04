@@ -1,0 +1,126 @@
+# phobos's dependency manifest.
+#
+# WHY THIS EXISTS
+#
+# There wasn't one. What the analysis tools need was recorded nowhere: not the
+# Python packages, and not the SYSTEM binaries they shell out to -- Ghidra's
+# analyzeHeadless, ImageMagick's `import` and `convert`, lua and luac for the
+# spec suite, jq for the bash-safety hook. A missing one of those does not fail
+# cleanly; it fails as an odd result three steps later, which is the most
+# expensive kind of failure this repo has.
+#
+# THE PROPERTY WORTH PROTECTING: tools/ IS STDLIB-ONLY.
+#
+# Measured 2026-08-03: 25 Python tools, zero third-party imports. That is why
+# any of them runs on a bare checkout with no venv, no install step and no
+# lockfile, which is most of why the tooling gets used at all.
+#
+# `tools/deps.py --check` AUDITS that rather than trusting this comment: it
+# walks every import in tools/ and fails if one is third-party and undeclared.
+# A dependency added to code and not to this file is the drift that turns a
+# clone-and-run repo into a clone-and-debug one.
+#
+# NOTHING BELOW IS REQUIRED TO RUN THE EXISTING TOOLS. The optional groups are
+# capabilities, and each one names what stops working without it.
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "phobos"
+version = "0.1.0"
+description = "VSAV training-mode Lua, the RAM map, and the tools that keep both honest."
+requires-python = ">=3.11"
+
+# EMPTY, DELIBERATELY. See the stdlib-only note above -- this is a statement
+# that the tools have no install step, and tools/deps.py --check enforces it.
+dependencies = []
+
+[project.optional-dependencies]
+
+# VERIFYING PIXELS IN MOTION.
+#
+# The recurring hole in this project's verification: gui.savescreenshot() is a
+# stub, gui.gdscreenshot() captures the game framebuffer and NOT the hires
+# overlay, and everything drawn with gui.hires* goes straight into the D3D9
+# backbuffer where no Lua read can reach it. So every visual claim so far ended
+# in "confirmed by screenshot", meaning a human looked -- and the two real
+# layout bugs found this way (a label 32px off the right edge, a clipped column)
+# were both invisible to every numeric check that passed.
+#
+# PyAV rather than a CLI wrapper, because the point is FRAME ACCESS: capture the
+# window to video, then decode individual frames in Python and ASSERT on them.
+# A subprocess wrapper would produce a file a human still has to open, which is
+# the situation we already have.
+#
+# Needs the ffmpeg libraries present to build (apt: ffmpeg libavcodec-dev
+# libavformat-dev libavdevice-dev libavutil-dev libswscale-dev libswresample-dev
+# libavfilter-dev, then pip install av) -- heavier than the rest of this file,
+# which is why it is optional and why the checker reports it as absent rather
+# than failing.
+#
+# WITHOUT IT: nothing regresses. Visual verification stays manual, exactly as it
+# is today.
+capture = [
+    "av>=12",         # PyAV: decode captured frames in-process
+]
+
+# Pillow is already on this box and is not currently imported by anything in
+# tools/. Listed so that if a renderer starts using it the checker's audit has
+# somewhere to point rather than reporting an undeclared import.
+# WITHOUT IT: nothing, today.
+imaging = [
+    "pillow>=10",
+]
+
+[tool.setuptools]
+py-modules = []
+
+# --- SYSTEM binaries -------------------------------------------------------
+#
+# Not installable by pip, and not expressible in [project]. Declared here so
+# tools/deps.py has one authoritative list to audit the machine against, and so
+# a reader can see what a working checkout actually needs.
+#
+# `required = true` means a core workflow breaks without it. Everything else is
+# a capability that degrades.
+[tool.phobos.system.lua]
+required = true
+why = "runs the spec suite: lua scripts/tests/run.lua"
+install = "apt install lua5.1"
+
+[tool.phobos.system.luac]
+required = true
+why = "syntax-checks touched Lua before a 90-second emulator run finds the typo"
+install = "apt install lua5.1"
+
+[tool.phobos.system.jq]
+required = true
+why = ".claude/hooks/bash-safety-check.sh parses the tool call with it"
+install = "apt install jq"
+
+[tool.phobos.system.convert]
+required = false
+why = "ImageMagick: crops and scales captures so a strip is readable"
+install = "apt install imagemagick"
+
+[tool.phobos.system.import]
+required = false
+why = "ImageMagick's X11 grab -- what lemalta screenshot uses, and the ONLY way to see the hires overlay"
+install = "apt install imagemagick"
+
+[tool.phobos.system.ffmpeg]
+required = false
+why = "capture the emulator in motion, for frame-level assertions (see the capture extra)"
+install = "apt install ffmpeg"
+
+[tool.phobos.system.ffprobe]
+required = false
+why = "read a capture's frame count and timing without decoding it"
+install = "apt install ffmpeg"
+
+[tool.phobos.system.radare2]
+required = false
+why = "optional second opinion on a disassembly; tools/ prefers Ghidra"
+install = "apt install radare2"

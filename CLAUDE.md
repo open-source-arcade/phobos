@@ -47,6 +47,7 @@ not a hard problem.
 | match/CSS phase | `scripts/state/game-phase.lua` | a byte you guessed |
 | to render a recording | `tools/timeline.py` | a new renderer |
 | to check a doc's pointers | `tools/doc_links.py` | trusting them |
+| a dependency, or a missing binary | `pyproject.toml` + `tools/deps.py --check` | discovering it three steps later |
 
 `lemalta` has 27 subcommands (`doctor`, `status`, `test`, `launch`,
 `screenshot`, `logs`, `build`, `paths`, `check-links`, …). Its own `CLAUDE.md`
@@ -301,11 +302,20 @@ be wrong · `verify_` = asserts a known answer · `record_` = produces an artifa
 lua scripts/tests/run.lua        # must stay 100% passing (488 today)
 luac -p <file>                   # syntax-check any touched Lua
 python3 tools/doc_links.py       # every path a doc names must exist
+python3 tools/deps.py --check    # declared deps present, and no undeclared import
 ```
 
 This file is mostly **pointers** now, and a stale pointer reads as a fact while
 sending the reader somewhere empty. `doc_links.py` is what stops that; run it
 after moving or renaming anything.
+
+`deps.py` is the same shape pointed the other way: **`tools/` is stdlib-only**
+(25 files, zero third-party imports), which is why any of them runs on a bare
+clone with no venv and no install step. The audit walks every
+import and fails on one that is third-party and undeclared, so that property
+cannot be lost quietly. `pyproject.toml` also declares the SYSTEM binaries —
+lua, luac, jq required; ImageMagick, ffmpeg, radare2 optional — each with what
+breaks without it and the install line.
 
 Register new specs in `scripts/tests/run.lua`. Stub `memory` **per test**, not
 at require time, and **restore before asserting** — the assert helpers raise, so
