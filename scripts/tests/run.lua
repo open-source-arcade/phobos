@@ -51,6 +51,7 @@ local specs = {
   "timeline_spec",
   "tape_spec",
   "observers_spec",
+  "anim_block_spec",
   "wakeup_model_spec",
   "recorder_spec",
   "situation_spec",

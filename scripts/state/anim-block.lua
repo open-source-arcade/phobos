@@ -1,0 +1,274 @@
+--[[
+  An animation block, walked from the game itself.
+
+  ONE RULE LIVES HERE AND NOWHERE ELSE: how an animation block ends, and how
+  the terminator frame's own duration counts. Every phase figure this project
+  publishes about an attack or a hurt reaction is a sum over that walk, so a
+  second copy of the rule is a second thing to get wrong.
+
+  WHY THIS READS THE GAME RATHER THAN A GENERATED TABLE
+
+  The tables that forced scripts/state/move-data.lua into being a generated
+  file live BELOW 0x100000, where a live memory.read* returns the opcode view
+  and yields plausible garbage. Animation blocks do not: they sit at 0x12D1AE
+  (Demitri), 0x17D17C (Morrigan), 0x167398 (Zabel) and upward -- all above
+  0x100000 -- so a live read of a frame record is the same bytes the ROM
+  extractor sees. Checked, not assumed; tools/box_tables_from_rom.py --phases
+  prints the addresses.
+
+  So there is nothing to generate, nothing to keep in agreement, and nothing to
+  go stale. tools/box_tables_from_rom.py --check-phases is the INDEPENDENT
+  reader that audits this one: two walks of the same bytes, written separately,
+  which is a real cross-check rather than a table checking itself.
+
+  THE FRAME RECORD is 0x18 = 24 bytes. Three of its fields matter here:
+
+      +0x00  duration in TICKS
+      +0x01  flags -- the terminator
+      +0x0A  attack-box slot id; non-zero means this frame is ACTIVE
+
+  THE TERMINATOR, and the asymmetry that is easy to get backwards
+  [ROM]+[MEASURED], docs/wakeup-decoded.md #14:
+
+      0x40   loop back to the block's start.  Its duration COUNTS.
+      0x80   stop.  Its duration does NOT count -- it is the sign bit of the
+             flag byte, and the handlers branch on `ANIM_NEW_FLAG` going
+             negative, so the frame carrying it is never spent.
+
+  Both branches are anchored against blocks whose length was known from another
+  direction: Zabel's roll block 0x16E37A is `4/00 x5` then `4/80`, giving 20 --
+  exactly the measured slide -- while Aulbath's 0x1DDFA8 terminates on a 0x40
+  at frame 12 and gives 24, also exactly measured. A rule anchored on only one
+  branch is a coincidence; this one is anchored on both.
+
+  +0x17 IS NOT A TERMINATOR. It was used as one and it is not: on Morrigan's
+  roll-away block 0x17B60C it reads 0xFF on EVERY frame including the first, so
+  the walk stopped at frame 0; on blocks where it is never 0xFF the walk ran to
+  its runaway guard instead. Neither outcome errored, and one of them published
+  a recovery of 12 for a move whose real recovery is 24.
+
+  PURE, BY INJECTION. Every function takes a `read_byte` rather than calling
+  memory.readbyte, so the specs drive it with literal blocks -- including
+  malformed ones a running game will not produce on demand. That is the same
+  reason scripts/state/wakeup-model.lua is pure.
+
+  USE
+
+    local AnimBlock = require 'scripts.state.anim-block'
+    local rb = function(a) return memory.readbyte(a) end
+
+    local b = AnimBlock.walk(rb, memory.readdword(base + P.ANIM_FRAME_PTR))
+    local ahead = AnimBlock.ahead(rb, ptr, memory.readbyte(base + P.ANIM_TIMER))
+]]
+
+local AnimBlock = {}
+
+AnimBlock.FRAME_SIZE = 0x18
+
+AnimBlock.OFF = {
+  DURATION = 0x00,
+  FLAGS    = 0x01,
+  SLOT     = 0x0A,   -- attack-box id; non-zero == an active frame
+  MARK     = 0x23 - 0x20,  -- byte 3 of the first long; the per-frame cue
+}
+
+AnimBlock.FLAG_LOOP = 0x40   -- loop back; this frame's duration counts
+AnimBlock.FLAG_STOP = 0x80   -- stop; this frame's duration does not
+
+-- A RUNAWAY GUARD, NOT A LENGTH. A block that does not terminate inside this
+-- many frames is a MISREAD POINTER, not a long block, and the difference
+-- matters: falling out of the loop and summing 64 frames of whatever followed
+-- in ROM produced a clean, plausible, entirely invented answer once already.
+-- `walk` reports `terminator = nil` there and callers must treat that as
+-- "cannot say", never as a short block.
+AnimBlock.MAX_FRAMES = 64
+
+local function band(a, b)
+  -- Lua 5.1 has no bitops and the emulator's LuaJIT `bit` is not reliably
+  -- present off-emulator. Exact for the byte values here.
+  local r, bitv = 0, 1
+  while bitv <= a and bitv <= b do
+    if (math.floor(a / bitv) % 2 == 1) and (math.floor(b / bitv) % 2 == 1) then
+      r = r + bitv
+    end
+    bitv = bitv * 2
+  end
+  return r
+end
+
+AnimBlock.band = band
+
+-- ---------------------------------------------------------------------
+-- The walk
+-- ---------------------------------------------------------------------
+
+-- Walk a block from `ptr` (which must be a FRAME BOUNDARY, not a byte inside
+-- one) and return every frame up to and including the terminator.
+--
+--   {
+--     frames = { {dur=, slot=, flags=, mark=, addr=, counts=}, ... },
+--     terminator = 0x40 | 0x80 | nil,
+--     total  = ticks in the block, terminator's duration included only when
+--              it is a 0x40,
+--   }
+--
+-- `counts` is per frame so a caller never has to re-apply the asymmetry.
+-- `terminator = nil` means the guard was hit: cannot say.
+function AnimBlock.walk(read_byte, ptr)
+  if type(read_byte) ~= "function" then return nil end
+  if type(ptr) ~= "number" or ptr <= 0 then return nil end
+
+  local frames, terminator, total = {}, nil, 0
+  for i = 0, AnimBlock.MAX_FRAMES - 1 do
+    local at    = ptr + i * AnimBlock.FRAME_SIZE
+    local dur   = read_byte(at + AnimBlock.OFF.DURATION)
+    local flags = read_byte(at + AnimBlock.OFF.FLAGS)
+    if type(dur) ~= "number" or type(flags) ~= "number" then return nil end
+
+    local stop = band(flags, AnimBlock.FLAG_STOP) ~= 0
+    local loop = band(flags, AnimBlock.FLAG_LOOP) ~= 0
+    -- STOP IS TESTED FIRST, and the order is load-bearing rather than
+    -- stylistic: a frame carrying both bits stops, because the handler's test
+    -- is the byte's SIGN and 0xC0 is negative. Testing loop first would keep
+    -- walking past the end of the block.
+    local counts = not stop
+
+    frames[#frames + 1] = {
+      addr   = at,
+      dur    = dur,
+      flags  = flags,
+      slot   = read_byte(at + AnimBlock.OFF.SLOT),
+      mark   = read_byte(at + AnimBlock.OFF.MARK),
+      counts = counts,
+    }
+    if counts then total = total + dur end
+
+    if stop then terminator = AnimBlock.FLAG_STOP break end
+    if loop then terminator = AnimBlock.FLAG_LOOP break end
+  end
+
+  -- No terminator inside the guard: a misread pointer. Say nothing rather than
+  -- return a sum over 64 frames of unrelated ROM.
+  if not terminator then
+    return { frames = frames, terminator = nil, total = nil }
+  end
+  return { frames = frames, terminator = terminator, total = total }
+end
+
+-- Memoised by pointer. A block's bytes are ROM and do not change, so walking
+-- the same address twice is pure waste on a per-tick hook.
+--
+-- ONLY SUCCESSFUL WALKS ARE CACHED. Caching a nil-terminator result would
+-- freeze a transient bad pointer -- a cursor sampled mid-write, say -- into a
+-- permanent "cannot say" for that address.
+local cache = {}
+
+function AnimBlock.cached(read_byte, ptr)
+  local hit = cache[ptr]
+  if hit then return hit end
+  local b = AnimBlock.walk(read_byte, ptr)
+  if b and b.terminator then cache[ptr] = b end
+  return b
+end
+
+function AnimBlock.forget() cache = {} end
+
+-- ---------------------------------------------------------------------
+-- What is AHEAD of the cursor
+-- ---------------------------------------------------------------------
+
+-- The live question is never "how long is this move" -- it is "what is left".
+-- `ptr` is the CURRENT frame record (ANIM_FRAME_PTR) and `timer` is
+-- ANIM_TIMER, the ticks left in that frame.
+--
+--   {
+--     active_now  = the current frame carries an attack box,
+--     slot        = its box id, or nil,
+--     startup     = ticks until the next active frame begins, nil if none
+--                   is ahead and none is running,
+--     windows     = { {start=, ticks=, boxes={id,...}}, ... } from NOW,
+--     recovery    = ticks after the last active frame ends,
+--     remaining   = ticks left in the block from now,
+--     truncated   = the walk hit its guard; every figure above is nil,
+--   }
+--
+-- Offsets are from the current tick, which is what a lane wants: `start` is
+-- how many ticks from now the window opens.
+--
+-- THE CURRENT FRAME CONTRIBUTES `timer`, NOT ITS FULL DURATION. Using the full
+-- duration over-states everything ahead by however much of the frame has
+-- already been spent, and the error is invisible on a 1-tick frame and up to
+-- 23 ticks on Bishamon's roll.
+function AnimBlock.ahead(read_byte, ptr, timer)
+  local b = AnimBlock.cached(read_byte, ptr)
+  if not b then return nil end
+  if not b.terminator then
+    return { truncated = true }
+  end
+
+  -- The cache is keyed on the cursor, so frames[1] IS the current frame.
+  local cur = b.frames[1]
+  if not cur then return nil end
+
+  -- A timer larger than the frame's own duration means the two were sampled
+  -- across a write, or the pointer is not a frame boundary. Clamp rather than
+  -- project a window that starts in the past.
+  local left = timer
+  if type(left) ~= "number" or left < 0 or left > cur.dur then left = cur.dur end
+
+  local out = {
+    active_now = (cur.slot or 0) ~= 0,
+    slot       = ((cur.slot or 0) ~= 0) and cur.slot or nil,
+    windows    = {},
+    remaining  = nil,
+    startup    = nil,
+    recovery   = nil,
+    truncated  = false,
+  }
+
+  -- Elapsed time from NOW to the start of frame i (1-based), where frame 1
+  -- contributes `left` and the rest their full duration.
+  local at, spans = 0, {}
+  for i, f in ipairs(b.frames) do
+    local d = (i == 1) and left or f.dur
+    spans[i] = { start = at, ticks = f.counts and d or 0, slot = f.slot or 0 }
+    if f.counts then at = at + d end
+  end
+  out.remaining = at
+
+  local i = 1
+  while i <= #spans do
+    if spans[i].slot == 0 or spans[i].ticks == 0 then
+      i = i + 1
+    else
+      local j, boxes, ticks = i, {}, 0
+      while j <= #spans and spans[j].slot ~= 0 and spans[j].ticks > 0 do
+        if boxes[#boxes] ~= spans[j].slot then boxes[#boxes + 1] = spans[j].slot end
+        ticks = ticks + spans[j].ticks
+        j = j + 1
+      end
+      out.windows[#out.windows + 1] =
+        { start = spans[i].start, ticks = ticks, boxes = boxes }
+      i = j
+    end
+  end
+
+  if #out.windows > 0 then
+    local first, last = out.windows[1], out.windows[#out.windows]
+    -- Startup is only meaningful while nothing is active yet. Mid-window it is
+    -- zero by definition, and reporting the gap to the NEXT window under the
+    -- name "startup" is how a multi-hit move would claim to be starting up in
+    -- the middle of itself.
+    if not out.active_now and first.start > 0 then out.startup = first.start end
+    out.recovery = out.remaining - (last.start + last.ticks)
+  else
+    -- No attack box ahead. For a hurt or movement block that is the normal
+    -- case and `remaining` is the whole answer; there is no recovery to name
+    -- because there was no active window to recover from.
+    out.recovery = nil
+  end
+
+  return out
+end
+
+return AnimBlock

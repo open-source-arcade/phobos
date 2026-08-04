@@ -1,0 +1,235 @@
+--[[
+  Spec for scripts/state/anim-block.lua.
+
+  THE BLOCKS BELOW ARE REAL ROM BYTES, dumped with
+
+      python3 tools/box_tables_from_rom.py --phases --char Demitri
+
+  and by dumping the two roll blocks directly. They are not invented fixtures,
+  and each of the three pins something that was measured live and independently
+  of this walk:
+
+    Demitri 5HP far  0x12D4B2   8 / 3 / 24, total 35   published frame data
+    Zabel roll       0x16E37A   20 ticks, 0x80         measured slide, #15
+    Aulbath roll     0x1DDFA8   24 ticks, 0x40         measured slide, #15
+
+  Those three together are the only reason the terminator asymmetry is a rule
+  rather than a coincidence: Zabel's block has NO 0x40 at all and Aulbath's
+  terminates on one, so each anchors a different branch. A walk that got the
+  asymmetry backwards would give Zabel 24 and Aulbath 22, and both are wrong
+  against a live measurement.
+]]
+
+local H         = require("harness")
+local AnimBlock = require("scripts.state.anim-block")
+
+-- Build a read_byte over a table of frame records, laid out at `base` exactly
+-- as the ROM lays them out: 24 bytes apart, duration at +0x00, flags at +0x01,
+-- slot at +0x0A.
+local function rom(base, frames)
+  local mem = {}
+  for i, f in ipairs(frames) do
+    local at = base + (i - 1) * 0x18
+    mem[at + 0x00] = f.dur
+    mem[at + 0x01] = f.flags or 0
+    mem[at + 0x0A] = f.slot or 0
+    mem[at + 0x03] = f.mark or 0
+  end
+  return function(a) return mem[a] or 0 end, mem
+end
+
+-- Demitri 5HP far, verbatim.
+local DEMITRI_5HP_FAR = {
+  { dur = 2 }, { dur = 3 }, { dur = 3 },
+  { dur = 3, slot = 0x07 },
+  { dur = 10 }, { dur = 7 },
+  { dur = 7, flags = 0x40 },
+}
+
+local ZABEL_ROLL = {
+  { dur = 4 }, { dur = 4 }, { dur = 4 }, { dur = 4 }, { dur = 4 },
+  { dur = 4, flags = 0x80 },
+}
+
+local AULBATH_ROLL = {}
+for i = 1, 11 do AULBATH_ROLL[i] = { dur = 2 } end
+AULBATH_ROLL[12] = { dur = 2, flags = 0x40 }
+
+-- ------------------------------------------------------------ the walk --
+
+H.test("anim-block: 0x80 stops and its own duration does NOT count", function()
+  AnimBlock.forget()
+  local rb = rom(0x16E37A, ZABEL_ROLL)
+  local b = AnimBlock.walk(rb, 0x16E37A)
+  H.assert.eq(b.terminator, 0x80, "Zabel's roll block ends on a stop")
+  H.assert.eq(#b.frames, 6, "six frames, the last one carrying the flag")
+  -- 6 frames of 4 is 24; the answer is 20 because the terminator is not spent.
+  H.assert.eq(b.total, 20,
+    "20 ticks -- exactly the slide measured live for Zabel (wakeup-decoded #15)")
+  H.assert.eq(b.frames[6].counts, false, "the stop frame is not spent")
+end)
+
+H.test("anim-block: 0x40 loops back and its own duration DOES count", function()
+  AnimBlock.forget()
+  local rb = rom(0x1DDFA8, AULBATH_ROLL)
+  local b = AnimBlock.walk(rb, 0x1DDFA8)
+  H.assert.eq(b.terminator, 0x40, "Aulbath's roll block ends on a loop-back")
+  H.assert.eq(b.total, 24,
+    "24 ticks -- Aulbath's measured slide. Excluding the terminator would "
+    .. "give 22, which is wrong against a live capture")
+  H.assert.eq(b.frames[12].counts, true, "the loop frame IS spent")
+end)
+
+H.test("anim-block: both branches at once -- a block cannot be read either way",
+  function()
+    -- The point of keeping both anchors: applying Zabel's rule to Aulbath or
+    -- the reverse gives a number that is wrong against a live measurement.
+    AnimBlock.forget()
+    local zb = AnimBlock.walk(rom(0x16E37A, ZABEL_ROLL), 0x16E37A)
+    AnimBlock.forget()
+    local ab = AnimBlock.walk(rom(0x1DDFA8, AULBATH_ROLL), 0x1DDFA8)
+    H.assert.eq(zb.total, 20, "Zabel 20")
+    H.assert.eq(ab.total, 24, "Aulbath 24")
+    -- If the asymmetry were dropped -- both counted, or neither -- these two
+    -- would move in the same direction. They do not, and that is the check.
+    H.assert.ok(zb.total ~= 24 and ab.total ~= 22,
+      "the two branches disagree about their own terminator, by design")
+  end)
+
+H.test("anim-block: a frame carrying BOTH bits stops", function()
+  AnimBlock.forget()
+  -- 0xC0 is negative as a signed byte, and the handlers branch on the sign.
+  -- Testing loop-back first would walk straight past the end of the block.
+  local rb = rom(0x200000, { { dur = 5 }, { dur = 5, flags = 0xC0 }, { dur = 99 } })
+  local b = AnimBlock.walk(rb, 0x200000)
+  H.assert.eq(b.terminator, 0x80, "the sign bit wins over the loop bit")
+  H.assert.eq(b.total, 5, "the 0xC0 frame is not spent, and 99 is never reached")
+end)
+
+H.test("anim-block: an unterminated block says nothing, not a plausible sum",
+  function()
+    AnimBlock.forget()
+    -- Every byte reads 0, so no terminator is ever seen. This is what a
+    -- MISREAD POINTER looks like, and the failure mode being guarded is a sum
+    -- over 64 frames of unrelated ROM that looks like an answer.
+    local b = AnimBlock.walk(function() return 0 end, 0x300000)
+    H.assert.eq(b.terminator, nil, "no terminator found inside the guard")
+    H.assert.eq(b.total, nil, "and therefore NO total -- 'cannot say', not 0")
+    H.assert.eq(#b.frames, AnimBlock.MAX_FRAMES, "the guard bounded the walk")
+  end)
+
+H.test("anim-block: a bad pointer is not cached", function()
+  AnimBlock.forget()
+  local calls = 0
+  local rb = function() calls = calls + 1 return 0 end
+  AnimBlock.cached(rb, 0x300000)
+  local first = calls
+  AnimBlock.cached(rb, 0x300000)
+  H.assert.ok(calls > first,
+    "an unterminated walk is re-read, not frozen into a permanent 'cannot say'")
+
+  AnimBlock.forget()
+  calls = 0
+  local good = rom(0x16E37A, ZABEL_ROLL)
+  local counting = function(a) calls = calls + 1 return good(a) end
+  AnimBlock.cached(counting, 0x16E37A)
+  local n = calls
+  AnimBlock.cached(counting, 0x16E37A)
+  H.assert.eq(calls, n, "a good walk IS cached -- ROM bytes do not change")
+end)
+
+-- ----------------------------------------------------- what is ahead --
+
+H.test("anim-block: Demitri 5HP far reproduces its published 8/3/24", function()
+  AnimBlock.forget()
+  local rb = rom(0x12D4B2, DEMITRI_5HP_FAR)
+  -- At the very first tick of the move the whole 2-tick frame is ahead.
+  local a = AnimBlock.ahead(rb, 0x12D4B2, 2)
+  H.assert.eq(a.active_now, false, "startup: no attack box yet")
+  H.assert.eq(a.startup, 8, "2+3+3 -- the published startup, ROM column")
+  H.assert.eq(#a.windows, 1, "one active window; 5HP far is single-hit")
+  H.assert.eq(a.windows[1].ticks, 3, "3 active frames -- matches published EXACTLY")
+  H.assert.eq(a.windows[1].boxes[1], 0x07, "box id 0x07")
+  H.assert.eq(a.recovery, 24, "10+7+7 -- the published recovery, ROM column")
+  H.assert.eq(a.remaining, 35, "the whole block, terminator included (0x40)")
+end)
+
+H.test("anim-block: the cursor's own timer is spent, not its full duration",
+  function()
+    AnimBlock.forget()
+    local rb = rom(0x12D4B2, DEMITRI_5HP_FAR)
+    -- One tick into the 2-tick first frame: everything ahead shrinks by one.
+    local a = AnimBlock.ahead(rb, 0x12D4B2, 1)
+    H.assert.eq(a.startup, 7, "8 minus the tick already spent")
+    H.assert.eq(a.remaining, 34, "35 minus the same tick")
+    -- The bug this pins: using the frame's full duration leaves startup at 8
+    -- forever while the frame plays, so the countdown stalls and then jumps.
+    H.assert.ok(a.startup ~= 8, "the countdown must actually count down")
+  end)
+
+H.test("anim-block: mid-window there is no startup to report", function()
+  AnimBlock.forget()
+  local rb = rom(0x12D4B2, DEMITRI_5HP_FAR)
+  -- Sitting on the active frame (index 3, 0-based) with 2 of its 3 ticks left.
+  local a = AnimBlock.ahead(rb, 0x12D4B2 + 3 * 0x18, 2)
+  H.assert.eq(a.active_now, true, "the box is out")
+  H.assert.eq(a.slot, 0x07, "and it says which one")
+  H.assert.eq(a.startup, nil,
+    "startup is withheld mid-window -- reporting the gap to the NEXT window "
+    .. "under that name is how a multi-hit move claims to be starting up "
+    .. "in the middle of itself")
+  H.assert.eq(a.windows[1].ticks, 2, "2 active ticks left, not 3")
+  H.assert.eq(a.recovery, 24, "recovery is unchanged by where we are in the window")
+end)
+
+H.test("anim-block: a multi-hit move keeps its windows and gaps separate",
+  function()
+    AnimBlock.forget()
+    -- The shape wakeup-decoded #21 describes: two hits with a gap between.
+    -- Spanning first-active to last-active would call the gap "active".
+    local rb = rom(0x400000, {
+      { dur = 4 },
+      { dur = 3, slot = 0x4F },
+      { dur = 5 },
+      { dur = 3, slot = 0x50 },
+      { dur = 6, flags = 0x80 },
+    })
+    local a = AnimBlock.ahead(rb, 0x400000, 4)
+    H.assert.eq(#a.windows, 2, "two windows, not one long one")
+    H.assert.eq(a.windows[1].start, 4, "the first opens after startup")
+    H.assert.eq(a.windows[2].start, 12, "4+3+5")
+    H.assert.eq(a.startup, 4, "startup is to the FIRST window")
+    H.assert.eq(a.recovery, 0,
+      "nothing after the last active frame but the unspent stop frame")
+    H.assert.eq(a.remaining, 15, "4+3+5+3, the 0x80 frame not spent")
+  end)
+
+H.test("anim-block: a block with no attack box reports no recovery", function()
+  AnimBlock.forget()
+  -- A hurt or movement block. About half of every character's animations are
+  -- this (wakeup-decoded #21), and "recovery 0" would be a claim about a
+  -- window that never existed.
+  local rb = rom(0x16E37A, ZABEL_ROLL)
+  local a = AnimBlock.ahead(rb, 0x16E37A, 4)
+  H.assert.eq(#a.windows, 0, "no active frames")
+  H.assert.eq(a.recovery, nil, "and so no recovery -- withheld, not zero")
+  H.assert.eq(a.startup, nil, "nor a startup")
+  H.assert.eq(a.remaining, 20, "but the block's remaining length is still known")
+end)
+
+H.test("anim-block: a truncated walk poisons nothing downstream", function()
+  AnimBlock.forget()
+  local a = AnimBlock.ahead(function() return 0 end, 0x300000, 1)
+  H.assert.eq(a.truncated, true, "said so")
+  H.assert.eq(a.remaining, nil, "and offered no figure at all")
+end)
+
+H.test("anim-block: a timer larger than the frame is clamped", function()
+  AnimBlock.forget()
+  local rb = rom(0x12D4B2, DEMITRI_5HP_FAR)
+  -- Sampled across a write, or handed a pointer that is not a frame boundary.
+  -- Trusting it would put the first window's start in the past.
+  local a = AnimBlock.ahead(rb, 0x12D4B2, 99)
+  H.assert.eq(a.startup, 8, "clamped to the frame's own duration")
+  H.assert.eq(a.remaining, 35, "and the block length is unaffected")
+end)
