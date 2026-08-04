@@ -383,6 +383,48 @@ Observers.define{
   },
 }
 
+Observers.define{
+  id = "attack",
+  about = "the ATTACKER's side: which move, and the table its boxes come from",
+  fields = {
+    -- The attack phases themselves are NOT here, and cannot be: startup,
+    -- active and recovery are sums over the animation BLOCK, which lives in
+    -- ROM at the address `anim` already records. scripts/state/anim-block.lua
+    -- walks it. What a recording needs is the state that selects the block and
+    -- says whether the move is live.
+    --
+    -- IS_ATTACKING IS NOT HERE, and that is not an oversight: the `action`
+    -- group already records it as `attacking`, and Observers.plan REFUSES two
+    -- groups naming one key rather than silently letting registration order
+    -- decide what the column means. Adding it back here breaks every plan that
+    -- asks for both groups -- which PHASES does. Read it from `action`.
+    --
+    -- Per-character base of the 32-byte move records, so a slot id seen in a
+    -- frame can be resolved after the fact without knowing the character. It
+    -- is a pointer into ROM below 0x100000 -- record it, do not read through
+    -- it live (scripts/probes/engine/verify_threshold_rom_read.lua).
+    { key = "movetbl",   at = "MOVE_DATA_TABLE", size = 4 },
+  },
+}
+
+-- THERE IS NO `hurt` GROUP, and writing one is the mistake to avoid here.
+--
+-- A defender-side group was drafted with pushback / strength / blockstun /
+-- blockflag, and `plan` refused all four in turn -- every one already exists:
+--
+--     pushback   -> `block`      (PUSHBACK_TIMER, ascending, not a countdown)
+--     strength   -> `knockdown`  (MOVE_STRENGTH_RECEIVED, selects the curve)
+--     blockstun  -> `stun`       (BLOCK_STUN_TIMER, a real countdown)
+--     blockflag  -> `action`     (BLOCKING_OR_HIT_FLAG, recorded as `st2`)
+--
+-- The duplicate-key guard is what caught it, one field at a time, and that is
+-- the guard doing exactly its job: the alternative was four columns whose
+-- meaning depended on registration order. So the defender's set is a
+-- COMPOSITION of groups that already exist (see Observers.PHASES) rather than
+-- a fifth copy of their offsets.
+--
+-- If you find yourself adding a defender group, check this list first.
+
 -- The set a wakeup recording wants. Named so probes ask for an intent rather
 -- than restating a list -- and so adding a field to the study is one edit here.
 Observers.WAKEUP = { "identity", "action", "knockdown", "roll", "anim", "physics" }
@@ -397,6 +439,27 @@ Observers.WAKEUP = { "identity", "action", "knockdown", "roll", "anim", "physics
 Observers.WAKEUP_FULL = {
   "identity", "action", "status", "knockdown", "roll",
   "anim", "cue", "physics", "physics_x", "block", "health", "input", "stun",
+}
+
+-- What a PHASE study wants: the attacker's move, the defender's stun, and the
+-- animation cursor both sides are read through.
+--
+-- A SEPARATE SET, not a widening of WAKEUP_FULL, for the reason stated above
+-- it: eleven probes pass WAKEUP verbatim and several have numbers pinned to
+-- live measurements. A recording is evidence, and evidence whose shape moves
+-- under it is not.
+--
+-- `anim` and `cue` are the load-bearing pair here. `anim` carries
+-- ANIM_FRAME_PTR, which IS the block address anim-block.lua walks, and
+-- ANIM_TIMER, the ticks left in the current frame -- together they are the
+-- whole input to a phase projection. `cue` carries +0x23, which is what
+-- several phases actually exit on.
+-- Every group here already existed except `attack`, which contributes exactly
+-- one field. That is the intended ratio: the defender's whole state was
+-- already recordable and nobody had asked for it in one place.
+Observers.PHASES = {
+  "identity", "action", "status", "anim", "cue",
+  "attack", "block", "knockdown", "stun", "input",
 }
 
 return Observers

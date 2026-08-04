@@ -152,6 +152,60 @@ H.test("observers: WAKEUP_FULL plans, and every field resolves", function()
   end
 end)
 
+-- ---------------------------------------------------------------------
+-- PHASES: the attacker and the defender, composed from what already existed
+-- ---------------------------------------------------------------------
+
+H.test("observers: PHASES plans, and every field resolves", function()
+  -- This is where a duplicate key between two groups surfaces, and it did:
+  -- a drafted `hurt` group was refused four times over -- pushback, strength,
+  -- blockstun and blockflag all already existed in `block`, `knockdown`,
+  -- `stun` and `action`. The set is a composition, and this asserts the
+  -- composition holds together.
+  local plan = Observers.plan(Observers.PHASES)
+  ok(#plan > 0, "the set plans")
+  for _, f in ipairs(plan) do
+    ok(type(f.offset) == "number",
+      ("%s (%s) resolved to an offset"):format(f.key, f.at))
+  end
+end)
+
+H.test("observers: PHASES carries both sides of a hit", function()
+  local keys = {}
+  for _, f in ipairs(Observers.plan(Observers.PHASES)) do keys[f.key] = true end
+
+  -- The ATTACKER's projection is a walk of the animation block, so the cursor
+  -- and its frame timer are the whole input -- anim-block.lua needs nothing
+  -- else. `movetbl` resolves a slot id to a move record after the fact.
+  for _, k in ipairs({ "anim", "anim_t", "attacking", "movetbl" }) do
+    ok(keys[k], "PHASES includes " .. k .. " (attacker)")
+  end
+
+  -- The DEFENDER's: the pushback index (ascending, so remaining is derived
+  -- against the curve length), the strength that SELECTS that curve, and the
+  -- block-stun countdown -- which is NOT the same thing as time to actionable.
+  for _, k in ipairs({ "pushback", "strength", "blockstun", "st2" }) do
+    ok(keys[k], "PHASES includes " .. k .. " (defender)")
+  end
+
+  -- And the cue several phases actually exit on.
+  ok(keys["cue"], "PHASES includes cue (+0x23)")
+end)
+
+H.test("observers: PHASES leaves WAKEUP and WAKEUP_FULL alone", function()
+  -- Same regression as the WAKEUP_FULL one above, one set later. Eleven probes
+  -- pass WAKEUP verbatim; a third study arriving must not move them.
+  local wf = { "identity", "action", "status", "knockdown", "roll",
+               "anim", "cue", "physics", "physics_x", "block", "health",
+               "input", "stun" }
+  H.assert.eq(#Observers.WAKEUP, 6, "WAKEUP is still six groups")
+  H.assert.eq(#Observers.WAKEUP_FULL, #wf, "WAKEUP_FULL did not grow")
+  for i, id in ipairs(wf) do
+    H.assert.eq(Observers.WAKEUP_FULL[i], id,
+      ("WAKEUP_FULL[%d] is still %s"):format(i, id))
+  end
+end)
+
 H.test("observers: WAKEUP_FULL is a SUPERSET of WAKEUP", function()
   -- Otherwise "full" is a lie and a probe switching to it would lose columns.
   local full, base = {}, Observers.plan(Observers.WAKEUP)
