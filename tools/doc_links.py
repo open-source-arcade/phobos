@@ -46,6 +46,36 @@ PATH_RE = re.compile(
 # check, which is the exact failure it exists to prevent.
 UNMERGED_RE = re.compile(r"not (?:yet )?merged|unmerged|draft", re.I)
 
+# A PLAN NAMES FILES THAT DO NOT EXIST YET, and that is the point of a plan.
+#
+# Failing on those forever would train the reader to ignore this check, which is
+# the exact failure it exists to prevent -- the same argument UNMERGED_RE is
+# here for.
+#
+# THE RULE IS PER-DOCUMENT AND EARNED, not a directory exemption. A path is
+# exempt only in a document that explicitly DECLARES it will create it, and then
+# it is exempt everywhere in that document -- because a plan also names its new
+# files in the launch command that runs them, which is prose no marker sits on.
+# Every other path in the same plan is still checked, including the ones it says
+# it will MODIFY. A plan is where a stale pointer does the most damage, not the
+# least: it sends an implementer to a file that was moved out from under it.
+#
+# Two declaration forms, because plans write it both ways.
+DECLARES_RE = re.compile(
+    r"^\s*[-*]?\s*(?:\*\*)?Create(?:\*\*)?:\s*`?([^`\s]+)"   # - Create: `path`
+    r"|^\|\s*`([^`]+)`\s*\|\s*create\b",                      # | `path` | create -- |
+    re.I | re.M)
+
+
+def declared_new(text: str) -> set:
+    """Paths this document says it will CREATE. Exempt within it, nowhere else."""
+    out = set()
+    for m in DECLARES_RE.finditer(text):
+        rel = m.group(1) or m.group(2)
+        if rel:
+            out.add(rel.strip().strip("`"))
+    return out
+
 # Placeholders and globs that are meant to stand for a class of file, plus
 # paths belonging to a SIBLING repo (named with their own prefix elsewhere in
 # the sentence). Neither is a broken link.
@@ -94,15 +124,22 @@ def blank_relocated_blocks(text: str) -> str:
 def check(paths):
     missing, checked = [], 0
     for doc in paths:
-        text = blank_relocated_blocks(doc.read_text(encoding="utf-8", errors="replace"))
+        raw = doc.read_text(encoding="utf-8", errors="replace")
+        text = blank_relocated_blocks(raw)
+        # From the RAW text: blank_relocated_blocks empties `cd`-ing fences, and
+        # a declaration could legitimately sit in one.
+        planned = declared_new(raw)
         seen = set()
         for m in PATH_RE.finditer(text):
             rel = m.group(1)
             if rel in seen or SKIP.search(rel) or sibling_repo_path(text, m.start()):
                 continue
+            if rel in planned:
+                continue
             line_start = text.rfind("\n", 0, m.start()) + 1
             line_end = text.find("\n", m.end())
-            if UNMERGED_RE.search(text[line_start: line_end if line_end > 0 else len(text)]):
+            line_text = text[line_start: line_end if line_end > 0 else len(text)]
+            if UNMERGED_RE.search(line_text):
                 continue
             seen.add(rel)
             checked += 1
