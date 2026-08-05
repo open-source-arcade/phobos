@@ -1474,15 +1474,64 @@ applied, which no super deals. So these are not each a hit -- but the reason is
 better than that: **twelve of the thirteen carry `0x81/0x80`, bit 7 set**, and
 only the last carries a plain `0x04/0x06`.
 
-Bit 7 of `+0x08`/`+0x09` is set on **27 of 100** Morrigan records and **23 of
-100** Demitri records, clustered in the high box ids where specials and supers
-live. It is not noise and it is not damage.
+Bit 7 of `+0x08`/`+0x09` is set on **27 of 100** Morrigan records and ~~23 of
+100~~ **10 of 83** Demitri records, clustered in the high box ids where specials
+and supers live. It is not noise and it is not damage.
 
-`[OPEN]` what bit 7 means. A "does not damage on its own / continues the previous
-box" marker fits every case seen here, and would settle §22 outright -- but that
-is one hypothesis fitted to two characters, which is exactly the shape of claim
-this project has had to retract before. It needs a move whose real damage is
-known independently.
+**The Demitri figure was wrong, and its shape is familiar.** `[MEASURED
+2026-08-04]` His attack table holds **83** records, not 100 —
+`box_tables_from_rom.py --bit7` bounds every character by `attack_extent()` — so
+the original count read 17 records past the end of the table and found 13 extra
+"hits" in them. That is precisely the failure recorded a few paragraphs above
+about the "936 records" survey: past-the-end and genuinely-different are
+indistinguishable unless the bound is derived. Morrigan's 27 of 100 is unchanged
+because her extent really is 100.
+
+### The census, all sixteen `[ROM]` 2026-08-04
+
+```bash
+python3 tools/box_tables_from_rom.py --bit7
+```
+
+**120 of 1315 in-bounds records, 9%.** Morrigan 27%, Jedah 26%, Lilith 21% at
+the top; **Lei-Lei and Hyper Zabel have none at all**. So it is neither uniform
+nor universal, which rules out a structural artefact.
+
+### `[OPEN]` — and ROM cannot close it, which is the useful part
+
+The hypothesis is "does not damage on its own / continues the previous box",
+which makes a testable prediction: inside a multi-box active window, every box
+**except the last** should carry bit 7.
+
+**Only three windows in the entire roster can test it.**
+
+```
+Morrigan  0x3F 0x40 0x41 0x42   1 1 1 1   ALL boxes
+Morrigan  0x49 0x4A 0x4B 0x4C   1 1 1 1   ALL boxes     <- §22's ambiguous block
+Felicia   0x65 0x66             1 0       all but last  <- as predicted
+```
+
+151 further multi-box windows carry no bit-7 box anywhere, so the hypothesis
+says nothing about them.
+
+Two of the three have it on the **last** box too, including §22's own ambiguous
+case — where the four records were already noted as `perm 129 / white 128`, i.e.
+bit 7 on all four. So "all but the final hit" does **not** describe the data;
+"every sub-frame of one continuing attack" fits it better, which is the same
+reading §22 arrived at from the geometry.
+
+**Three windows is not enough to conclude either.** That is the result: across
+all sixteen characters the frame records offer only three applicable cases, so
+**no amount of further ROM reading will decide this**. It needs a move whose real
+damage is known independently, and that bounds the lead rather than leaving it
+open-ended.
+
+**A check that measured itself, recorded because it looked decisive.** The first
+version of this census scored every multi-box window and reported **153 of 154
+"against"** — which reads as a crushing refutation and was nothing of the kind.
+Bit 7 is on 9% of records, so almost every window contained none at all and was
+counted as evidence against a hypothesis that says nothing about it. A case where
+a hypothesis makes no prediction cannot refute it.
 
 ### The standing answer for §22
 

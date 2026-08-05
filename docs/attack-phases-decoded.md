@@ -510,6 +510,6 @@ The two hidden characters are a separate last pass, as everywhere else here.
    role's lanes are specced with literals but no live run has yet confirmed
    the `reaction` / `pushback` / `blockstun` lanes appear on a real hit. The
    scenario shape is in `verify_panel_knockdown.lua` — P2 attacks, watch P1.
-5. **Bit 7 of the move record's `+0x08`/`+0x09`** (§23) — set on 27 of 100
+5. ~~**Bit 7 of the move record~~ **DONE** -- ROM cannot settle it; see wakeup-decoded #23. Original: **Bit 7 of the move record's `+0x08`/`+0x09`** (§23) — set on 27 of 100
    Morrigan records and 23 of 100 Demitri, clustered where specials and supers
    live. Settling it would close the hit-count question outright.

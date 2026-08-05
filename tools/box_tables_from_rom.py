@@ -1012,6 +1012,130 @@ def check_phases() -> int:
     return 0
 
 
+def bit7_report(want: int | None) -> int:
+    """Census of bit 7 in the move records' +0x08 / +0x09, all sixteen.
+
+    WHAT IS ALREADY KNOWN, and is not re-derived here (docs/wakeup-decoded.md
+    #23): bit 7 is set on 27 of 100 Morrigan records and 23 of 100 Demitri,
+    clustered in the high box ids where specials and supers live. Morrigan's
+    13-box super sums to 1552 permanent damage if every record applied, which no
+    super deals -- and twelve of the thirteen carry 0x81/0x80 while only the last
+    carries a plain 0x04/0x06.
+
+    So it is NOT damage. The standing hypothesis is "does not damage on its own /
+    continues the previous box", which would settle the hit-count question #22
+    and #23 left open. That hypothesis is fitted to TWO characters, which is the
+    exact shape of claim this project has had to retract before -- hence a census
+    over all sixteen, and hence the contiguity check below, which is a PREDICTION
+    the hypothesis makes rather than a restatement of it.
+
+    IN-BOUNDS RECORDS ONLY, and that is load-bearing rather than tidy. A survey
+    of "936 records" was once used to claim +0x0C/+0x0D/+0x19 are separable
+    fields, then half-retracted when divergence climbed 6% -> 16% -> 32% with box
+    id -- which is exactly what reading past each table's end looks like.
+    attack_extent() is the bound, and it is derived per character.
+    """
+    ext = all_extents()
+    print(f"{'char':11s} {'recs':>5s} {'bit7':>5s} {'pct':>5s}   first..last box id")
+    totals = [0, 0]
+    for cid in sorted(c for c in CHAR_NAMES if c < NUM_ENTRIES):
+        if want is not None and cid != want:
+            continue
+        e = ext[cid]
+        base, n = e["start"], e["extent"]
+        raw = g.dump_data(base, base + n * 0x20)
+        hits = []
+        for slot in range(n):
+            r = raw[slot * 0x20:(slot + 1) * 0x20]
+            if len(r) < 0x20:
+                break
+            if (r[0x08] & 0x80) or (r[0x09] & 0x80):
+                hits.append(slot)
+        totals[0] += n
+        totals[1] += len(hits)
+        pct = (100.0 * len(hits) / n) if n else 0.0
+        span = f"0x{hits[0]:02X}..0x{hits[-1]:02X}" if hits else "-"
+        print(f"{CHAR_NAMES.get(cid, '?'):11s} {n:5d} {len(hits):5d} {pct:4.0f}%   {span}")
+    if want is None and totals[0]:
+        print(f"\n{'TOTAL':11s} {totals[0]:5d} {totals[1]:5d} "
+              f"{100.0 * totals[1] / totals[0]:4.0f}%")
+
+    # THE PREDICTION THE HYPOTHESIS MAKES, and the reason it can barely be
+    # tested at all.
+    #
+    # If bit 7 means "continues the previous box", then inside a multi-box active
+    # window every box except the LAST should carry it.
+    #
+    # ONLY WINDOWS THAT CARRY BIT 7 AT ALL ARE SCORED, and getting that wrong is
+    # what this check taught. The first version scored every multi-box window and
+    # reported 153 of 154 "against" -- which looked like a decisive refutation
+    # and was nothing of the kind. Bit 7 is set on only 9% of records, so 151 of
+    # those windows contained no bit-7 box anywhere: the pattern does not apply
+    # to them, and counting them as evidence against it measures the check
+    # rather than the game. A window where the hypothesis says nothing cannot
+    # refute the hypothesis.
+    #
+    # What is left is the honest sample, and it is TINY.
+    print("\nmulti-box windows -- does bit 7 mark all but the LAST box?")
+    scored, all_but_last, all_boxes, other, inapplicable = 0, 0, 0, 0, 0
+    rows = []
+    for cid in sorted(c for c in CHAR_NAMES if c < NUM_ENTRIES):
+        if want is not None and cid != want:
+            continue
+        e = ext[cid]
+        base, n = e["start"], e["extent"]
+        raw = g.dump_data(base, base + n * 0x20)
+
+        def bit7(slot: int):
+            if slot >= n:
+                return None
+            r = raw[slot * 0x20:(slot + 1) * 0x20]
+            if len(r) < 0x20:
+                return None
+            return bool((r[0x08] & 0x80) or (r[0x09] & 0x80))
+
+        for rec in _anim_windows(cid).values():
+            for w in rec["windows"]:
+                boxes = [b for b, _ in w["boxes"]]
+                if len(boxes) < 2:
+                    continue           # a single box cannot exhibit the pattern
+                flags = [bit7(b) for b in boxes]
+                if any(f is None for f in flags):
+                    continue           # a box id outside this table's bounds
+                if not any(flags):
+                    inapplicable += 1  # says nothing either way
+                    continue
+                scored += 1
+                if all(flags):
+                    all_boxes += 1
+                    verdict = "ALL boxes"
+                elif all(flags[:-1]) and not flags[-1]:
+                    all_but_last += 1
+                    verdict = "all but last  <- as predicted"
+                else:
+                    other += 1
+                    verdict = "neither"
+                rows.append("  %-11s %-24s %-28s %s" % (
+                    CHAR_NAMES.get(cid, "?"),
+                    " ".join("0x%02X" % b for b in boxes),
+                    " ".join("1" if f else "0" for f in flags),
+                    verdict))
+
+    for r in rows:
+        print(r)
+    print(f"\n  scored {scored}  |  all boxes {all_boxes}, all-but-last "
+          f"{all_but_last}, neither {other}")
+    print(f"  NOT scored: {inapplicable} multi-box windows carry no bit-7 box "
+          f"anywhere, so the hypothesis says nothing about them")
+    if scored < 10:
+        print("\n  THE SAMPLE IS TOO SMALL TO SETTLE ANYTHING. That is itself the"
+              "\n  result: across all sixteen characters the frame records offer"
+              f"\n  only {scored} multi-box windows carrying bit 7, so no amount of"
+              "\n  further ROM reading will decide this. It needs a move whose"
+              "\n  real damage is known independently.")
+    return 0
+
+
 def phases_report(want: int | None) -> int:
     """Print every attack block's phases, keyed the way a live consumer sees it."""
     for cid in sorted(c for c in CHAR_NAMES if c < NUM_ENTRIES):
@@ -1212,6 +1336,11 @@ def main() -> int:
                     help="every attack block's startup / active windows / gaps "
                          "/ recovery, keyed by BLOCK ADDRESS -- which is what a "
                          "live consumer holds (ANIM_FRAME_PTR), never a box id")
+    ap.add_argument("--bit7", action="store_true",
+                    help="census of bit 7 in the move records' +0x08/+0x09, "
+                         "which is NOT damage and clusters where specials and "
+                         "supers live; plus the contiguity prediction that "
+                         "would settle the hit-count question")
     ap.add_argument("--check-phases", action="store_true",
                     help="audit those phases against the published Demitri "
                          "frame data and against _anim_phases; exits non-zero "
@@ -1245,6 +1374,9 @@ def main() -> int:
             if want is None:
                 print(f"error: unknown character {a.char!r}", file=sys.stderr)
                 return 2
+
+    if a.bit7:
+        return bit7_report(want)
 
     if a.phases:
         return phases_report(want)
