@@ -68,6 +68,7 @@
 ]]
 
 local Dev = require 'scripts.dev.harness'
+local AnimBlock = require 'scripts.state.anim-block'
 local MemoryMap = require 'scripts.state.memory-map'
 local Timeline = require 'scripts.dev.timeline'
 local MoveData = require 'scripts.state.move-data'
@@ -77,11 +78,41 @@ local P1 = MemoryMap.P1_BASE
 
 -- Demitri 5LP near, the move with published numbers on both sides of the
 -- question. ROM says 3/3/5 = 11 ticks; the wiki says 4/3/7 = 14.
-local STRENGTHS = { "lp", "mp", "hp" }
+-- `none` IS THE CONTROL, and it is what makes the other three interpretable.
+--
+-- [MEASURED 2026-08-04] On the fixed clock the three strengths land a CONSTANT
+-- +2 above their published totals (16/32/40 against 14/30/38) and a constant +5
+-- above the ROM animation sums (11/27/35). Both hypotheses differ by a constant
+-- 3, so the spacing cannot discriminate them -- all three sets step +16 then +8
+-- -- and the entire question collapses onto that constant.
+--
+-- Which is contaminated, by this probe's own confounds 3 and 5: AIR_STATE flips
+-- some ticks after the UP input (prejump), and a few ticks of input buffering
+-- sit inside every measurement. Neither was ever subtracted, and both are
+-- exactly the shape of a constant.
+--
+-- So measure them. This rep runs the identical rig -- same spacing, same land
+-- gate, same UP hold -- and simply never presses an attack. Its result IS
+-- prejump + buffer, and subtracting it from the other three answers the
+-- question outright:
+--
+--    strength - control == published total   -> a COUNTING CONVENTION,
+--                                               the block is the whole move
+--    strength - control == ROM sum           -> THREE REAL TICKS outside it
+--
+-- Choosing the constant to make one fit would be fitting; measuring it is not.
+local STRENGTHS = { "none", "lp", "mp", "hp" }
 
 Timeline.run{
   name = "attacker_actionable",
-  savestate = "../dev-scripts/savestates/vsavj_p1_demitri.fs",
+  -- ANAKARIS IS THE DISCRIMINATOR, which is why this takes a character.
+  -- His prejump is 3 where the other fourteen are 4
+  -- (scripts/probes/physics/investigate_prejump_sweep.lua). If the residual is
+  -- really prejump, it must follow him DOWN to 3. If it stays 4 it is a
+  -- per-move constant that merely coincided with prejump on Demitri, and the
+  -- verdict below is wrong.
+  savestate = "../dev-scripts/savestates/vsavj_p1_"
+              .. ((os.getenv("VSAV_ROLL_CHAR") or "demitri"):lower()) .. ".fs",
   require = { in_match = true },
   reps = STRENGTHS,
 
@@ -122,19 +153,68 @@ Timeline.run{
     -- come out once the attack has fully released the character.
     { name = "attack_then_jump",
       hold = function(c)
+        -- The CONTROL presses no attack at all: UP from the very first tick, so
+        -- what it measures is prejump plus input buffering and nothing else.
+        if c.rep == "none" then return { "up" } end
         -- 4 ticks of the attack button, then up forever.
         return (c.phase_tick < 4) and { c.rep } or { "up" }
       end,
-      hold_desc = "P1:<rep> for 4 ticks, then UP held",
+      hold_desc = "P1:<rep> for 4 ticks, then UP held (rep 'none': UP only)",
       observe = function(c)
         local o = c.prev or {}
+        local ptr_now = memory.readdword(P1 + P.ANIM_FRAME_PTR)
         local cur = {
           attacking = memory.readbyte(P1 + P.IS_ATTACKING) ~= 0,
           airborne = memory.readbyte(P1 + P.AIR_STATE) ~= 0,
+          ptr = ptr_now,
         }
+        -- DID THE MOVE CHAIN INTO A SECOND ANIMATION BLOCK?
+        --
+        -- `block_end` is captured once, at the attack's first tick, so it
+        -- describes the block the cursor was in THEN. Five of fifteen
+        -- characters chain two blocks inside one attack
+        -- (docs/attack-phases-decoded.md #6a) and for those the figure covers
+        -- only the first -- which shows up as a residual far larger than the
+        -- others rather than as an obvious failure.
+        --
+        -- A chain is a cursor jump that is not the next record.
+        -- ONLY WHILE THE MOVE IS STILL RUNNING. Every move's last tick jumps
+        -- the cursor out of its block, so testing "did the cursor jump" alone
+        -- flags all of them -- it flagged Demitri, who is one of the ten
+        -- characters known NOT to chain.
+        if o.ptr and cur.attacking and o.attacking
+           and ptr_now ~= o.ptr and ptr_now ~= o.ptr + 0x18
+           and c.result.started and not c.result.attack_ended then
+          c.result.chain_hits = (c.result.chain_hits or 0) + 1
+        end
         local r = c.result
         -- Tick 0 of this phase is the input; count from there.
-        if cur.attacking and not r.started then r.started = c.phase_tick end
+        if cur.attacking and not r.started then
+          r.started = c.phase_tick
+          -- THE BLOCK, CAPTURED AT THE ATTACK'S FIRST TICK. This is exactly
+          -- what scripts/state/phase-model.lua would claim at that moment, so
+          -- the reduction below tests the SHIPPING model rather than a
+          -- paraphrase of it.
+          local ptr = memory.readdword(P1 + P.ANIM_FRAME_PTR)
+          local a = AnimBlock.ahead(function(x) return memory.readbyte(x) end,
+                                    ptr, memory.readbyte(P1 + P.ANIM_TIMER))
+          r.block_end = a and a.block_end or nil
+          r.anim = ptr
+        end
+        -- THE DIRECT OBSERVABLE, and it needs no jump at all.
+        --
+        -- IS_ATTACKING going false is "the move is over" read straight off the
+        -- game. The AIR_STATE ground truth below answers a DIFFERENT question
+        -- -- "when does a jump come out" -- which is this plus prejump, and
+        -- prejump is per-character and, for Anakaris, not even a jump (he
+        -- floats, so holding up never flips AIR_STATE the way it does for
+        -- everyone else and his numbers here mean nothing).
+        --
+        -- If `attack_ended - started == block_end` then the animation block IS
+        -- the whole move, with no constant to subtract and nothing assumed.
+        if r.started and not cur.attacking and not r.attack_ended then
+          r.attack_ended = c.phase_tick
+        end
         if cur.airborne and not r.actionable then
           r.actionable = c.phase_tick
         end
@@ -149,24 +229,101 @@ Timeline.run{
       timeout = 400 },
   },
 
-  columns = { "rep", "started", "actionable", "anim_total", "predict_anim",
-              "predict_offset", "verdict" },
+  columns = { "rep", "started", "block_end", "actionable", "residual" },
 
   reduce = function(results, log)
+    -- THE TEST IS PREJUMP-INDEPENDENT, and that is the whole design.
+    --
+    -- The question is whether the published +1 startup / +2 recovery offset is
+    -- a COUNTING CONVENTION or THREE REAL TICKS outside the animation block.
+    -- Measuring "input -> AIR_STATE flip" cannot answer it directly, because
+    -- that span also contains input latency and prejump -- and prejump is
+    -- per-character (4 ticks for 14 of 15, 3 for Anakaris:
+    -- scripts/probes/physics/investigate_prejump_sweep.lua), so subtracting an
+    -- assumed value would settle the question by assumption.
+    --
+    -- So do not subtract it. If the block accounts for the whole move, then
+    --
+    --     residual = actionable - started - block_end
+    --
+    -- is the SAME NUMBER for every move, because everything that is not the
+    -- block is a per-character constant. If instead there are real ticks
+    -- outside the block, the residual varies with the move -- and the published
+    -- data says it would vary, since the offset is +1 on startup and +2 on
+    -- recovery rather than a single figure.
+    --
+    -- CONSTANT residual  -> the block IS the whole lifecycle. Counting
+    --                       convention. block_end may be claimed EXACT.
+    -- VARYING residual   -> real ticks live outside the block, and by how much
+    --                       per move is then the next question.
+    --
+    -- The residual should also EQUAL that character's independently measured
+    -- prejump, which is a cross-check rather than an input.
     log("#")
-    log("# input -> AIR_STATE flip, against the two competing predictions.")
+    log("#   rep   started  block_end  atk_end  commit  delta  actionable")
+    local residuals, control, chained_skipped = {}, nil, 0
+    local direct_n, direct_wrong = 0, 0
     for _, r in ipairs(results) do
-      -- The animation's own total for whichever slot actually came out is not
-      -- knowable here without the slot, so the published Demitri figures are
-      -- used as the reference and stated as such.
-      log(("#   %s: actionable at tick %s"):format(
-        r.rep, tostring(r.actionable)))
+      if r.rep == "none" then
+        control = r.actionable
+        log(("#   %-5s %7s  %9s  %10s  %s")
+          :format(r.rep, "-", "-", tostring(r.actionable), "(control)"))
+      elseif r.started and r.block_end and r.actionable then
+        local res = r.actionable - r.started - r.block_end
+        local commit = r.attack_ended and (r.attack_ended - r.started) or nil
+        local delta  = commit and (commit - r.block_end) or nil
+        if delta then
+          direct_n = direct_n + 1
+          if delta ~= 0 then direct_wrong = direct_wrong + 1 end
+        end
+        log(("#   %-5s %7d  %9d  %7s  %6s  %5s  %d")
+          :format(r.rep, r.started, r.block_end, tostring(r.attack_ended),
+                  tostring(commit), tostring(delta), r.actionable))
+        if (r.chain_hits or 0) > 0 then
+          -- NOT scored. block_end describes the first block only, so the
+          -- residual here is prejump PLUS whatever the second block ran for --
+          -- a different quantity, not a worse measurement of this one.
+          log(("#         chained: %d mid-move cursor jump(s)")
+            :format(r.chain_hits))
+          chained_skipped = chained_skipped + 1
+        else
+          residuals[#residuals + 1] = res
+        end
+      else
+        log(("#   %-5s INCOMPLETE (started=%s block_end=%s actionable=%s)")
+          :format(r.rep, tostring(r.started), tostring(r.block_end),
+                  tostring(r.actionable)))
+      end
     end
-    log("#")
-    log("# Demitri, published (far variants): 5LP 4/3/7 = 14, 5MP 7/3/20 = 30,")
-    log("# 5HP 9/3/26 = 38.  ROM animation sums: 11, 27, 35 -- each exactly 3")
-    log("# less. If the measured value tracks the ROM sum the offset is a")
-    log("# counting convention; if it tracks the published total there are 3")
-    log("# real ticks outside the animation block.")
+
+    local lo, hi = nil, nil
+    for _, v in ipairs(residuals) do
+      if not lo or v < lo then lo = v end
+      if not hi or v > hi then hi = v end
+    end
+    log(("# residual: %d sample(s) scored, %d skipped as CHAINED, range %s..%s")
+      :format(#residuals, chained_skipped, tostring(lo), tostring(hi)))
+    if control then
+      log(("# control (UP only, no attack): %d ticks -- includes the jump's own "
+           .. "input delivery, which the attack reps have already paid")
+        :format(control))
+    end
+    log(("# DIRECT (no jump, no prejump): %d move(s), %d where "
+         .. "IS_ATTACKING's own run != block_end")
+      :format(direct_n, direct_wrong))
+    if direct_n > 0 and direct_wrong == 0 then
+      log("# -> the animation block IS the whole move, measured against one "
+          .. "observable with nothing subtracted.")
+    end
+    if lo and hi and lo == hi then
+      log(("# VERDICT: residual is CONSTANT at %d -- the animation block "
+           .. "accounts for the whole move, and the published offset is a "
+           .. "counting convention."):format(lo))
+    elseif lo and hi then
+      log(("# VERDICT: residual VARIES (%d..%d) -- ticks exist outside the "
+           .. "block, and how many depends on the move."):format(lo, hi))
+    end
+    return { residuals = residuals, lo = lo, hi = hi, control = control }
   end,
+
 }
