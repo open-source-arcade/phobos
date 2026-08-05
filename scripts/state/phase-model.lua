@@ -175,7 +175,16 @@ local function pushback_remaining(s)
   local i = s.pushback
   if type(i) ~= "number" or i < 0 then return nil end
   local left = #curve - i
-  if left <= 0 then return nil end
+  -- 0 IS AN ANSWER HERE, and it is the one Phase 30 settled: the defender
+  -- becomes actionable EXACTLY when the curve is exhausted, so at index ==
+  -- length they are free on this tick and the honest remainder is zero.
+  --
+  -- This returned nil there at first, collapsing "free now" into "cannot say"
+  -- -- and a live run caught it as 1 walking tick of 20 disagreeing. Elsewhere
+  -- in this model 0 is banned as a length because a zero-length LANE reads as
+  -- "free next tick"; that rule is about lanes, and the caller below skips
+  -- drawing one. It is not a reason to lie about the count.
+  if left < 0 then return nil end
   return left
 end
 
@@ -363,7 +372,11 @@ function PhaseModel.lanes(s, read_byte)
     local pb = pushback_remaining(s)
     if pb then
       -- Walking: exact, running now, and per Phase 30 this IS time-to-actionable.
-      add(lane(PhaseModel.KIND.pushback, "pushback", pb, { exact = true }))
+      -- A zero-length lane is not drawn -- it would read as "free next tick"
+      -- when the truth is "free now" -- but the CLAIM is still made.
+      if pb > 0 then
+        add(lane(PhaseModel.KIND.pushback, "pushback", pb, { exact = true }))
+      end
       out.actionable = { frames = pb, exact = true }
     elseif curve then
       -- Pinned: the whole curve is ahead, and it starts when hit-freeze ends.

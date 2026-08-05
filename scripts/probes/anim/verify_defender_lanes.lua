@@ -16,11 +16,23 @@
   NOTHING before the hit lands. "There were lanes during blockstun" is worth
   nothing on its own -- a feed emitting one fixed lane per tick would pass it.
 
-  WHAT IS DELIBERATELY NOT ASSERTED: any time-to-actionable figure. The gap
-  after the pushback curve is measured 20/30/38 for one character and its
-  encoding is unknown, so phase-model.lua withholds it by rule 4. This probe
-  asserts the WITHHOLDING -- demanding a number everywhere is how a wrong one
-  gets added to make a test pass, and it already had.
+  THE TWO BRANCHES ARE SCORED SEPARATELY, because they promise different things
+  and averaging them would hide either one failing:
+
+    WALKING (+0x006 == 2)  time-to-actionable == #curve - index, and EXACT.
+                           Phase 30: the defender is actionable exactly when the
+                           pushback curve is exhausted.
+    PINNED  (+0x006 == 0)  the index sits at the full curve length while
+                           HITFREEZE_TIMER counts down. A figure may be offered
+                           (freeze + curve) but NOTHING may be claimed exact --
+                           claiming it overstates by up to +7 (Phase 31).
+
+  THIS PROBE USED TO ASSERT THE OPPOSITE, and that is worth knowing if you are
+  reading an older log. It required `actionable_claims == 0` and `gap_seen > 0`
+  -- i.e. it demanded the model publish NO defender countdown and DO draw a
+  `then a gap` lane for a supposed unencoded 20/30/38-tick wait after the curve.
+  That wait does not exist (Phase 30; the figure came off a stream firing
+  ~1.937x per logic tick), so both checks were pinning a defect in place.
 
   THIS IS ALSO THE ONLY ROLE WITH CONCURRENT LANES. `reaction`, `pushback` and
   `blockstun` all start at tick 0, so it is the only capture that exercises the
@@ -35,23 +47,28 @@
       --lua scripts/probes/anim/verify_defender_lanes.lua \
       --log defender_lanes-morrigan.log --marker DEFENDER_DONE --timeout 300
 
-  PASS, all six:
+  PASS, all seven:
     * at least 20 genuinely neutral ticks observed on P1;
     * 0 lanes across every one of them;
     * at least 10 ticks observed in the reacting role (the hit landed at all);
     * `pushback` appears and its value DECREASES, never grows;
-    * the unencoded gap lane is drawn;
-    * `actionable` is nil on every reacting tick.
+    * the `then a gap` lane is GONE, 0 ticks;
+    * the curve actually WALKED at some point -- without this every check below
+      is vacuous and reads exactly like success;
+    * while walking, the figure equals `#curve - index` and is exact on EVERY
+      tick; while pinned, nothing is claimed exact.
 
-  FAIL LOOKS LIKE: any lane during the neutral approach; 0 reacting ticks, which
-  reads exactly like success; a pushback figure that GROWS (the index ascends --
-  reading it as a countdown is the bug); or any actionable figure for a defender.
+  FAIL LOOKS LIKE: any lane during the neutral approach; 0 reacting ticks or 0
+  walking ticks, both of which read exactly like success; a pushback figure that
+  GROWS (the index ascends -- reading it as a countdown is the bug); a walking
+  tick whose figure is not the curve remainder; or an exact claim while pinned.
 ]]
 local Dev        = require 'scripts.dev.harness'
 local MemoryMap  = require 'scripts.state.memory-map'
 local Feed       = require 'scripts.state.phase-feed'
 local PhaseModel = require 'scripts.state.phase-model'
 local Strip      = require 'scripts.ui.phase-strip'
+local MoveData   = require 'scripts.state.move-data'
 
 local want = (os.getenv("VSAV_ROLL_CHAR") or "morrigan"):lower()
 local slug = want:gsub("[^%w_]", "")
@@ -131,6 +148,13 @@ local function observe()
     blockstun  = byname["blockstun"],
     has_gap    = present["then a gap"] or false,
     actionable = m.actionable and m.actionable.frames or nil,
+    act_exact  = m.actionable and m.actionable.exact or false,
+    -- Is the pushback curve actually ADVANCING this tick? The model's own gate,
+    -- so the probe scores each tick against the branch that produced it rather
+    -- than against an average of the two.
+    walking    = PhaseModel.walking(Feed.observe(P1)),
+    idx        = memory.readword(P1 + P.PUSHBACK_TIMER),
+    strength   = memory.readbyte(P1 + P.MOVE_STRENGTH_RECEIVED),
     role       = m.role,
     rows       = (function()
       local g = Strip.layout(got, Strip.filters)
@@ -202,31 +226,63 @@ end
 
 local reacting, pushback_seen, blockstun_seen, gap_seen = 0, 0, 0, 0
 local actionable_claims, pushback_grew, max_rows = 0, 0, 0
-local prev_pb = nil
+local walk_ticks, walk_exact, walk_wrong = 0, 0, 0
+local pinned_ticks, pinned_exact_claims = 0, 0
+local first_walk_bad = nil
+local prev_pb, prev_idx = nil, nil
 for _, s in ipairs(seen) do
   if s.role == "reacting" then
     reacting = reacting + 1
     if s.rows > max_rows then max_rows = s.rows end
     if s.pushback then
       pushback_seen = pushback_seen + 1
-      -- THE INDEX ASCENDS, so the REMAINDER must shrink. A figure that grows as
-      -- the curve runs out is the bug, and it is invisible in a total.
-      if prev_pb and s.pushback > prev_pb then pushback_grew = pushback_grew + 1 end
+      -- THE INDEX ASCENDS, so the REMAINDER must shrink -- WITHIN ONE HIT.
+      -- A fresh hit resets the index (0x018828 `clr.w 0x164(a1)` at hit
+      -- registration), so the remainder legitimately jumps back to the full
+      -- curve. A live run flagged exactly that as a bug when a second hit
+      -- landed; scoring it would have made the check demand the game not hit
+      -- twice.
+      local reset = prev_idx and s.idx < prev_idx
+      if prev_pb and not reset and s.pushback > prev_pb then
+        pushback_grew = pushback_grew + 1
+      end
       prev_pb = s.pushback
+      prev_idx = s.idx
     else
-      prev_pb = nil
+      prev_pb, prev_idx = nil, nil
     end
     if s.blockstun then blockstun_seen = blockstun_seen + 1 end
     if s.has_gap then gap_seen = gap_seen + 1 end
-    if s.actionable ~= nil then actionable_claims = actionable_claims + 1 end
+
+    -- THE TWO BRANCHES ARE SCORED SEPARATELY, because they make different
+    -- promises and averaging them would hide either one failing.
+    local curve = MoveData.pushback_curves and MoveData.pushback_curves[s.strength]
+    if s.walking then
+      walk_ticks = walk_ticks + 1
+      if s.act_exact and curve and s.actionable == (#curve - s.idx) then
+        walk_exact = walk_exact + 1
+      else
+        walk_wrong = walk_wrong + 1
+        if not first_walk_bad then
+          first_walk_bad = ("idx %d curve %s claimed %s exact=%s")
+            :format(s.idx, curve and #curve or -1, tostring(s.actionable),
+                    tostring(s.act_exact))
+        end
+      end
+    else
+      pinned_ticks = pinned_ticks + 1
+      -- Pinned must never claim EXACT. The figure itself may be offered.
+      if s.act_exact then pinned_exact_claims = pinned_exact_claims + 1 end
+    end
   end
 end
 
 log(("neutral %d ticks / %d lanes | reacting %d ticks: pushback %d, "
-     .. "blockstun %d, gap %d, actionable claims %d, pushback grew %d, "
-     .. "max strip rows %d")
+     .. "blockstun %d, gap %d, pushback grew %d, max strip rows %d | "
+     .. "WALKING %d ticks (%d exact, %d wrong), PINNED %d ticks (%d claimed exact)")
     :format(neutral_ticks, neutral_lanes, reacting, pushback_seen,
-            blockstun_seen, gap_seen, actionable_claims, pushback_grew, max_rows))
+            blockstun_seen, gap_seen, pushback_grew, max_rows,
+            walk_ticks, walk_exact, walk_wrong, pinned_ticks, pinned_exact_claims))
 
 Dev.check(run, neutral_ticks >= 20,
   ("observed at least 20 genuinely neutral ticks (got %d) -- the control has to "
@@ -245,15 +301,27 @@ Dev.check(run, pushback_seen > 0 and pushback_grew == 0,
    .. "PUSHBACK_TIMER ascends, so a remainder that grows is the bug")
     :format(pushback_seen, pushback_grew))
 
-Dev.check(run, gap_seen > 0,
-  ("the unencoded gap lane was drawn (%d ticks) -- it is a hedge, not an "
-   .. "absence, and dropping it would hide the model's own"):format(gap_seen))
+Dev.check(run, gap_seen == 0,
+  ("the phantom `then a gap` lane is GONE (%d ticks still drew it) -- Phase 30 "
+   .. "settled that there is no wait after the curve; this check used to assert "
+   .. "the opposite"):format(gap_seen))
 
-Dev.check(run, actionable_claims == 0,
-  ("NO time-to-actionable was claimed for the defender (%d claims) -- the "
-   .. "post-curve gap is 20 to 38 ticks and unencoded, so a total omitting it "
-   .. "would be wrong by most of the answer, in the dangerous direction")
-    :format(actionable_claims))
+Dev.check(run, walk_ticks > 0,
+  ("the curve actually WALKED at some point (%d ticks) -- if it never does, "
+   .. "every check below is vacuous and reads exactly like success")
+    :format(walk_ticks))
+
+Dev.check(run, walk_wrong == 0,
+  ("while walking, time-to-actionable == #curve - index and is EXACT on every "
+   .. "tick (%d of %d wrong)%s -- Phase 30: the defender is actionable exactly "
+   .. "when the curve is exhausted")
+    :format(walk_wrong, walk_ticks,
+            first_walk_bad and ("; first: " .. first_walk_bad) or ""))
+
+Dev.check(run, pinned_exact_claims == 0,
+  ("while PINNED, nothing was claimed exact (%d of %d ticks did) -- the index "
+   .. "sits at the full curve length before the walk starts, and claiming it "
+   .. "overstates by up to +7"):format(pinned_exact_claims, pinned_ticks))
 
 -- ---------------------------------------------------------------------
 -- Hold the frame, so the multi-row strip can be photographed

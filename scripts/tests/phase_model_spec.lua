@@ -218,8 +218,26 @@ H.test("phase-model: the pushback remainder is a derivation, not an estimate",
       "at the start of the curve, all of it is ahead")
     H.assert.eq(PhaseModel.pushback_remaining(stunned{ pushback = 13 }), 7,
       "20 - 13")
-    H.assert.eq(PhaseModel.pushback_remaining(stunned{ pushback = 20 }), nil,
-      "past the end there is no remainder, and 0 would read as 'free next tick'")
+    -- EXHAUSTION IS 0, NOT nil, and the distinction is the whole of Phase 30:
+    -- the defender is actionable EXACTLY when the curve runs out, so at index
+    -- == length they are free on this tick. Returning nil there collapses
+    -- "free now" into "cannot say", and a live run caught it as one walking
+    -- tick of twenty disagreeing.
+    H.assert.eq(PhaseModel.pushback_remaining(stunned{ pushback = 20 }), 0,
+      "index == length: free NOW, and 0 says so")
+    H.assert.eq(PhaseModel.pushback_remaining(stunned{ pushback = 25 }), nil,
+      "past the end entirely is 'cannot say', which is a different thing")
+  end)
+
+H.test("phase-model: a zero-length pushback lane is not DRAWN, but is claimed",
+  function()
+    -- 0 is banned as a lane length everywhere in this model, because a
+    -- zero-width bar reads as "free next tick" when the truth is "free now".
+    -- That rule is about lanes; it is not a reason to withhold the count.
+    local o = PhaseModel.lanes(stunned{ pushback = 20 })
+    H.assert.eq(by_label(o, "pushback"), nil, "no zero-length bar")
+    H.assert.eq(o.actionable.frames, 0, "but the claim is made: free now")
+    H.assert.eq(o.actionable.exact, true, "and it is exact")
   end)
 
 H.test("phase-model: reading the pushback index as a COUNTDOWN is the bug",
