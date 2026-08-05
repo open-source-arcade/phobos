@@ -266,11 +266,25 @@ return {
   --   Player.PUSHBACK_TIMER (0x164), and the run ENDS at the
   --   first NEGATIVE byte (the `bmi` at 0x027E04).
   --
-  -- So remaining pushback frames = #curve - current index. That is
-  -- a derivation, not an estimate -- unlike the gap between the
-  -- curve ending and the defender actually becoming actionable,
-  -- which is measured (20/30/38) and whose encoding is UNKNOWN.
-  -- Keep the two apart wherever they are displayed.
+  -- So remaining pushback frames = #curve - current index.
+  --
+  -- AND THAT IS THE WHOLE ANSWER. This comment used to warn about
+  -- a further gap between the curve ending and the defender
+  -- becoming actionable, 'measured (20/30/38), encoding UNKNOWN'.
+  -- THERE IS NO SUCH GAP. docs/move-record-notes.md Phase 30
+  -- settled it: the defender becomes actionable EXACTLY when the
+  -- curve is exhausted, confirmed at the last stunned tick as
+  -- index 11/16/20 against curve lengths 11/16/20, then 6/6
+  -- across two defenders. The 20/30/38 figure was an artefact of
+  -- the doubled clock (Phase 23) and should never have existed.
+  -- Retracted here rather than deleted, because it sent a later
+  -- session hunting a ROM encoding for a quantity that is not real.
+  --
+  -- ONE REAL CAVEAT REMAINS, and it is about WHEN not whether:
+  -- the index sits PINNED at the full curve length until blockstun
+  -- is nearly over, so `#curve - index` is exact only once the walk
+  -- has started and must be withheld before that (Phase 31 measured
+  -- +7 of overstatement from claiming it early).
   pushback_curves = {
     [0] = { 4, 4, 4, 4, 3, 3, 3, 2, 1, 1, 1 },   -- 11 frames
     [1] = { 3, 4, 4, 4, 5, 6, 6, 5, 4, 3, 2, 1, 1, 1, 1, 1 },   -- 16 frames
