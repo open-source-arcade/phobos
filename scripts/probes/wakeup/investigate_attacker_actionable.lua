@@ -44,9 +44,27 @@
   neither means the model is wrong in a way neither explanation covers, which
   is the most useful outcome of the three.
 
-      lemalta test --lua scripts/probes/wakeup/investigate_attacker_actionable.lua \
-        --log investigate_attacker_actionable.log \
+      lemalta test --alongside \
+        --lua scripts/probes/wakeup/investigate_attacker_actionable.lua \
+        --log attacker_actionable.log \
         --marker ATTACKER_ACTIONABLE_DONE --timeout 300
+
+  THE LOG NAME IS `attacker_actionable.log`, NOT the script's own name. It is
+  derived by `Timeline.run{name = "attacker_actionable"}` below, and lemalta
+  POLLS whatever `--log` says -- so a mismatch is a zero-byte file and a full
+  timeout with no error. This exact probe lost a run to this exact mismatch
+  once already (docs/move-record-notes.md, "Process note"); the header said the
+  script's name and the body derives the take's.
+
+  ITS CLOCK IS SOUND AGAIN, and that is why this is worth re-running.
+  `[MEASURED 2026-08-04]` Phase 23 found the tick stream firing ~1.937 times per
+  logic tick, which roughly DOUBLED every duration measured through it --
+  including this probe's, whose numbers are recorded as provisional for that
+  reason. `Timeline.run` subscribes to `frameskip.get_current_frame_frameskip_
+  data()`, and `verify_recorder_ticks.lua` now scores that service 60 ticks over
+  60 steps at speed 0 and 80 over 60 at turbo (1.333), counter span matching in
+  both. The turbo leg is the one that can fail -- speed 0 cannot, since one
+  frame is one tick there -- and it passes.
 ]]
 
 local Dev = require 'scripts.dev.harness'
