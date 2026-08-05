@@ -191,6 +191,63 @@ Full detail in `docs/measurement.md`. The five that catch the most:
 Mark every claim `[ROM]` / `[MEASURED]` / `[OBSERVED]` / `[OPEN]`, and record
 dead ends — an unrecorded dead end gets rediscovered at full price.
 
+## What actually works, by kind of test
+
+Pick the row that matches what you are checking. Each of these was paid for at
+least once; the **failure mode** column is what it looked like at the time,
+which is always more useful than the rule.
+
+| you are checking | use | the failure mode it hides |
+|---|---|---|
+| pure Lua logic | a spec in `scripts/tests/`, then **perturb it and watch it fail** | a check that cannot fail reads exactly like a passing one |
+| a rule about live game state | a probe through `lemalta test --alongside` | offline specs pass while nothing is wired |
+| anything DRAWN | a probe **plus a photograph** | geometry can be perfectly correct in 0..1 and off the edge in pixels |
+| a ROM / static claim | a scan **validated against a control with an independently-known count** | a scan that finds little is indistinguishable from a scan that looks wrong |
+| anything timed | sample on the TICK clock, via `scripts/dev/recorder.lua` | a frame is one to two ticks; every duration comes out ~2× |
+
+### Live probes
+
+- **Never invent joypad key names.** `Dev.begin` discovers them; use
+  `local function key(n) return (KEYS and KEYS[n]) or n end` against `run.keys`.
+  A probe that pressed `"hp P2"` ran to completion, passed its neutral control,
+  and reported zero exchanges — `joypad.set` had pressed *nothing* for 180
+  frames. Copy the input driving from a probe that demonstrably lands its hits
+  (`verify_defender_lanes.lua`) so a failure is attributable to the model.
+- **Every live probe needs a non-vacuity check.** "At least N ticks where the
+  thing happened" — because 0 passes every downstream check by saying nothing,
+  and that is what a probe pressing nothing looks like. It is the check that
+  caught the above.
+- **Run it twice and expect identical output.** Two runs of the same code
+  disagreeing is the cheapest check there is.
+- **The rig must be empty first.** `lemalta status`. A second instance stalls
+  inside `Dev.begin`'s settle and looks exactly like a hang in your probe.
+
+### Anything drawn on screen
+
+- **`lemalta --display :3 screenshot --which canvas <path>`.** `--which game` is
+  the DEFAULT and **does not composite the hires overlay** — three captures came
+  back as bare game frames while the probe reported 65 healthy draws, which
+  reads exactly like a broken overlay. `--which any` resolves back to the game
+  window and is no better. Shots land in `~/Documents/screencaps4claude/`.
+- **A short run cannot be photographed.** ~180 frames at speed 0 is about three
+  seconds; no `sleep` can be timed against it. Gate a `VSAV_HOLD` env var that
+  lengthens the run *and* acts more often, so a capture lands on a live moment
+  rather than the gap between two.
+- **Harnesses pin `game_speed` to 0, so there is no frameskip.** Anything about
+  skipped ticks cannot be observed in a probe capture at all.
+- **Keep the string-building pure and specced.** `PhaseStrip.advantage_text` is
+  a function so a width bug is catchable offline: a spec sweeping every
+  two-digit form caught `ADV P2 ~-99` at 121px on a 117px surface, before a
+  pixel was drawn.
+
+### The layer/tick race, which will make a good check flaky
+
+A gui layer and the tick hook run on different cadences. On a frame where the
+layer does not fire, whatever the drawing recorded lags the model by one tick.
+Measured: 64 of 65 matched, 1 lagged. **Allow exactly one tick and fail on
+anything else** — that still catches a surface computing its own figure, which
+is the thing worth catching, without training the reader to ignore a red line.
+
 ## While writing code
 
 - **Don't restate authoritative data.** `scripts/utilities/game_memory.lua` owns
