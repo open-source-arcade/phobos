@@ -15,13 +15,28 @@ local exposed_deltas_p2 = {}
 
 -- ticker:getValue() is like emu.framecount() for logical frames (ticks)
 local ticker = Reactive.Signal.new(0)
--- framer updates at same time as ticker
--- but on skipped ticks, framer will send a duplicate frame value
--- ex: 1,2,3,3,4 ...
+-- framer counts DRAWN frames. It repeats its last value on the tick AFTER a
+-- skipped one -- ex: 1,2,3,3,4 -- which is `emu.framecount`'s own cadence,
+-- because a skipped tick and its successor share one emulated video frame.
+--
+-- IT IS DRIVEN BY THE GAME'S OWN DRAWN-FRAME COUNTER (0xFF80B4), not by a rule
+-- of ours. See the subscription below for why that matters.
 local framer = Reactive.Signal.new(0)
--- cycler updates at the same time as ticker
--- it gives turbo cycle: 0,1,2 are drawn ticks, 3 is skipped tick
+-- cycler is `LOGICAL_FRAME_COUNTER % 4`: a POSITION in the 32-tick frameskip
+-- cycle, nothing more.
+--
+-- IT DOES NOT SAY WHICH TICK IS SKIPPED, and it used to claim it did -- the
+-- comment here read "0,1,2 are drawn ticks, 3 is skipped", which is wrong at
+-- every one of the 16 speeds: the ROM's pattern for speed 8 (0x22222222) skips
+-- residue **1**, and residue 3 is drawn always. Ask
+-- `scripts/state/frameskip.lua` (decoded from ROM, ROM-audited, specced) if you
+-- want to know whether a tick is drawn; ask this only where you are in the
+-- cycle. Only meaningful at all when the period happens to be 4.
 local cycler = Reactive.Signal.new(nil)
+
+-- Last seen 0xFF80B4. nil until the first emission, which is why the advance
+-- test below treats nil as "advance": the first tick we see is a frame.
+local last_afc = nil
 
 local pluckDeltaSubject = Reactive.delta
 
@@ -31,15 +46,44 @@ local pluckDeltaSubject = Reactive.delta
 -- known_tick, known_frame, known_cycle: tick/frame/cycle from same tick
 --   these can be obtained from ticker, framer, cycler
 -- output the frame associated to target_tick
+--
+-- [OPEN] EXACT ONLY AT game_speed 8, AND IT CANNOT BE FIXED IN PLACE.
+--
+-- It hardcodes 4 ticks : 3 frames and "hold when entering cycle 2", which is
+-- speed 8's pattern (0x22222222 -- one skip per 4) and no other's. At speed 0
+-- nothing is skipped and this still drops a frame every cycle; at 14/15 half
+-- the ticks are skipped and this models a quarter.
+--
+-- THE SIGNATURE IS WHY IT CANNOT SIMPLY CONSULT scripts/state/frameskip.lua:
+-- that needs `counter % 32` and a game_speed, and `known_cycle` is `counter %
+-- 4` -- lossy, and the speed is not passed at all. Making this correct means
+-- changing what the event records store (a logical-frame counter instead of a
+-- mod-4 cycle), which is a wider change than the clock fix this comment
+-- accompanies.
+--
+-- Its one caller (playerStateService's dash-attack-cancel HUD) takes a
+-- DIFFERENCE between two ticks a few apart from one reference, so the error
+-- partly cancels and the surface is a training readout rather than a published
+-- figure. That is why this is documented rather than urgent -- but it is wrong,
+-- and it should not be reused anywhere new until the signature changes.
 local function get_frame_from_tick(target_tick, known_tick, known_frame,
     known_cycle)
     local tick_delta = known_tick - target_tick
     -- WLOG known_tick >= target_tick.
     if tick_delta < 0 then
-        local base_tick = known_tick + 4 * (math.ceil(tick_delta / 4))
-        local base_frame = known_frame + 3 * (math.ceil(tick_delta / 4))
+        -- The target is AHEAD of the reference, so step the reference FORWARD
+        -- in whole 4-tick cycles (which preserves `known_cycle`) until it is at
+        -- or past the target; the normal path below then walks back to it.
+        --
+        -- THIS BRANCH USED TO RECURSE FOREVER. It read
+        -- `known_tick + 4 * math.ceil(tick_delta / 4)` with tick_delta already
+        -- NEGATIVE, so it moved the reference further from a future target and
+        -- recursed with a larger-magnitude negative delta. Unreachable today --
+        -- playerStateService only ever asks about past ticks -- but it is a
+        -- hang, not a wrong answer, so it is worth not leaving armed.
+        local steps = math.ceil(-tick_delta / 4)
         return get_frame_from_tick(target_tick,
-            base_tick, base_frame, known_cycle)
+            known_tick + 4 * steps, known_frame + 3 * steps, known_cycle)
     end
     -- first get frame of greatest tick <= target tick
     -- (with cycle same as starting cycle)
@@ -145,15 +189,41 @@ local rawStateServiceModule = {
             local tick = ticker:getValue()+1
             local cycle = math.fmod(foo.calculated_frameskip_index, 4)
             local frame = framer:getValue()
-            if cycle ~= 2 then
+
+            -- ADVANCE ON THE GAME'S OWN DRAWN-FRAME COUNTER, not on a rule.
+            --
+            -- This used to be `if cycle ~= 2 then frame = frame+1 end`. That is
+            -- right for ONE speed and wrong for the other fifteen, because it
+            -- hardcodes a period-4 cycle with exactly one skip in it:
+            --
+            --   * speed 0 skips NOTHING (PATTERNS[0] = 0x00000000) and the rule
+            --     still dropped every 4th frame -- 25% of them, inventing a
+            --     frameskip that does not exist;
+            --   * speeds 14/15 skip 16 of 32 and the rule modelled 8;
+            --   * skipping is gated on "in active battle" (0xFF812D), so on the
+            --     character-select screen -- where this stream still runs --
+            --     nothing is ever skipped and it dropped frames anyway.
+            --
+            -- The tabulated flags below were CORRECT and simply unused; the
+            -- residue was standing in for `last_frame_was_skipped`:
+            --   cycle | next_frame_will_be_skipped | last_frame_was_skipped
+            --     0   | false                      | false
+            --     1   | TRUE  (i.e. THIS tick is)  | false
+            --     2   | false                      | TRUE
+            --     3   | false                      | false
+            --
+            -- Rather than swap in that flag, take the counter it derives from.
+            -- `animation_frame_counter` IS 0xFF80B4, the byte the game itself
+            -- increments only on a drawn frame, and it was already in this
+            -- emission and never read. Watching it change cannot drift from the
+            -- game, needs no pattern decode, is correct at all 16 speeds and
+            -- outside battle, and is wrap-safe -- an inequality test does not
+            -- care that the byte rolls over at 255.
+            local afc = foo.animation_frame_counter
+            if last_afc == nil or afc ~= last_afc then
                 frame = frame+1
             end
-            -- ^ The cycle numbers correspond to the frameskip flags
-            --   exposed by the frameskip service in the following way:
-            -- 0 false false
-            -- 1 true false
-            -- 2 false true
-            -- 3 false false
+            last_afc = afc
 
             globals.modules.dummy_state_service_updater(cycle, frame, tick)
 
@@ -168,10 +238,13 @@ local rawStateServiceModule = {
   ["p2_state"] = exposed_deltas_p2,
   -- counts logical frames (ticks)
   ["ticker"] = ticker,
-  -- counts animation frames, updates on same ticks as emu.framecount
-  -- will repeat last value on the skipped tick
+  -- counts DRAWN frames, on the same cadence as emu.framecount. Repeats its
+  -- last value on the tick AFTER a skipped one -- not on the skipped tick
+  -- itself, which is what this comment used to say. Driven by 0xFF80B4.
   ["framer"] = framer,
-  -- counts mod 4 turbo cycle (intended for use on turbo 3)
+  -- POSITION in the frameskip cycle (LOGICAL_FRAME_COUNTER % 4). Says nothing
+  -- about which tick is drawn -- use scripts/state/frameskip.lua for that.
+  -- Only meaningful when the period is actually 4.
   ["cycler"] = cycler,
   -- compute past frame a tick landed on, given a reference triple:
   -- tick+frame+cycle from the same tick
