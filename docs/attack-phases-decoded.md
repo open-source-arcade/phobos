@@ -367,6 +367,44 @@ publishes and *then* advances, so the newest publication described the previous
 tick. One `Feed.publish()` after the loop fixed it. A stale read and a wrong
 model are indistinguishable in a screenshot; check the publication order first.
 
+### 6e. The reacting role, live and photographed `[MEASURED 2026-08-04]`
+
+`scripts/probes/anim/verify_defender_lanes.lua`, Morrigan, 7/7:
+
+```
+neutral 50 ticks / 0 lanes | reacting 34 ticks: pushback 31, blockstun 0,
+gap 33, actionable claims 0, pushback grew 0, max strip rows 2
+```
+
+The role that had rules but no wiring check. The specific bug it was written to
+catch is that `PUSHBACK_TIMER` (+0x164) is a **word** — read as a byte it
+returns the high half, almost the whole curve reads 0, every offline spec still
+passes and the panel quietly draws one lane instead of three. It reads
+correctly: the remainder appeared on 31 ticks and **never grew**, which is the
+discriminating check because the index *ascends*.
+
+`blockstun 0` is not a gap: P1 was hit, not blocking. The blocking branch is
+still unexercised live.
+
+**The withholding is asserted, not just permitted.** Zero time-to-actionable
+claims across every reacting tick — demanding a number everywhere is how a wrong
+one gets added to make a test pass, and it already had once.
+
+**This is the only role with CONCURRENT lanes**, so it is the only capture that
+exercises the strip's row packing — `max strip rows 2`, photographed at
+`~/Documents/screencaps4claude/strip-defender.png`: pink `reaction` on row 0,
+teal `pushback` on row 1, the grey gap as a mark.
+
+Two probe bugs it found, both of the same family and neither a model fault:
+
+- **`byname[label] ~= nil` asks "does it have a LENGTH", not "is it present".**
+  The gap lane is always present and never has a length, so it reported missing
+  on all 34 ticks. The binding documents this exactly — a lane with no length
+  reports none, because a zero would read as "over already".
+- **A bare probe must call `Strip.attach()`.** The strip is a gui *layer*; the
+  panel reads the publication. The first photograph showed a correct panel and
+  no strip at all.
+
 ### 6d. What must be predicted, and how wrong it can be
 
 Asked directly, and worth answering precisely because the strip's default no
@@ -458,7 +496,7 @@ The two hidden characters are a separate last pass, as everywhere else here.
 
 0. ~~**Make the attack view legible**~~ — **DONE** (§6c). What is left of it:
    photograph the **reacting** role, which no hold-rig drives yet, and which is
-   the same missing run as Phase 2 of the plan.
+   **DONE** -- see 6e.
 1. **Find out why five characters fail `verify_phase_lanes`** (§6a). Start with
    Aulbath: dump span-against-truth per tick and see whether the disagreement is
    confined to his second animation block. This is the largest open item and it

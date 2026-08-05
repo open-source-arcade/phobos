@@ -83,6 +83,13 @@ local P = MemoryMap.Player
 local p2_toward = (memory.readword(P2 + P.X_POS) > memory.readword(P1 + P.X_POS))
                   and 4 or 6
 
+-- THE STRIP NORMALLY RIDES ON register-start's HOOKS, and a bare probe has
+-- none. Without this the feed still publishes and the ImGui panel still fills
+-- in -- the first photograph of this run showed exactly that, a correct panel
+-- and no strip -- because the panel reads the publication while the strip is a
+-- gui LAYER that has to be attached.
+Strip.attach()
+
 -- LIVE FRAMES, not a rollout: this run is also photographed, and a rollout
 -- never draws.
 local function step(set)
@@ -94,11 +101,22 @@ end
 local seen = {}
 local function observe()
   local got = vsav.publishedlanes(0, 8)
-  local labels, byname = {}, {}
+  -- TWO MAPS, AND THE SECOND ONE IS THE POINT.
+  --
+  -- `byname` holds each lane's FRAMES, and a lane with no length reports none --
+  -- the binding says so explicitly, because a zero would read as "over already"
+  -- instead of "not knowable". So `byname[x] ~= nil` asks "does x have a
+  -- length", NOT "is x present".
+  --
+  -- The gap lane is exactly the case where those differ: it is always present
+  -- and never has a length. Testing it through `byname` reported it missing on
+  -- all 34 reacting ticks and failed a check that was measuring the probe.
+  local labels, byname, present = {}, {}, {}
   if got then
     for _, l in ipairs(got.lanes) do
       labels[#labels + 1] = l.label
       byname[l.label] = l.frames
+      present[l.label] = true
     end
   end
   local m = PhaseModel.lanes(Feed.observe(P1),
@@ -111,7 +129,7 @@ local function observe()
     labels     = table.concat(labels, "+"),
     pushback   = byname["pushback"],
     blockstun  = byname["blockstun"],
-    has_gap    = byname["then a gap"] ~= nil,
+    has_gap    = present["then a gap"] or false,
     actionable = m.actionable and m.actionable.frames or nil,
     role       = m.role,
     rows       = (function()
@@ -133,10 +151,34 @@ log(("# neutral done, %d ticks"):format(#seen))
 -- role and both are worth seeing, but holding back would bias which.
 for _ = 1, 40 do step{ [key("P2 " .. (p2_toward == 4 and "Left" or "Right"))] = true }; observe() end
 log(("# approach done, %d ticks"):format(#seen))
+-- WHERE THE HOLD HAPPENS, when VSAV_HOLD is set: at a REACTING tick with more
+-- than one row, not at the end of the run.
+--
+-- Holding after the loops captured a NEUTRAL frame -- by tick 180 P1 has long
+-- recovered, so the strip correctly published nothing and the photograph showed
+-- an empty screen. The reacting stretch is about 34 ticks in the middle, and it
+-- is the only part worth a picture.
+--
+-- Enough ticks are collected first that the checks below still have something
+-- to score: breaking at the first reacting tick would hold a good frame and
+-- fail "the hit actually landed" on a technicality.
+local HOLD = os.getenv("VSAV_HOLD")
+local held = false
 for _ = 1, 90 do
   local i = #seen
   step{ [key("P2 Strong Punch")] = (i % 40 < 3) }
   observe()
+  if HOLD and not held then
+    local n = 0
+    for _, s in ipairs(seen) do if s.role == "reacting" then n = n + 1 end end
+    local now = seen[#seen]
+    if n >= 12 and now.role == "reacting" and now.rows >= 2 then
+      log(("# holding at a reacting tick: %d rows, lanes [%s]")
+          :format(now.rows, now.labels))
+      held = true
+      break
+    end
+  end
 end
 
 log(("%d ticks observed"):format(#seen))
@@ -221,7 +263,7 @@ Dev.check(run, actionable_claims == 0,
 -- exercises the row packing at all. The marker goes out last, as in the other
 -- hold rigs: `lemalta test` polls the log and tears the run down the moment it
 -- appears, so emitting it before the hold leaves nothing to photograph.
-if os.getenv("VSAV_HOLD") then
+if held then
   local slot = "defender_lanes.fs"
   pcall(savestate.save, slot)
   Dev.check(run, true, "holding the frame -- capture during this window")
