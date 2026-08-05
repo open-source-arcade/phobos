@@ -1,0 +1,220 @@
+--[[
+  Does the FRAME ADVANTAGE line reach the screen, and is it oriented correctly?
+
+  `PhaseModel.exchange` and `PhaseStrip.advantage_text` are pure and specced
+  offline (phase_model_spec, phase_strip_spec). What no offline spec can cover
+  is the part that only exists on the rig: advantage is a property of the PAIR,
+  so it needs BOTH players publishing in the same logic tick, and it is drawn by
+  a gui LAYER rather than by the feed. Every offline check can pass while
+  nothing is ever drawn.
+
+  THE ORIENTATION IS THE CHECK WORTH HAVING. `exchange` returns the figure from
+  the ATTACKER's point of view, not from P1's. Offline that is pinned by
+  swapping the arguments; live, the risk is different and worse -- if the roles
+  are read off the wrong player the number is still plausible, still updates,
+  and is wrong by its sign. A sign error here tells a player a move is safe when
+  it is punishable.
+
+  THE SIDES ARE SWAPPED from the wakeup probes, as in verify_defender_lanes:
+  P2 attacks, P1 defends. So EVERY exchange this run produces must name P2 as
+  the attacker. A single tick naming P1 fails the run.
+
+  THE CONTROL IS THE NEUTRAL APPROACH. Neither player is attacking, so
+  `exchange` must return nothing across all of it. Without this a function that
+  returned a fixed figure every tick would pass everything below.
+
+  WHY IT ALSO CHECKS GEOMETRY. The overlay surface is small -- the headless rig
+  reports 131x76 -- and a label has already run off the right edge of this strip
+  once, invisibly, because all the geometry was in 0..1 and perfectly correct.
+  The offline spec bounds the TEXT width; only a live run knows the surface.
+
+    VSAV_ROLL_CHAR=morrigan lemalta test --alongside \
+      --lua scripts/probes/anim/verify_advantage_line.lua \
+      --log advantage_line-morrigan.log --marker ADVANTAGE_DONE --timeout 300
+
+  Worth photographing too -- the numbers cannot tell you it is legible over
+  stage art:
+
+    VSAV_ROLL_CHAR=morrigan lemalta test --alongside \
+      --lua scripts/probes/anim/verify_advantage_line.lua \
+      --setup 'sleep 18; lemalta --display :3 screenshot ~/Documents/screencaps4claude/strip-advantage.png' \
+      --log advantage_line-morrigan.log --marker ADVANTAGE_DONE --timeout 300
+
+  PASS, all six:
+    * at least 20 genuinely neutral ticks, with BOTH players neutral;
+    * 0 advantage figures across every one of them;
+    * at least 8 ticks where an exchange exists -- 0 reads exactly like
+      success and is the most likely way this run lies to you;
+    * EVERY exchange names P2 as the attacker, 0 naming P1;
+    * on every tick the strip drew, its text equals advantage_text() of the
+      figure the feed published -- the strip must not be computing its own;
+    * every drawn line sits fully inside the reported surface.
+
+  FAIL LOOKS LIKE: any figure during the neutral approach; 0 exchange ticks
+  (vacuous -- check the hit landed at all, not the model); any tick naming P1 as
+  the attacker, which is the sign inversion; a drawn string the feed did not
+  produce; or a line whose right edge is past the surface width.
+
+  NOT YET RUN. Written 2026-08-04 alongside the wiring it checks, on a rig that
+  was occupied by another instance at the time (see the handoff, 4.6: never run
+  two). It is syntax-checked and modelled on verify_defender_lanes.lua, and it
+  has not executed. Treat a first failure as possibly the probe's.
+]]
+local Dev        = require 'scripts.dev.harness'
+local MemoryMap  = require 'scripts.state.memory-map'
+local Feed       = require 'scripts.state.phase-feed'
+local PhaseModel = require 'scripts.state.phase-model'
+local Strip      = require 'scripts.ui.phase-strip'
+
+local want = (os.getenv("VSAV_ROLL_CHAR") or "morrigan"):lower()
+local slug = want:gsub("[^%w_]", "")
+if slug == "" then slug = "unknown" end
+
+local run = Dev.begin{
+  title = "the frame-advantage line reaches the screen, oriented to the attacker",
+  log = "advantage_line-" .. slug .. ".log", marker = "ADVANTAGE_DONE",
+  -- NO `streams`: this drives LIVE frames so the line can be photographed, and
+  -- a rollout never draws.
+  savestate = want, require = { in_match = true },
+}
+if not run then return end
+local log = run.log
+
+if type(vsav) ~= "table" or not vsav.publishlanes or not vsav.publishedlanes then
+  Dev.check(run, false, "this build exposes vsav.publishlanes / publishedlanes")
+  Dev.finish(run); return
+end
+
+local P1, P2 = MemoryMap.P1_BASE, MemoryMap.P2_BASE
+local P = MemoryMap.Player
+
+-- Direction from RELATIVE POSITION, never from a facing byte: memory-map
+-- records two candidate facing addresses that have never been confirmed.
+local p2_toward = (memory.readword(P2 + P.X_POS) > memory.readword(P1 + P.X_POS))
+                  and 4 or 6
+
+-- THE STRIP RIDES ON register-start's HOOKS and a bare probe has none. Without
+-- this the feed still publishes and the ImGui panel still fills in, while the
+-- strip -- a gui LAYER that must be attached -- draws nothing at all. That
+-- exact omission produced a correct panel and an empty screen once already.
+Strip.attach()
+
+local function step(set)
+  pcall(joypad.set, set or {})
+  Feed.publish()
+  emu.frameadvance()
+end
+
+local seen = {}
+local function observe()
+  local adv = Feed.advantage
+  seen[#seen + 1] = {
+    p1_attacking = memory.readbyte(P1 + P.IS_ATTACKING),
+    p2_attacking = memory.readbyte(P2 + P.IS_ATTACKING),
+    p1_st2       = memory.readbyte(P1 + P.BLOCKING_OR_HIT_FLAG),
+    p2_st2       = memory.readbyte(P2 + P.BLOCKING_OR_HIT_FLAG),
+    -- The figure the feed computed this tick, and what the strip did with it.
+    attacker     = adv and adv.attacker or nil,
+    frames       = adv and adv.frames or nil,
+    exact        = adv and adv.exact or false,
+    -- What advantage_text WOULD say, computed here from the same figure. The
+    -- check below compares this against what the strip actually drew: if they
+    -- differ the strip is deciding something of its own, which is the bug the
+    -- whole read-from-the-feed design exists to prevent.
+    want_text    = Strip.advantage_text(adv),
+    drew         = Strip.last_advantage and Strip.last_advantage.text or nil,
+    drew_x       = Strip.last_advantage and Strip.last_advantage.x or nil,
+    drew_y       = Strip.last_advantage and Strip.last_advantage.y or nil,
+  }
+end
+
+-- THE CONTROL FIRST, and it is the control rather than setup: neither player is
+-- attacking, so there is no exchange and nothing may be published.
+local NEUTRAL = 50
+log("# neutral approach...")
+for _ = 1, NEUTRAL do step{}; observe() end
+log(("# neutral done, %d ticks"):format(#seen))
+
+-- Walk P2 in and hit P1. P1 holds NOTHING, so whether it blocks or takes the
+-- hit is the game's decision rather than the probe's -- both are the reacting
+-- role and biasing toward one would narrow what this covers.
+local HORIZON = 130
+log("# P2 attacks...")
+for i = 1, HORIZON do
+  step{ [p2_toward .. " P2"] = (i < 30) or nil,
+        ["hp P2"] = (i >= 30 and i < 34) or nil }
+  observe()
+end
+
+-- ------------------------------------------------------------------ score --
+
+local neutral_ticks, neutral_figs = 0, 0
+for i = 1, math.min(NEUTRAL, #seen) do
+  local s = seen[i]
+  if (s.p1_attacking or 0) == 0 and (s.p2_attacking or 0) == 0
+     and (s.p1_st2 or 0) == 0 and (s.p2_st2 or 0) == 0 then
+    neutral_ticks = neutral_ticks + 1
+    if s.frames ~= nil then neutral_figs = neutral_figs + 1 end
+  end
+end
+
+local exchanges, named_p1, named_p2 = 0, 0, 0
+local drew_ticks, text_mismatch, offscreen = 0, 0, 0
+local W = 384
+if gui and gui.hiresresolution then
+  local ok, w = pcall(gui.hiresresolution)
+  if ok and w and w > 0 then W = w end
+end
+local CHAR_W = 11
+
+for _, s in ipairs(seen) do
+  if s.frames ~= nil then
+    exchanges = exchanges + 1
+    if s.attacker == 1 then named_p1 = named_p1 + 1 end
+    if s.attacker == 2 then named_p2 = named_p2 + 1 end
+  end
+  if s.drew then
+    drew_ticks = drew_ticks + 1
+    if s.drew ~= s.want_text then text_mismatch = text_mismatch + 1 end
+    if (s.drew_x or 0) < 0 or (s.drew_y or 0) < 0
+       or ((s.drew_x or 0) + #s.drew * CHAR_W) > W then
+      offscreen = offscreen + 1
+    end
+  end
+end
+
+log(("neutral %d ticks / %d figures | exchanges %d (P1 %d, P2 %d) | "
+     .. "drew %d, text mismatch %d, offscreen %d | surface W=%d")
+    :format(neutral_ticks, neutral_figs, exchanges, named_p1, named_p2,
+            drew_ticks, text_mismatch, offscreen, W))
+
+Dev.check(run, neutral_ticks >= 20,
+  ("observed at least 20 genuinely neutral ticks (got %d) -- the control has to "
+   .. "happen for its silence to mean anything"):format(neutral_ticks))
+
+Dev.check(run, neutral_figs == 0,
+  ("NO advantage figure during the neutral approach (%d) -- neither side is "
+   .. "attacking, so there is no exchange to report"):format(neutral_figs))
+
+Dev.check(run, exchanges >= 8,
+  ("an exchange actually happened -- at least 8 ticks with a figure (got %d); "
+   .. "0 reads exactly like success and is the most likely way this run lies")
+    :format(exchanges))
+
+Dev.check(run, named_p1 == 0 and named_p2 > 0,
+  ("EVERY exchange named P2 -- the attacking side -- as the attacker (P2 %d, "
+   .. "P1 %d). A figure oriented to P1 instead is still plausible and still "
+   .. "updates; it is simply the wrong sign, which tells a player a move is "
+   .. "safe when it is punishable"):format(named_p2, named_p1))
+
+Dev.check(run, drew_ticks > 0 and text_mismatch == 0,
+  ("the strip drew (%d ticks) and drew EXACTLY what the feed published (%d "
+   .. "mismatches) -- a strip computing its own figure would disagree with the "
+   .. "panel and nobody could see it was a bug"):format(drew_ticks, text_mismatch))
+
+Dev.check(run, offscreen == 0,
+  ("every drawn line sat fully inside the %dpx surface (%d did not) -- the "
+   .. "offline spec bounds the text, only a live run knows the surface")
+    :format(W, offscreen))
+
+Dev.finish(run)

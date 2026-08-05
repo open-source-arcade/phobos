@@ -63,8 +63,27 @@ hit-freeze counts.
 are pure and specced (643 offline, up from 636, and both new rules were made to
 fail once — inverting the orientation gives `+8 -> -8`, disabling the trade
 guard returns `{}` where `nil` is required). The DRAW path is not covered by
-that: it needs both players publishing in the same tick, which only happens on
-the rig. See §1 for the command.
+that: it needs both players publishing in the same tick, and it is a gui
+*layer*, so every offline check can pass while nothing is ever drawn.
+
+**The probe that closes it is written and has itself never run** —
+`scripts/probes/anim/verify_advantage_line.lua`. It was authored on a rig
+already holding another instance of this checkout, and §4.6 is the reason it was
+not started anyway.
+
+```bash
+VSAV_ROLL_CHAR=morrigan lemalta test --alongside \
+  --lua scripts/probes/anim/verify_advantage_line.lua \
+  --log advantage_line-morrigan.log --marker ADVANTAGE_DONE --timeout 300
+```
+
+Expect `SUMMARY: 6 passed, 0 failed`, and the log line
+`neutral 50 ticks / 0 figures | exchanges N (P1 0, P2 N) | drew N, text mismatch 0, offscreen 0`.
+The two that matter: **`P1 0`** — every exchange must name the attacking side,
+and a figure oriented to the wrong player is still plausible, still updates, and
+is wrong by its sign — and **`exchanges` non-zero**, because 0 passes four of
+the six checks vacuously. A first failure may well be the probe's own; it is
+modelled on `verify_defender_lanes.lua` but has not executed.
 
 `moves-panel.lua`'s `project()` is marked superseded but **not deleted** — its
 only caller is `scripts/probes/wakeup/verify_timeline_predicts_actionable.lua`,
