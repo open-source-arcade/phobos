@@ -81,6 +81,7 @@ local specs = {
   "anim_observations_spec",
   "anim_tagger_spec",
   "evidence_spec",
+  "figure_spec",
   "rom_anim_spec",
 }
 
