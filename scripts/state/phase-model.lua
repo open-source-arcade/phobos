@@ -23,12 +23,19 @@
     4. AN UNDECODED CASE PROJECTS NOTHING. Where the encoding is not known,
        the lane is drawn and labelled and carries NO figure.
 
-  Rule 4 does the most work here, and in one specific place: the defender's gap
-  between the pushback curve ending and actually being able to act. It is
-  MEASURED at 20/30/38 ticks for Demitri's three strengths and its encoding is
-  [OPEN] (docs/hit-interactions-handoff.md). One character's three numbers is
-  exactly the shape of generalisation this project has had to retract before,
-  so that lane says "then a gap" and offers nothing else. See TO_ACTIONABLE.
+  Rule 4 does the most work here, and where it applies is now WHEN rather than
+  whether. A defender's time-to-actionable IS the pushback curve -- exactly, per
+  docs/move-record-notes.md Phase 30 -- but only once the curve is WALKING.
+  Before that the index sits pinned at the full curve length, which is not an
+  estimate of the answer but a different number that looks like one, and
+  claiming it overstates by up to +7 (Phase 31). See `walking`.
+
+  THIS FILE PREVIOUSLY TAUGHT THE OPPOSITE, and the correction is worth keeping
+  visible. It carried a `then a gap` lane for a supposed unencoded 20/30/38-tick
+  wait after the curve, and therefore published no defender figure at all. That
+  gap does not exist -- the number came off a stream firing ~1.937x per logic
+  tick (Phase 23). So the model was withholding an answer it already held, which
+  is the same failure as inventing one, pointed the other way.
 
   PURE, BY INJECTION, like the wakeup model. `read_byte` is passed in rather
   than reaching for memory.readbyte, so every rule here is testable with
@@ -119,11 +126,52 @@ end
 -- move-data.lua are already cut there.
 --
 -- This IS a derivation, not an estimate: both terms are the game's own.
-local function pushback_remaining(s)
+-- HAS THE CURVE WALK ACTUALLY STARTED?
+--
+-- [ROM] The walk lives in one place: `addq.w #1, 0x164(a6)` at 0x027E06, inside
+-- HitState_PushBack (0x027DE4). Nothing else in the image advances the index.
+-- Reaching that instruction means passing four nested dispatches:
+--
+--   Status1_2      0x0237C6  on +0x005 == 2   (the reacting role itself)
+--     0x0247F2               on +0x006 == 2   <- THE GATE
+--       0x024A22             on +0x140 in {0, 2, 8}
+--         0x024A3A           on +0x007 in {0, 2}
+--
+-- WHY THIS MATTERS ENOUGH TO READ FOUR BYTES. Before the walk begins the index
+-- sits at 0, so `#curve - index` returns the FULL curve length -- and that is
+-- not an estimate of the answer, it is a different number that happens to look
+-- like one. Phase 31 measured the resulting overstatement at up to +7, always
+-- in the direction that makes the defender look more helpless than they are.
+--
+-- +0x006 IS THE LOAD-BEARING ONE; the other two make it exact for two byte
+-- reads. Note +0x007 includes 0, not just 2: 0x024A36 is a bare
+-- `addq.b #2, 0x7(a6)` that FALLS THROUGH into the walk.
+--
+-- DO NOT gate on `PUSHBACK_TIMER > 0` -- pinned and the first walking tick are
+-- both index 0 and byte-identical, so that test cannot separate them. And do
+-- not gate on BLOCK_STUN_TIMER: nothing in this machine reads it.
+local function walking(s)
+  if (s.status2 or 0) ~= 0x02 then return false end
+  local sub = s.substate or 0
+  if sub ~= 0x00 and sub ~= 0x02 and sub ~= 0x08 then return false end
+  local landed = s.landed or 0
+  return landed == 0x00 or landed == 0x02
+end
+
+PhaseModel.walking = walking
+
+local function curve_for(s)
   local st = s.strength
   if type(st) ~= "number" then return nil end
-  local curve = MoveData.pushback_curves and MoveData.pushback_curves[st]
+  return MoveData.pushback_curves and MoveData.pushback_curves[st] or nil
+end
+
+-- Ticks of curve still ahead, ONLY once the walk has started. nil otherwise --
+-- see `walking` above for why a full-curve reading is not a usable answer.
+local function pushback_remaining(s)
+  local curve = curve_for(s)
   if not curve then return nil end
+  if not walking(s) then return nil end
   local i = s.pushback
   if type(i) ~= "number" or i < 0 then return nil end
   local left = #curve - i
@@ -133,23 +181,45 @@ end
 
 PhaseModel.pushback_remaining = pushback_remaining
 
--- WHAT IS DELIBERATELY NOT COMPUTED HERE.
+-- WHAT THE DEFENDER IS WAITING FOR BEFORE THE WALK BEGINS.
 --
--- The gap between the pushback curve ending and the defender actually being
--- able to act is real, it is large, and it is where all the strength scaling
--- lives: MEASURED at 20 / 30 / 38 ticks for light / medium / heavy against
--- Demitri, while the block-stun timer's own duration (28) does not change
--- across strengths at all -- which is the opposite of the obvious assumption.
+-- [ROM] 0x0243E4 is the +0x006 == 0 handler and it is a HIT-FREEZE loop:
+-- it counts HITFREEZE_TIMER (+0x05C) down and, on the tick it reaches zero,
+-- does `addq.b #2, 0x6(a6)` -- which is exactly the transition that opens the
+-- gate above. So the pinned window is not unknowable: it is `freeze` ticks of
+-- waiting, and then the whole curve.
 --
--- Its ENCODING is unknown. Seven strength-scaling fields in the 32-byte move
--- record were surveyed and none of them is it; +0x1C looked like it and was
--- DISCONFIRMED by instrumenting its only read site.
+-- This answers the `[OPEN]` docs/move-record-notes.md Phase 31 left --
+-- "what moves Status 2 from 0x00 to 0x02?" -- and its own log agrees: the
+-- index starts moving at tick 40, the tick after hitfreeze reads 1 at tick 39.
 --
--- So: three numbers, one character, no encoding. Publishing them as a
--- countdown would be one character's arrangement presented as a property of
--- the game -- rule 4, and the exact shape of every generalisation this project
--- has had to retract. The lane is drawn, labelled, and carries no figure.
-local TO_ACTIONABLE = "then a gap"
+-- `[OPEN]` THE SUM IS NOT VERIFIED. Against Phase 31's log `freeze + #curve`
+-- gives 19 where the truth was 17, and 12 where it was 11 -- the right shape
+-- and the right order, but not exact, and that log was taken on the doubled
+-- clock. So this is offered NOT exact until a probe checks it on the tick
+-- clock. Claiming it exact would be inventing precision, which is rule 2.
+local function until_walk_starts(s)
+  local f = s.freeze
+  if type(f) ~= "number" or f <= 0 then return nil end
+  return f
+end
+
+-- THE `then a gap` LANE AND ITS RATIONALE LIVED HERE, and both are gone.
+--
+-- It described "the gap between the pushback curve ending and the defender
+-- actually being able to act", MEASURED at 20/30/38 for Demitri and with an
+-- encoding nobody could find -- seven strength-scaling fields in the move
+-- record surveyed, +0x1C disconfirmed at its only read site.
+--
+-- Nobody could find the encoding because THE GAP IS NOT REAL. Phase 30 of
+-- docs/move-record-notes.md: "the defender becomes actionable exactly when the
+-- pushback curve is exhausted. There is no separate recovery timer, which is
+-- why four phases of looking for one found nothing." The 20/30/38 came off the
+-- doubled clock; the corrected figures are the curve lengths themselves.
+--
+-- Kept as a note rather than deleted because that rationale sent a later
+-- session hunting the ROM for it, and excluded two candidate mechanisms from
+-- the instructions before anyone read Phase 30.
 
 -- ---------------------------------------------------------------------
 -- The model
@@ -282,9 +352,31 @@ function PhaseModel.lanes(s, read_byte)
                { exact = true }))
     end
 
+    -- THE PUSHBACK CURVE, AND WHERE ON THE AXIS IT ACTUALLY SITS.
+    --
+    -- This lane used to be emitted with the default `start = 0` and
+    -- `exact = true` whenever a curve existed, which claimed the curve was
+    -- running NOW even while it was still pinned. That is where the +7 lived:
+    -- not in a missing gap after the curve, but in the lane asserting the curve
+    -- had begun when hit-freeze was still counting.
+    local curve = curve_for(s)
     local pb = pushback_remaining(s)
     if pb then
+      -- Walking: exact, running now, and per Phase 30 this IS time-to-actionable.
       add(lane(PhaseModel.KIND.pushback, "pushback", pb, { exact = true }))
+      out.actionable = { frames = pb, exact = true }
+    elseif curve then
+      -- Pinned: the whole curve is ahead, and it starts when hit-freeze ends.
+      local wait = until_walk_starts(s)
+      add(lane(PhaseModel.KIND.pushback, "pushback", #curve,
+               { start = wait or 0, exact = true, pending = true }))
+      if wait then
+        -- Offered, flagged NOT exact -- the sum is the right shape and is
+        -- unverified on the tick clock. See until_walk_starts.
+        out.actionable = { frames = wait + #curve, exact = false }
+      else
+        out.actionable = { frames = nil, exact = false }
+      end
     end
 
     -- A genuine countdown on the shared decrement ladder, so the value IS
@@ -296,22 +388,20 @@ function PhaseModel.lanes(s, read_byte)
       add(lane(PhaseModel.KIND.blockstun, "blockstun", bs, { exact = true }))
     end
 
-    -- Rule 4. Drawn where it belongs on the axis -- after the longest known
-    -- lane -- with no length, so it reads as "and then something, we cannot
-    -- say how long" rather than as an absence.
-    if #out.lanes > 0 then
-      local ends = 0
-      for _, l in ipairs(out.lanes) do
-        local e = (l.start or 0) + (l.frames or 0)
-        if e > ends then ends = e end
-      end
-      add(lane(PhaseModel.KIND.gap, TO_ACTIONABLE, nil,
-               { start = ends, pending = true }))
-      -- And therefore no actionable claim at all. The gap is 20 to 38 ticks
-      -- against Demitri and unencoded; a total that omits it would be wrong by
-      -- most of the answer, in the dangerous direction.
-      out.actionable = { frames = nil, exact = false }
-    end
+    -- THERE IS NO `then a gap` LANE ANY MORE, and its removal is the point.
+    --
+    -- It existed to say "after all that, an unencoded wait of 20 to 38 ticks",
+    -- and no such wait exists. docs/move-record-notes.md Phase 30 settled it:
+    -- the defender becomes actionable EXACTLY when the pushback curve is
+    -- exhausted -- index 11/16/20 against curve lengths 11/16/20 at the last
+    -- stunned tick, then 6/6 across two defenders. The 20/30/38 figure came off
+    -- the doubled clock (Phase 23) and should never have existed.
+    --
+    -- Drawing it cost more than a stray lane: because the model believed a
+    -- large unknown followed the curve, it refused to publish ANY
+    -- time-to-actionable for a defender -- while already holding the exact
+    -- answer in `pushback_remaining`. Withholding what you can compute is the
+    -- same failure as inventing what you cannot, pointed the other way.
   end
 
   -- SPAN IS THE EXTENT -- where the last segment ends, not the longest one's

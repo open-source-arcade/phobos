@@ -687,20 +687,66 @@ punch in one run (`scripts/probes/blockstun/investigate_blockstun_recovery_sweep
 real-hit methodology, savestate reloaded between reps for a fair start each
 time):
 
+> ### `[RETRACTED 2026-08-04]` — every number in this table is doubled, and the
+> "gap" it describes does not exist.
+>
+> **This section contradicted itself and nobody noticed.** Line ~650 of this
+> same document already records that the block-stun durations were corrected
+> `20/30/38 → 8/13/16` as a doubled-clock artifact — and then this table, forty
+> lines later, still presents `20/30/38` as a finding. A stale figure sitting
+> beside its own correction is worse than either alone.
+>
+> **The clock.** Every duration here was counted in stream emissions on a
+> stream that fired ~1.937 times per logical tick (`docs/move-record-notes.md`
+> Phase 23). The timer, the gap and the totals are all inflated by roughly two.
+>
+> **The mechanism.** `docs/move-record-notes.md` Phase 30 settled what the
+> "gap" actually is: *"The defender becomes actionable **exactly** when the
+> pushback curve is exhausted. There is no separate recovery timer, which is
+> why four phases of looking for one found nothing."* Measured at the last
+> stunned tick, `PUSHBACK_TIMER` reaches the curve's length exactly —
+> `11 / 16 / 20` for strengths 0 / 1 / 2, three for three, then 6/6 across two
+> defenders. Those curve lengths are what the corrected `8/13/16` was reaching
+> for, and they are in `scripts/state/move-data.lua`'s `pushback_curves`.
+>
+> Corroborated from the instructions, independently and without knowing Phase 30
+> existed: block-machine state 2 (`0x024A3A`) calls the curve at `0x027DE4`, and
+> the moment the curve reports done it does `addq.b #2, 0x7(a6)` and branches to
+> state 4, which completes on that same tick. There is no post-curve wait in
+> that machine to find.
+>
+> **What this cost.** The paragraph below advised that a tool "needs to know
+> which strength connected" to predict actionability. It does — but to pick the
+> *curve*, not to look up a gap. A later session spent a day hunting the ROM
+> encoding of this gap, and excluded two candidates before reading Phase 30.
+>
+> **What survives, and it is the useful half:** the block-stun timer's duration
+> really does not vary with strength, while time-to-actionable does. That
+> observation was right and is why the timer is not the countdown. See
+> `scripts/state/memory-map.lua`'s `BLOCK_STUN_TIMER`, whose only readers are
+> the decrement ladder and the guard-cancel gates — nothing in the sub-state
+> machine reads it to leave block.
+>
+> **One real caveat, about WHEN not whether:** `#curve - index` is exact only
+> once the curve is *walking*. Phase 31 measured the index pinned at the full
+> curve length until block-stun is nearly over, overstating by up to +7 if read
+> early. `[OPEN]` — what moves Status 2 from `0x00` to `0x02` is the missing
+> term, and it is a specific transition in a decoded state machine.
+
 | strength | block-stun timer length | gap (timer 0 → flag leaves "blocking") | total (impact → actionable) |
 |---|---|---|---|
-| light  | 28 ticks | 20 ticks | 48 |
-| medium | 28 ticks | 30 ticks | 58 |
-| heavy  | 28 ticks | 38 ticks | 66 |
+| light  | ~~28 ticks~~ | ~~20 ticks~~ | ~~48~~ |
+| medium | ~~28 ticks~~ | ~~30 ticks~~ | ~~58~~ |
+| heavy  | ~~28 ticks~~ | ~~38 ticks~~ | ~~66~~ |
 
-**The timer's own duration does not change at all across strengths** — the
+~~**The timer's own duration does not change at all across strengths** — the
 obvious assumption (harder hits mean a longer block-stun timer) is wrong for
 this move set. All of the hit-strength-dependent recovery time lives
 entirely in the post-timer gap, which scales close to linearly (+10, +8 per
 step up in strength here). This means any tool that predicts "actionable in
 N ticks" purely from the block-stun timer's current value is not just
 early by a fixed offset — it needs to know **which strength connected**, not
-just read the timer, to get the total right.
+just read the timer, to get the total right.~~
 
 Caveats, stated rather than smoothed over: one character (Demitri), one
 button per strength tier (no kicks, no specials/supers, no EX), one

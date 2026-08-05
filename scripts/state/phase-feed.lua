@@ -96,6 +96,16 @@ local function observe(base)
     -- live shape and the recorded shape stay interchangeable.
     attacking = memory.readbyte(base + P.IS_ATTACKING),
     st2       = memory.readbyte(base + P.BLOCKING_OR_HIT_FLAG),
+    -- STATUS 2 (+0x006), and without it the defender's curve gate is dead.
+    --
+    -- `st2` above is +0x005 -- Status ONE -- under the name the `action`
+    -- observer group has always used. Status TWO is a different byte and it is
+    -- the one that says whether the pushback walk has started: the dispatch at
+    -- 0x0247F2 is reached only on +0x006 == 2, and 0x0243E4 holds it at 0 while
+    -- HITFREEZE_TIMER counts down. Omitting it makes `PhaseModel.walking`
+    -- return false forever, which withholds every defender figure rather than
+    -- reporting a wrong one -- safe, silent, and completely useless.
+    status2   = memory.readbyte(base + P.ACTION_SUB_STATE),
     pushback  = memory.readword(base + P.PUSHBACK_TIMER),
     strength  = memory.readbyte(base + P.MOVE_STRENGTH_RECEIVED),
     blockstun = memory.readbyte(base + P.BLOCK_STUN_TIMER),

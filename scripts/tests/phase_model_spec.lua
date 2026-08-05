@@ -199,16 +199,26 @@ H.test("phase-model: off-emulator, block lanes are withheld not guessed",
 
 -- ----------------------------------------------------------- reacting --
 
+-- WALKING is the state where the pushback curve is actually advancing. The
+-- dispatch chain that reaches the one instruction advancing the index
+-- (0x027E06) requires all four of these, so a fixture must carry them or the
+-- gate is correctly false and every figure is withheld.
+local function stunned(over)
+  local t = { st2 = 2, status2 = 2, substate = 2, landed = 2, strength = 2 }
+  for k, v in pairs(over or {}) do t[k] = v end
+  return t
+end
+
 H.test("phase-model: the pushback remainder is a derivation, not an estimate",
   function()
     -- Strength 2's curve is 20 frames (move-data.lua, cut at the first
     -- negative byte -- the game's own `bmi`). PUSHBACK_TIMER ASCENDS, so the
     -- remainder is length minus index.
-    H.assert.eq(PhaseModel.pushback_remaining({ strength = 2, pushback = 0 }), 20,
+    H.assert.eq(PhaseModel.pushback_remaining(stunned{ pushback = 0 }), 20,
       "at the start of the curve, all of it is ahead")
-    H.assert.eq(PhaseModel.pushback_remaining({ strength = 2, pushback = 13 }), 7,
+    H.assert.eq(PhaseModel.pushback_remaining(stunned{ pushback = 13 }), 7,
       "20 - 13")
-    H.assert.eq(PhaseModel.pushback_remaining({ strength = 2, pushback = 20 }), nil,
+    H.assert.eq(PhaseModel.pushback_remaining(stunned{ pushback = 20 }), nil,
       "past the end there is no remainder, and 0 would read as 'free next tick'")
   end)
 
@@ -216,20 +226,46 @@ H.test("phase-model: reading the pushback index as a COUNTDOWN is the bug",
   function()
     -- It ascends. A model treating it as ticks-remaining would report a number
     -- that GROWS as the curve runs out.
-    local early = PhaseModel.pushback_remaining({ strength = 2, pushback = 2 })
-    local late  = PhaseModel.pushback_remaining({ strength = 2, pushback = 17 })
+    local early = PhaseModel.pushback_remaining(stunned{ pushback = 2 })
+    local late  = PhaseModel.pushback_remaining(stunned{ pushback = 17 })
     H.assert.ok(early > late, "the remainder must shrink as the index rises")
   end)
 
-H.test("phase-model: a defender gets exact lanes and NO actionable figure",
+H.test("phase-model: a PINNED index reports nothing, however inviting it looks",
   function()
-    -- The whole point of rule 4 in this file. The gap between the curve ending
-    -- and being able to act is 20/30/38 for Demitri and its encoding is
-    -- unknown -- most of the answer, unencoded. A total omitting it would be
-    -- wrong in the dangerous direction.
-    local o = PhaseModel.lanes({
-      st2 = 2, strength = 2, pushback = 13, blockstun = 9,
-      anim = 0x16E37A, anim_t = 4,
+    -- THE DEFECT THIS GATE EXISTS FOR. Before the walk starts the index sits at
+    -- 0, so `#curve - index` returns the full curve length -- not an estimate of
+    -- the answer, a different number that looks like one. Phase 31 measured the
+    -- overstatement at up to +7, always making the defender look more helpless
+    -- than they are.
+    --
+    -- Status 2 is held at 0 by 0x0243E4 while HITFREEZE_TIMER counts down.
+    local pinned = stunned{ pushback = 0, status2 = 0 }
+    H.assert.eq(PhaseModel.pushback_remaining(pinned), nil,
+      "pinned: no figure, even though the arithmetic would happily give 20")
+    H.assert.eq(PhaseModel.walking(pinned), false, "and it says why")
+    H.assert.eq(PhaseModel.walking(stunned{ pushback = 0 }), true,
+      "the same index, walking, IS scorable -- the index alone cannot tell "
+      .. "these apart, which is exactly why the gate reads +0x006")
+  end)
+
+H.test("phase-model: the gate needs the whole dispatch chain", function()
+  -- +0x006 is load-bearing, but the walk is only reached through all four.
+  -- LANDED_STATE 0 counts as well as 2: 0x024A36 is a bare `addq.b #2, 0x7(a6)`
+  -- that FALLS THROUGH into the walk body.
+  H.assert.eq(PhaseModel.walking(stunned{ landed = 0 }), true, "landed 0 falls through")
+  H.assert.eq(PhaseModel.walking(stunned{ landed = 4 }), false, "landed 4 does not")
+  H.assert.eq(PhaseModel.walking(stunned{ substate = 8 }), true, "substate 8 reaches it")
+  H.assert.eq(PhaseModel.walking(stunned{ substate = 4 }), false, "substate 4 does not")
+end)
+
+H.test("phase-model: a defender WALKING gets an exact time-to-actionable",
+  function()
+    -- Phase 30: "the defender becomes actionable EXACTLY when the pushback
+    -- curve is exhausted." This file used to withhold that figure entirely,
+    -- citing a 20/30/38-tick gap after the curve that does not exist.
+    local o = PhaseModel.lanes(stunned{
+      pushback = 13, blockstun = 9, anim = 0x16E37A, anim_t = 4,
     }, rom(0x16E37A, {
       { dur = 4 }, { dur = 4 }, { dur = 4 }, { dur = 4 }, { dur = 4 },
       { dur = 4, flags = 0x80 },
@@ -239,15 +275,38 @@ H.test("phase-model: a defender gets exact lanes and NO actionable figure",
     H.assert.eq(by_label(o, "blockstun").frames, 9, "exact -- a real countdown")
     H.assert.eq(by_label(o, "reaction").frames, 20, "the block's remainder")
 
-    local gap = by_label(o, "then a gap")
-    H.assert.ok(gap ~= nil, "the unencoded gap IS drawn -- it is not an absence")
-    H.assert.eq(gap.frames, nil, "with no length")
-    H.assert.eq(gap.pending, true, "and marked pending")
-    H.assert.eq(gap.start, 20, "positioned after the longest known lane")
-
-    H.assert.eq(o.actionable.frames, nil,
-      "and therefore NO time-to-actionable claim at all")
+    H.assert.eq(by_label(o, "then a gap"), nil,
+      "and NO phantom gap lane -- Phase 30 deleted the thing it described")
+    H.assert.eq(o.actionable.frames, 7, "time-to-actionable IS the curve")
+    H.assert.eq(o.actionable.exact, true, "and it is exact")
   end)
+
+H.test("phase-model: a defender in hit-freeze is offered a figure, NOT exact",
+  function()
+    -- The pinned window is not unknowable: 0x0243E4 counts HITFREEZE_TIMER down
+    -- and opens the gate on the tick it hits zero, so the wait IS `freeze` and
+    -- then the whole curve.
+    --
+    -- Flagged not-exact because the sum is UNVERIFIED: against Phase 31's log
+    -- `freeze + #curve` gives 19 where the truth was 17. Right shape, wrong by
+    -- two, on the doubled clock.
+    local o = PhaseModel.lanes(stunned{ status2 = 0, pushback = 0, freeze = 5 })
+    local pb = by_label(o, "pushback")
+    H.assert.eq(pb.frames, 20, "the whole curve is still ahead")
+    H.assert.eq(pb.start, 5, "and it begins when hit-freeze ends, not NOW")
+    H.assert.eq(pb.pending, true, "so it is a prediction")
+    H.assert.eq(o.actionable.frames, 25, "5 + 20")
+    H.assert.eq(o.actionable.exact, false, "offered, and NOT claimed exact")
+  end)
+
+H.test("phase-model: pinned with no freeze reading claims nothing", function()
+  -- Rule 4 still has a live path: without the freeze byte there is no honest
+  -- total, and the model says so rather than falling back to the curve alone.
+  local o = PhaseModel.lanes(stunned{ status2 = 0, pushback = 0 })
+  H.assert.eq(o.actionable.frames, nil, "no figure")
+  H.assert.eq(by_label(o, "pushback").start, 0,
+    "and the lane cannot say when it begins either")
+end)
 
 H.test("phase-model: blockstun 0 is not drawn as a zero-length lane", function()
   -- 0 would render as "free next tick", which is the opposite of what an
