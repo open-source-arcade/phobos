@@ -79,15 +79,75 @@ the useful part of this section is how that was established.
 - **`0x0290FE` has 0 direct callers** and appears **nowhere as an absolute
   longword** in either image view. Scan validated against a control
   (`0x027DE4`, 4 callers, including one read by hand).
-- **`+0x174` (REVERSAL): 13 writes, 3 reads.**
 
-**The `+0x174` ratio is the finding.** A flag meaning "this player may act"
-would be read everywhere — input handling, every special gate. This one is set
-at thirteen state-completions and consumed at three sites, two of them
-per-character move code (`0x0416EE`, `0x041800`). **One shared-engine reader
-remains: `0x022478`.** Same shape as `+0x23`, and the same rule applies — *the
-consuming state decides the meaning*. So "reversal frame" most likely means what
-it literally says: the window for a **reversal input**, not general actionability.
+### `0x022478` is the decrementer, not a consumer — and `+0x174` is a countdown
+
+**[MEASURED 2026-08-04] The "one shared-engine reader" does not read `+0x174`
+for its meaning at all.** `0x022478` is the FIRST RUNG of
+`Reduce_Player_Timers` (`0x02246E`), a straight-line ladder of roughly twenty
+`tst.b / beq / subq.b #1` triples over unrelated player timers —
+`THROW_INVULN_TIMER`, `BLOCK_STUN_TIMER`, `TECH_HIT_TIMER`, `RENDA_WINDOW`,
+`CANCEL_TIMER`, `HITFREEZE_TIMER`, the Dark Force counter. Ghidra's own comment
+at `0x0224A0` already says so: *"the RENDA_WINDOW (+0x15E) step of
+Reduce_Player_Timers"*.
+
+```bash
+python3 tools/m68k_english.py 0x022478 --max-insns 90
+```
+
+So `+0x174` is a **per-tick countdown**, and the ladder tells you nothing about
+what it is for. The previous framing — *"the consuming state decides the
+meaning, and the consumer is `0x022478`"* — is withdrawn.
+
+**The real consumers are two Bishamon move gates**, and the second is
+unambiguous:
+
+```
+0x041800  BI_SPCL_Kienzan-Uppercut   tst.b  0x174(a6)   ; ghidra: "Reversal Timer"
+0x041804                             beq.b  BI_KarameDama-Air_Attempt
+0x041806                             jsr    canPlayerDoGroundedSpecialMove
+```
+
+Non-zero `+0x174` is a **precondition for one specific special coming out**;
+at zero the code falls through and tries a different move. That is a reversal
+window, not general actionability — and it agrees with independent community
+documentation the annotations do not derive from: `Vampire_Savior_Esoterics.md`
+§Reversals describes a frame on which *only* a reversal comes out, with walk,
+jump and throw unavailable until the frame after.
+
+### The site tally was wrong, and the same bug caused it as last time
+
+**[MEASURED 2026-08-04] `+0x174`: 16 write sites, 2 semantic readers, 1
+decrement ladder.** Not "13 writes, 3 reads".
+
+| kind | n | sites |
+|---|---|---|
+| `move.b #imm` write | 13 | 5 → `024BE6 024F12 039180 04D150 04DBC8` · 10 → `022A8C 022C22 026A08 026AD2 026C1E 042B9C` · 16 → `04CA9A 04CCF8` |
+| `addq.b #5` — **missed by the old scan** | 3 | `025FCA 02CFD2 04A77C` (`04A77C` is Ghidra-labelled *"Reversal Timer"*) |
+| decrement ladder rung | 1 | `022478` (`tst.b`) + `02247E` (`subq.b #1`) |
+| semantic gate | 2 | `0416EE`, `041800` — **both Bishamon** |
+| false positive | 1 | `032F2E` — `0x00EE` is an `ORI` with size bits `11`, not a legal encoding |
+
+Two things fall out. **`+0x174` takes three distinct values — 5, 10 and 16** —
+so the window length is situational, which a boolean reading cannot express.
+And the old scan missed the three `addq` sites for **the same reason §4.5
+records**: it enumerated one instruction shape and not the others.
+
+**The scan was validated against a control with an independently-known answer**,
+which is what makes the count usable. Scanning `+0x158` the same way returns the
+ladder pair, exactly one immediate write (`0x023960`), a `clr.b`, and **20**
+`tst.b` gate sites — and Ghidra's comment at `0x023960`, written by someone
+else, says `+0x158`'s readers are *"the decrement ladder at `0x02246E` and
+twenty guard-cancel/special gates"*. 20 against 20, on a figure the scan did not
+supply.
+
+**[OPEN] Only Bishamon reads it by displacement, and that is odd.** If `+0x174`
+gates reversals generally, every character's move code should consult it. Two
+readings, not distinguished: the reversal window is genuinely a Bishamon-only
+mechanism, or a shared routine reads it through a register-computed offset
+(`move.b (0,a6,d0.w)` and friends), which a `(d16,A6)` displacement scan
+**cannot see** — the same class of blind spot as the PC-relative jump table
+above. Do not report "2 readers" without this sentence attached.
 
 **`[ANNOTATION]`, not established** — these are investigatory Ghidra labels and
 two of them literally read *"Write Reversal R-Frame. When?"*:
@@ -99,8 +159,13 @@ two of them literally read *"Write Reversal R-Frame. When?"*:
 - that `0x02020400` is the actionable moment. `wakeup-decoded.md` §11 already
   records a mashing player acting **2–3 ticks after** it, never before.
 
-**Next step:** read `0x022478`. It is offline, it is one routine, and it decides
-what `+0x174` is for.
+**Next step:** `0x022478` is done — it was the decrementer, above. What is left
+is the `[OPEN]` at the end of the tally: decide whether the reversal window is
+Bishamon-only or read indirectly by shared code. The cheapest discriminator is
+**live, not static** — set `+0x174` non-zero on a non-Bishamon character during
+a state the gates would care about and see whether anything changes, or watch
+the value on a real wakeup reversal. A static scan has already been asked for
+more than it can give twice in this section.
 
 ---
 

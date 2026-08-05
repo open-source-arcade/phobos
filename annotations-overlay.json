@@ -28,6 +28,61 @@
   "Every entry should cite where it came from, so a reader can check it rather",
   "than trust it."
  ],
+ "0x022478": {
+  "label": "Ladder_Reversal_Step",
+  "comment": "The REVERSAL (+0x174) step of Reduce_Player_Timers -- rung 2, right after INVULN_TIMER (+0x147). tst.b / beq / subq.b #1, the same triple the ladder applies to ~20 unrelated timers. THIS IS NOT A CONSUMER OF +0x174 AND CARRIES NO INFORMATION ABOUT ITS MEANING: a phobos session chased it as 'the one shared-engine reader that decides what REVERSAL is for' and it decrements it, nothing more. What +0x174 is FOR is decided at 0x0416EE and 0x041800, both Bishamon. It also establishes that +0x174 is a per-tick COUNTDOWN, not a flag -- and it is written with three distinct values (5, 10, 16), so a boolean reading cannot express it.",
+  "source": "phobos docs/handoff-phases-and-reversal.md #3; tools/m68k_english.py 0x022478",
+  "verify": {
+   "bytes": "4a2e0174",
+   "view": "code"
+  }
+ },
+ "0x025FCA": {
+  "label": "Reversal_Window_Add5_GroundRoll",
+  "comment": "ADDS 5 to REVERSAL (+0x174), then tests GROUND_ROLL_FLAG (+0x186). One of three addq.b #5 sites on this field (with 0x02CFD2 and 0x04A77C) that a phobos +0x174 scan MISSED, because it enumerated move.b #imm and tst.b and not addq -- the same one-instruction-shape mistake that made an earlier scan of this exact field report 0 writes. The corrected tally is 16 write sites, not 13. Note ADD, not SET: the window can be extended on top of whatever is already running.",
+  "source": "phobos docs/handoff-phases-and-reversal.md #3, displacement scan validated against +0x158 (20/20 vs Ghidra's own count at 0x023960)",
+  "verify": {
+   "bytes": "5a2e0174",
+   "view": "code"
+  }
+ },
+ "0x02CFD2": {
+  "label": "Reversal_Window_Add5_Facing",
+  "comment": "ADDS 5 to REVERSAL (+0x174), then copies +0x120 into FACING (+0x0B). Ghidra called it 'Unknown Timer'; the field is REVERSAL and the sibling sites are 0x025FCA and 0x04A77C. See 0x022478 for why the ladder does not tell you what this field means.",
+  "source": "phobos docs/handoff-phases-and-reversal.md #3",
+  "verify": {
+   "bytes": "5a2e0174",
+   "view": "code"
+  }
+ },
+ "0x04A77C": {
+  "label": "Reversal_Window_Add5_HumanCheck",
+  "comment": "ADDS 5 to REVERSAL (+0x174), then tests INPUT_LOCK_2 (+0x3B4) to branch on whether the player is human-controlled. Ghidra's comment already said 'Reversal Timer' here, which is what confirms the addq sites are the same mechanism as the move.b #imm writes rather than a coincidental field reuse.",
+  "source": "phobos docs/handoff-phases-and-reversal.md #3",
+  "verify": {
+   "bytes": "5a2e0174",
+   "view": "code"
+  }
+ },
+ "0x0416EE": {
+  "label": "BI_Reversal_Window_Gate",
+  "comment": "Bishamon move-condition gate: tst.b REVERSAL (+0x174), beq skip, else take the move. One of only TWO sites in the image that read +0x174 for its meaning (the other is 0x041800) -- and both are Bishamon, which is the open question this decode leaves. Ghidra's auto-label was case_0. A shared routine reading the field through a register-computed offset would be invisible to a (d16,A6) displacement scan, so 'only Bishamon reads it' is bounded by the method, not established.",
+  "source": "phobos docs/handoff-phases-and-reversal.md #3",
+  "verify": {
+   "bytes": "4a2e0174",
+   "view": "code"
+  }
+ },
+ "0x041800": {
+  "label": "BI_SPCL_Kienzan-Uppercut",
+  "comment": "LABEL UNCHANGED FROM GHIDRA -- override is set only to attach this comment. The clearest evidence in the image for what REVERSAL (+0x174) means: tst.b +0x174; if ZERO fall through to BI_KarameDama-Air_Attempt, if NON-ZERO call canPlayerDoGroundedSpecialMove and run the uppercut. A non-zero window is a PRECONDITION FOR ONE SPECIFIC SPECIAL COMING OUT, and at zero a different move is tried instead -- so +0x174 is a reversal-input window, NOT a general 'this player may act' flag. Agrees with community documentation the annotations do not derive from (Vampire_Savior_Esoterics, Reversals: a frame on which only a reversal comes out, walk/jump/throw unavailable until the frame after).",
+  "override": true,
+  "source": "phobos docs/handoff-phases-and-reversal.md #3",
+  "verify": {
+   "bytes": "4a2e0174",
+   "view": "code"
+  }
+ },
  "0x027D52": {
   "label": "Enter_Downed_State",
   "comment": "Sets MOVE_SUBSTATE (+0x140) = 10, the DOWNED/getup state. Its move.l #0x02020200,0x4(a6) writes FOUR bytes and the last IS LANDED_STATE, so the next machine enters at phase 0. Ghidra called this Air_Hit, which is where it is reached FROM, not what it does -- that name misled two separate sessions into calling sub-state 10 an air-hit reaction. MEASURED: the defender is in it with AIR_STATE == 0, on the ground, 26-56 ticks. See phobos docs/wakeup-decoded.md #11.",
