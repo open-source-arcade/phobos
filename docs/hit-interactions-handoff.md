@@ -103,6 +103,59 @@ with getting hit":
    `docs/savestate-api-handoff.md`'s "Mystery 3". Do not extrapolate
    Demitri's numbers to other characters/moves — still true, more strongly
    evidenced now.
+1b. **The post-curve gap: two candidates EXCLUDED from ROM.**
+   `[ROM] 2026-08-04`, off-emulator. The gap between the pushback curve ending
+   and the defender being actionable is MEASURED at 20 / 30 / 38 ticks for
+   light / medium / heavy against Demitri, and its encoding is unknown.
+
+   **`MOVE_SUBSTATE 2`'s machine does not contain it.** Gate 1 turned up an
+   inviting annotation on `0x024A22 BlockRecovery_LandedDispatch` — *"4 phases:
+   0 advance, 2 pushback curve, 4 recovery complete, **6 countdown on +0x26**"*
+   — a countdown sitting immediately after the curve, which is exactly the
+   shape wanted. Reading the instructions refutes it:
+
+   ```
+   state 2   0x024A3A  bsr 0x27DE4          the pushback curve
+                       beq  -> 0x024A58     curve NOT done
+                       addq #2, LANDED_STATE ; bra 0x024ADA
+                                            curve done -> state 4 -> COMPLETES
+   ```
+
+   So when the curve finishes, block recovery completes on that same tick.
+   There is no gap in this machine.
+
+   **And state 6 is the pushblock path, not a strength-scaled wait.** It is
+   entered only from the curve-not-done branch, gated on `+0x184`, and arms a
+   **fixed** `+0x26 = 10` beside `GUARD_CANCEL_MOVE_VALUE_ALT = 0x14`,
+   `+0x182 = 8` and a `MatchRating_Delta1_B` call; its exit clears
+   `PUSHBLOCK_COUNTER`. A fixed 10 cannot produce 20/30/38.
+
+   **Where to look next, located but not read:** the Status 1 == 0x02 handler
+   `0x0237C6` (`Status1_2`), which dispatches on `ACTION_SUB_STATE` (`+0x006`)
+   through a **PC-relative** table at `0x0237D6` — code view, per the
+   addressing-mode rule. Three entries by the first-target bound:
+
+   ```
+   [0] status2 0 -> 0x0237DC
+   [1] status2 2 -> 0x0247F2   (into MoveSubstate_Dispatch)
+   [2] status2 4 -> 0x025FBA
+   ```
+
+   **Two discrepancies a successor must not paper over.**
+   `memory-map.lua` describes this dispatch as *"a denser 14-entry table at
+   `0x022614`"*; the instruction reads `0x0237D6` and the first-target bound
+   gives 3. And a live capture during a knockdown showed `+0x006 = 10`, which
+   a 3-entry table cannot index — so either the bound is wrong here, or that
+   value was read under a different Status 1. Settle which before building on
+   either.
+
+   **This is where ROM alone runs out.** Which of the three cases holds the
+   wait cannot be chosen without knowing the gap's *shape*, and three numbers
+   from one character cannot distinguish "per-strength constant" from
+   "per-character × strength". That is Task 4.1 of
+   `docs/superpowers/plans/2026-08-04-attack-phase-leads.md`, and it needs the
+   emulator.
+
 2. **Identify `+0x0C` and `+0x19`** in the per-move record. They scale
    together in lockstep (0/1/2 across Demitri's LP/MP/HP) but aren't
    individually identified. Leading candidate: hitstop vs. hitstun held as
