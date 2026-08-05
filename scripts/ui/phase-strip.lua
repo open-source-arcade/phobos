@@ -517,7 +517,23 @@ function PhaseStrip.legend_rows(layouts, opts)
     for _, k in ipairs(LEGEND_ORDER) do want[k] = true end
     want.free, want.skipped = true, true
   else
-    for _, g in ipairs(layouts or {}) do
+    -- NOT `ipairs`, AND THAT IS A BUG FIX RATHER THAN A STYLE CHOICE.
+    --
+    -- The caller has one layout per player and either may be absent -- a
+    -- neutral player has none. Passing `{ gs[0], gs[1] }` with P1 neutral puts
+    -- a nil at index 1, and `ipairs` STOPS AT THE FIRST NIL: it visits zero
+    -- entries and the legend goes blank for a P2 that is mid-move. Measured,
+    -- not reasoned about -- and it is the exact state in two of the four
+    -- screenshots that prompted this legend.
+    --
+    -- The `if g then` guard below reads like it covers this. It cannot: with
+    -- ipairs the loop body never runs at all.
+    local n = 0
+    for k in pairs(layouts or {}) do
+      if type(k) == "number" and k > n then n = k end
+    end
+    for i = 1, n do
+      local g = layouts[i]
       if g then
         for _, b in ipairs(g.bars or {}) do
           -- A bar with no length draws as a pending mark, not in its own hue,

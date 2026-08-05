@@ -680,3 +680,99 @@ H.test("strip legend: a legend row fits the smallest measured surface", function
       ("%q needs %dpx of %dpx"):format(r.key, 6 + 3 + #r.key * 11, w))
   end
 end)
+
+-- ---------------------------------------------------------------------
+-- The legend
+-- ---------------------------------------------------------------------
+
+-- A layout as `PhaseStrip.layout` returns one, hand-built: legend_rows is a
+-- pure function OF layouts, so feeding it layouts directly is the narrowest
+-- thing that can fail for the right reason.
+local function lay(over)
+  local g = { total = 10, rows = 1, bars = {}, actionable = nil, skips = {} }
+  for k, v in pairs(over or {}) do g[k] = v end
+  return g
+end
+local function bar(label, known)
+  return { label = label, known = known ~= false, frames = 4, start = 0, row = 0 }
+end
+
+local function keys(rows)
+  local out = {}
+  for i, r in ipairs(rows) do out[i] = r.key end
+  return table.concat(out, ",")
+end
+
+H.test("legend: only what is actually on screen earns a row", function()
+  local g = lay{ bars = { bar("startup"), bar("active 1/2"), bar("recovery") } }
+  H.assert.eq(keys(S.legend_rows{ g }), "startup,active,recovery",
+    "an attacker's three, in the model's own order")
+  -- The wakeup model's five are NOT listed: a full fourteen-row key does not
+  -- fit the surface and would be mostly irrelevant to whoever is reading it.
+  H.assert.eq(keys(S.legend_rows{ lay{ bars = { bar("down (invuln)") } } }),
+    "downtime", "a downed player explains only the downed colours")
+end)
+
+H.test("legend: a nil layout does not swallow the other player's", function()
+  -- REGRESSION. The caller passes { gs[0], gs[1] } and either may be absent --
+  -- a neutral player has no layout. With `ipairs` a nil at index 1 stops the
+  -- loop dead, so the legend went BLANK whenever P1 was neutral and P2 was
+  -- mid-move. That is the state in two of the four screenshots that prompted
+  -- the legend existing at all, so it would have shipped broken in exactly the
+  -- case it was built for.
+  local g = lay{ bars = { bar("pushback") } }
+  H.assert.eq(keys(S.legend_rows{ nil, g }), "pushback",
+    "P1 absent, P2 mid-move: P2's colours still explained")
+  H.assert.eq(keys(S.legend_rows{ g, nil }), "pushback", "and the other way")
+  H.assert.eq(keys(S.legend_rows{ nil, nil }), "", "both absent says nothing")
+end)
+
+H.test("legend: the two NON-LANE entries come last, and only when shown",
+  function()
+    -- `free` and `skipped` are the reason this exists: neither is a lane,
+    -- neither has a bar, and both are what had to be asked about.
+    local plain = lay{ bars = { bar("recovery") } }
+    H.assert.eq(keys(S.legend_rows{ plain }), "recovery",
+      "no marker and no shading means neither is claimed")
+
+    local full = lay{ bars = { bar("recovery") }, actionable = 0.5,
+                      skips = { { x0 = 0.1, x1 = 0.2 } } }
+    H.assert.eq(keys(S.legend_rows{ full }), "recovery,free,skipped",
+      "both appear, after the phases, in that order")
+  end)
+
+H.test("legend: repeated hues collapse to one row", function()
+  -- A multi-hit move emits `active 1/3`, `active 2/3`, `active 3/3`. Three
+  -- identical swatches would spend the surface saying one thing.
+  local g = lay{ bars = { bar("active 1/3"), bar("active 2/3"),
+                          bar("active 3/3"), bar("recovery") } }
+  H.assert.eq(keys(S.legend_rows{ g }), "active,recovery", "one row per hue")
+end)
+
+H.test("legend: a length-less lane explains no colour", function()
+  -- It draws as a grey pending mark rather than in its own hue, so a row for
+  -- it would key a colour the strip is not showing -- the exact failure a
+  -- legend exists to prevent.
+  local g = lay{ bars = { bar("blockstun", false) } }
+  H.assert.eq(keys(S.legend_rows{ g }), "", "pending draws no hue, so no row")
+end)
+
+H.test("legend: legend_all is the audit view and lists everything", function()
+  local all = S.legend_rows({}, { legend_all = true })
+  H.assert.ok(#all >= 14, ("every known entry (%d)"):format(#all))
+  local k = keys(all)
+  H.assert.ok(k:find("startup", 1, true) and k:find("reversal", 1, true)
+              and k:find("free", 1, true) and k:find("skipped", 1, true),
+    "including the roles nothing on screen is currently in")
+  -- And it must not be what the live path uses, or the surface check is moot.
+  H.assert.ok(#S.legend_rows({}) == 0, "the live view of nothing is nothing")
+end)
+
+H.test("legend: every row carries a real colour", function()
+  -- A row whose swatch is nil draws as a black box that looks like a phase
+  -- nobody has a name for.
+  for _, r in ipairs(S.legend_rows({}, { legend_all = true })) do
+    H.assert.ok(type(r.col) == "number",
+      ("%s has a colour"):format(tostring(r.key)))
+  end
+end)
