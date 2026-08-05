@@ -53,13 +53,39 @@ Claims marked `[ROM]` (decoded from instructions, not in doubt), `[MEASURED]`
   6 object-list drivers, players, input history, stage/camera, collision,
   sprite list — in that exact order, with the hit-stop gate (`0xFF8137`)
   covering only players (step 3) and collision (step 12), nothing else.
-- **Block-stun recovery lags the timer hitting zero.** The block-stun timer
-  reaching 0 does NOT mean the defender can act — measured via real hits
-  (not synthetic RAM pokes): light 20 ticks, medium 30, heavy 38 ticks AFTER
-  the timer reads 0, for Demitri defending against Morrigan's LP/MP/HP.
-  **The timer's own duration (28 ticks) does not change across strengths**
-  — all the strength-scaling lives in this post-timer gap, which the
-  obvious assumption gets backwards.
+- ~~**Block-stun recovery lags the timer hitting zero.**~~ **`[RETRACTED
+  2026-08-04]` — the numbers were doubled and the "gap" is the pushback
+  curve.** This bullet said the defender stays stuck for 20 / 30 / 38 ticks
+  *after* the block-stun timer reads 0. Both halves are wrong:
+
+  - **The figures.** They were counted on a stream firing ~1.937× per logic
+    tick (`docs/move-record-notes.md` Phase 23), so every duration here —
+    including the "28 ticks" — is inflated by roughly two.
+  - **The mechanism.** Phase 30: *"The defender becomes actionable **exactly**
+    when the pushback curve is exhausted. There is no separate recovery timer,
+    which is why four phases of looking for one found nothing."* Measured at
+    the last stunned tick, `PUSHBACK_TIMER` reaches the curve's length exactly
+    — 11 / 16 / 20 for strengths 0 / 1 / 2, then 6/6 across two defenders.
+
+  Corroborated from the instructions, arrived at independently: block-machine
+  state 2 (`0x024A3A`) calls the curve at `0x027DE4`, and the moment it reports
+  done does `addq.b #2, 0x7(a6)` into state 4, which completes on that same
+  tick. There is no post-curve wait in that machine to find.
+
+  **What survives, and it is the useful half:** the block-stun timer's own
+  duration really does not scale with strength while time-to-actionable does —
+  which is why the timer is not the countdown. Nothing in the sub-state machine
+  reads `+0x158` at all; its only readers are the decrement ladder and the
+  guard-cancel gates.
+
+  **One real caveat, about WHEN not whether:** `#curve - index` is exact only
+  once the curve is *walking*. Before that the index sits pinned at the full
+  curve length and claiming it overstates by up to +7 (Phase 31). The gate is
+  `ACTION_SUB_STATE` (+0x006) == 2, and what opens it is `HITFREEZE_TIMER`
+  reaching zero (`0x0243E4`) — which answers the `[OPEN]` Phase 31 left.
+  Implemented in `scripts/state/phase-model.lua`'s `walking`, verified live at
+  20 walking ticks / 20 exact by
+  `scripts/probes/anim/verify_defender_lanes.lua`.
 - **The real hit/block-registration site is `0x0182D8`**, not the
   Status1-dispatch chain (`0x026144`) that was originally suspected — that
   chain only *reads* the flag afterward, confirmed by a 217-event exec-hook
@@ -69,9 +95,15 @@ Claims marked `[ROM]` (decoded from instructions, not in doubt), `[MEASURED]`
 - **The per-move properties table**: `attacker_base+0x8C` → per-character
   base pointer, `(current animation's +0x0A byte) << 5` → 32-byte record.
   Same table `scripts/state/cps2-hitboxes.lua` already reads for hitbox
-  visualization. Field `+0x1C` matches the measured recovery gap almost
+  visualization. ~~Field `+0x1C` matches the measured recovery gap almost
   exactly for Demitri's LP (20/20) and MP (30/30), close for HP (40 vs
-  measured 38). **Confirmed against real ROM bytes**, not inferred.
+  measured 38).~~ **`[RETRACTED]` twice over, and the coincidence is
+  instructive:** `+0x1C` was disconfirmed at its only read site (open item 1
+  below), AND the "recovery gap" it appeared to match does not exist (see the
+  retraction above). Its 20/30/40 ladder lining up with a doubled 20/30/38 is
+  how a real per-move field and an artefact of the measuring clock came to look
+  like the same thing. The table itself is real; that one identification was
+  not.
 - **Collision** (`0x017F0C`, step 12): a pure AABB overlap test
   (`0x019172`), attack box vs. up to three hurt boxes (head/body/foot) via
   cached ids at `defender+0x94..0x97`. Position in the frame matters: a hit
@@ -103,58 +135,22 @@ with getting hit":
    `docs/savestate-api-handoff.md`'s "Mystery 3". Do not extrapolate
    Demitri's numbers to other characters/moves — still true, more strongly
    evidenced now.
-1b. **The post-curve gap: two candidates EXCLUDED from ROM.**
-   `[ROM] 2026-08-04`, off-emulator. The gap between the pushback curve ending
-   and the defender being actionable is MEASURED at 20 / 30 / 38 ticks for
-   light / medium / heavy against Demitri, and its encoding is unknown.
-
-   **`MOVE_SUBSTATE 2`'s machine does not contain it.** Gate 1 turned up an
-   inviting annotation on `0x024A22 BlockRecovery_LandedDispatch` — *"4 phases:
-   0 advance, 2 pushback curve, 4 recovery complete, **6 countdown on +0x26**"*
-   — a countdown sitting immediately after the curve, which is exactly the
-   shape wanted. Reading the instructions refutes it:
+1b. **`[SUPERSEDED]` — this item hunted the encoding of a quantity that does
+   not exist.** It excluded two ROM candidates for the "post-curve gap" before
+   anyone read Phase 30, which had already settled that there is no such gap.
+   The exclusions are deleted; the finding underneath one of them is kept,
+   because it corroborates Phase 30 from the instructions and was arrived at
+   without knowing Phase 30 existed:
 
    ```
-   state 2   0x024A3A  bsr 0x27DE4          the pushback curve
-                       beq  -> 0x024A58     curve NOT done
-                       addq #2, LANDED_STATE ; bra 0x024ADA
-                                            curve done -> state 4 -> COMPLETES
+   state 2  0x024A3A  bsr 0x27DE4          the pushback curve
+                      beq  -> 0x024A58     curve NOT done
+                      addq #2, LANDED_STATE ; bra 0x024ADA
+                                           curve done -> state 4 -> COMPLETES
    ```
 
-   So when the curve finishes, block recovery completes on that same tick.
-   There is no gap in this machine.
-
-   **And state 6 is the pushblock path, not a strength-scaled wait.** It is
-   entered only from the curve-not-done branch, gated on `+0x184`, and arms a
-   **fixed** `+0x26 = 10` beside `GUARD_CANCEL_MOVE_VALUE_ALT = 0x14`,
-   `+0x182 = 8` and a `MatchRating_Delta1_B` call; its exit clears
-   `PUSHBLOCK_COUNTER`. A fixed 10 cannot produce 20/30/38.
-
-   **Where to look next, located but not read:** the Status 1 == 0x02 handler
-   `0x0237C6` (`Status1_2`), which dispatches on `ACTION_SUB_STATE` (`+0x006`)
-   through a **PC-relative** table at `0x0237D6` — code view, per the
-   addressing-mode rule. Three entries by the first-target bound:
-
-   ```
-   [0] status2 0 -> 0x0237DC
-   [1] status2 2 -> 0x0247F2   (into MoveSubstate_Dispatch)
-   [2] status2 4 -> 0x025FBA
-   ```
-
-   **Two discrepancies a successor must not paper over.**
-   `memory-map.lua` describes this dispatch as *"a denser 14-entry table at
-   `0x022614`"*; the instruction reads `0x0237D6` and the first-target bound
-   gives 3. And a live capture during a knockdown showed `+0x006 = 10`, which
-   a 3-entry table cannot index — so either the bound is wrong here, or that
-   value was read under a different Status 1. Settle which before building on
-   either.
-
-   **This is where ROM alone runs out.** Which of the three cases holds the
-   wait cannot be chosen without knowing the gap's *shape*, and three numbers
-   from one character cannot distinguish "per-strength constant" from
-   "per-character × strength". That is Task 4.1 of
-   `docs/superpowers/plans/2026-08-04-attack-phase-leads.md`, and it needs the
-   emulator.
+   `MOVE_SUBSTATE 2`'s machine contains no post-curve wait at all. Recorded
+   because two independent routes to the same answer is worth more than either.
 
 2. **Identify `+0x0C` and `+0x19`** in the per-move record. They scale
    together in lockstep (0/1/2 across Demitri's LP/MP/HP) but aren't
@@ -220,8 +216,11 @@ with getting hit":
 All committed. Most directly reusable for continuing the open items above:
 
 - `investigate_blockstun_recovery_sweep.lua` — the strength-sweep (light/
-  medium/heavy) that produced the 20/30/38-tick gap measurements. Extend by
-  looping over more characters/savestates.
+  medium/heavy) that produced the ~~20/30/38-tick gap~~ measurements.
+  **`[SUPERSEDED]`** — those figures came off the doubled clock and the gap
+  they describe does not exist (Phase 30; see the retraction above). The probe
+  itself is still a working real-hit sweep rig; what it must not be used for is
+  extending that table across characters, which would generalise an artefact.
 - `investigate_mp_move_record.lua` — reads a move's box id and dumps its
   32-byte record; has a `STRENGTH_ROLE` local you edit per run. Natural
   starting point for item 1 above.

@@ -202,18 +202,35 @@ that makes it visible at all.
 
 ## 6. What is deliberately NOT claimed
 
-**The defender's post-curve gap.** `[OPEN]` The gap between the pushback curve
-ending and actually being able to act is MEASURED at 20 / 30 / 38 ticks for
-light / medium / heavy against Demitri — while the block-stun timer's own
-duration (28) does not change across strengths at all, which is the opposite of
-the obvious assumption. Its **encoding is unknown**: seven strength-scaling
-fields in the 32-byte move record were surveyed and none is it, and `+0x1C`
-looked like it and was disconfirmed at its only read site.
+**The defender's time-to-actionable.** `[MEASURED]` **It is the pushback
+curve, exactly.** `docs/move-record-notes.md` Phase 30: *"the defender becomes
+actionable **exactly** when the pushback curve is exhausted. There is no
+separate recovery timer, which is why four phases of looking for one found
+nothing."* Confirmed at the last stunned tick — `PUSHBACK_TIMER` reaching
+11 / 16 / 20 against curve lengths 11 / 16 / 20, then 6/6 across two defenders.
 
-Three numbers, one character, no encoding. So the lane is drawn, labelled
-`then a gap`, and carries no figure — and **no time-to-actionable claim is made
-for a defender at all**, because a total omitting 20 to 38 ticks would be wrong
-by most of the answer, in the dangerous direction.
+~~This section previously described a further unencoded 20 / 30 / 38-tick gap
+after the curve.~~ **`[RETRACTED 2026-08-04]`** — that figure came off a stream
+firing ~1.937× per logic tick (Phase 23) and describes nothing. The model drew a
+`then a gap` lane for it and therefore withheld the defender's countdown
+entirely, while already holding the exact answer.
+
+**The real caveat is WHEN, not whether.** `#curve - index` is exact only once
+the curve is *walking*. Before that the index sits pinned at the full curve
+length — not an estimate of the answer, a different number that looks like one —
+and claiming it overstates by up to +7 (Phase 31). The gate is the dispatch
+chain reaching the one instruction that advances the index (`0x027E06`):
+`+0x005 == 2`, `+0x006 == 2`, `+0x140 ∈ {0,2,8}`, `+0x007 ∈ {0,2}`.
+
+**And what opens it is decoded**, which closes Phase 31's `[OPEN]` ("what moves
+Status 2 from `0x00` to `0x02`?"): `0x0243E4` is the `+0x006 == 0` handler and
+it is a hit-freeze loop — it counts `HITFREEZE_TIMER` down and on the tick it
+reaches zero does `addq.b #2, 0x6(a6)`. So the pinned window is `freeze` ticks
+then the whole curve. That sum is offered **not exact** — against Phase 31's log
+it gives 19 where the truth was 17 — until a probe checks it on the tick clock.
+
+Verified live: `verify_defender_lanes.lua`, **20 walking ticks / 20 exact / 0
+wrong**, 14 pinned ticks with nothing claimed exact.
 
 **The attacker's actionable moment.** `[OPEN]` `block_end` is exact — it is when
 the cursor leaves the block, measured. Whether *being actionable* coincides with
@@ -405,7 +422,73 @@ Two probe bugs it found, both of the same family and neither a model fault:
   panel reads the publication. The first photograph showed a correct panel and
   no strip at all.
 
-### 6d. What must be predicted, and how wrong it can be
+### 6f. The attacker's `+2/+3`: there ARE ticks outside the block `[MEASURED 2026-08-04]`
+
+`scripts/probes/wakeup/investigate_attacker_actionable.lua`, Demitri, on the
+**fixed** tick clock. Phase 22's numbers were invalidated by a stream firing
+~1.937× per logic tick; `verify_recorder_ticks` now scores that service 60/60 at
+speed 0 and 80/60 at turbo, and the turbo leg is the one that can fail.
+
+Raw, ground truth = input → `AIR_STATE` flip (a jump cannot partially succeed):
+
+```
+rep     started   actionable
+none        -          5        <- the CONTROL: UP only, no attack
+lp          2         18
+mp          2         34
+hp          2         42
+```
+
+**The three strengths sit a constant `+2` above their published totals and `+5`
+above the ROM animation sums.** Since those two hypotheses differ by a constant
+3, the *spacing* cannot separate them — all three sets step +16 then +8 — so the
+entire question collapses onto that constant.
+
+### `[OPEN]` — and the constant CANNOT be decomposed yet
+
+**A first attempt at this was wrong and is recorded rather than deleted.** It
+read the buffer off the `started` column as 2, derived `prejump = 5 - 2 = 3`,
+subtracted both, got `ROM + 2` and concluded hypothesis (b) — that real ticks
+exist outside the block. That is a decomposition whose terms are not bound to
+observables, which is precisely what §12 of `wakeup-decoded.md` exists to stop:
+*"a matching total is not a confirmed decomposition — bind each term to an
+observable boundary, or mark the split `[OPEN]`."* It is marked `[OPEN]`.
+
+Two reasons it cannot stand, and the second is fatal to the whole approach:
+
+- **Prejump is UNIDENTIFIED in our own published RE.**
+  `vsav-knowledge`'s `Vampire_Savior_Reverse_Engineering.md` says it outright:
+  *"Prejump is not in this table … Where prejump length is encoded is
+  unidentified."* It was inferred here by subtraction, not read.
+- **Prejump is PER-CHARACTER and PER-DIRECTION.** The wiki's Anakaris page
+  records a *"slower prejump (4 frames) than 8 jump (1 frame)"*. So a single
+  constant obtained from one Demitri neutral jump generalises to nothing — not
+  to another character, and not even to another jump direction on the same one.
+
+**And the control cannot simply be subtracted either.** In the control, UP is
+pressed at tick 0 and pays the input buffer at the start; in the strength reps
+UP is *already held* when the attack releases, so the buffer is already spent.
+The two measurements do not share a boundary, which is exactly the condition
+under which subtracting them produces a clean, wrong number.
+
+**What IS established** — the four raw figures above, each bound to an
+observable (`AIR_STATE` flipping, which a jump cannot do partially), on a clock
+that has been checked at both speeds. That is a real improvement on Phase 22,
+whose numbers came off a stream firing 1.937× per tick. What is not established
+is which prediction they support.
+
+**The tool is unaffected, because it was already withholding.** `block_end`
+stays `exact = false`, the strip draws no free-at marker, and `hit N` / `in N`
+remain the honest labels. The measurement narrows nothing yet, and the code
+never depended on it.
+
+**What would settle it**, and it is now a well-posed question rather than a
+subtraction: identify where prejump length is encoded, per character and per
+direction. `Jump_StartUp` (`0x027A34`, and its 16-byte kinematics table at
+`0x0BDB7A` — the same record format as the knockdown launch tables) chooses the
+trajectory but the wiki states the prejump is *not* in it. Find the byte that
+is, and every figure above decomposes with one subtraction bound to an
+observable instead of two bound to guesses.
 
 Asked directly, and worth answering precisely because the strip's default no
 longer distinguishes a projected segment from a running one — a player cares
@@ -420,7 +503,7 @@ so here is the honest breakdown.
 |---|---|---|
 | **Read** | the current phase's remaining ticks | Arithmetic on bytes the game holds *this tick* — `ANIM_FRAME_PTR`, `ANIM_TIMER`, `PUSHBACK_TIMER`, `BLOCK_STUN_TIMER`. Not a prediction at all. |
 | **Projected, deterministic** | phases ahead in the *same* animation block | Fixed in ROM. Nothing can change them **unless the move is interrupted**. Measured exact on **every tick** of 358 attacking ticks across ten characters, no tolerance. |
-| **Genuinely unknown** | the branch has not been taken yet | The model **withholds** — no figure, `pending`, or a grey `then a gap` lane. |
+| **Genuinely unknown** | the branch has not been taken yet | The model **withholds** — no figure, or a figure flagged not-exact. |
 
 **What is in that third tier, exhaustively:**
 
@@ -428,7 +511,8 @@ so here is the honest breakdown.
   the two chains differ by about twenty ticks. `actionable` is `nil` there, and
   a probe asserts the withholding rather than skipping the case — "all passed"
   while verifying no projection at all is how this would come back.
-- **The defender's post-curve gap.** Unencoded (§6). No figure, ever, yet.
+- **The defender's pinned window.** `freeze + #curve` is offered but not exact
+  until checked on the tick clock (§6). Once walking, the figure IS exact.
 - **An attacker's actionable tick.** `block_end` is exact; whether *being
   actionable* coincides with it is `[OPEN]` by a constant, so the figure is
   flagged not-exact and the strip draws no free-at marker.
@@ -504,7 +588,9 @@ The two hidden characters are a separate last pass, as everywhere else here.
 2. **Settle the attacker's `+2`** (§6) with
    `investigate_attacker_actionable.lua`. It is the last thing between the
    attack view and an exact free-at marker.
-3. **Decode the defender's post-curve gap.** The single largest unknown in the
+3. ~~**Decode the defender's post-curve gap.**~~ **DONE — there was nothing to
+   decode.** Phase 30 settled it and §6 records it. What remains is verifying
+   `freeze + #curve` on the tick clock. Original text: ~~The single largest unknown in the
    whole hit-reaction system, and the only reason a defender gets no total.
 4. **Hurt blocks are unexercised.** Both probes drive an attacker; the reacting
    role's lanes are specced with literals but no live run has yet confirmed
