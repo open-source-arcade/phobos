@@ -28,6 +28,9 @@
 
 local WakeupCoach = require 'scripts.state.wakeup-coach'
 local PhaseFeed   = require 'scripts.state.phase-feed'
+-- For `advantage_for` only -- the seat-change rule. The strip still computes no
+-- figure of its own; it re-reads one the model already produced.
+local PhaseModel  = require 'scripts.state.phase-model'
 
 local PhaseStrip = {}
 
@@ -561,6 +564,48 @@ function PhaseStrip.advantage_text(adv)
                                  adv.frames)
 end
 
+-- THE PERSISTING FIELD, read from one player's seat.
+--
+-- Two problems with the line above, as a thing to actually play with. It is
+-- oriented to whoever ATTACKED, so its sign flips depending on who swung and it
+-- cannot be glanced at. And it is gone the instant the exchange ends -- which
+-- is precisely when you have the attention to read it.
+--
+-- This is the fix for both: always P1's seat (or whoever `player` names), and
+-- it falls back to the last interaction rather than blanking.
+--
+--   ADV P1+5      live, and P1 is five ticks ahead
+--   ADV P1~-5     live, five behind, one term estimated
+--   WAS P1-5      nothing live -- this is what the previous exchange came to
+--
+-- WIDTH IS WHY IT IS `WAS` AND NOT `LAST`, and why there is no space before the
+-- sign. Both were written the readable way first and both overflowed: `LAST P1
+-- +99` is 11 characters = 121px against 117px of usable width, and closing the
+-- space still leaves `LAST P1~+99` at 11. `WAS` brings the worst case to 10.
+--
+-- This is the SECOND time this exact overflow has been introduced in this file
+-- -- `advantage_text` carries the same note two hundred lines up. The width
+-- spec caught it both times, which is the argument for sweeping every form
+-- rather than checking one string.
+--
+-- THE PREFIX IS THE WHOLE POINT OF SEPARATING THEM. A remembered figure shown
+-- as though it were live is the same hazard `phase-feed.lua` expires
+-- publications to avoid -- a frozen projection looks exactly like a live one.
+-- `LAST` is that expiry made visible instead of silent.
+--
+-- PURE. `live` and `last` are `PhaseModel.exchange` results (either may be
+-- nil); `player` is 1 or 2. Returns text, is_stale -- or nil when there is
+-- nothing to say at all, which is a round that has not had an exchange yet.
+function PhaseStrip.advantage_field(live, last, player)
+  player = player or 1
+  local ex, stale = live, false
+  if not ex then ex, stale = last, true end
+  local a = PhaseModel.advantage_for(ex, player)
+  if not a then return nil end
+  return ("%s P%d%s%+d"):format(stale and "WAS" or "ADV", player,
+                                a.exact and "" or "~", a.frames), stale
+end
+
 -- ------------------------------------------------------------------ legend --
 
 -- WHAT IS ON SCREEN RIGHT NOW, not a key to all fourteen colours.
@@ -876,28 +921,42 @@ function PhaseStrip.draw()
     PhaseStrip.last_legend = nil
   end
 
-  -- THE PAIR'S LINE, above both blocks.
-  --
-  -- Gated on BOTH publications being present, which is the freshness contract
-  -- already in force: `publishedlanes` returns nothing once a publication is
-  -- older than 8 logic ticks, so if both are here then `PhaseFeed.advantage`
-  -- was computed in the same pass. That is why it carries no clock of its own.
+  -- P1'S ADVANTAGE FIELD, above both blocks.
   --
   -- Read from the feed rather than recomputed, for the reason at the top of
   -- this file: the strip and the panel disagreeing would be a bug nobody could
-  -- see was a bug.
-  local adv_txt = (pubs[0] and pubs[1])
-                  and PhaseStrip.advantage_text(PhaseFeed.advantage) or nil
+  -- see was a bug. Only the SEAT changes here, through
+  -- `PhaseModel.advantage_for`, and that is a model rule rather than a display
+  -- one.
+  --
+  -- PERSISTS, so it is NOT gated on both publications being fresh any more.
+  -- That gate was right for a live-only line -- no publication, no exchange to
+  -- report -- but this field's whole job is to survive the exchange ending, and
+  -- the exchange ending is exactly when the publications go away.
+  --
+  -- Staleness is carried in the TEXT (`LAST`) rather than by withholding it,
+  -- which is the honest version of the same caution.
+  local adv_txt, adv_stale =
+    PhaseStrip.advantage_field(PhaseFeed.advantage, PhaseFeed.last_exchange, 1)
   if adv_txt then
     -- Above P1's own label line, and only if the surface actually has the room
     -- above it -- the overlay was measured at 131x76 on the headless rig, where
     -- two label lines plus two blocks is most of the height there is.
     local ay = tops[0] - (LINE_H + 2) * 2
     if ay >= 0 and fits(adv_txt, w) then
-      local adv = PhaseFeed.advantage
-      pcall(gui.hirestext, margin, ay, adv_txt,
-            (adv.frames or 0) >= 0 and "green" or "red")
-      PhaseStrip.last_advantage = { text = adv_txt, x = margin, y = ay }
+      -- THE SIGN IS P1'S, so the colour has to be too. Colouring from the
+      -- attacker-oriented figure would paint "P1 -5" green whenever P2 was the
+      -- one plus, which is the single most misleading thing this line could do.
+      local mine = PhaseModel.advantage_for(
+        PhaseFeed.advantage or PhaseFeed.last_exchange, 1)
+      -- Live is green/red; a remembered one is white. Two channels saying the
+      -- same thing as the LAST prefix, because a stale number read as live is
+      -- the hazard this whole field is built around.
+      local col = adv_stale and "white"
+                  or (((mine and mine.frames) or 0) >= 0 and "green" or "red")
+      pcall(gui.hirestext, margin, ay, adv_txt, col)
+      PhaseStrip.last_advantage = { text = adv_txt, x = margin, y = ay,
+                                    stale = adv_stale }
       drew = true
     else
       -- Say nothing rather than truncate. A half-drawn "+1" reads as "+1" when

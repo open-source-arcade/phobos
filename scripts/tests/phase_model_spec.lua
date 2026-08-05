@@ -482,3 +482,47 @@ H.test("phase-model: advantage composes with a DOWNED defender", function()
   H.assert.ok(adv == nil or type(adv.frames) == "number",
     "either a real difference or nothing, never a partial one")
 end)
+
+H.test("phase-model: advantage_for re-seats the figure without changing the fact",
+  function()
+    -- exchange() orients to the ATTACKER, which is right for a record and wrong
+    -- to glance at mid-match: the sign flips depending on who swung.
+    local ex = { attacker = 2, frames = 5, exact = true }
+
+    local p2 = PhaseModel.advantage_for(ex, 2)
+    H.assert.eq(p2.frames, 5, "the attacker is five ahead")
+    H.assert.eq(p2.attacking, true, "and knows they swung")
+
+    local p1 = PhaseModel.advantage_for(ex, 1)
+    H.assert.eq(p1.frames, -5, "which IS five behind from the other chair")
+    H.assert.eq(p1.attacking, false, "who did not swing")
+
+    -- The two readings must be exact negations, not independent estimates.
+    H.assert.eq(p1.frames + p2.frames, 0, "same fact, opposite seats")
+  end)
+
+H.test("phase-model: re-seating does not soften or invent certainty", function()
+  -- Negation is exact arithmetic; it must not upgrade an estimate...
+  local est = PhaseModel.advantage_for(
+    { attacker = 1, frames = 3, exact = false }, 2)
+  H.assert.eq(est.exact, false, "an estimate stays an estimate from either seat")
+  -- ...nor downgrade a real one.
+  local ex = PhaseModel.advantage_for(
+    { attacker = 1, frames = 3, exact = true }, 2)
+  H.assert.eq(ex.exact, true, "and an exact figure survives the seat change")
+  -- Nothing to re-seat is nothing, never 0 -- 0 means "even", which is a claim.
+  H.assert.eq(PhaseModel.advantage_for(nil, 1), nil, "no exchange")
+  H.assert.eq(PhaseModel.advantage_for({ attacker = 1 }, 1), nil, "no figure")
+  H.assert.eq(PhaseModel.advantage_for({ frames = 3 }, 1), nil, "no attacker")
+end)
+
+H.test("phase-model: attacking is carried because the sign cannot say it",
+  function()
+    -- "+5 having attacked" and "+5 having blocked" are the same number and
+    -- opposite decisions -- one is your pressure continuing, the other is your
+    -- turn starting.
+    local a = PhaseModel.advantage_for({ attacker = 1, frames = 5, exact = true }, 1)
+    local b = PhaseModel.advantage_for({ attacker = 2, frames = -5, exact = true }, 1)
+    H.assert.eq(a.frames, b.frames, "identical figures")
+    H.assert.ok(a.attacking ~= b.attacking, "reached from opposite roles")
+  end)

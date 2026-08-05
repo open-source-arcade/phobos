@@ -210,6 +210,25 @@ function PhaseFeed.publish()
   -- line ran within the panel's own 8-tick window. A second freshness clock
   -- would be a second thing to keep in agreement.
   PhaseFeed.advantage = PhaseModel.exchange(models[1], models[2])
+
+  -- THE LAST INTERACTION, KEPT. `advantage` is nil the moment the exchange
+  -- ends, which is roughly the moment you have time to read it -- during the
+  -- exchange you are playing, not studying a number. So the last non-nil one is
+  -- held here until another replaces it.
+  --
+  -- IT IS NEVER CLEARED BY A NEUTRAL TICK, deliberately. "What just happened"
+  -- stays answerable for as long as nothing else has happened; a field that
+  -- blanked after a second would be unreadable for the same reason the live
+  -- one is.
+  --
+  -- It is a SEPARATE field rather than a stickier `advantage`, so a consumer
+  -- cannot mistake a remembered figure for a live one. That distinction has to
+  -- survive to the screen: `phase-feed.lua` expires publications precisely
+  -- because a frozen projection looks exactly like a live one, and this is the
+  -- same hazard one layer up.
+  if PhaseFeed.advantage then
+    PhaseFeed.last_exchange = PhaseFeed.advantage
+  end
   return true
 end
 

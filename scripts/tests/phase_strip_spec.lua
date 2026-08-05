@@ -951,3 +951,64 @@ H.test("legend: a held row still carries its real colour", function()
       ("%s survives the hold with a colour"):format(r.key))
   end
 end)
+
+H.test("strip: the advantage field is P1's seat, live or remembered", function()
+  local live = { attacker = 2, frames = 5, exact = true }
+  local t = S.advantage_field(live, nil, 1)
+  H.assert.eq(t, "ADV P1-5", "P2 is plus five, so P1 is minus five")
+  H.assert.eq(S.advantage_field(live, nil, 2), "ADV P2+5", "and P2 reads plus")
+end)
+
+H.test("strip: with nothing live it shows the LAST interaction, marked",
+  function()
+    -- The live figure is gone the instant the exchange ends, which is when you
+    -- have the attention to read it.
+    local last = { attacker = 1, frames = 4, exact = true }
+    local t, stale = S.advantage_field(nil, last, 1)
+    H.assert.eq(t, "WAS P1+4", "the previous exchange, still answerable")
+    H.assert.eq(stale, true, "and flagged as remembered")
+
+    -- Live WINS over remembered, or the field would lag a whole exchange.
+    local t2, stale2 = S.advantage_field({ attacker = 1, frames = 9, exact = true },
+                                         last, 1)
+    H.assert.eq(t2, "ADV P1+9", "live takes precedence")
+    H.assert.eq(stale2, false, "and is not marked stale")
+  end)
+
+H.test("strip: a remembered figure is never shown as a live one", function()
+  -- The prefix is the whole reason live and last are separate fields. A frozen
+  -- projection looks exactly like a live one -- the same hazard phase-feed
+  -- expires publications to avoid.
+  local ex = { attacker = 1, frames = 4, exact = true }
+  H.assert.ok(S.advantage_field(ex, nil, 1) ~= S.advantage_field(nil, ex, 1),
+    "identical figures must not render identically live and remembered")
+end)
+
+H.test("strip: nothing has happened yet says nothing", function()
+  H.assert.eq(S.advantage_field(nil, nil, 1), nil,
+    "a round with no exchange yet -- not a 0, which would claim 'even'")
+end)
+
+H.test("strip: the field marks an estimate from either seat", function()
+  local est = { attacker = 2, frames = 5, exact = false }
+  H.assert.eq(S.advantage_field(est, nil, 1), "ADV P1~-5", "tilde survives")
+  H.assert.eq(S.advantage_field(nil, est, 1), "WAS P1~-5", "even remembered")
+end)
+
+H.test("strip: the field fits the smallest measured surface", function()
+  local W = 131
+  local margin = math.max(2, math.floor(W * 0.06))
+  local w = W - margin * 2
+  -- LAST is the longer prefix and ~ the longer body; check the worst case that
+  -- can actually occur, not one hand-picked string.
+  for _, f in ipairs({ -99, -46, 0, 46, 99 }) do
+    for _, exact in ipairs({ true, false }) do
+      for _, live in ipairs({ true, false }) do
+        local ex = { attacker = 2, frames = f, exact = exact }
+        local t = S.advantage_field(live and ex or nil, live and nil or ex, 1)
+        H.assert.ok(#t * 11 <= w,
+          ("%q is %dpx on a %dpx strip"):format(t, #t * 11, w))
+      end
+    end
+  end
+end)

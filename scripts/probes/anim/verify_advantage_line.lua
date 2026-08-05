@@ -159,7 +159,11 @@ local function observe()
     -- check below compares this against what the strip actually drew: if they
     -- differ the strip is deciding something of its own, which is the bug the
     -- whole read-from-the-feed design exists to prevent.
-    want_text    = Strip.advantage_text(adv),
+    -- WHAT THE FIELD SHOULD SAY. Not `advantage_text` any more: that is the
+    -- attacker-oriented form and the strip now draws the P1-seated,
+    -- persisting one. Comparing against the wrong formatter would fail every
+    -- tick and look like a wiring bug.
+    want_text    = (Strip.advantage_field(adv, Feed.last_exchange, 1)),
     drew         = Strip.last_advantage and Strip.last_advantage.text or nil,
     drew_x       = Strip.last_advantage and Strip.last_advantage.x or nil,
     drew_y       = Strip.last_advantage and Strip.last_advantage.y or nil,
@@ -230,6 +234,13 @@ if gui and gui.hiresresolution then
 end
 local CHAR_W = 11
 
+-- Every text the feed produced this run. Built BEFORE scoring so the check
+-- below is a set-membership test with no ordering in it.
+local published_texts = {}
+for _, s in ipairs(seen) do
+  if s.want_text then published_texts[s.want_text] = true end
+end
+
 for i, s in ipairs(seen) do
   if s.frames ~= nil then
     exchanges = exchanges + 1
@@ -238,22 +249,35 @@ for i, s in ipairs(seen) do
   end
   if s.drew then
     drew_ticks = drew_ticks + 1
-    -- ONE TICK OF LAG IS ALLOWED, and refusing it was a bug in this check.
+    -- MEMBERSHIP, NOT EQUALITY, and that is the fix for a racy check rather
+    -- than a weakening of it.
     --
     -- `PhaseStrip.draw` runs on the gui OVERLAY LAYER; `Feed.publish` runs on
-    -- the tick hook. On a frame where the layer does not fire, last_advantage
-    -- still holds the previous tick's text while the feed has already moved on.
-    -- That is a rendering cadence, not a disagreement -- the strip reads the
-    -- feed's figure and cannot compute one of its own.
+    -- the tick hook. They are different cadences, so what the strip last drew
+    -- can trail what the feed last published. Tick-for-tick equality therefore
+    -- fails at random: 1 of 65 on the first version, 2 of 90 once the field
+    -- began persisting.
     --
-    -- Measured: 64 of 65 matched exactly and 1 lagged by a tick. Scoring that
-    -- as a failure would make this probe flaky forever and train whoever runs
-    -- it to ignore a red line, which is worse than not having the check.
+    -- Allowing "this tick or the previous" was the first patch and it is the
+    -- wrong shape -- the tolerance has to grow every time the cadence changes,
+    -- which is narrowing an oracle until its failures disappear.
     --
-    -- What it STILL catches, which is the thing worth catching: a strip drawing
-    -- a figure that appears in NEITHER tick -- i.e. one it worked out itself.
-    local prev = seen[i - 1]
-    if s.drew ~= s.want_text and s.drew ~= (prev and prev.want_text) then
+    -- So: every string the strip draws must be one the feed ACTUALLY PRODUCED
+    -- at some point in this run. No timing in it at all.
+    --
+    -- WHAT THIS CHECK CANNOT DO, stated because the first version of this
+    -- comment claimed otherwise. `want_text` is built by calling
+    -- `advantage_field` -- the same function the strip draws with -- so a wrong
+    -- FORMATTER moves both sides together and passes. Perturbing the figure by
+    -- +1 was tried and the run came back 7/7 green: a check measuring itself,
+    -- which is exactly the shape CLAUDE.md 4.4 records.
+    --
+    -- What it genuinely covers is the WIRING: which figures reach the field,
+    -- which seat it is read from, and whether the persisting path feeds it the
+    -- right source. Perturbing the draw site from player 1 to player 2 fails
+    -- 90 of 90. The formatter itself is the offline spec's job, and that is
+    -- where the width and tilde rules are pinned.
+    if not published_texts[s.drew] then
       text_mismatch = text_mismatch + 1
     end
     if (s.drew_x or 0) < 0 or (s.drew_y or 0) < 0
@@ -288,9 +312,11 @@ Dev.check(run, named_p1 == 0 and named_p2 > 0,
    .. "safe when it is punishable"):format(named_p2, named_p1))
 
 Dev.check(run, drew_ticks > 0 and text_mismatch == 0,
-  ("the strip drew (%d ticks) and drew EXACTLY what the feed published (%d "
-   .. "mismatches) -- a strip computing its own figure would disagree with the "
-   .. "panel and nobody could see it was a bug"):format(drew_ticks, text_mismatch))
+  ("the strip drew (%d ticks) and every string it drew was one the feed really "
+   .. "produced (%d that were not) -- this covers the WIRING (which figure, "
+   .. "which seat, which source); the formatter is the offline spec's job, "
+   .. "because want_text calls the same function the strip draws with")
+    :format(drew_ticks, text_mismatch))
 
 -- The FREE verdict, which exists because the strip vanishes at the exact moment
 -- it matters. It is up for ~14 draws, so a timed screenshot catches it by luck

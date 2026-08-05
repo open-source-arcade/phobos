@@ -510,4 +510,29 @@ function PhaseModel.exchange(m1, m2)
   return { attacker = who, frames = adv.frames, exact = adv.exact }
 end
 
+-- THE SAME EXCHANGE, READ FROM ONE PLAYER'S SEAT.
+--
+-- `exchange` orients its figure to whoever is ATTACKING, which is the right
+-- answer for a neutral record and the wrong one to read mid-match: the sign
+-- flips depending on who happened to swing, so the number cannot be glanced at.
+-- A player wants "am I plus or minus", and that question has a fixed subject.
+--
+-- So this re-seats it. +5 for the attacker IS -5 for the defender -- the same
+-- fact stated from the other chair -- and the negation is exact rather than an
+-- estimate, so `exact` carries through untouched.
+--
+-- `player` is 1 or 2. Returns nil, or { frames, exact, attacking }. `attacking`
+-- is carried because the sign alone cannot distinguish "I attacked and came out
+-- plus" from "I blocked and came out plus", and those call for opposite
+-- decisions at the same number.
+function PhaseModel.advantage_for(ex, player)
+  if not (ex and ex.frames and ex.attacker and player) then return nil end
+  local mine = (ex.attacker == player)
+  return {
+    frames    = mine and ex.frames or -ex.frames,
+    exact     = ex.exact or false,
+    attacking = mine,
+  }
+end
+
 return PhaseModel
