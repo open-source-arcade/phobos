@@ -1,6 +1,10 @@
 local MemoryMap = require 'scripts.state.memory-map'
 local S = require 'scripts.i18n.strings'
 local PlayerRoles = require 'scripts.state.player-roles'
+local Frameskip = require 'scripts.state.frameskip'
+local Figure    = require 'scripts.state.figure'
+local Evidence  = require 'scripts.state.evidence'
+local PhaseFeed = require 'scripts.state.phase-feed'
 
 local print_header = function()
 	print(S.framedata.HEADER)
@@ -94,6 +98,15 @@ local function update_frame_data()
 
 	if not count.active and player[1].attacking and not player_old[1].attacking then --check for start of the attack
 		initialize_count()
+		-- WHERE IN THE FRAMESKIP CYCLE THIS EXCHANGE BEGAN. Two byte reads, and
+		-- they are what make this counter's output comparable with the tick
+		-- model's at all: `count.total` advances once per emu.registerafter,
+		-- i.e. once per DRAWN FRAME, while the model works in logic TICKS, and a
+		-- frame is one to two ticks. Without the phase there is no conversion
+		-- between them -- which is exactly the gap `game.delay`'s hardcoded
+		-- +/-1 fudge factors were standing in for.
+		count.speed = memory.readbyte(Frameskip.SPEED_ADDR)
+		count.at    = memory.readbyte(Frameskip.COUNTER_ADDR)
 	end
 	if count.active and not count.startup then --check for hit
 		if player[1].superfreeze and not player_old[1].superfreeze and not count.prefreeze then --superfreeze just started
@@ -126,6 +139,46 @@ local function update_frame_data()
 
 	if count.active and count.atkrecov and count.hitstun then --print results and stop counting
 		count.advantage = count.hitstun - count.atkrecov
+
+		-- OBSERVE, DO NOT COMPETE. This counter and PhaseModel are not rival
+		-- algorithms for one number -- they are two clocks. `count.advantage` is
+		-- DISPLAYED FRAMES (this function runs per emu.registerafter);
+		-- PhaseModel's `exchange().frames` is misnamed and holds logic TICKS
+		-- (it comes from `ahead.block_end`, an animation-block walk). Comparing
+		-- them directly is meaningless and would manufacture a disagreement at
+		-- every non-zero game_speed.
+		--
+		-- So convert the model's ticks to frames THROUGH THE CYCLE PHASE this
+		-- exchange started on, and let Evidence hold the result. Its ROM rule is
+		-- the point: a mismatch raises `conflicts` and records "live data
+		-- disagrees with ROM -- check the reader" WITHOUT moving the claim,
+		-- because the program image is the authority and a disagreement is a
+		-- finding about the reader.
+		--
+		-- WHY THIS IS WORTH HAVING RATHER THAN JUST PICKING ONE: ten of fifteen
+		-- characters pass verify_phase_lanes and five do not (Aulbath 99/115,
+		-- Anakaris 27/79, Felicia 25/89, Jedah 20/95, Lei-Lei 17/98). For the
+		-- ten, agreement here promotes the figure to MEASURED -- the same number
+		-- with earned confidence instead of assumed. For the five, the conflict
+		-- becomes VISIBLE AND LOCALISED to one exchange, which is what turns
+		-- "Felicia 25/89" from a number in a doc into a specific move to look at.
+		local ex = PhaseFeed.last_exchange
+		if ex and ex.frames and count.speed and count.at then
+			local fig = Figure.of(ex.frames, count.speed, count.at,
+			                      ex.exact and Evidence.ROM or Evidence.TENTATIVE,
+			                      "PhaseModel.exchange")
+			if fig then
+				Figure.observe(fig, count.advantage)
+				count.figure = fig
+				if Figure.conflicted(fig) then
+					-- Named, not swallowed. A conflict is a result.
+					print(string.format(
+						"[framedata] model %s vs counted %+d frames -- %s",
+						Figure.describe(fig), count.advantage,
+						fig.evidence.why or "disagreement"))
+				end
+			end
+		end
 		if not count.non_projectile then --if it was a projectile...
 			count.atkrecov = count.atkrecov + count.hitfreeze --...then p1 didn't have any hitfreeze so add it back
 		end
