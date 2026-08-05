@@ -106,32 +106,23 @@ H.test("phase-model: an attack projects its published 8 / 3 / 24", function()
   H.assert.eq(o.span, 35, "the extent is where the LAST segment ends")
 end)
 
-H.test("phase-model: the attacker's actionable claim is NOT marked exact",
+H.test("phase-model: the attacker's actionable claim IS exact, and measured",
   function()
-    -- The number is a sum of the game's own frame durations and is right to
-    -- within a constant. Whether being actionable coincides with the block
-    -- ending is [OPEN]: the published data is +1 startup / +2 recovery across
-    -- nine moves, and "a counting convention" and "three real ticks outside
-    -- the block" fit that equally well.
-    --
-    -- Marking it exact would settle an open question by assertion. Withholding
-    -- it entirely would drop a figure the lanes already show in full. So it is
-    -- offered, and flagged.
+    -- `[MEASURED 2026-08-04]` This was flagged not-exact while the published
+    -- +1/+2 offset was unresolved. It is a counting convention: IS_ATTACKING's
+    -- own run equals block_end exactly -- 12/12, 28/28, 36/36, delta 0 -- with
+    -- nothing subtracted, because that observable has no prejump in it.
     local o = PhaseModel.lanes({ attacking = 1, anim = D5HP, anim_t = 2 }, d5hp())
-    -- 36, NOT the 35 the durations sum to. 5HP far ends on a 0x40 loop-back,
-    -- and a loop-back frame dwells its duration PLUS ONE -- [MEASURED] two
-    -- independent ways, see anim-block.lua's note on `block_end`. The lanes
-    -- below still sum to 35, because they are phase lengths; this is the
-    -- moment the cursor leaves the block, which is a different question.
-    H.assert.eq(o.actionable.frames, 36,
-      "the tick the move ends, terminator dwell included")
+    -- 36, NOT the 35 the durations sum to: 5HP far ends on a 0x40 loop-back and
+    -- that frame is spent for its duration PLUS ONE.
+    H.assert.eq(o.actionable.frames, 36, "the tick the move ends")
+    H.assert.eq(o.actionable.exact, true, "and it is now claimed exact")
+
+    -- The lanes still sum to the duration total. Two numbers, two names --
+    -- collapsing them is what broke a path in wakeup-model.lua once.
     local sum = 0
     for _, l in ipairs(o.lanes) do sum = sum + (l.frames or 0) end
-    H.assert.eq(sum, 35,
-      "while the PHASES still sum to the duration total -- two numbers, two "
-      .. "names, exactly as recovery_ticks and recovery_phase_ticks had to be")
-    H.assert.eq(o.actionable.exact, false,
-      "and it does NOT claim to be the actionable tick")
+    H.assert.eq(sum, 35, "while the PHASES still sum to 35")
   end)
 
 H.test("phase-model: mid-move the countdown actually counts down", function()
@@ -380,3 +371,59 @@ H.test("phase-model: an attacker past the last active frame is NOT silent",
     H.assert.eq(o.lanes[1].frames, 24, "10+7+7 -- everything left in the block")
     H.assert.eq(o.lanes[1].exact, true, "and it is exact")
   end)
+
+-- ---------------------------------------------------------------------
+-- Frame advantage -- Phase 21's "single highest-value thing left"
+-- ---------------------------------------------------------------------
+
+H.test("phase-model: advantage is the difference, and exact when both are",
+  function()
+    local atk = { actionable = { frames = 12, exact = true } }
+    local def = { actionable = { frames = 20, exact = true } }
+    local adv = PhaseModel.advantage(atk, def)
+    H.assert.eq(adv.frames, 8, "defender 20 - attacker 12: eight ticks ahead")
+    H.assert.eq(adv.exact, true, "both exact, so the difference is")
+  end)
+
+H.test("phase-model: a NEGATIVE advantage is punishable, not an error",
+  function()
+    local adv = PhaseModel.advantage(
+      { actionable = { frames = 30, exact = true } },
+      { actionable = { frames = 6,  exact = true } })
+    H.assert.eq(adv.frames, -24, "the defender recovers 24 ticks first")
+  end)
+
+H.test("phase-model: ONE estimated term makes the difference an estimate",
+  function()
+    -- The defender's figure is not exact while hit-freeze is counting, and an
+    -- advantage number is the one a player would actually act on -- so it must
+    -- not look precise when a term is not.
+    local adv = PhaseModel.advantage(
+      { actionable = { frames = 12, exact = true } },
+      { actionable = { frames = 25, exact = false } })
+    H.assert.eq(adv.frames, 13, "the figure is still offered")
+    H.assert.eq(adv.exact, false, "but it does not claim exactness")
+  end)
+
+H.test("phase-model: a missing term withholds the whole difference", function()
+  -- A difference is only as good as its weaker term. Treating a nil as zero
+  -- would report the attacker's own recovery as though it were advantage.
+  H.assert.eq(PhaseModel.advantage(
+    { actionable = { frames = 12, exact = true } },
+    { actionable = { frames = nil, exact = false } }), nil, "defender unknown")
+  H.assert.eq(PhaseModel.advantage(
+    { actionable = nil },
+    { actionable = { frames = 20, exact = true } }), nil, "attacker neutral")
+  H.assert.eq(PhaseModel.advantage(nil, nil), nil, "neither")
+end)
+
+H.test("phase-model: advantage composes with a DOWNED defender", function()
+  -- Both arguments are lanes() results, so the defender's term can come from
+  -- the wakeup model without this function knowing which role produced it.
+  local downed = PhaseModel.lanes({ substate = 10, char = 0x05 }, d5hp())
+  local atk    = PhaseModel.lanes({ attacking = 1, anim = D5HP, anim_t = 2 }, d5hp())
+  local adv    = PhaseModel.advantage(atk, downed)
+  -- Whatever the wakeup model says, this must not throw or invent a number.
+  H.assert.ok(adv == nil or type(adv.frames) == "number",
+    "either a real difference or nothing, never a partial one")
+end)

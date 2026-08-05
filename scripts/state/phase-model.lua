@@ -319,27 +319,36 @@ function PhaseModel.lanes(s, read_byte)
                  { exact = true }))
       end
 
-      -- THE BLOCK'S END, WHICH IS NOT PROVABLY THE ACTIONABLE MOMENT.
+      -- THE BLOCK'S END IS THE ACTIONABLE MOMENT. `[MEASURED 2026-08-04]`
       --
-      -- `remaining` is exact -- it is a sum over the game's own frame
-      -- durations. What is [OPEN] is whether being actionable coincides with
-      -- it. The published frame data for nine Demitri normals is a CONSTANT
-      -- +1 startup / +2 recovery against these sums, with active frames
-      -- matching exactly nine times out of nine, and two readings fit that
-      -- equally well: a counting convention (numbering from the input frame,
-      -- plus two frames of returning to neutral), or three REAL ticks outside
-      -- the block. ROM cannot separate them; a tick-counting run can, and
-      -- scripts/probes/wakeup/investigate_attacker_actionable.lua is written to.
+      -- This was flagged not-exact for a long time, on the grounds that the
+      -- published Demitri frame data sits a constant +1 startup / +2 recovery
+      -- above the ROM sums and nobody had shown whether that was a counting
+      -- convention or three real ticks outside the block.
       --
-      -- So the figure is offered and marked NOT exact. Claiming exactness
-      -- would settle an open question by assertion, and claiming nothing would
-      -- withhold a number that is right to within a constant and that the
-      -- lanes above already show in full.
+      -- It is a counting convention, and the measurement needed no constant
+      -- subtracted: IS_ATTACKING's OWN run, from its own edge, equals
+      -- `block_end` exactly.
+      --
+      --     5LP  block_end 12  commit 12  delta 0
+      --     5MP  block_end 28  commit 28  delta 0
+      --     5HP  block_end 36  commit 36  delta 0
+      --
+      -- scripts/probes/wakeup/investigate_attacker_actionable.lua. Corroborated
+      -- across ten characters and 358 attacking ticks by verify_phase_lanes.lua,
+      -- which scores the projection against the attack run per tick, 0 wrong.
+      --
+      -- WHY THE EARLIER RUNS COULD NOT SETTLE IT: they used "hold UP and watch
+      -- AIR_STATE flip" as ground truth, which measures when a JUMP comes out --
+      -- this plus prejump. Prejump is per-character, so the answer depended on a
+      -- constant nobody had measured in that rig, and three runs went into
+      -- subtracting it. A different observable has no such confound.
+      --
       -- `block_end`, NOT `remaining`: the cursor sits on a 0x40 terminator for
       -- its duration plus one, so the duration sum is one short of when the
-      -- move actually ends. [MEASURED] both directions -- see anim-block.lua.
+      -- move actually ends.
       if ahead.block_end then
-        out.actionable = { frames = ahead.block_end, exact = false }
+        out.actionable = { frames = ahead.block_end, exact = true }
       end
     else
       -- Attacking, but the block could not be read. Say that, rather than
@@ -427,6 +436,47 @@ function PhaseModel.lanes(s, read_byte)
     end
   end
   return out
+end
+
+-- ---------------------------------------------------------------------
+-- Frame advantage
+-- ---------------------------------------------------------------------
+
+-- HOW MUCH SOONER THE ATTACKER ACTS THAN THE DEFENDER, in ticks.
+--
+-- docs/move-record-notes.md Phase 21 named this "the single highest-value thing
+-- left in this document" and could not build it, for two stated reasons -- no
+-- reliable end-of-animation rule, and slot reuse making phases ambiguous. Both
+-- are gone (the +0x01 terminator rule; _anim_windows keyed by block address),
+-- so both terms are now derivable per tick.
+--
+--   positive  the attacker recovers FIRST and is that many ticks ahead
+--   zero      both free on the same tick
+--   negative  the defender recovers first -- the attacker is punishable
+--
+-- IT IS WITHHELD ENTIRELY IF EITHER SIDE IS. A difference is only as good as
+-- its weaker term, and this one has a specific weak case: while hit-freeze is
+-- counting, the defender's figure is `freeze + curve` and NOT exact, so the
+-- advantage would inherit that. `moves-panel.lua` shipped a "stun difference"
+-- line for a long time precisely because it could not do this honestly; the
+-- fix is not to relabel that number but to refuse when a term is missing.
+--
+-- BOTH ARGUMENTS ARE `PhaseModel.lanes` RESULTS, so this composes with whatever
+-- role each player is in -- including a DOWNED defender, whose figure comes
+-- from the wakeup model. Returns nil, or { frames, exact }.
+function PhaseModel.advantage(attacker, defender)
+  if not (attacker and defender) then return nil end
+  local a = attacker.actionable
+  local d = defender.actionable
+  if not (a and d) then return nil end
+  if a.frames == nil or d.frames == nil then return nil end
+  return {
+    frames = d.frames - a.frames,
+    -- Exact only when BOTH are. One estimated term makes the difference an
+    -- estimate, and an advantage figure that looks precise is worse than none:
+    -- it is the number a player would actually act on.
+    exact  = (a.exact and d.exact) or false,
+  }
 end
 
 return PhaseModel
