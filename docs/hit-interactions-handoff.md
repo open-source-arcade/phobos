@@ -12,6 +12,14 @@ Claims marked `[ROM]` (decoded from instructions, not in doubt), `[MEASURED]`
 (observed live, reproducible), `[ANNOTATION]` (unverified Ghidra label),
 `[OPEN]` (a question).
 
+> **THIS DOC IS A SUMMARY, AND IT HAS GONE STALE BEFORE.** Where it disagrees
+> with `docs/move-record-notes.md`, **the working log wins** — it carries the
+> measurements and the corrections, and this file carries a snapshot of them.
+> On 2026-08-04 the block-stun bullet below stated a 20/30/38-tick recovery gap
+> that Phase 30 of that log had already deleted as a doubled-clock artefact; a
+> session took it as fact and spent a day hunting its ROM encoding.
+> See `docs/handoff-phases-and-reversal.md` §4.
+
 ---
 
 ## Read these first, in order
