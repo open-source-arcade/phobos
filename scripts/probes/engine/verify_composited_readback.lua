@@ -118,7 +118,15 @@ local log = run.log
 local MARK = { r = 0x11, g = 0xF7, b = 0x3D }
 local MARK_RGBA = 0x11F73DFF
 
-local BMP = "composited-readback.bmp"
+-- captures/engine/, resolved by the harness rather than built by hand: FBNeo
+-- chdir()s to THIS file's directory, so a bare name lands in the source tree
+-- (which is how the first run of this probe left a 3.3 MB BMP in
+-- scripts/probes/engine/).
+local BMP, bmp_err = Dev.capture_path("composited-readback.bmp", "engine")
+if not BMP then
+  Dev.check(run, false, "capture path resolved: " .. tostring(bmp_err))
+  Dev.finish(run); return
+end
 
 if type(gui) ~= "table" or type(gui.savescreenshot) ~= "function" then
   Dev.check(run, false, "this build exposes gui.savescreenshot")

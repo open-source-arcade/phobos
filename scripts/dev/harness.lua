@@ -206,6 +206,82 @@ function Harness.state_path(name)
                             file, table.concat(tried, ", "))
 end
 
+--[[ Where a picture from this run belongs: captures/<subject>/<name>.
+
+  SAME TWO-CWD PROBLEM AS state_path, SAME ANSWER -- return an ABSOLUTE path
+  and stop navigating. FBNeo chdir()s to the running script's directory, so a
+  relative path lands beside the .lua, which is how a 3.3 MB BMP came to sit in
+  scripts/probes/engine/. And `..` is not the way out: gui.savescreenshot
+  refuses it, because Wine resolves `..` LEXICALLY and a `..` path is already
+  how one sweep in this workspace measured a character that was never loaded.
+
+  `subject` names a directory under captures/ and mirrors scripts/probes/<subject>/
+  exactly, so a capture is findable from the probe that made it without a lookup
+  table. Defaults to "manual".
+
+  THE DIRECTORY MUST ALREADY EXIST. Lua has no mkdir, and os.execute under Wine
+  is a different filesystem namespace from the one this function reasons about.
+  captures/ is committed with its subdirectories for that reason -- see
+  captures/README.md. An unknown subject is REFUSED rather than silently
+  redirected to the root, because a capture written somewhere other than where
+  the caller asked is worse than one that did not happen: it gets found later
+  and attributed to the wrong run.
+
+  Returns (path, nil), or (nil, err) naming what was tried.
+]]
+Harness.CAPTURE_SUBJECTS = {
+  anim = true, blockstun = true, css = true, engine = true, hitbox = true,
+  macro = true, manual = true, moves = true, physics = true,
+  savestate = true, wakeup = true,
+}
+
+-- FOUND BY PROBING FOR A MARKER, not computed -- the same shape state_path
+-- uses, for the same reason: the cwd depends on which script FBNeo chdir()'d
+-- to, so the depth is not knowable in advance. captures/README.md is the
+-- marker because it is committed and it is the file that explains the
+-- directory, so it cannot drift away from what it marks.
+--
+-- The result is RELATIVE (a "../" chain). That is fine and it is what
+-- STATE_ROOTS returns too -- io.open and fopen both handle it. It is only
+-- unsafe when a SYMLINK sits in the chain, because Wine resolves ".."
+-- lexically; captures/ is a real directory in this repo, and the savestate
+-- incident that hazard comes from was a symlinked savestates/ being read
+-- through, which is a different path and a different operation.
+local function capture_root()
+  local dir = os.getenv("VSAV_CAPTURE_DIR")
+  if dir and dir ~= "" then
+    return dir:sub(-1) == "/" and dir or (dir .. "/")
+  end
+  for up = 0, 6 do
+    local root = string.rep("../", up) .. "captures/"
+    if readable(root .. "README.md") then return root end
+  end
+  return nil
+end
+
+function Harness.capture_path(name, subject)
+  if type(name) ~= "string" or name == "" then
+    return nil, "capture: expected a name, got " .. tostring(name)
+  end
+  -- The NAME may not climb; the ROOT is allowed to, because that is how it is
+  -- found. A caller passing "../../x" is trying to leave captures/, which is
+  -- the one thing this function exists to prevent.
+  if name:find("%.%.") or name:find("^/") then
+    return nil, "capture: name must be a plain filename, got " .. name
+  end
+  subject = subject or "manual"
+  if not Harness.CAPTURE_SUBJECTS[subject] then
+    return nil, string.format(
+      "capture: unknown subject '%s'; add it to captures/ AND to "
+      .. "Harness.CAPTURE_SUBJECTS in the same change", subject)
+  end
+  local root = capture_root()
+  if not root then
+    return nil, "capture: could not locate the repo root; set VSAV_CAPTURE_DIR"
+  end
+  return root .. subject .. "/" .. name
+end
+
 --[[ Resolve, load, and report -- the single call site every probe should use.
 
   pcall's FIRST return is "did it raise", not "did it work". savestate.load
