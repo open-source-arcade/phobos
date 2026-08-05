@@ -578,3 +578,105 @@ H.test("phase-strip: the advantage line fits the smallest measured surface",
       end
     end
   end)
+
+-- ---------------------------------------------------------------------
+-- The legend
+-- ---------------------------------------------------------------------
+
+local function layoutOf(over)
+  return S.layout(pub(over), allFilters())
+end
+
+H.test("strip legend: explains what is on screen, and nothing else", function()
+  -- An attacker never shows the wakeup model's colours and a defender never
+  -- shows `startup`. A key listing all fourteen would be mostly irrelevant AND
+  -- would not fit -- fourteen rows is twice the height of the strip area.
+  local g = layoutOf{ lanes = {
+    { label = "startup", frames = 5, start = 0 },
+    { label = "active 1/2", frames = 3, start = 5 },
+  }, span = 8 }
+  local rows = S.legend_rows({ g }, { legend_all = false })
+  local keys = {}
+  for _, r in ipairs(rows) do keys[r.key] = true end
+  H.assert.ok(keys.startup, "startup is on screen, so it is explained")
+  H.assert.ok(keys.active, "so is active")
+  H.assert.ok(not keys.pushback, "pushback is NOT on screen and costs no row")
+  H.assert.ok(not keys.downtime, "nor is the wakeup model's downtime")
+end)
+
+H.test("strip legend: 'active 3/7' is explained under one entry", function()
+  -- The model's labels are phrases and a multi-hit move emits several. One row
+  -- per window would push the whole legend off a 76px surface to say the same
+  -- thing four times.
+  local g = layoutOf{ lanes = {
+    { label = "active 1/3", frames = 2, start = 0 },
+    { label = "active 2/3", frames = 2, start = 4 },
+    { label = "active 3/3", frames = 2, start = 8 },
+  }, span = 10 }
+  local rows = S.legend_rows({ g }, { legend_all = false })
+  local n = 0
+  for _, r in ipairs(rows) do if r.key == "active" then n = n + 1 end end
+  H.assert.eq(n, 1, "three windows, one legend entry")
+end)
+
+H.test("strip legend: the two NON-LANE entries are the ones that were asked about",
+  function()
+    -- `free` (the green marker) and `skipped` (the red banding) have no bar, so
+    -- a legend built only from lanes would omit exactly the two things nobody
+    -- could identify on screen.
+    local g = layoutOf{ lanes = { { label = "recovery", frames = 6, start = 0 } },
+                        span = 6, actionable = { frames = 8, exact = true },
+                        skips = { 2, 4 }, skip_span = 8 }
+    local keys = {}
+    for _, r in ipairs(S.legend_rows({ g }, { legend_all = false })) do
+      keys[r.key] = r.col
+    end
+    H.assert.ok(keys.free ~= nil, "the green marker is named")
+    H.assert.ok(keys.skipped ~= nil, "so is the frameskip banding")
+
+    -- And they must NOT appear when they are not drawn, or the legend is
+    -- explaining absent things -- which is how a legend becomes wrong.
+    local plain = layoutOf{ lanes = { { label = "recovery", frames = 6, start = 0 } },
+                            span = 6, skips = {}, skip_span = 0 }
+    local k2 = {}
+    for _, r in ipairs(S.legend_rows({ plain }, { legend_all = false })) do
+      k2[r.key] = true
+    end
+    H.assert.ok(not k2.skipped, "nothing skipped, so no skipped row")
+  end)
+
+H.test("strip legend: every entry carries the colour the strip really draws",
+  function()
+    -- A legend showing a hue the bars do not use is worse than no legend. Both
+    -- read the same prefix table, so this pins that they cannot drift.
+    local g = layoutOf{ lanes = {
+      { label = "reaction", frames = 6, start = 0 },
+      { label = "blockstun", frames = 4, start = 0 },
+    }, span = 6 }
+    for _, r in ipairs(S.legend_rows({ g }, { legend_all = false })) do
+      H.assert.ok(type(r.col) == "number" and r.col > 0,
+        ("%s has a real colour"):format(r.key))
+    end
+    -- "reaction" is drawn in the `hurt` hue; the legend must say so under the
+    -- key the colour table uses, not invent a second name for it.
+    local _, hurt_running = S.colours_for("reaction")
+    local found
+    for _, r in ipairs(S.legend_rows({ g }, { legend_all = false })) do
+      if r.key == "hurt" then found = r.col end
+    end
+    H.assert.eq(found, hurt_running,
+      "the legend's hurt swatch IS the colour a reaction bar is drawn in")
+  end)
+
+H.test("strip legend: a legend row fits the smallest measured surface", function()
+  -- 131px surface, 6px swatch, 3px gap, 11px per character. The longest key
+  -- must still fit, or the draw path silently drops it and the key reads as
+  -- complete while missing an entry.
+  local W = 131
+  local margin = math.max(2, math.floor(W * 0.06))
+  local w = W - margin * 2
+  for _, r in ipairs(S.legend_rows(nil, { legend_all = true })) do
+    H.assert.ok((6 + 3 + #r.key * 11) <= w,
+      ("%q needs %dpx of %dpx"):format(r.key, 6 + 3 + #r.key * 11, w))
+  end
+end)

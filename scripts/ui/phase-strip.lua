@@ -289,13 +289,20 @@ PhaseStrip.mark_predicted = false
 
 local PREDICTED_ALPHA = 0xC8
 
-local function solid_for(label)
+-- The COLOUR KEY a model label maps to -- "reaction" -> "hurt", "active 3/7" ->
+-- "active". Same prefix table the colours come from, so a hue and its legend
+-- entry cannot drift apart: there is one mapping, read two ways.
+local function key_for(label)
   if type(label) == "string" then
     for _, row in ipairs(LABEL_COL) do
-      if label:sub(1, #row[1]) == row[1] then return COL[row[2]] end
+      if label:sub(1, #row[1]) == row[1] then return row[2] end
     end
   end
-  return COL.fallback
+  return "fallback"
+end
+
+local function solid_for(label)
+  return COL[key_for(label)] or COL.fallback
 end
 
 -- Returns {running, predicted} for a label. With the dev flag off these are the
@@ -467,6 +474,72 @@ function PhaseStrip.advantage_text(adv)
                                  adv.frames)
 end
 
+-- ------------------------------------------------------------------ legend --
+
+-- WHAT IS ON SCREEN RIGHT NOW, not a key to all fourteen colours.
+--
+-- A full legend does not fit: the overlay surface the headless rig reports is
+-- 131px wide and 76 tall, one row is 11px, and fourteen rows is more than twice
+-- the height of the whole strip area. It would also be mostly irrelevant --
+-- an attacker never shows the wakeup model's five, a defender never shows
+-- `startup`.
+--
+-- So the legend is derived from the layouts actually being drawn. It shrinks to
+-- three or four rows in practice, it is never wrong about what a colour means
+-- because it reads the same prefix table the bars do, and a phase that is not
+-- on screen does not spend a row explaining itself.
+--
+-- THE TWO NON-LANE ENTRIES ARE THE POINT, and they are why this exists at all:
+-- `free` (the green marker) and `skipped` (the red banding) are not lanes, have
+-- no bar, and are exactly the two things that had to be asked about.
+--
+-- PURE. Returns an ordered, deduped array of { key, col }, so what the legend
+-- claims is checkable without a photograph -- which is the only way the rest of
+-- this file's geometry is checked.
+PhaseStrip.legend_on  = true
+-- Every known entry rather than the live ones. For auditing the palette, not
+-- for play; it does not fit on a small surface and the draw path will drop the
+-- rows that do not.
+PhaseStrip.legend_all = false
+
+local LEGEND_ORDER = {
+  "startup", "active", "recovery",             -- attacker
+  "hurt", "pushback", "blockstun", "gap",      -- defender
+  "airborne", "downtime", "slide", "getup", "reversal",  -- downed
+  "fallback",
+}
+
+function PhaseStrip.legend_rows(layouts, opts)
+  local o = opts or PhaseStrip
+  local want, rows = {}, {}
+
+  if o.legend_all then
+    for _, k in ipairs(LEGEND_ORDER) do want[k] = true end
+    want.free, want.skipped = true, true
+  else
+    for _, g in ipairs(layouts or {}) do
+      if g then
+        for _, b in ipairs(g.bars or {}) do
+          -- A bar with no length draws as a pending mark, not in its own hue,
+          -- so it would be a legend entry for a colour that is not on screen.
+          if b.known then want[key_for(b.label)] = true end
+        end
+        if g.actionable then want.free = true end
+        if #(g.skips or {}) > 0 then want.skipped = true end
+      end
+    end
+  end
+
+  for _, k in ipairs(LEGEND_ORDER) do
+    if want[k] then rows[#rows + 1] = { key = k, col = COL[k] } end
+  end
+  -- Last, and in this order: they are properties OF the timeline rather than
+  -- phases on it, so they read as a separate group without needing a rule.
+  if want.free    then rows[#rows + 1] = { key = "free",    col = COL.act  } end
+  if want.skipped then rows[#rows + 1] = { key = "skipped", col = COL.skip } end
+  return rows
+end
+
 function PhaseStrip.draw()
   if type(vsav) ~= "table" or not vsav.publishedlanes then return false end
   if type(gui) ~= "table" or not gui.hiresbox then return false end
@@ -575,6 +648,47 @@ function PhaseStrip.draw()
                            text_y = txt and (y - LINE_H - 2) or nil }
       drew = true
     end
+  end
+
+  -- THE LEGEND, top-left, above everything it explains.
+  --
+  -- Placed at 22% down rather than at the top: the game's own life bars own the
+  -- first tenth, and this stack's other overlays ("Controlling:", "PB Count:")
+  -- sit just under them. Proportional because the window is whatever size it is.
+  if PhaseStrip.legend_on then
+    local rows = PhaseStrip.legend_rows({ gs[0], gs[1] })
+    local SW = 6
+    local ly = math.floor(H * 0.22)
+    -- A legend that runs into the strip it explains is worse than no legend, so
+    -- it stops at whatever the ADV line and P1's block have already claimed.
+    local ceiling = tops[0] - (LINE_H + 2) * 2
+    local drawn = 0
+    for _, r in ipairs(rows) do
+      local y = ly + drawn * LINE_H
+      if y + LINE_H > ceiling then break end
+      if (SW + 3 + #r.key * CHAR_W) <= w then
+        if r.key == "free" then
+          -- THE SAME CALL THE MARKER ITSELF USES, deliberately. The marker is
+          -- drawn with the literal "green" rather than COL.act, so a swatch
+          -- filled from COL.act would be a legend showing a colour the strip
+          -- never draws -- the exact failure a legend exists to prevent.
+          pcall(gui.hiresline, margin + 2, y + 1, margin + 2, y + LINE_H - 2,
+                "green", 2)
+        else
+          box(margin, y + 2, margin + SW, y + LINE_H - 2, r.col)
+        end
+        pcall(gui.hirestext, margin + SW + 3, y, r.key, "white")
+        drawn = drawn + 1
+      end
+    end
+    -- What the legend actually managed to say, for a probe to read back: `rows`
+    -- is what it wanted to show, `drawn` is what the surface allowed. Those
+    -- differing is the bounded-view case, and a legend that silently drops
+    -- entries reads as a complete key.
+    PhaseStrip.last_legend = { rows = #rows, drawn = drawn,
+                               x = margin, y = ly }
+  else
+    PhaseStrip.last_legend = nil
   end
 
   -- THE PAIR'S LINE, above both blocks.
