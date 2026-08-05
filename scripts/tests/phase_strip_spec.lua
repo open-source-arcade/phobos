@@ -894,3 +894,60 @@ H.test("strip: FREE re-arms on the next projection", function()
   H.assert.eq(s, -1, "a new projection takes over")
   H.assert.eq(S.free_hold(s, false), S.FREE_HOLD, "and it arms again")
 end)
+
+H.test("legend: a row stays after its colour leaves the screen", function()
+  -- Derived-from-what-is-drawn is the right SET, but taken literally the legend
+  -- vanishes the moment both players are neutral -- a key that is only up while
+  -- you are too busy to read it is not a key.
+  local live = { { key = "recovery", col = 1 }, { key = "free", col = 2 } }
+  local held = S.legend_hold({}, live, 5)
+  local keys = {}
+  for _, r in ipairs(S.legend_held_rows(held)) do keys[#keys + 1] = r.key end
+  H.assert.eq(table.concat(keys, ","), "recovery,free", "up while live")
+
+  -- Nothing on screen at all -- the neutral case that used to blank it.
+  for _ = 1, 4 do held = S.legend_hold(held, {}, 5) end
+  local still = {}
+  for _, r in ipairs(S.legend_held_rows(held)) do still[#still + 1] = r.key end
+  H.assert.eq(table.concat(still, ","), "recovery,free",
+    "still up four draws into neutral")
+end)
+
+H.test("legend: a held row does eventually expire", function()
+  -- Otherwise it is a fixed fourteen-row key by accretion, which is the thing
+  -- the derived design exists to avoid.
+  local held = S.legend_hold({}, { { key = "recovery" } }, 3)
+  local n = 0
+  while next(held) ~= nil and n <= 20 do held = S.legend_hold(held, {}, 3); n = n + 1 end
+  H.assert.eq(n, 3, "gone after exactly its hold")
+  H.assert.eq(#S.legend_held_rows(held), 0, "and the legend is empty again")
+end)
+
+H.test("legend: being on screen re-arms the hold", function()
+  local held = S.legend_hold({}, { { key = "active" } }, 4)
+  for _ = 1, 3 do held = S.legend_hold(held, {}, 4) end   -- nearly expired
+  held = S.legend_hold(held, { { key = "active" } }, 4)   -- seen again
+  for _ = 1, 3 do held = S.legend_hold(held, {}, 4) end
+  H.assert.ok(held.active ~= nil, "a colour that keeps appearing keeps its row")
+end)
+
+H.test("legend: held rows keep the canonical order, not first-seen order",
+  function()
+    -- `free` and `skipped` sort last because they are properties OF the
+    -- timeline rather than phases on it. Seeing them first must not move them.
+    local held = S.legend_hold({}, { { key = "free" } }, 9)
+    held = S.legend_hold(held, { { key = "startup" } }, 9)
+    held = S.legend_hold(held, { { key = "committed" } }, 9)
+    local keys = {}
+    for _, r in ipairs(S.legend_held_rows(held)) do keys[#keys + 1] = r.key end
+    H.assert.eq(table.concat(keys, ","), "startup,committed,free",
+      "phase first, then the timeline properties -- regardless of arrival")
+  end)
+
+H.test("legend: a held row still carries its real colour", function()
+  local held = S.legend_hold({}, { { key = "recovery" }, { key = "skipped" } }, 9)
+  for _, r in ipairs(S.legend_held_rows(held)) do
+    H.assert.ok(type(r.col) == "number",
+      ("%s survives the hold with a colour"):format(r.key))
+  end
+end)

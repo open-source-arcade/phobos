@@ -486,6 +486,11 @@ end
 -- read from the current frame alone.
 local FREE = { [0] = 0, [1] = 0 }
 
+-- Legend rows still being held, key -> draws remaining. Module-level for the
+-- same reason FREE is: `draw` has no memory of its own and this is about what
+-- was on screen BEFORE now.
+local LEGEND_HELD = {}
+
 -- WHAT TO SAY, from facts that are exact.
 --
 -- PURE, and separate from drawing, for the same reason `layout` is: this is
@@ -591,6 +596,24 @@ local LEGEND_ORDER = {
   "fallback",
 }
 
+-- One ordering, used by both the live set and the held set, so a row cannot
+-- appear in a different place depending on which path produced it. `want` is
+-- any table keyed by legend key with a truthy value.
+local function ordered(want)
+  local rows = {}
+  for _, k in ipairs(LEGEND_ORDER) do
+    if want[k] then rows[#rows + 1] = { key = k, col = COL[k] } end
+  end
+  -- Last, and in this order: they are properties OF the timeline rather than
+  -- phases on it, so they read as a separate group without needing a rule.
+  if want.committed then
+    rows[#rows + 1] = { key = "committed", col = COL.tail }
+  end
+  if want.free    then rows[#rows + 1] = { key = "free",    col = COL.act  } end
+  if want.skipped then rows[#rows + 1] = { key = "skipped", col = COL.skip } end
+  return rows
+end
+
 function PhaseStrip.legend_rows(layouts, opts)
   local o = opts or PhaseStrip
   local want, rows = {}, {}
@@ -629,17 +652,50 @@ function PhaseStrip.legend_rows(layouts, opts)
     end
   end
 
-  for _, k in ipairs(LEGEND_ORDER) do
-    if want[k] then rows[#rows + 1] = { key = k, col = COL[k] } end
+  return ordered(want)
+end
+
+-- ---------------------------------------------------------------- persistence
+
+-- HOW LONG A ROW STAYS AFTER ITS COLOUR LEAVES THE SCREEN.
+--
+-- ~4 seconds at 60fps. Long enough to cover neutral between exchanges, which is
+-- the whole point; short enough that a role you have stopped playing eventually
+-- stops explaining itself.
+PhaseStrip.LEGEND_HOLD = 240
+
+-- KEEP THE LEGEND UP INSTEAD OF BLINKING IT.
+--
+-- Derived-from-what-is-drawn is the right SET -- fourteen rows do not fit and
+-- most would be irrelevant -- but taken literally it means the legend vanishes
+-- the moment both players are neutral, and rows pop in and out as phases change
+-- mid-move. A key that is only present while you are too busy to read it is not
+-- a key.
+--
+-- So each row is remembered for LEGEND_HOLD draws after it was last actually on
+-- screen. The legend becomes stable: it fills in over the first exchange and
+-- then stays, rather than flickering with the state it is describing.
+--
+-- IT IS STILL NOT A FIXED FOURTEEN-ROW KEY. A row only ever appears because its
+-- colour really was drawn, so the legend can still never explain something you
+-- have not seen. Set PhaseStrip.legend_all for the full palette instead.
+--
+-- PURE. `prev` is the previous held table (key -> draws remaining), `live` is
+-- the rows on screen this draw. Returns the new held table.
+function PhaseStrip.legend_hold(prev, live, hold)
+  hold = hold or PhaseStrip.LEGEND_HOLD
+  local out = {}
+  for k, n in pairs(prev or {}) do
+    if n > 1 then out[k] = n - 1 end
   end
-  -- Last, and in this order: they are properties OF the timeline rather than
-  -- phases on it, so they read as a separate group without needing a rule.
-  if want.committed then
-    rows[#rows + 1] = { key = "committed", col = COL.tail }
-  end
-  if want.free    then rows[#rows + 1] = { key = "free",    col = COL.act  } end
-  if want.skipped then rows[#rows + 1] = { key = "skipped", col = COL.skip } end
-  return rows
+  for _, r in ipairs(live or {}) do out[r.key] = hold end
+  return out
+end
+
+-- The held table rendered back into ordered rows, so the display order does not
+-- depend on when a colour happened to first appear.
+function PhaseStrip.legend_held_rows(held)
+  return ordered(held or {})
 end
 
 function PhaseStrip.draw()
@@ -778,7 +834,14 @@ function PhaseStrip.draw()
   -- first tenth, and this stack's other overlays ("Controlling:", "PB Count:")
   -- sit just under them. Proportional because the window is whatever size it is.
   if PhaseStrip.legend_on then
-    local rows = PhaseStrip.legend_rows({ gs[0], gs[1] })
+    -- COMPACTED, not `{ gs[0], gs[1] }`. legend_hold's own loop tolerates a
+    -- hole, but building the list densely means the caller cannot reintroduce
+    -- the ipairs bug by passing it somewhere else later.
+    local live = {}
+    for p = 0, 1 do if gs[p] then live[#live + 1] = gs[p] end end
+    LEGEND_HELD = PhaseStrip.legend_hold(LEGEND_HELD,
+                                         PhaseStrip.legend_rows(live))
+    local rows = PhaseStrip.legend_held_rows(LEGEND_HELD)
     local SW = 6
     local ly = math.floor(H * 0.22)
     -- A legend that runs into the strip it explains is worse than no legend, so
