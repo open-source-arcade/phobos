@@ -435,6 +435,22 @@ MovesPanel.SHORT_LANE = {
   ["waking (invuln)"]    = "wake inv",
 }
 
+-- SUPERSEDED [2026-08-04], and kept only because one probe still measures it.
+--
+-- `scripts/state/phase-model.lua` now models both roles with a curve-walk gate,
+-- an animation-block walk, and a withholding rule -- and `PhaseModel.exchange`
+-- produces the real frame-advantage figure this function could never give. What
+-- is below models a DEFENDER only, has no curve-walk gate at all, and does not
+-- apply the blockstun/pushback overlap its own comment further down promises.
+--
+-- NOT DELETED YET, and the reason is worth stating rather than leaving as a
+-- silent TODO: `scripts/probes/wakeup/verify_timeline_predicts_actionable.lua`
+-- calls it as the thing under test, so removing it means re-running that probe
+-- live to decide whether the check moves to `PhaseModel` or retires with the
+-- function. That is rig work; deleting the function without it would delete a
+-- passing check and call it a cleanup.
+--
+-- Do not add callers. New work wants `PhaseModel.lanes`.
 function MovesPanel.project(st)
   if not st then return {} end
   local segs = {}
@@ -807,16 +823,19 @@ function MovesPanel.draw(st, ui)
       end
     end
   end
-  -- NOT labelled "frame advantage". project() models a defender only, so an
-  -- attacker who is not in stun contributes zero and this becomes advantage
-  -- only once the attacker is already free. Attack recovery has no known
-  -- encoding, so the honest name is the difference in how long each side is
-  -- stuck.
+  -- STILL NOT frame advantage, and still labelled so -- but the parenthetical
+  -- used to say frame advantage could not be computed at all, and as of
+  -- 2026-08-04 that is false. `PhaseModel.exchange` computes it from both
+  -- roles, and the in-game strip draws it as `ADV P1+2` (`~` when a term is an
+  -- estimate). This number remains what it always was: how much longer one side
+  -- is stuck than the other, from a defender-only projection with no curve-walk
+  -- gate. Leaving the old text would have this panel teaching that the figure
+  -- does not exist, on the same screen as the strip showing it.
   if st.stun_delta then
     tc(st.stun_delta >= 0 and GREEN or RED, string.format(
-      "  stun difference %+d f   (NOT frame advantage -- attack recovery is",
+      "  stun difference %+d f   (NOT frame advantage -- defender-only)",
       st.stun_delta))
-    tc(DIM, "     unencoded/[OPEN], and the estimated tail bounds this anyway)")
+    tc(DIM, "     real frame advantage: the ADV line on the in-game strip")
   end
 
   end   -- timeline fold

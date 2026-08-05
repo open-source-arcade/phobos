@@ -27,6 +27,7 @@
 ]]
 
 local WakeupCoach = require 'scripts.state.wakeup-coach'
+local PhaseFeed   = require 'scripts.state.phase-feed'
 
 local PhaseStrip = {}
 
@@ -423,6 +424,35 @@ function PhaseStrip.label_for(pub, g, player)
   return txt
 end
 
+-- FRAME ADVANTAGE, as a line: whose it is, how much, and whether it is exact.
+--
+-- PURE, for the reason `label_for` is: this is a number a player would act on,
+-- and a string built inside a gui call can only be checked with a camera.
+--
+--    ADV P1+2      P1 recovers two ticks first, and both terms are exact
+--    ADV P2~-5     P2 is five ticks punishable, from at least one estimate
+--
+-- NO SPACE BEFORE THE SIGN, and that is a measurement, not a style choice. With
+-- one, `ADV P2 ~-99` is 11 characters -- 121px against the 117px of usable
+-- width on the 131px surface the headless rig reports. It overflowed, the spec
+-- caught it, and closing the space brings the widest two-digit form to 110px.
+-- Past two digits the draw path declines to draw rather than truncating; a
+-- half-drawn "+1" reads as "+1" when the figure was "+12".
+--
+-- THE TILDE IS NOT DECORATION. `PhaseModel.advantage` marks the difference
+-- exact only when BOTH sides are, and the defender's figure is `freeze + curve`
+-- and NOT exact while hit-freeze counts. Dropping the mark would turn an
+-- estimate into a claim, which is the specific thing `moves-panel.lua` refused
+-- to do for years by calling its number "stun difference" instead.
+--
+-- Returns nil when there is nothing honest to say -- no exchange, a trade, or a
+-- missing term -- and nil means draw nothing, never "0".
+function PhaseStrip.advantage_text(adv)
+  if not (adv and adv.frames and adv.attacker) then return nil end
+  return ("ADV P%d%s%+d"):format(adv.attacker, adv.exact and "" or "~",
+                                 adv.frames)
+end
+
 function PhaseStrip.draw()
   if type(vsav) ~= "table" or not vsav.publishedlanes then return false end
   if type(gui) ~= "table" or not gui.hiresbox then return false end
@@ -531,6 +561,38 @@ function PhaseStrip.draw()
                            text_y = txt and (y - LINE_H - 2) or nil }
       drew = true
     end
+  end
+
+  -- THE PAIR'S LINE, above both blocks.
+  --
+  -- Gated on BOTH publications being present, which is the freshness contract
+  -- already in force: `publishedlanes` returns nothing once a publication is
+  -- older than 8 logic ticks, so if both are here then `PhaseFeed.advantage`
+  -- was computed in the same pass. That is why it carries no clock of its own.
+  --
+  -- Read from the feed rather than recomputed, for the reason at the top of
+  -- this file: the strip and the panel disagreeing would be a bug nobody could
+  -- see was a bug.
+  local adv_txt = (pubs[0] and pubs[1])
+                  and PhaseStrip.advantage_text(PhaseFeed.advantage) or nil
+  if adv_txt then
+    -- Above P1's own label line, and only if the surface actually has the room
+    -- above it -- the overlay was measured at 131x76 on the headless rig, where
+    -- two label lines plus two blocks is most of the height there is.
+    local ay = tops[0] - (LINE_H + 2) * 2
+    if ay >= 0 and fits(adv_txt, w) then
+      local adv = PhaseFeed.advantage
+      pcall(gui.hirestext, margin, ay, adv_txt,
+            (adv.frames or 0) >= 0 and "green" or "red")
+      PhaseStrip.last_advantage = { text = adv_txt, x = margin, y = ay }
+      drew = true
+    else
+      -- Say nothing rather than truncate. A half-drawn "+1" reads as "+1" when
+      -- the figure was "+12", and this is the number a player acts on.
+      PhaseStrip.last_advantage = nil
+    end
+  else
+    PhaseStrip.last_advantage = nil
   end
   return drew
 end

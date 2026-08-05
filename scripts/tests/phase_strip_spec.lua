@@ -520,3 +520,61 @@ H.test("phase-strip: more rows never means a taller block than the budget",
     H.assert.ok(three <= one * 3, "three rows is not three times the height")
     H.assert.ok(three > one, "but it IS taller -- the rows are really there")
   end)
+
+-- ---------------------------------------------------------------------
+-- Frame advantage, as a line on the strip
+-- ---------------------------------------------------------------------
+
+H.test("phase-strip: the advantage line names the side and the sign",
+  function()
+    H.assert.eq(S.advantage_text{ attacker = 1, frames = 2, exact = true },
+      "ADV P1+2", "P1 is two ticks ahead")
+    -- THE SIGN IS ALWAYS EXPLICIT. "ADV P1 2" would read as a duration, and
+    -- this strip is covered in durations.
+    H.assert.eq(S.advantage_text{ attacker = 2, frames = -5, exact = true },
+      "ADV P2-5", "P2 is five ticks punishable")
+    H.assert.eq(S.advantage_text{ attacker = 1, frames = 0, exact = true },
+      "ADV P1+0", "an even trade is a real answer, not an absence")
+  end)
+
+H.test("phase-strip: an inexact advantage is MARKED inexact", function()
+  -- The defender's figure is freeze + curve and not exact while hit-freeze is
+  -- counting. Printing that as a bare number turns an estimate into a claim.
+  H.assert.eq(S.advantage_text{ attacker = 1, frames = 2, exact = false },
+    "ADV P1~+2", "the tilde is the whole point of this test")
+  H.assert.ok(S.advantage_text{ attacker = 1, frames = 2, exact = true }
+              ~= S.advantage_text{ attacker = 1, frames = 2, exact = false },
+    "exact and inexact must not render identically")
+end)
+
+H.test("phase-strip: nothing to say draws nothing, never a zero", function()
+  H.assert.eq(S.advantage_text(nil), nil, "no exchange")
+  H.assert.eq(S.advantage_text{ attacker = 1, frames = nil, exact = true }, nil,
+    "a missing figure is not 0 -- 0 would read as 'even'")
+  H.assert.eq(S.advantage_text{ frames = 3, exact = true }, nil,
+    "a figure with no side is unsayable")
+end)
+
+H.test("phase-strip: the advantage line fits the smallest measured surface",
+  function()
+    -- The overlay was measured at 131x76 on the headless rig and the label has
+    -- already run off the right edge there once, invisibly, because all the
+    -- geometry checks were in 0..1 and perfectly correct. 11px per character.
+    local W = 131
+    local margin = math.max(2, math.floor(W * 0.06))
+    local w = W - margin * 2
+    -- EVERY two-digit form, both signs, both precisions -- not one hand-picked
+    -- worst case. A knockdown yields figures in the forties, so "+46" is as
+    -- real as "-99"; the first version of this checked one string and the
+    -- format that passed it was 121px wide on a 117px strip.
+    for _, frames in ipairs({ -99, -46, -5, 0, 5, 46, 99 }) do
+      for _, exact in ipairs({ true, false }) do
+        for attacker = 1, 2 do
+          local t = S.advantage_text{ attacker = attacker, frames = frames,
+                                      exact = exact }
+          H.assert.ok(#t * 11 <= w,
+            ("%q is %dpx on a %dpx strip"):format(t, #t * 11, w))
+        end
+      end
+    end
+  end)

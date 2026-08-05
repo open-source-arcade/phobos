@@ -152,8 +152,10 @@ function PhaseFeed.publish()
   -- twice per tick, and this hook runs on every logic tick.
   local read_byte = function(a) return memory.readbyte(a) end
 
+  local models = {}
   for player, base in ipairs({ MemoryMap.P1_BASE, MemoryMap.P2_BASE }) do
     local m = PhaseModel.lanes(observe(base), read_byte)
+    models[player] = m
     local lanes = {}
     for i, l in ipairs(m.lanes) do
       lanes[i] = {
@@ -190,6 +192,24 @@ function PhaseFeed.publish()
       } or nil,
     }
   end
+
+  -- FRAME ADVANTAGE, which is a property of the PAIR and so has nowhere to go
+  -- in `publishlanes` -- that binding is per-player and has no field for it
+  -- (fbneo-rr src/burner/lua/lua_vsav.cpp). Rather than invent a C++ change to
+  -- carry one number, it is computed here, where both models exist in the same
+  -- pass, and read back by scripts/ui/phase-strip.lua.
+  --
+  -- IT IS NOT RECOMPUTED BY THE STRIP. That is the same rule the strip already
+  -- follows for lanes: two surfaces computing the same thing separately is how
+  -- they come to disagree. The strip could not reproduce this one anyway --
+  -- `actionable.frames` is stripped above unless the claim is exact, and an
+  -- advantage between two inexact terms is still worth showing as inexact.
+  --
+  -- NO STALENESS STAMP OF ITS OWN, deliberately. The strip draws this only when
+  -- BOTH players have a fresh publication, and a fresh publication means this
+  -- line ran within the panel's own 8-tick window. A second freshness clock
+  -- would be a second thing to keep in agreement.
+  PhaseFeed.advantage = PhaseModel.exchange(models[1], models[2])
   return true
 end
 

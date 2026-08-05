@@ -37,9 +37,40 @@ python3 tools/box_tables_from_rom.py --check-phases
 python3 tools/doc_links.py && python3 tools/deps.py --check
 ```
 
-**Frame advantage exists** (`PhaseModel.advantage`) and is specced, but is **not
-wired to the panel and never run live**. `moves-panel.lua:810` still prints
-"NOT frame advantage", which is now false.
+**Frame advantage is wired [2026-08-04]**, to the in-game strip — not to the
+ImGui panel, and that distinction is the finding. `vsav.publishlanes` is
+**per-player and has no field for a pair property**
+(`fbneo-rr src/burner/lua/lua_vsav.cpp:88`), and `publishedlanes` returns
+`frames` only when the claim is exact (`:275`), so the strip could not even
+recompute an inexact figure from what it receives. Putting advantage in the
+ImGui panel therefore needs a C++ change and a rebuild in `fbneo-rr`; it was not
+made.
+
+What ships instead:
+
+| piece | where |
+|---|---|
+| `PhaseModel.exchange(m1, m2)` — decides WHICH side is attacking and orients the figure to them | `scripts/state/phase-model.lua` |
+| computed once per tick, where both models already exist | `scripts/state/phase-feed.lua` (`PhaseFeed.advantage`) |
+| drawn as `ADV P1+2` / `ADV P2~-5` above both blocks | `scripts/ui/phase-strip.lua` |
+
+`exchange` **refuses a trade** (both attacking) rather than picking a side, and
+inherits the withholding rather than relaxing it. The `~` marks a figure with an
+estimated term — the defender's is `freeze + curve` and not exact while
+hit-freeze counts.
+
+**[OPEN] The drawing has NOT been run live.** `advantage_text` and `exchange`
+are pure and specced (643 offline, up from 636, and both new rules were made to
+fail once — inverting the orientation gives `+8 -> -8`, disabling the trade
+guard returns `{}` where `nil` is required). The DRAW path is not covered by
+that: it needs both players publishing in the same tick, which only happens on
+the rig. See §1 for the command.
+
+`moves-panel.lua`'s `project()` is marked superseded but **not deleted** — its
+only caller is `scripts/probes/wakeup/verify_timeline_predicts_actionable.lua`,
+which is the check that would have to be re-run live to decide whether it moves
+to `PhaseModel` or retires. Its "stun difference" line no longer claims frame
+advantage is uncomputable, which it was still teaching.
 
 ---
 

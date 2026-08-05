@@ -479,4 +479,35 @@ function PhaseModel.advantage(attacker, defender)
   }
 end
 
+-- WHICH SIDE IS THE ATTACKER, and the advantage oriented to them.
+--
+-- `PhaseModel.advantage` cannot be called without first answering "attacker
+-- relative to whom", and that decision was the only thing standing between the
+-- figure existing and it being displayable. It lives here rather than in the
+-- feed or the strip because it is a rule about the game, it is the kind of rule
+-- that gets it backwards silently, and here it can be specced offline.
+--
+-- Takes two `PhaseModel.lanes` results, P1's and P2's. Returns nil, or
+-- { attacker = 1|2, frames, exact } where `frames` is from the ATTACKER's point
+-- of view -- positive means they recover first.
+--
+-- IT REFUSES A TRADE. If both sides are attacking there is no single "the
+-- attacker", and picking one would publish a number whose sign depends on an
+-- arbitrary choice this function made -- the failure mode being that it looks
+-- like an answer. Neither side attacking is not an exchange at all.
+--
+-- A defender in ROLE.none needs no special case: `lanes` returns with no
+-- `actionable`, so `advantage` already withholds.
+function PhaseModel.exchange(m1, m2)
+  if not (m1 and m2) then return nil end
+  local A = PhaseModel.ROLE.attacking
+  local a1, a2 = m1.role == A, m2.role == A
+  if a1 == a2 then return nil end          -- both, or neither
+  local atk, def, who
+  if a1 then atk, def, who = m1, m2, 1 else atk, def, who = m2, m1, 2 end
+  local adv = PhaseModel.advantage(atk, def)
+  if not adv then return nil end
+  return { attacker = who, frames = adv.frames, exact = adv.exact }
+end
+
 return PhaseModel

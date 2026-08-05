@@ -417,6 +417,61 @@ H.test("phase-model: a missing term withholds the whole difference", function()
   H.assert.eq(PhaseModel.advantage(nil, nil), nil, "neither")
 end)
 
+-- exchange() -- the pairing decision, which is what stood between the figure
+-- existing and it being displayable.
+
+H.test("phase-model: exchange orients the figure to whoever is attacking",
+  function()
+    local R = PhaseModel.ROLE
+    local p1 = { role = R.attacking, actionable = { frames = 12, exact = true } }
+    local p2 = { role = R.reacting,  actionable = { frames = 20, exact = true } }
+
+    local e = PhaseModel.exchange(p1, p2)
+    H.assert.eq(e.attacker, 1, "P1 is the one attacking")
+    H.assert.eq(e.frames, 8, "and is eight ticks ahead")
+
+    -- THE SAME EXCHANGE WITH THE PLAYERS SWAPPED must give the same sign, not
+    -- the negation: the number is oriented to the attacker, not to P1. Getting
+    -- this backwards is silent -- it reads as a plausible figure of the wrong
+    -- sign, which is worse than no figure.
+    local swapped = PhaseModel.exchange(p2, p1)
+    H.assert.eq(swapped.attacker, 2, "now it is P2 who attacks")
+    H.assert.eq(swapped.frames, 8, "still +8 FOR THE ATTACKER, not -8")
+  end)
+
+H.test("phase-model: exchange refuses a trade and refuses neutral", function()
+  local R = PhaseModel.ROLE
+  local atk = { role = R.attacking, actionable = { frames = 12, exact = true } }
+  local def = { role = R.reacting,  actionable = { frames = 20, exact = true } }
+  local non = { role = R.none,      actionable = { frames = 20, exact = true } }
+
+  -- Both attacking: there is no single "the attacker", so a sign would be
+  -- whichever side this function happened to pick.
+  H.assert.eq(PhaseModel.exchange(atk, atk), nil, "a trade has no advantage")
+  -- Neither attacking is not an exchange at all.
+  H.assert.eq(PhaseModel.exchange(non, non), nil, "neutral is not an exchange")
+  H.assert.eq(PhaseModel.exchange(nil, def), nil, "a missing side")
+  -- And the one that must still work, so the two refusals above are not just a
+  -- function that always returns nil.
+  H.assert.ok(PhaseModel.exchange(atk, def) ~= nil, "a real exchange still lands")
+end)
+
+H.test("phase-model: exchange inherits the withholding, it does not relax it",
+  function()
+    local R = PhaseModel.ROLE
+    -- Defender has no figure -- the unencoded post-curve case.
+    H.assert.eq(PhaseModel.exchange(
+      { role = R.attacking, actionable = { frames = 12, exact = true } },
+      { role = R.reacting,  actionable = nil }), nil,
+      "no defender term, so no advantage -- not a zero")
+    -- One estimated term survives, but marked.
+    local e = PhaseModel.exchange(
+      { role = R.attacking, actionable = { frames = 12, exact = false } },
+      { role = R.reacting,  actionable = { frames = 25, exact = true } })
+    H.assert.eq(e.frames, 13, "the figure is offered")
+    H.assert.eq(e.exact, false, "and does not claim exactness")
+  end)
+
 H.test("phase-model: advantage composes with a DOWNED defender", function()
   -- Both arguments are lanes() results, so the defender's term can come from
   -- the wakeup model without this function knowing which role produced it.
