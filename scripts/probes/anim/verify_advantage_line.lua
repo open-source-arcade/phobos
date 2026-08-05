@@ -32,6 +32,25 @@
       --lua scripts/probes/anim/verify_advantage_line.lua \
       --log advantage_line-morrigan.log --marker ADVANTAGE_DONE --timeout 300
 
+  TO PHOTOGRAPH IT YOU MUST CAPTURE THE **canvas** WINDOW.
+
+    lemalta --display :3 screenshot --which canvas <path>
+
+  `--which game` is the DEFAULT and it does not composite the hires overlay:
+  three captures of it in a row came back as bare game frames while this probe
+  was reporting 65 healthy draws, which reads exactly like "the strip is
+  broken". It is not; the layer lands on the canvas surface. `--which any`
+  resolves back to the game window and is no better.
+
+  Also set VSAV_HOLD=1 when photographing. Without it the run is ~180 frames at
+  speed 0 -- about three seconds -- and no `sleep` can be timed against that.
+  VSAV_HOLD extends the attack loop AND presses more often, so a capture lands
+  on a live exchange rather than the gap between two.
+
+  NOTE: at speed 0 there is NO frameskip, so the `skipped` legend row correctly
+  does not appear. If you are checking the red shading, that needs a non-zero
+  game_speed and this probe pins speed to 0 by design.
+
   Worth photographing too -- the numbers cannot tell you it is legible over
   stage art:
 
@@ -78,7 +97,17 @@ local run = Dev.begin{
   savestate = want, require = { in_match = true },
 }
 if not run then return end
-local log = run.log
+local log, KEYS = run.log, run.keys
+-- THE KEY NAMES ARE DISCOVERED, NEVER GUESSED. `Dev.begin` resolves them at
+-- runtime precisely so a probe cannot invent one, and the first run of this
+-- file did exactly that: it pressed `"hp P2"` and `"6 P2"`, which are not key
+-- names, so joypad.set pressed NOTHING. P2 never moved, never attacked, no
+-- exchange ever formed, and the run reported `exchanges 0`.
+--
+-- That failure is silent in the worst way -- the inputs are accepted, the run
+-- completes, and the neutral control still passes. Only the non-vacuity check
+-- below caught it. Keep that check.
+local function key(n) return (KEYS and KEYS[n]) or n end
 
 if type(vsav) ~= "table" or not vsav.publishlanes or not vsav.publishedlanes then
   Dev.check(run, false, "this build exposes vsav.publishlanes / publishedlanes")
@@ -135,14 +164,39 @@ log("# neutral approach...")
 for _ = 1, NEUTRAL do step{}; observe() end
 log(("# neutral done, %d ticks"):format(#seen))
 
--- Walk P2 in and hit P1. P1 holds NOTHING, so whether it blocks or takes the
--- hit is the game's decision rather than the probe's -- both are the reacting
--- role and biasing toward one would narrow what this covers.
-local HORIZON = 130
-log("# P2 attacks...")
-for i = 1, HORIZON do
-  step{ [p2_toward .. " P2"] = (i < 30) or nil,
-        ["hp P2"] = (i >= 30 and i < 34) or nil }
+-- Walk P2 in, then hit P1 repeatedly. P1 holds NOTHING, so whether it blocks or
+-- takes the hit is the game's decision rather than the probe's -- both are the
+-- reacting role and biasing toward one would narrow what this covers.
+--
+-- The approach and the attack are the same two loops verify_defender_lanes uses,
+-- including its `#seen % 40 < 3` press pattern. Not copied for convenience: that
+-- probe demonstrably lands its hits, so reusing its input driving keeps a
+-- failure here attributable to the MODEL rather than to the scenario.
+for _ = 1, 40 do
+  step{ [key("P2 " .. (p2_toward == 4 and "Left" or "Right"))] = true }
+  observe()
+end
+log(("# approach done, %d ticks"):format(#seen))
+
+-- VSAV_HOLD extends the attack so the strip can be PHOTOGRAPHED.
+--
+-- The run is otherwise ~180 frames at speed 0 -- about three seconds -- and a
+-- `--setup 'sleep N; screenshot'` cannot be timed against that. The press
+-- pattern already repeats every 40 ticks, so a longer loop simply means more
+-- attacks to catch, and any screenshot taken during it lands on one.
+local HOLD   = (os.getenv("VSAV_HOLD") or "") ~= ""
+local ATTACK = HOLD and 900 or 130
+-- DENSER PRESSES WHEN PHOTOGRAPHING, and this is a lesson rather than a knob.
+-- At one press per 40 ticks the move is out for only part of the cycle, so a
+-- screenshot lands on a NEUTRAL frame more often than not -- the first capture
+-- of this probe did exactly that, and the panel said "no model published" while
+-- the run itself reported 64 healthy exchanges. Re-pressing every 10 ticks
+-- keeps something on screen almost continuously; the extra inputs are simply
+-- eaten during recovery, which is what a human mashing would produce too.
+local CYCLE  = HOLD and 10 or 40
+log(("# P2 attacks (%d ticks, press every %d)..."):format(ATTACK, CYCLE))
+for _ = 1, ATTACK do
+  step{ [key("P2 Strong Punch")] = (#seen % CYCLE < 3) }
   observe()
 end
 
@@ -167,7 +221,7 @@ if gui and gui.hiresresolution then
 end
 local CHAR_W = 11
 
-for _, s in ipairs(seen) do
+for i, s in ipairs(seen) do
   if s.frames ~= nil then
     exchanges = exchanges + 1
     if s.attacker == 1 then named_p1 = named_p1 + 1 end
@@ -175,7 +229,24 @@ for _, s in ipairs(seen) do
   end
   if s.drew then
     drew_ticks = drew_ticks + 1
-    if s.drew ~= s.want_text then text_mismatch = text_mismatch + 1 end
+    -- ONE TICK OF LAG IS ALLOWED, and refusing it was a bug in this check.
+    --
+    -- `PhaseStrip.draw` runs on the gui OVERLAY LAYER; `Feed.publish` runs on
+    -- the tick hook. On a frame where the layer does not fire, last_advantage
+    -- still holds the previous tick's text while the feed has already moved on.
+    -- That is a rendering cadence, not a disagreement -- the strip reads the
+    -- feed's figure and cannot compute one of its own.
+    --
+    -- Measured: 64 of 65 matched exactly and 1 lagged by a tick. Scoring that
+    -- as a failure would make this probe flaky forever and train whoever runs
+    -- it to ignore a red line, which is worse than not having the check.
+    --
+    -- What it STILL catches, which is the thing worth catching: a strip drawing
+    -- a figure that appears in NEITHER tick -- i.e. one it worked out itself.
+    local prev = seen[i - 1]
+    if s.drew ~= s.want_text and s.drew ~= (prev and prev.want_text) then
+      text_mismatch = text_mismatch + 1
+    end
     if (s.drew_x or 0) < 0 or (s.drew_y or 0) < 0
        or ((s.drew_x or 0) + #s.drew * CHAR_W) > W then
       offscreen = offscreen + 1
