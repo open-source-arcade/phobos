@@ -42,6 +42,42 @@ PhaseStrip.filters = {
   hide_empty = true,    -- drop lanes with nothing to say
 }
 
+-- How many draws `P1 FREE` stays up after the strip empties. See `free_hold`.
+PhaseStrip.FREE_HOLD = 14
+
+-- THE STRIP DISAPPEARS AT THE EXACT MOMENT IT MATTERS, so something replaces it.
+--
+-- `PhaseModel.role` is `attacking` only while `IS_ATTACKING` is non-zero, and
+-- the settled finding is that IS_ATTACKING's run IS `block_end` -- the
+-- actionable tick. So the instant you become free the role drops to `none`,
+-- `lanes()` returns empty, and the whole strip vanishes. Correct by the model,
+-- and useless in play: the one moment you want confirmation -- "I am free NOW"
+-- -- is the moment the answer leaves the screen.
+--
+-- WHAT THIS DOES *NOT* DO IS HOLD THE LANES. A held projection is a stale
+-- projection, and `phase-feed.lua` expires publications precisely because "a
+-- frozen projection looks exactly like a live one". Dimming stale bars would
+-- contradict that for a cosmetic gain. So the bars go, and a verdict takes
+-- their place -- the same shape `wakeup-coach.lua`'s verdict already uses, and
+-- it yields to the coach when the coach has something to say.
+--
+-- PURE, so the transition is checkable without a camera. `prev` is the previous
+-- return value; `present` is whether a layout exists this draw.
+--
+--   -1  the strip is up right now
+--   n>0 the strip just went away, n draws of FREE left
+--   0   nothing to say
+--
+-- The -1 sentinel is what makes it fire on the EDGE rather than on absence: a
+-- player who has simply been neutral all round has never been -1, so they never
+-- get a FREE they did not earn.
+function PhaseStrip.free_hold(prev, present)
+  if present then return -1 end
+  if prev == -1 then return PhaseStrip.FREE_HOLD end
+  if prev and prev > 0 then return prev - 1 end
+  return 0
+end
+
 local function visible(l, f)
   if f.hide and f.hide[l.label] then return false end
   if f.only and next(f.only) ~= nil and not f.only[l.label] then return false end
@@ -80,6 +116,13 @@ function PhaseStrip.layout(pub, filters)
   if act and act > total then total = act end
   total = total + 1
   if total < 1 then total = 1 end
+
+  -- A FLOOR ON `total` WAS TRIED HERE AND IS WRONG. Recorded because it is the
+  -- obvious fix and it makes the complaint worse: at the tail (span 1,
+  -- actionable 2, total 3) the bar is a third of the strip and the black is two
+  -- thirds; flooring the axis at 12 makes the bar ONE TWELFTH and the black
+  -- eleven. It converts a rescaling axis into a fixed one with a large dead
+  -- right-hand side. The gap is not an axis problem -- see `tail` below.
 
   local out = { total = total, bars = {}, actionable = nil, skips = {} }
   for i, l in ipairs(bars) do
@@ -152,6 +195,27 @@ function PhaseStrip.layout(pub, filters)
 
   if act then out.actionable = act / total end
 
+  -- THE BLACK BETWEEN THE LAST BAR AND THE MARKER IS REAL TIME, so draw it.
+  --
+  -- `span` is where the last lane ends; `actionable` is later. The lanes sum to
+  -- 35 while the actionable tick is 36 -- Demitri's 5HP far ends on a 0x40
+  -- loop-back, so the cursor spends a tick on the terminator that no phase
+  -- duration accounts for. You are still committed for it. The model publishes
+  -- both numbers and the strip simply left the space between them empty, so it
+  -- rendered as a hole, and the first question anyone asked of this strip was
+  -- "why is there a black space before the green line".
+  --
+  -- THIS IS NOT AN INVENTED LANE. It is the interval between two figures the
+  -- model already published, the same way `skips` is geometry rather than a
+  -- lane. The strip is not computing a duration of its own -- if it were, that
+  -- would be the two-surfaces-disagreeing bug this file opens by warning about.
+  --
+  -- It gets its own dim hue and its own legend row, because an unexplained
+  -- coloured region is only marginally better than an unexplained black one.
+  if act and act > (pub.span or 0) then
+    out.tail = { x0 = (pub.span or 0) / total, x1 = act / total }
+  end
+
   -- Ticks the game will compute but never draw. Only within what was claimed:
   -- skip_span 0 means nobody looked, which is not the same as none.
   for _, off in ipairs(pub.skips or {}) do
@@ -222,6 +286,12 @@ local COL = {
   reversal = 0xE855A8FF,
 
   fallback = 0x9AA0ADFF,   -- a label this table has not met
+
+  -- The interval between the last lane ending and the actionable tick. Dim and
+  -- desaturated on purpose: it IS committed time, but it is the model's own
+  -- accounting remainder rather than a phase anyone named, and it should not
+  -- compete with the phases around it.
+  tail    = 0x5A4E6EFF,
 
   pending = 0x9AA0ADD0,
   act     = 0x64E68CFF,
@@ -369,6 +439,12 @@ function PhaseStrip.draw_one(g, x, y, w, h, label)
     end
   end
 
+  -- BEFORE the skips and after the bars: it is committed time like a lane, so
+  -- frameskip shading belongs on top of it exactly as it does on a phase.
+  if g.tail then
+    box(x + w * g.tail.x0, y, x + w * g.tail.x1, y + blockh, COL.tail)
+  end
+
   -- Skips span every row: a tick the game never draws is not drawn for one
   -- phase and shown for another.
   for _, s in ipairs(g.skips) do
@@ -403,6 +479,12 @@ end
 local function fits(text, w)
   return (#text * CHAR_W) <= w
 end
+
+-- Per-player FREE countdown state. Module-level because `draw` is called once
+-- per rendered frame with no memory of its own, and the transition this tracks
+-- is an EDGE -- "the strip was up last frame and is not now" -- which cannot be
+-- read from the current frame alone.
+local FREE = { [0] = 0, [1] = 0 }
 
 -- WHAT TO SAY, from facts that are exact.
 --
@@ -515,7 +597,7 @@ function PhaseStrip.legend_rows(layouts, opts)
 
   if o.legend_all then
     for _, k in ipairs(LEGEND_ORDER) do want[k] = true end
-    want.free, want.skipped = true, true
+    want.free, want.skipped, want.committed = true, true, true
   else
     -- NOT `ipairs`, AND THAT IS A BUG FIX RATHER THAN A STYLE CHOICE.
     --
@@ -541,6 +623,7 @@ function PhaseStrip.legend_rows(layouts, opts)
           if b.known then want[key_for(b.label)] = true end
         end
         if g.actionable then want.free = true end
+        if g.tail then want.committed = true end
         if #(g.skips or {}) > 0 then want.skipped = true end
       end
     end
@@ -551,6 +634,9 @@ function PhaseStrip.legend_rows(layouts, opts)
   end
   -- Last, and in this order: they are properties OF the timeline rather than
   -- phases on it, so they read as a separate group without needing a rule.
+  if want.committed then
+    rows[#rows + 1] = { key = "committed", col = COL.tail }
+  end
   if want.free    then rows[#rows + 1] = { key = "free",    col = COL.act  } end
   if want.skipped then rows[#rows + 1] = { key = "skipped", col = COL.skip } end
   return rows
@@ -602,6 +688,9 @@ function PhaseStrip.draw()
 
   for player = 0, 1 do
     local pub, g = pubs[player], gs[player]
+
+    -- Advanced exactly once per player per draw, before anything reads it.
+    FREE[player] = PhaseStrip.free_hold(FREE[player], g ~= nil)
 
     -- THE VERDICT, once the knockdown is over and the strip has nothing left to
     -- draw. This is the half that makes it a trainer rather than a readout: the
@@ -663,6 +752,23 @@ function PhaseStrip.draw()
                            label = txt, player = player,
                            text_y = txt and (y - LINE_H - 2) or nil }
       drew = true
+
+    elseif not v and (FREE[player] or 0) > 0 then
+      -- FREE, where the strip just was. Only when the coach has no verdict of
+      -- its own for this player -- it owns this line and says something more
+      -- specific when it speaks.
+      local fy = baseline - PhaseStrip.block_height(H, 1) * (2 - player)
+      local ftxt = ("P%d FREE"):format(player + 1)
+      if fits(ftxt, w) then
+        pcall(gui.hirestext, margin, fy - LINE_H - 2, ftxt, "green")
+        -- MONOTONIC, for a probe to assert against. FREE is up for FREE_HOLD
+        -- draws -- about a fifth of a second -- so a `sleep N; screenshot`
+        -- catches it by luck and not otherwise. A counter turns "did this ever
+        -- reach the screen" from a photograph into a check.
+        PhaseStrip.free_count = (PhaseStrip.free_count or 0) + 1
+        PhaseStrip.last_free  = { player = player, text = ftxt, y = fy }
+        drew = true
+      end
     end
   end
 

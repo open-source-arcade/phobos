@@ -59,14 +59,17 @@
       --setup 'sleep 18; lemalta --display :3 screenshot ~/Documents/screencaps4claude/strip-advantage.png' \
       --log advantage_line-morrigan.log --marker ADVANTAGE_DONE --timeout 300
 
-  PASS, all six:
+  PASS, all seven:
     * at least 20 genuinely neutral ticks, with BOTH players neutral;
     * 0 advantage figures across every one of them;
     * at least 8 ticks where an exchange exists -- 0 reads exactly like
       success and is the most likely way this run lies to you;
     * EVERY exchange names P2 as the attacker, 0 naming P1;
     * on every tick the strip drew, its text equals advantage_text() of the
-      figure the feed published -- the strip must not be computing its own;
+      figure the feed published (allowing ONE tick of lag -- the gui layer and
+      the tick hook run on different cadences) -- the strip must not be
+      computing its own;
+    * the FREE verdict reached the screen at least once;
     * every drawn line sits fully inside the reported surface.
 
   FAIL LOOKS LIKE: any figure during the neutral approach; 0 exchange ticks
@@ -74,10 +77,16 @@
   the attacker, which is the sign inversion; a drawn string the feed did not
   produce; or a line whose right edge is past the surface width.
 
-  NOT YET RUN. Written 2026-08-04 alongside the wiring it checks, on a rig that
-  was occupied by another instance at the time (see the handoff, 4.6: never run
-  two). It is syntax-checked and modelled on verify_defender_lanes.lua, and it
-  has not executed. Treat a first failure as possibly the probe's.
+  [MEASURED 2026-08-05] 7 passed, 0 failed, and REPRODUCIBLE -- two consecutive
+  runs returned identical figures:
+
+    neutral 50 ticks / 0 figures | exchanges 42 (P1 0, P2 42)
+    drew 42, text mismatch 0, offscreen 0 | surface W=380 | FREE draws 28
+
+  Its FIRST run failed 3 of 6 with `exchanges 0`, and the probe was at fault,
+  not the wiring: it invented joypad key names. See the note at `key()`. The
+  non-vacuity check is the only thing that caught it, because a probe pressing
+  nothing passes the neutral control and completes cleanly.
 ]]
 local Dev        = require 'scripts.dev.harness'
 local MemoryMap  = require 'scripts.state.memory-map'
@@ -282,6 +291,16 @@ Dev.check(run, drew_ticks > 0 and text_mismatch == 0,
   ("the strip drew (%d ticks) and drew EXACTLY what the feed published (%d "
    .. "mismatches) -- a strip computing its own figure would disagree with the "
    .. "panel and nobody could see it was a bug"):format(drew_ticks, text_mismatch))
+
+-- The FREE verdict, which exists because the strip vanishes at the exact moment
+-- it matters. It is up for ~14 draws, so a timed screenshot catches it by luck
+-- and not otherwise -- four captures in a row missed it while the run itself
+-- produced dozens. The counter is how it gets verified at all.
+Dev.check(run, (Strip.free_count or 0) > 0,
+  ("the FREE verdict reached the screen (%d draws) -- P2 finishes a move many "
+   .. "times in this run, and each end is a moment the strip goes empty and "
+   .. "nothing would otherwise confirm you are actionable")
+    :format(Strip.free_count or 0))
 
 Dev.check(run, offscreen == 0,
   ("every drawn line sat fully inside the %dpx surface (%d did not) -- the "

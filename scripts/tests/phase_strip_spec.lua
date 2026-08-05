@@ -776,3 +776,121 @@ H.test("legend: every row carries a real colour", function()
       ("%s has a colour"):format(tostring(r.key)))
   end
 end)
+
+-- ---------------------------------------------------------------------
+-- The tail, and the FREE verdict
+-- ---------------------------------------------------------------------
+
+H.test("strip: the space before the marker is DRAWN, not left black", function()
+  -- span 35, actionable 36: the lanes end a tick before you are free, because
+  -- the cursor spends one on the 0x40 terminator. That tick is committed time
+  -- and the strip used to render it as a hole -- which is the first thing
+  -- anyone asked about after looking at a screenshot.
+  local g = S.layout(pub{ lanes = { { label = "recovery", frames = 35, start = 0 } },
+                          span = 35, actionable = { frames = 36, exact = true } },
+                     allFilters())
+  H.assert.ok(g.tail ~= nil, "the interval exists")
+  H.assert.eq(g.tail.x0, 35 / 37, "it starts where the last lane ended")
+  H.assert.eq(g.tail.x1, 36 / 37, "and stops exactly at the actionable tick")
+  H.assert.ok(g.tail.x1 <= (g.actionable + 1e-9),
+    "it never runs past the marker -- that would claim commitment after free")
+end)
+
+H.test("strip: no tail when the lanes already reach the marker", function()
+  -- Only draw it when there IS something between them. A zero-width band is a
+  -- 1px artefact that reads as a phase.
+  local g = S.layout(pub{ lanes = { { label = "recovery", frames = 20, start = 0 } },
+                          span = 20, actionable = { frames = 20, exact = true } },
+                     allFilters())
+  H.assert.eq(g.tail, nil, "lanes reach the marker, so nothing to fill")
+  -- BUILT LITERALLY, not through pub{}: `pub{ actionable = nil }` cannot clear
+  -- the helper's default, because `pairs` never yields a nil value. Written the
+  -- lazy way first, and it silently tested actionable = 46 instead.
+  local n = S.layout({ lanes = { { label = "recovery", frames = 20, start = 0 } },
+                       span = 20, actionable = nil,
+                       skips = {}, skip_span = 0 }, allFilters())
+  H.assert.eq(n.tail, nil, "and no marker means no interval either")
+end)
+
+H.test("strip: the tail keeps the END of a move readable", function()
+  -- THE REGRESSION THIS EXISTS FOR. A floor on `total` was tried first and is
+  -- the obvious fix; it makes this worse. At the tail the axis is 3 ticks, so
+  -- the bar is 1/3 -- flooring the axis at 12 would make it 1/12 and leave
+  -- eleven twelfths dead. What was actually wrong is that span..actionable was
+  -- not drawn at all.
+  --
+  -- With it drawn, the unexplained region is only the single headroom tick.
+  local g = S.layout(pub{ lanes = { { label = "recovery", frames = 1, start = 0 } },
+                          span = 1, actionable = { frames = 2, exact = true } },
+                     allFilters())
+  local bar_end     = g.bars[1].x1          -- 1/3
+  local explained   = g.tail.x1             -- 2/3, up to the marker
+  H.assert.ok(explained > bar_end, "the tail covers ground the bar does not")
+  -- Everything up to the marker is now accounted for by a bar or the tail.
+  H.assert.ok(math.abs(explained - g.actionable) < 1e-9,
+    "nothing between 0 and the marker is left unexplained")
+  -- And the axis was NOT floored -- 3 ticks stays 3.
+  H.assert.eq(g.total, 3, "the axis still tracks the projection, not a floor")
+end)
+
+H.test("strip: the tail earns a legend row, and only when present", function()
+  local withTail = S.layout(pub{ lanes = { { label = "recovery", frames = 1, start = 0 } },
+                                 span = 1, actionable = { frames = 2, exact = true } },
+                            allFilters())
+  local k = {}
+  for _, r in ipairs(S.legend_rows{ withTail }) do k[r.key] = r.col end
+  H.assert.ok(k.committed ~= nil, "an unexplained COLOURED region is barely "
+    .. "better than an unexplained black one")
+
+  local without = S.layout(pub{ lanes = { { label = "recovery", frames = 20, start = 0 } },
+                                span = 20, actionable = { frames = 20, exact = true } },
+                           allFilters())
+  local k2 = {}
+  for _, r in ipairs(S.legend_rows{ without }) do k2[r.key] = true end
+  H.assert.ok(not k2.committed, "no interval, no row")
+end)
+
+-- Count the draws it takes to run down, with a HARD BOUND.
+--
+-- `while s > 0 do ... end` was written here first and it does not fail under a
+-- plausible mutation -- it HANGS. Making `free_hold` return FREE_HOLD
+-- unconditionally (the exact "fires on absence rather than on the edge" bug the
+-- test below exists to catch) means the counter never reaches 0 and the suite
+-- spins forever. A hanging test is worse than a failing one: it looks like a
+-- slow rig, and the perturbation that found this had to be killed by a timeout.
+local function drain(s)
+  local n = 0
+  while s > 0 and n <= (S.FREE_HOLD + 50) do s = S.free_hold(s, false); n = n + 1 end
+  return n
+end
+
+H.test("strip: FREE fires on the EDGE, and only after a real projection",
+  function()
+    -- The strip vanishes the instant IS_ATTACKING clears, which IS the
+    -- actionable tick -- so the one moment you want "I am free now" is when the
+    -- answer leaves the screen.
+    local s = 0
+    -- A player who has simply been neutral must never earn a FREE.
+    for _ = 1, 5 do s = S.free_hold(s, false) end
+    H.assert.eq(s, 0, "never present, so nothing to confirm")
+
+    s = S.free_hold(s, true)
+    H.assert.eq(s, -1, "the strip is up")
+    s = S.free_hold(s, false)
+    H.assert.eq(s, S.FREE_HOLD, "it just went away -- that is the edge")
+
+    local n = drain(s)
+    H.assert.eq(n, S.FREE_HOLD, "it counts down and stops")
+    s = 0
+    H.assert.eq(S.free_hold(s, false), 0, "and stays down rather than retriggering")
+  end)
+
+H.test("strip: FREE re-arms on the next projection", function()
+  -- Otherwise it fires once per session, which is worse than not at all.
+  local s = S.free_hold(S.free_hold(0, true), false)
+  H.assert.eq(s, S.FREE_HOLD, "first move")
+  H.assert.ok(drain(s) <= S.FREE_HOLD, "it really does run out")
+  s = S.free_hold(0, true)
+  H.assert.eq(s, -1, "a new projection takes over")
+  H.assert.eq(S.free_hold(s, false), S.FREE_HOLD, "and it arms again")
+end)
