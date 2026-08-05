@@ -1012,3 +1012,66 @@ H.test("strip: the field fits the smallest measured surface", function()
     end
   end
 end)
+
+-- ---------------------------------------------------------------------
+-- A tick is a fixed number of pixels
+-- ---------------------------------------------------------------------
+
+H.test("strip: a tick is the same width whatever the projection's length",
+  function()
+    -- THE BUG THIS FIXES. The axis is normalised 0..1, so scaling it to the
+    -- whole available width made a tick's PIXEL width a function of `total`:
+    -- the same 3-tick active window was fat at the end of a move and thin at
+    -- the start, and the strip visibly breathed as the projection ran down.
+    -- Two segments of equal duration must never look different.
+    local avail = 400
+    local long  = select(1, S.axis_px(40, avail, 6)) / 40
+    local short = select(1, S.axis_px(4,  avail, 6)) / 4
+    H.assert.eq(long, short, "one tick is 6px in both")
+    H.assert.eq(long, 6, "and it is the configured size")
+  end)
+
+H.test("strip: the tick size is configurable and actually used", function()
+  H.assert.eq(select(1, S.axis_px(10, 999, 3)), 30, "3px ticks")
+  H.assert.eq(select(1, S.axis_px(10, 999, 9)), 90, "9px ticks")
+  -- A zero or negative size would collapse the strip to nothing and divide by
+  -- zero working out how many fit.
+  H.assert.ok(select(1, S.axis_px(10, 999, 0)) > 0, "a nonsense size is floored")
+end)
+
+H.test("strip: a projection too long for the surface is CUT, not squeezed",
+  function()
+    -- Squeezing to fit would restore the variable tick this whole change
+    -- removes. 56 ticks at 6px wants 336px; on a 117px strip only 19 fit.
+    local want, vis = S.axis_px(56, 117, 6)
+    H.assert.eq(want, 336, "what it wants at a fixed tick")
+    H.assert.eq(vis, 19, "what actually fits -- floor(117/6)")
+    H.assert.ok(vis < 56, "so the caller can report the difference")
+  end)
+
+H.test("strip: visible ticks never exceed the projection", function()
+  -- A short projection on a wide surface must not claim ticks it does not
+  -- have -- `truncated` is derived from this and would go negative.
+  local _, vis = S.axis_px(5, 4000, 6)
+  H.assert.eq(vis, 5, "five ticks, not six hundred")
+  local _, none = S.axis_px(0, 400, 6)
+  H.assert.eq(none, 0, "and nothing is nothing")
+end)
+
+H.test("strip: drawing with a scaling width past the surface does not throw",
+  function()
+    -- The clip path is the new code in draw_one, and Lua will not warn if it
+    -- resolves a name wrongly -- the same failure that once put draw_one's
+    -- label line on a nil global and cost a 280-second live run.
+    local saved = rawget(_G, "gui")
+    rawset(_G, "gui", {
+      hiresbox = function() end, hiresline = function() end,
+      hirestext = function() end, hiresresolution = function() return 380, 222 end,
+    })
+    local g = S.layout(pub{ skips = { 2, 5 }, skip_span = 8 }, allFilters())
+    -- Scaling width far beyond the clip width: every bar, the tail, the skips
+    -- and the marker all land past the edge.
+    local ok, err = pcall(S.draw_one, g, 10, 40, 4000, 7, "P1 24", 100)
+    rawset(_G, "gui", saved)
+    H.assert.ok(ok, "clipped drawing runs: " .. tostring(err))
+  end)

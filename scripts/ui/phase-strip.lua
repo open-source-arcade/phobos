@@ -421,13 +421,58 @@ function PhaseStrip.block_height(H, rows)
   return rows * (PhaseStrip.row_height(H, rows) + ROW_GAP)
 end
 
--- One player's strip at (x, y), `w` wide, with `h` the height of ONE ROW.
--- The block occupies `rows * (h + ROW_GAP)` downward from y.
-function PhaseStrip.draw_one(g, x, y, w, h, label)
+-- A TICK IS A FIXED NUMBER OF PIXELS. Configurable.
+--
+-- The axis is normalised 0..1, so scaling it to the full available width made a
+-- tick's PIXEL width a function of how long the projection happened to be: the
+-- same 3-tick active window was fat at the end of a move and thin at the start,
+-- and the whole strip visibly breathed as `total` shrank. Two segments of equal
+-- duration looked different, which is the one thing a timeline must not do.
+--
+-- Fixed pixels-per-tick moves the variation to where it belongs -- the strip
+-- gets LONGER for a longer projection and shorter as it runs down, and a tick
+-- is always the same size. That also makes the bar a real countdown: it drains
+-- rightward at a constant rate.
+PhaseStrip.TICK_PX = 6
+
+-- How wide the strip WANTS to be, and how many of its ticks actually fit.
+--
+-- PURE, because the truncation matters: at TICK_PX 6 a 56-tick knockdown wants
+-- 336px, which is most of a 380px surface and more than all of a 131px one. A
+-- strip that silently compressed to fit would be back to a variable tick; one
+-- that silently cut would look complete. So the caller gets both numbers and
+-- reports the difference.
+function PhaseStrip.axis_px(total, avail, tick_px)
+  tick_px = tick_px or PhaseStrip.TICK_PX
+  if tick_px < 1 then tick_px = 1 end
+  total = total or 0
+  local want    = total * tick_px
+  local visible = math.floor((avail or 0) / tick_px)
+  if visible > total then visible = total end
+  if visible < 0 then visible = 0 end
+  return want, visible
+end
+
+-- One player's strip at (x, y), with `h` the height of ONE ROW.
+--
+-- `w` is the SCALING width -- what the whole axis would occupy at the current
+-- tick size -- and `clip_w` is how much room there actually is. They differ
+-- when the projection is longer than the surface, and keeping them separate is
+-- what makes the far end get CUT rather than squeezed.
+function PhaseStrip.draw_one(g, x, y, w, h, label, clip_w)
   if not g then return end
   local rows = g.rows or 1
   local blockh = rows * (h + ROW_GAP)
-  box(x, y, x + w, y + blockh, COL.track)
+  clip_w = clip_w or w
+  local edge = x + math.min(w, clip_w)
+  -- Clamp to the visible edge rather than the scaled one, so a bar running past
+  -- the surface stops at it instead of being drawn off-screen.
+  local function cbox(x1, y1, x2, y2, fill)
+    if x1 >= edge then return end
+    if x2 > edge then x2 = edge end
+    box(x1, y1, x2, y2, fill)
+  end
+  box(x, y, edge, y + blockh, COL.track)
 
   for _, b in ipairs(g.bars) do
     local bx0 = x + w * b.x0
@@ -435,28 +480,34 @@ function PhaseStrip.draw_one(g, x, y, w, h, label)
     local ry  = y + (b.row or 0) * (h + ROW_GAP)
     if not b.known then
       -- No length: a tick mark where it begins, never a bar of invented width.
-      box(bx0, ry, bx0 + 2, ry + h, COL.pending)
+      cbox(bx0, ry, bx0 + 2, ry + h, COL.pending)
     else
       local solid, predicted = colours_for(b.label)
-      box(bx0, ry, bx1, ry + h, b.future and predicted or solid)
+      cbox(bx0, ry, bx1, ry + h, b.future and predicted or solid)
     end
   end
 
   -- BEFORE the skips and after the bars: it is committed time like a lane, so
   -- frameskip shading belongs on top of it exactly as it does on a phase.
   if g.tail then
-    box(x + w * g.tail.x0, y, x + w * g.tail.x1, y + blockh, COL.tail)
+    cbox(x + w * g.tail.x0, y, x + w * g.tail.x1, y + blockh, COL.tail)
   end
 
   -- Skips span every row: a tick the game never draws is not drawn for one
   -- phase and shown for another.
   for _, s in ipairs(g.skips) do
-    box(x + w * s.x0, y, x + w * s.x1, y + blockh, COL.skip)
+    cbox(x + w * s.x0, y, x + w * s.x1, y + blockh, COL.skip)
   end
 
+  -- The marker is DROPPED rather than clamped when it falls past the visible
+  -- edge. Clamping would park "you are free HERE" on the right-hand edge at a
+  -- tick that is not the actionable one -- a confident wrong answer, where an
+  -- absent marker is merely an incomplete one.
   if g.actionable then
     local ax = x + w * g.actionable
-    pcall(gui.hiresline, ax, y - 2, ax, y + blockh + 2, "green", 2)
+    if ax <= edge then
+      pcall(gui.hiresline, ax, y - 2, ax, y + blockh + 2, "green", 2)
+    end
   end
 
   -- ABOVE the bar with a full line of clearance. At y - 11 the glyphs landed
@@ -839,7 +890,11 @@ function PhaseStrip.draw()
       if not fits(txt, w) then txt = (player == 0 and "P1" or "P2") end
       if not fits(txt, w) then txt = nil end
 
-      PhaseStrip.draw_one(g, margin, y, w, rh, txt)
+      -- FIXED PIXELS PER TICK: the axis is scaled to what it WANTS at the
+      -- current tick size, and clipped to what there is. Passing `w` for both
+      -- is what made a tick's width depend on the projection's length.
+      local want_px, vis = PhaseStrip.axis_px(g.total, w)
+      PhaseStrip.draw_one(g, margin, y, want_px, rh, txt, w)
       -- What the last draw actually decided, for a probe to read back. The
       -- geometry is checkable offline; WHERE it was put on a surface of a size
       -- only the running emulator knows is not, and that is where the label
@@ -851,7 +906,15 @@ function PhaseStrip.draw()
       PhaseStrip.last = { W = W, H = H, x = margin, y = y, w = w,
                            h = blocks[player], rows = g.rows, row_h = rh,
                            label = txt, player = player,
-                           text_y = txt and (y - LINE_H - 2) or nil }
+                           text_y = txt and (y - LINE_H - 2) or nil,
+                           -- What the fixed tick size wanted, and what fit. A
+                           -- strip cut off at the surface edge looks exactly
+                           -- like a complete one, so the difference is recorded
+                           -- rather than left for a photograph to reveal.
+                           tick_px = PhaseStrip.TICK_PX,
+                           axis_px = want_px, ticks_total = g.total,
+                           ticks_visible = vis,
+                           truncated = math.max(0, (g.total or 0) - vis) }
       drew = true
 
     elseif not v and (FREE[player] or 0) > 0 then
