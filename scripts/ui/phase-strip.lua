@@ -225,7 +225,21 @@ local COL = {
 
   pending = 0x9AA0ADD0,
   act     = 0x64E68CFF,
-  skip    = 0x785A1E70,
+  -- RED, and DELIBERATELY A DARK ONE. Was a dark olive (0x785A1E70), which read
+  -- as dirt on the bar rather than as information.
+  --
+  -- The constraint this has to respect: `active` (0xFF3B1FFF) is the one hue on
+  -- this strip that must never be confusable with anything else -- it is "my
+  -- hitbox is out RIGHT NOW". That is a BRIGHT, orange-leaning red at full
+  -- alpha. So this is a deep, unlit red instead: same family, obviously not the
+  -- same thing, and it never appears as a bar in its own right -- it is always
+  -- an overlay across the full block height, which is a shape `active` never
+  -- has.
+  --
+  -- ALPHA STAYS AT 0x70 so the phase underneath still shows through. These
+  -- ticks are not a phase; they are a property OF the ticks a phase occupies,
+  -- and painting over the phase would say the wrong thing.
+  skip    = 0xC8141470,
   text    = 0xFFFFFFFF,
 }
 
