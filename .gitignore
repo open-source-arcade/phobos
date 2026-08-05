@@ -29,6 +29,13 @@
 # writes one to pin a frame for photographing; it is scratch, and an untracked
 # file sitting in the tree is how someone else's commit sweeps it up.
 scripts/probes/**/*.fs
+# ...and the pictures. verify_composited_readback writes a 3.3 MB BMP of the
+# composited backbuffer; it is evidence for one run, same as a .log, and the
+# distilled result lives in that probe's header instead. SCOPED TO probes/ on
+# purpose -- scripts/images/ holds real committed assets and a bare *.bmp/*.png
+# would take them with it.
+scripts/probes/**/*.bmp
+scripts/probes/**/*.png
 logs/
 
 # --- generated and cached ----------------------------------------------------
