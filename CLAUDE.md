@@ -35,6 +35,26 @@ not a hard problem.
      same blast radius, for the same reason.
 
    `lemalta test --alongside` is unaffected and is what probes use.
+
+   **`lemalta test` WITHOUT `--alongside` tears down too**, and this line used
+   to stop one sentence earlier — which reads as "test is the safe one". It is
+   not; only `test --alongside` is. From `lemalta test --help`:
+
+   > `--alongside` — keep this checkout's other instances running, and leave
+   > their windows alone. Implies `--no-nuke`. **Without it a harness tears down
+   > the game you have open**, because nuke is scoped to the checkout.
+
+   The cost of the missing clause is measurable: **47 of the 80 probe files
+   carrying a `lemalta test` command have no `--alongside` anywhere in them**,
+   including `verify_roll_timeline`, `verify_rollout` and
+   `verify_savestate_library`. Pasting one of those headers while you have the
+   game open kills it. Counted 2026-08-05:
+
+   ```bash
+   for f in $(grep -rl "lemalta test" --include="*.lua" scripts/); do
+     grep -q -- "--alongside" "$f" || echo "$f"
+   done | wc -l
+   ```
 5. **Every check must be able to fail — make it fail once.**
    → `docs/measurement.md`
 6. **Write the finding down in the same change.** → gate 6 below
