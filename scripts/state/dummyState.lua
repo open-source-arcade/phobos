@@ -129,12 +129,27 @@ local function get_pursuit_ok(player)
     end
     return pursuit_ok
 end
+-- ONE SOURCE FOR THE NAME AND THE TABLE IT IS LOOKED UP IN.
+--
+-- This used to take `move_name` from globals.stats.p*_current_move_list --
+-- written by menu.lua's guiRegister -- and then search
+-- globals.state.char_moves.P*.reversals, written by register-before.lua. Two
+-- producers, at DIFFERENT POINTS IN THE FRAME: guiRegister runs after
+-- registerBefore, so a snapshot taken between them matched the PREVIOUS
+-- frame's name list against THIS frame's reversal table. On a character switch
+-- the old name is absent from the new table, `move_object` falls out nil, and
+-- the reversal silently does not happen.
+--
+-- char_moves already carries `reversal_names` alongside `reversals` -- same
+-- table, same producer, same frame -- so the skew cannot exist. globals.stats
+-- was only ever a courier between the two, and dummyState was its only reader.
 local function get_p1_char_specific_reversal()
     local current = globals.config.options.p1_reversal_list
-    if globals.stats.p1_current_move_list then
-        local move_name = globals.stats.p1_current_move_list[current] 
+    local moves = globals.state.char_moves and globals.state.char_moves.P1
+    if moves and moves.reversal_names then
+        local move_name = moves.reversal_names[current]
         local move_object
-        for k, v in pairs( globals.state.char_moves.P1.reversals) do
+        for k, v in pairs(moves.reversals) do
             if v["name"] == move_name then
                 move_object = v
             end
@@ -143,12 +158,14 @@ local function get_p1_char_specific_reversal()
     end
 end
 
+-- Same fix as P1 above; see that comment for why.
 local function get_p2_char_specific_reversal()
     local current = globals.config.options.p2_reversal_list
-    if globals.stats.p2_current_move_list then
-        local move_name = globals.stats.p2_current_move_list[current] 
+    local moves = globals.state.char_moves and globals.state.char_moves.P2
+    if moves and moves.reversal_names then
+        local move_name = moves.reversal_names[current]
         local move_object
-        for k, v in pairs( globals.state.char_moves.P2.reversals) do
+        for k, v in pairs(moves.reversals) do
             if v["name"] == move_name then
                 move_object = v
             end

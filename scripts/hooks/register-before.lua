@@ -68,7 +68,17 @@ local function frame()
 		return
 	end
 	P("sound", soundModule.registerBefore)
-	P("charMoves", charMovesModule.registerBefore)
+	-- `P("charMoves", charMovesModule.registerBefore)` used to sit here with its
+	-- return value DISCARDED, and the identical call is made four lines down.
+	-- charMoves.registerBefore is `return get_moves_obj()` -- pure, no side
+	-- effect -- so the whole call was thrown away, and it is not cheap: it walks
+	-- both players' full movelists twice and allocates ~7 tables, keyed on
+	-- nothing but two character-id bytes.
+	--
+	-- It also DOUBLE-COUNTED itself in the profiler: P is allocProfiler.measure,
+	-- so two calls under the same label reported twice the allocation charMoves
+	-- actually costs. Anyone who profiled this frame was reading an inflated
+	-- number for it.
 
 	globals.config.options 		 = P("config", configModule.registerBefore)
 	globals.state.pushboxes     = P("hitboxes.getPushboxes", cps2HitboxModule.getPushboxes)

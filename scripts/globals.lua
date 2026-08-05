@@ -147,8 +147,6 @@ globals = {
 		p2_last_pursuit_length = nil,
 		-- Per-frame reversal-move lookup lists, refreshed in menu.lua, read
 		-- by dummyState.lua's char-specific-reversal lookups.
-		p1_current_move_list = nil,
-		p2_current_move_list = nil,
 	},
 }
 

@@ -316,13 +316,16 @@ end
 -- fresh category/entry tree.
 -- The reversal-name lists alone, without the widget tree.
 --
--- Split out because these two ARE needed every frame -- menu.lua copies
--- them into globals.stats.p*_current_move_list, which dummyState's
--- get_p*_char_specific_reversal() reads on every snapshot -- while the
--- rest of build() (dozens of widget tables) is only needed when the menu
--- is actually on screen. Building the whole tree unconditionally cost a
--- measured 36.9 KB/frame / 2.2 MB/s with the menu CLOSED, which was the
--- single largest source of Lua garbage in the running trainer.
+-- Split out when these WERE needed every frame: menu.lua copied them into
+-- globals.stats.p*_current_move_list for dummyState. That is no longer true --
+-- dummyState now reads charMoves' own `reversal_names`, which is built in the
+-- same pass as the `reversals` table it looks names up in, so the two cannot
+-- skew. This is called only from Tree.build() now, i.e. only while the menu is
+-- on screen.
+--
+-- The split still earns its keep for the reason it was made: building the whole
+-- tree unconditionally cost a measured 36.9 KB/frame / 2.2 MB/s with the menu
+-- CLOSED, the single largest source of Lua garbage in the running trainer.
 function Tree.refresh_move_lists()
   p1_reversal_names = set_p1_reversal_names()
   p2_reversal_names = set_p2_reversal_names()
@@ -343,8 +346,8 @@ function Tree.build()
   return get_menu()
 end
 
-function Tree.current_move_lists()
-  return p1_reversal_names, p2_reversal_names
-end
+-- `Tree.current_move_lists()` was removed here: its only caller was menu.lua's
+-- per-frame copy into globals.stats, which is gone. charMoves publishes the
+-- same lists as globals.state.char_moves.P*.reversal_names.
 
 return Tree

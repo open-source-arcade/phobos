@@ -35,13 +35,20 @@ local menuModule = {
       -- menu is on screen -- building it unconditionally allocated a
       -- measured 36.9 KB every frame, 2.2 MB/s, for a tree nothing was
       -- going to draw.
-      Tree.refresh_move_lists()
-
-      if globals then
-        local p1_moves, p2_moves = Tree.current_move_lists()
-        globals.stats.p1_current_move_list = p1_moves
-        globals.stats.p2_current_move_list = p2_moves
-      end
+      -- `Tree.refresh_move_lists()` and the copy into
+      -- globals.stats.p*_current_move_list used to run HERE, every frame with
+      -- the menu closed. Both are gone: their only purpose was to carry the
+      -- reversal-name lists to dummyState's get_p*_char_specific_reversal(),
+      -- and charMoves already publishes exactly those lists as
+      -- globals.state.char_moves.P*.reversal_names -- built in the same pass,
+      -- by the same producer, as the `reversals` table they get looked up in.
+      --
+      -- So this was a second per-frame computation of data that already
+      -- existed, AND the cross-producer skew that made a character switch
+      -- return a nil reversal. `Tree.build()` still calls refresh_move_lists()
+      -- itself, so the menu widgets are unaffected -- it now runs only while
+      -- the menu is actually on screen, which is what the rest of build()
+      -- already did.
 
       if globals.ui.show_menu then
         local menu = Tree.build()
