@@ -36,6 +36,15 @@ scripts/probes/**/*.fs
 # would take them with it.
 scripts/probes/**/*.bmp
 scripts/probes/**/*.png
+# ...and the same inside captures/, which is where they are supposed to land.
+# The DIRECTORIES are tracked (Lua has no mkdir, so a probe needs them to
+# already exist) and their CONTENTS are not. Spelled `captures/*/*` rather than
+# `captures/**` so the .gitkeep files and the README survive -- a rule that
+# ignored those would delete the tree on the next fresh clone and every capture
+# would then fail to open, reported as "could not write", which reads like a
+# permissions problem rather than a missing folder.
+captures/*/*
+!captures/*/.gitkeep
 logs/
 
 # --- generated and cached ----------------------------------------------------
