@@ -190,17 +190,18 @@ local function min2(a, b) if a < b then return a end return b end
 MarginLayout.VIEWER_FULL   = 1
 MarginLayout.VIEWER_MOTION = 2
 MarginLayout.VIEWER_TIMING = 3
-MarginLayout.VIEWER_LAYOUT = 4
--- APPENDED, NOT INSERTED. 1..3 keep the values they had, so a
--- training_settings.json or an imgui-shell.ini written before this change
--- still selects the mode it selected then. Same argument as THICK_AUTO going
--- to the end of its list rather than the front.
 MarginLayout.VIEWER_MODES = {
-  { key = "full",   counts = true,  idle = true,  pad = false },
-  { key = "motion", counts = false, idle = false, pad = false },
-  { key = "timing", counts = true,  idle = false, pad = false },
-  { key = "layout", counts = true,  idle = false, pad = true  },
+  { key = "full",   counts = true,  idle = true  },
+  { key = "motion", counts = false, idle = false },
+  { key = "timing", counts = true,  idle = false },
 }
+-- WHAT MODE 4 USED TO BE. The arcade pad shipped briefly as a fourth mode
+-- (`layout`) and is now an independent toggle -- see PAD below. The value can
+-- still arrive here, because a phobos checkout can run against an OLDER shell
+-- binary that publishes it through margin.layout().viewer_mode, and clamping it
+-- to `full` would silently change both axes at once. It maps to what it drew:
+-- `timing` rows, pad on.
+MarginLayout.VIEWER_LEGACY_LAYOUT = 4
 MarginLayout.VIEWER_COUNT   = #MarginLayout.VIEWER_MODES
 MarginLayout.VIEWER_DEFAULT = MarginLayout.VIEWER_FULL
 
@@ -218,11 +219,128 @@ MarginLayout.VIEWER_DEFAULT = MarginLayout.VIEWER_FULL
 -- would accept the string, which is the kind of accident that only shows up
 -- as a mode nobody can reproduce.
 function MarginLayout.viewer_mode(v)
+  if v == MarginLayout.VIEWER_LEGACY_LAYOUT then
+    -- The migration, and it is deliberately here rather than at each caller:
+    -- old mode 4 drew `timing`'s rows, so `timing` is the faithful reading of
+    -- the row axis. The PAD half of it is recovered by pad_enabled() below,
+    -- which reads the same legacy value.
+    return MarginLayout.VIEWER_MODES[MarginLayout.VIEWER_TIMING]
+  end
   if type(v) == "number" and v == math.floor(v)
      and v >= 1 and v <= MarginLayout.VIEWER_COUNT then
     return MarginLayout.VIEWER_MODES[v]
   end
   return MarginLayout.VIEWER_MODES[MarginLayout.VIEWER_DEFAULT]
+end
+
+--[[
+  THE ARCADE PAD -- a toggle, not a mode.
+
+  It shipped for a few hours as a fourth viewer mode and that was wrong: mode
+  `layout` drew the 2x3 cluster and then carried on with `timing`'s rows, i.e.
+  it WAS `timing` plus a pad. Folding the two into one radio meant "which rows
+  do I want" and "do I want the pad" were a single choice, so the pad was
+  unreachable above `full` rows at all. Three modes x on/off is nine
+  combinations where the radio offered four.
+
+  IT COSTS NO WIDTH AND IT DOES COST HEIGHT. The pad block and the rows STACK,
+  so they never contend for the 140px of inner width -- the block is 136 and the
+  row grid is 134, and both fit whether or not the other is drawn. What it
+  spends is vertical: pad_block_h() + one gutter, which is rows the column no
+  longer shows. That is the trade, and a short column drops ROWS for it rather
+  than clipping the pad, because a clipped cabinet is the one thing worse than
+  a shorter list.
+
+  ONE WRITER, as with the mode: the shell's Input Viewer panel owns the live
+  value and publishes it read-only as `margin.layout().input_pad`. Nothing in
+  Lua writes it.
+]]
+MarginLayout.PAD_DEFAULT = false
+
+-- Is the pad on, given what the shell published? `input_pad` is a boolean from
+-- a current shell. An OLDER shell has no such field and says so only through
+-- viewer_mode == 4, which is what that mode drew -- so the legacy value is read
+-- here too rather than being lost when viewer_mode() maps it to `timing`.
+function MarginLayout.pad_enabled(input_pad, viewer_mode_value)
+  if type(input_pad) == "boolean" then return input_pad end
+  if viewer_mode_value == MarginLayout.VIEWER_LEGACY_LAYOUT then return true end
+  return MarginLayout.PAD_DEFAULT
+end
+
+--[[
+  ===========================================================================
+  THE LANES -- and why there is more than one
+  ===========================================================================
+
+  A LANE IS A NAMED POINT IN THE FRAME at which the emulator read the driver
+  input bytes. Between the pad and the machine there are several writers --
+  `joypad.set`, the macro layer, movie replay -- and when they disagree with
+  the human the loser is silent. That silence is how a `.fr` movie recorded
+  during macro playback ends up missing the macro.
+
+    human   after GetInput, before any writer. What the hands did, and the one
+            lane a script CANNOT put anything into.
+    engine  after every writer. What the machine actually acted on.
+
+  DIFFERENT DATA, NOT TWO SETTINGS OF ONE THING. During a scripted drive or
+  macro playback the two genuinely differ, and THE DIVERGENCE IS THE SIGNAL --
+  which is why the emulator captures both rather than moving one capture point.
+  An earlier pass of this work moved the single capture from before the writers
+  to after them; that traded one half of the data for the other, and the user
+  was right to push back on it.
+
+  A LIST, NOT A PAIR. The provenance view these feed is specced as
+  `Frame : Player input : Engine Transform x N : Engine Output` -- the `x N` is
+  the point. Nothing here may say "the other lane".
+
+  WHAT THIS TABLE IS FOR. The live choice is owned by the shell's Input Viewer
+  panel and read back through `margin.layout().input_lane`; nothing in Lua
+  writes it, exactly as with the viewer mode. This is the MODEL of what each
+  choice means, so a probe can name the lane it measured rather than assuming
+  one, and so a spec can sweep them.
+
+  `both` IS NOT A THIRD LANE -- it is the ENGINE lane with the rows that
+  differed marked. A 152px column cannot hold two lanes side by side and
+  widening it would move the game image, so the narrow surface gets a mark and
+  the shell's developer view gets the full comparison. That split is
+  deliberate and is the whole shape of this feature: the margins are the
+  PLAYER's display and must pick one answer; the developer view shows every
+  lane at once and has no lane control at all, because there the question IS
+  the difference and a control would hide half of it.
+]]
+MarginLayout.LANE_HUMAN  = 1
+MarginLayout.LANE_ENGINE = 2
+MarginLayout.LANE_BOTH   = 3
+MarginLayout.LANE_CHOICES = {
+  { key = "human",  draws = "human",  marks = false },
+  { key = "engine", draws = "engine", marks = false },
+  { key = "both",   draws = "engine", marks = true  },
+}
+MarginLayout.LANE_COUNT = #MarginLayout.LANE_CHOICES
+-- ENGINE, because it is what the margins showed before lanes existed -- so
+-- gaining the setting changed nobody's display under them. Named here rather
+-- than left as a bare 2 at the one place that reads it.
+MarginLayout.LANE_DEFAULT = MarginLayout.LANE_ENGINE
+
+-- Same fallback contract as `viewer_mode`: anything that is not a legal choice
+-- is the default, so a stale settings file -- or an older shell publishing a
+-- value this build does not know -- cannot arm a lane the panel could not
+-- produce.
+function MarginLayout.lane_choice(v)
+  if type(v) == "number" and v == math.floor(v)
+     and v >= 1 and v <= MarginLayout.LANE_COUNT then
+    return MarginLayout.LANE_CHOICES[v]
+  end
+  return MarginLayout.LANE_CHOICES[MarginLayout.LANE_DEFAULT]
+end
+
+-- THE LANE DOES NOT CHANGE ANY WIDTH, and that is worth stating as code rather
+-- than as a comment, because it is the property that keeps this setting from
+-- moving the game image. `both` adds a 2px rule INSIDE the column's existing
+-- gutter; it reserves nothing. A spec asserts the fixed width and the Auto
+-- floor are identical across all three choices.
+function MarginLayout.lane_extra_px(_choice)
+  return 0
 end
 
 --[[
@@ -383,8 +501,34 @@ function MarginLayout.pad_block_px(metrics)
        + 3 * cell + 2 * gap
 end
 
+-- What the pad costs VERTICALLY: two rows of cells, their gap, and one gutter
+-- separating the block from the first input row. This is the whole price of the
+-- toggle -- it takes nothing from the width -- so it is stated as a function
+-- rather than left as an expression inside the renderer, and a spec turns it
+-- into "how many rows do you lose".
+function MarginLayout.pad_block_h_px(metrics)
+  local m = metrics or M
+  local cell = num(m.pad_btn_px, M.pad_btn_px)
+  local gap  = num(m.pad_gap_px, M.pad_gap_px)
+  return 2 * cell + gap + MarginLayout.GROUP_GAP_PX
+end
+
+-- How many input rows a column of this height shows, with and without the pad.
+-- The renderer drops rows to pay for the pad; this says how many, so "the pad
+-- costs about three rows" is a measured claim rather than an impression.
+function MarginLayout.rows_for_height(region_h, mode, pad_on, metrics)
+  local m = metrics or M
+  local head = num(m.text_line_h_px, M.text_line_h_px) + 4
+  local avail = num(region_h, 0) - head
+  if pad_on then avail = avail - MarginLayout.pad_block_h_px(m) end
+  local row_h = max(num(m.dir_px, M.dir_px), num(m.text_line_h_px, M.text_line_h_px))
+  local step  = row_h + num(m.row_gap_px, M.row_gap_px)
+  if avail < row_h then return 0 end
+  return 1 + math.floor((avail - row_h) / step)
+end
+
 --[[
-  pad_cluster(region_w, mode, metrics, mirror) -> { ok, w, h, dir_x, dir_y,
+  pad_cluster(region_w, metrics, mirror) -> { ok, w, h, dir_x, dir_y,
       dir_w, cluster_x, cell_w, cells = { {button, x, y, w, h}, ... } }
 
   PURE, and a function of the column width and the mode ONLY -- never of what
@@ -394,8 +538,13 @@ end
   states is what stops the cluster reflowing as you play. That is the same
   property `columns()` has for a row, and for the same reason.
 
-  Returns ok = false for a mode with no pad, or a column too narrow to hold
-  the block. The caller draws nothing rather than a clipped cabinet.
+  TAKES NO MODE. The pad is a toggle orthogonal to the mode now, so its
+  geometry cannot depend on one -- and passing a mode here was how the two axes
+  were tangled in the first place. Whether to draw it is the CALLER's question
+  (pad_enabled); this answers only "where would it go".
+
+  Returns ok = false when the column is too narrow to hold the block whole. The
+  caller draws nothing rather than a clipped cabinet.
 
   `mirror` reflects the block for a right-hand column, item by item, using the
   same [w - (x + width)] reflection `input_rows` uses -- so the two columns
@@ -404,11 +553,9 @@ end
   of P1's, and half the point of mirroring is that the two stick glyphs end up
   on the outside where they can be told apart at a glance.
 ]]
-function MarginLayout.pad_cluster(region_w, mode, metrics, mirror)
+function MarginLayout.pad_cluster(region_w, metrics, mirror)
   local m  = metrics or M
-  local vm = MarginLayout.viewer_mode(mode)
   local out = { ok = false, w = 0, h = 0, cells = {} }
-  if not vm.pad then return out end
 
   local pad   = MarginLayout.EDGE_PAD_PX
   local dir_w = num(m.dir_px, M.dir_px)
@@ -463,10 +610,13 @@ end
 --
 -- The fixed default (152) must be >= this in every mode, or it clips the thing
 -- it was chosen to hold. A spec asserts that in all four.
-function MarginLayout.default_input_margin_px(mode)
+function MarginLayout.default_input_margin_px(mode, pad_on)
   local m = MarginLayout.viewer_mode(mode)
   local w = MarginLayout.row_px_for(MarginLayout.INPUT_INLINE_BUTTONS, m.counts)
-  if m.pad then w = max(w, MarginLayout.pad_block_px()) end
+  -- The column has to hold BOTH, because they stack -- so the floor is the
+  -- WIDER of the two, not their sum. That is the whole reason the pad costs no
+  -- width: at 136 the block is already narrower than a full/timing row grid.
+  if pad_on then w = max(w, MarginLayout.pad_block_px()) end
   return w + 2 * MarginLayout.EDGE_PAD_PX
 end
 

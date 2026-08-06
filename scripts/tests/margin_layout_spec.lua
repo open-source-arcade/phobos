@@ -778,6 +778,66 @@ H.test("viewer: no overlap in ANY mode, at ANY column width", function()
   end
 end)
 
+-- ------------------------------------------------------------------ lanes
+--
+-- A lane is a named point in the frame at which the driver bytes were read.
+-- What is protected here is that choosing one never changes a WIDTH -- the
+-- setting must not be able to move the game image, which is the same rule the
+-- fixed column exists for.
+
+H.test("lanes: the three choices are three different answers, and only one marks", function()
+  local seen = {}
+  for i = 1, ML.LANE_COUNT do
+    local c = ML.LANE_CHOICES[i]
+    local sig = c.key .. "/" .. c.draws .. "/" .. tostring(c.marks)
+    A.eq(seen[sig], nil, "lane choice '" .. c.key .. "' duplicates an earlier one")
+    seen[sig] = true
+  end
+  A.eq(ML.LANE_COUNT, 3)
+  A.eq(ML.LANE_CHOICES[ML.LANE_HUMAN].draws,  "human")
+  A.eq(ML.LANE_CHOICES[ML.LANE_ENGINE].draws, "engine")
+  -- `both` is NOT a third lane: it draws the engine rows and marks the ones
+  -- that differed. Drawing something else would need a second column, and the
+  -- column width is fixed.
+  A.eq(ML.LANE_CHOICES[ML.LANE_BOTH].draws, "engine",
+    "`both` must draw the engine lane -- it is a mark, not a third lane")
+  local marking = 0
+  for i = 1, ML.LANE_COUNT do
+    if ML.LANE_CHOICES[i].marks then marking = marking + 1 end
+  end
+  A.eq(marking, 1, "exactly one choice may mark disagreements")
+  A.eq(ML.LANE_CHOICES[ML.LANE_DEFAULT].key, "engine",
+    "the default must stay ENGINE -- it is what the margins showed before lanes")
+end)
+
+H.test("lanes: an illegal choice is the default, never a lane the panel cannot draw", function()
+  for _, junk in ipairs({ 0, -1, 99, 2.5, "engine", true }) do
+    A.eq(ML.lane_choice(junk).key, "engine",
+      "junk lane " .. tostring(junk) .. " did not fall back")
+  end
+  A.eq(ML.lane_choice(nil).key, "engine", "an absent lane must be the default")
+end)
+
+H.test("lanes: choosing a lane costs NO width, in any mode, with or without the pad", function()
+  -- THE PROPERTY THAT KEEPS THIS SETTING SAFE. `both` adds a 2px rule inside
+  -- the column's existing gutter; it reserves nothing. If a lane ever did claim
+  -- width, the game image would move when you changed the setting -- exactly
+  -- what the fixed column was introduced to stop.
+  for i = 1, ML.LANE_COUNT do
+    A.eq(ML.lane_extra_px(i), 0, ML.LANE_CHOICES[i].key .. " claimed width")
+  end
+  for mode = 1, ML.VIEWER_COUNT do
+    for _, pad_on in ipairs({ false, true }) do
+      local base = ML.default_input_margin_px(mode, pad_on)
+      for i = 1, ML.LANE_COUNT do
+        A.eq(base + ML.lane_extra_px(i), base,
+          string.format("%s/%s/pad=%s: the lane moved the floor",
+            ML.VIEWER_MODES[mode].key, ML.LANE_CHOICES[i].key, tostring(pad_on)))
+      end
+    end
+  end
+end)
+
 -- --------------------------------------------------- the 6-button cluster
 --
 -- `layout` mode's pad. The thing being protected is that six cells at fixed
@@ -785,21 +845,71 @@ end)
 -- the classic 6 button layout", and a cluster whose cells move when you press
 -- one is not an image of anything.
 
-H.test("pad: exactly one mode draws a pad, and only that mode returns a cluster", function()
-  -- The other three must return ok = false rather than a cluster nobody asked
-  -- for -- a mode that silently carried a pad would draw the block over the
-  -- rows, since the rows do not know to start below it.
-  local with = 0
+H.test("pad: the pad is ORTHOGONAL to the mode -- nine combinations, not four", function()
+  -- THE POINT OF THE TOGGLE. As a fourth mode the pad was reachable only with
+  -- `timing`'s rows; the property worth asserting is that every mode can now
+  -- have it, and that asking for the geometry does not depend on the mode at
+  -- all. pad_cluster takes no mode argument -- that is checked by it working
+  -- here without one.
+  local seen = 0
   for mode = 1, ML.VIEWER_COUNT do
-    local c = ML.pad_cluster(ML.FIXED_INPUT_COLUMN_PX, mode)
-    A.eq(c.ok, ML.VIEWER_MODES[mode].pad and true or false,
-      ML.VIEWER_MODES[mode].key .. ": pad flag and cluster disagree")
-    if ML.VIEWER_MODES[mode].pad then with = with + 1 end
+    for _, pad_on in ipairs({ false, true }) do
+      local floor = ML.default_input_margin_px(mode, pad_on)
+      A.ok(ML.FIXED_INPUT_COLUMN_PX + 1e-9 >= floor,
+        string.format("%s pad=%s: floor %.0f exceeds the fixed column",
+          ML.VIEWER_MODES[mode].key, tostring(pad_on), floor))
+      seen = seen + 1
+    end
   end
-  A.eq(with, 1, "expected exactly one pad mode")
-  A.eq(ML.VIEWER_MODES[ML.VIEWER_LAYOUT].key, "layout")
-  A.eq(#ML.pad_cluster(ML.FIXED_INPUT_COLUMN_PX, ML.VIEWER_FULL).cells, 0,
-    "a non-pad mode must emit no cells at all, not six unused ones")
+  A.eq(seen, 6, "expected every mode x pad combination to be reachable")
+  A.eq(ML.VIEWER_COUNT, 3, "the mode radio is three again")
+  A.eq(ML.pad_cluster(ML.FIXED_INPUT_COLUMN_PX).ok, true,
+    "the cluster must be computable without naming a mode")
+end)
+
+H.test("pad: the legacy mode 4 migrates to `timing` WITH the pad on", function()
+  -- A phobos checkout can run against an older shell binary that still
+  -- publishes viewer_mode = 4. Clamping it to `full` would silently change BOTH
+  -- axes; the faithful reading is what mode 4 drew.
+  A.eq(ML.viewer_mode(ML.VIEWER_LEGACY_LAYOUT).key, "timing",
+    "legacy mode 4 must keep the rows it drew")
+  A.eq(ML.pad_enabled(nil, ML.VIEWER_LEGACY_LAYOUT), true,
+    "legacy mode 4 must keep the pad it drew")
+  -- A current shell publishes the boolean and it wins outright.
+  A.eq(ML.pad_enabled(false, ML.VIEWER_LEGACY_LAYOUT), false,
+    "an explicit published value must beat the legacy inference")
+  A.eq(ML.pad_enabled(true, ML.VIEWER_FULL), true)
+  -- Absent everything is the default, which is OFF.
+  A.eq(ML.pad_enabled(nil, nil), ML.PAD_DEFAULT)
+  A.eq(ML.PAD_DEFAULT, false, "the pad must default off -- it adds to the column")
+end)
+
+H.test("pad: it costs HEIGHT and no width, and the cost is rows", function()
+  -- The trade, stated as numbers so "about three rows" is measured. Width first:
+  -- the block and the row grid STACK, so the floor is the wider of the two and
+  -- never their sum.
+  local M = ML.METRICS
+  for mode = 1, ML.VIEWER_COUNT do
+    local without = ML.default_input_margin_px(mode, false)
+    local with    = ML.default_input_margin_px(mode, true)
+    A.ok(with >= without, "the pad cannot make a column narrower")
+    A.ok(with <= ML.FIXED_INPUT_COLUMN_PX + 1e-9,
+      ML.VIEWER_MODES[mode].key .. ": the pad pushed the floor past the fixed width")
+  end
+  -- Height: a real column, and the pad must cost at least one row and leave at
+  -- least one. A pad that ate the whole column would be a worse bug than a
+  -- missing pad.
+  local H_PX = 400
+  for mode = 1, ML.VIEWER_COUNT do
+    local n0 = ML.rows_for_height(H_PX, mode, false)
+    local n1 = ML.rows_for_height(H_PX, mode, true)
+    A.ok(n0 > n1, ML.VIEWER_MODES[mode].key .. ": the pad cost no rows at all")
+    A.ok(n1 > 0, ML.VIEWER_MODES[mode].key .. ": the pad left no room for rows")
+  end
+  -- And a column too short for the pad reports NO rows rather than a negative
+  -- count -- the renderer drops rows to pay for it, and must not go past zero.
+  A.eq(ML.rows_for_height(40, ML.VIEWER_FULL, true), 0)
+  A.ok(ML.pad_block_h_px() > 0, "the pad must cost some height")
 end)
 
 H.test("pad: it is the ARCADE layout -- LP MP HP over LK MK HK, in two rows of three",
@@ -807,7 +917,7 @@ H.test("pad: it is the ARCADE layout -- LP MP HP over LK MK HK, in two rows of t
     -- The one fact the mode exists to communicate. Written out per cell rather
     -- than as a loop mirroring the generator, because a loop that reproduces
     -- the arithmetic would agree with a transposed cluster.
-    local c = ML.pad_cluster(ML.FIXED_INPUT_COLUMN_PX, ML.VIEWER_LAYOUT)
+    local c = ML.pad_cluster(ML.FIXED_INPUT_COLUMN_PX)
     A.eq(#c.cells, 6)
     for i = 1, 6 do A.eq(c.cells[i].button, i, "cell " .. i .. " holds the wrong button") end
     -- top row: the three punches, left to right, all sharing a y
@@ -828,7 +938,7 @@ H.test("pad: no two cells overlap, and the whole block stays inside the column",
   local w = ML.FIXED_INPUT_COLUMN_PX
   while w <= 400 do
     for _, mirror in ipairs({ false, true }) do
-      local c = ML.pad_cluster(w, ML.VIEWER_LAYOUT, nil, mirror)
+      local c = ML.pad_cluster(w, nil, mirror)
       A.eq(c.ok, true, string.format("w=%.0f mirror=%s: the block should fit", w,
         tostring(mirror)))
       local items = { { x = c.dir_x, y = c.dir_y, w = c.dir_w, h = c.dir_w } }
@@ -859,8 +969,8 @@ H.test("pad: the block FITS the fixed column, with slack -- and that can fail", 
   A.ok(ML.FIXED_INPUT_COLUMN_PX + 1e-9 >= need,
     string.format("the pad block needs %.0fpx and the fixed column is %.0f",
       need, ML.FIXED_INPUT_COLUMN_PX))
-  A.eq(need, ML.default_input_margin_px(ML.VIEWER_LAYOUT),
-    "the layout mode's floor is not the pad block -- it is sized for the wrong thing")
+  A.eq(need, ML.default_input_margin_px(ML.VIEWER_MOTION, true),
+    "with the pad on, the floor is not the pad block -- it is sized for the wrong thing")
 
   -- Perturbed: a bigger cell must be REPORTED as not fitting, not clipped.
   local big = {}
@@ -868,7 +978,7 @@ H.test("pad: the block FITS the fixed column, with slack -- and that can fail", 
   big.pad_btn_px = 48.0
   A.ok(ML.pad_block_px(big) + 2 * ML.EDGE_PAD_PX > ML.FIXED_INPUT_COLUMN_PX,
     "a 48px cell should not fit -- this check cannot fail as written")
-  A.eq(ML.pad_cluster(ML.FIXED_INPUT_COLUMN_PX, ML.VIEWER_LAYOUT, big).ok, false,
+  A.eq(ML.pad_cluster(ML.FIXED_INPUT_COLUMN_PX, big).ok, false,
     "a block too wide for the column was reported as fitting")
 end)
 
@@ -878,8 +988,8 @@ H.test("pad: the cells do not move with what is pressed -- there is nothing to p
     -- cluster is a function of (width, mode, metrics, mirror) and takes no
     -- entry at all. Two calls with the same arguments are the same cluster,
     -- which is what makes "lit" a per-cell tint rather than a relayout.
-    local a = ML.pad_cluster(ML.FIXED_INPUT_COLUMN_PX, ML.VIEWER_LAYOUT)
-    local b = ML.pad_cluster(ML.FIXED_INPUT_COLUMN_PX, ML.VIEWER_LAYOUT)
+    local a = ML.pad_cluster(ML.FIXED_INPUT_COLUMN_PX)
+    local b = ML.pad_cluster(ML.FIXED_INPUT_COLUMN_PX)
     for i = 1, 6 do
       A.eq(a.cells[i].x, b.cells[i].x)
       A.eq(a.cells[i].y, b.cells[i].y)
@@ -896,8 +1006,8 @@ H.test("pad: a right-hand column is a true reflection of a left-hand one", funct
   -- mirror applied to the cells but not to the stick, which leaves the two
   -- overlapping in the middle of the column.
   local W = ML.FIXED_INPUT_COLUMN_PX
-  local l = ML.pad_cluster(W, ML.VIEWER_LAYOUT, nil, false)
-  local r = ML.pad_cluster(W, ML.VIEWER_LAYOUT, nil, true)
+  local l = ML.pad_cluster(W, nil, false)
+  local r = ML.pad_cluster(W, nil, true)
   A.eq(r.dir_x, W - (l.dir_x + l.dir_w), "the stick was not reflected")
   for i = 1, 6 do
     A.eq(r.cells[i].x, W - (l.cells[i].x + l.cells[i].w),
@@ -914,12 +1024,12 @@ H.test("pad: a column too narrow shows NO cluster rather than a clipped one", fu
   -- A half-drawn cabinet still looks like a button layout, and it is the wrong
   -- one. Dropping it whole is the same rule a too-thin margin follows.
   local need = ML.pad_block_px() + 2 * ML.EDGE_PAD_PX
-  A.eq(ML.pad_cluster(need, ML.VIEWER_LAYOUT).ok, true, "the exact fit must fit")
-  A.eq(ML.pad_cluster(need - 1, ML.VIEWER_LAYOUT).ok, false,
+  A.eq(ML.pad_cluster(need).ok, true, "the exact fit must fit")
+  A.eq(ML.pad_cluster(need - 1).ok, false,
     "one pixel under must be refused")
-  A.eq(#ML.pad_cluster(need - 1, ML.VIEWER_LAYOUT).cells, 0,
+  A.eq(#ML.pad_cluster(need - 1).cells, 0,
     "a refused cluster must emit no cells")
-  A.eq(ML.pad_cluster(0, ML.VIEWER_LAYOUT).ok, false)
+  A.eq(ML.pad_cluster(0).ok, false)
 end)
 
 -- ------------------------------------------------------------------ chips
