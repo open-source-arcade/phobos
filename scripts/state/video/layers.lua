@@ -25,9 +25,14 @@
     CPS-A/CPS-B register file that disables the object plane. The only switch
     is the EMULATOR's `nBurnLayer` (`src/burn/burn.cpp:61`, masked in at
     `cps_draw.cpp` `nDrawMask[nSlice] &= nBurnLayer`), whose bit 0 is sprites
-    and bits 1..3 the scroll layers. `nBurnLayer` is NOT exposed to Lua in
+    and bits 1..3 the scroll layers. `nBurnLayer` WAS not exposed to Lua in
     this build -- the only writers are the Win32 layer dialog
     (`src/burner/win32/sfactd.cpp`) and `ToggleLayer()` (`run.cpp:194`).
+    SUPERSEDED 2026-08-06: that binding now exists -- `emu.setlayers{sprites
+    = false}` / `emu.layers()`, in fbneo-rr. Use it for sprites; this module
+    stays the right tool for the SCROLL layers, because those go through the
+    game's own shadow and survive a driver reset that clears nBurnLayer to
+    0xFF. The original note read:
     If sprite-off is wanted, the honest fix is a Lua binding for `nBurnLayer`
     / `nSpriteEnable` on the fbneo-rr side, not a game-state write here.
     Do not try to fake it by blanking object RAM: the game rebuilds the whole

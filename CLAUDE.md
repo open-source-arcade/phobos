@@ -166,7 +166,17 @@ Random-Select Counter"*, which explains a failure that was instead chased by
 guessing buttons for hundreds of frames. One probe-derived conclusion was also
 *wrong* and got committed as fact.
 
-Two ways a search still fails, both cheap to avoid:
+**A third way, and it is the nastiest, because `grep` reports success:** a
+source file containing a single stray non-UTF8 byte is classified as **binary**,
+and every match in it is silently suppressed. Measured 2026-08-06:
+`grep -rn "Cps2Layers" src/` returns **nothing** — while
+`grep -rn --binary-files=text "Cps2Layers" src/` returns it on the first line of
+`cps_draw.cpp`. That produced the conclusion "the function does not exist in
+this fork" about a function that is called on every drawn frame. **An empty grep
+result over C++ sources is not evidence of absence until you have re-run it with
+`--binary-files=text`.**
+
+Two more ways a search fails, both cheap to avoid:
 
 - **Search the topic, not the structure name you already have in mind.** A
   search for sprite-*structure* labels returned six hedged `?_` names, and a

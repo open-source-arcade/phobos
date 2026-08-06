@@ -18,7 +18,7 @@ converts the load-bearing claims, and it has not been run either.
 |---|---|---|
 | the stage background | **yes** | clear bits 2+3 of the layer-control shadow at `0xFF8032` (and `0xFF8156`). `scripts/state/video/layers.lua` |
 | the 8x8 tile layer | **yes** | clear bit 1 of the same word |
-| **sprites** (fighters, and almost certainly the HUD) | **no**, not from the game | there is no enable bit. Emulator-side `nBurnLayer` bit 0 only, and it is not bound to Lua |
+| **sprites** (fighters, and almost certainly the HUD) | **not from the game**, but YES from the emulator | there is no enable bit in the register file. `emu.setlayers{sprites = false}` binds `nBurnLayer` bit 0 (landed 2026-08-06). `nSpriteEnable` additionally filters by sprite PRIORITY BAND on CPS2, which is how the HUD's band could be isolated |
 | an individual HUD element | **not safely** | the candidates are object slots reused across phases and unmeasured — see §5 |
 
 The one-line reason the background toggle is safe: **the game does not write
