@@ -18,6 +18,36 @@
     VSAV_ROLL_CHAR=morrigan lemalta test --alongside \
       --lua scripts/probes/engine/verify_wakeup_coach.lua \
       --log wakeup_coach.log --marker COACH_DONE --timeout 250
+
+  EXPECT: `SUMMARY: 9 passed, 0 failed`, from TWO knockdowns that must be
+  judged differently:
+
+    # early run: pressed at tick 146, countdown then 3, verdict 3 ticks early
+    # silent run: verdict nothing was pressed
+
+  THE SECOND RUN IS THE CONTROL AND IT IS THE LOAD-BEARING ONE. A coach that
+  returned "early" for everything would pass every check about the first run;
+  what stops that is `the two knockdowns are judged differently, so the input
+  is what decided it`. Read that line first.
+
+  `drift 0` is the other claim: the model kept ONE answer for the whole
+  knockdown rather than recomputing a different actionable tick as the
+  countdown ran down.
+
+  [MEASURED 2026-08-03] `wakeup_coach.log` beside this file (Morrigan): 9
+  passed, 0 failed; pressed at tick 146 with the countdown reading 3, verdict
+  `3 ticks early`, `delta -3`, `drift 0`; the silent run returned `none` and
+  carried no number.
+
+  FAIL LOOKS LIKE: `pressed at tick nil, countdown then nil, verdict none` --
+  the knockdown never happened or the actionable figure never arrived, so
+  there was nothing to judge. `the speed stayed pinned at 0 ... (byte 6)` is
+  the documented regression where a frame is two ticks. A nonzero drift with
+  `#   drift: tick N: ... remaining 26 -> 149 (was 148)` lines above it is the
+  model changing its answer mid-knockdown. And the control failing -- the
+  silent run reporting early or late, or both runs agreeing -- means the input
+  is not what decided the verdict, which voids the run rather than failing it.
+
 ]]
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

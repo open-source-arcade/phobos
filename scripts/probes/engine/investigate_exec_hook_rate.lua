@@ -51,6 +51,47 @@
 
     lemalta --no-nuke test --alongside --lua scripts/probes/engine/investigate_exec_hook_rate.lua \
       --log exec_hook_rate.log --marker EXEC_RATE_DONE --timeout 300
+
+  EXPECT: `SUMMARY: 8 passed, 0 failed`, and the number the whole file turns on
+  is a RATE that must read ~1.000, not a count:
+
+    #   counter advanced          300 ticks
+    #   memory.registerexec       300 hits -> 1.000 per increment
+    #   cpu.setbreak              300 hits -> 1.000 per increment
+
+  ~1.000 MEANS HOOK FIRINGS ARE EXECUTION COUNTS. ~2.000 means speculative
+  run-ahead steps are reaching Lua, and then EVERY exec-hook measurement in
+  this project is doubled -- which is why the INTERPRETATION block prints a
+  different paragraph for each case rather than leaving the reader to divide.
+
+  AND 1.000 DOES NOT PROVE THE GATE WORKS. "run-ahead absent" and "run-ahead
+  gated" both read 1.000, and an earlier version of this file asserted the
+  former from exactly this number. Telling them apart needs
+  `investigate_runahead_engaged.lua`, which the log points at.
+
+  The speed-3 interleaving line is the second claim -- `firings per framecount`
+  must contain at least one `2`, because one displayed frame computing a drawn
+  tick AND a skipped one is exactly the case a framecount dedupe throws away.
+
+  Three guards must pass before any rate is meaningful: the counter advanced in
+  the ground-truth window, the hook fired at all, and the counter advanced in
+  all three speed regimes.
+
+  `[OPEN]` -- NO LOG SITS BESIDE THIS PROBE. `exec_hook_rate.log` does not
+  exist in `scripts/probes/engine/`. A healthy 2026-07-31 run survives at the
+  PRE-MOVE path `scripts/exec_hook_rate.log` -- 8 passed, 0 failed, 1.000 per
+  tick at every address and speed, ground truth 300/300/300, speed-3
+  interleaving `1 1 1 1 1 2 1 1 1 1 1 1 2 1`. It predates the move into
+  `probes/engine/` and its own INTERPRETATION block still names the old
+  `scripts/investigate_runahead_engaged.lua` path, so it is demonstrably a run
+  of an older copy.
+
+  FAIL LOOKS LIKE: a rate near 2.000 (the gate absent or regressed). A rate
+  that collapses at turbo for both addresses -- hooks do not fire on undrawn
+  ticks. `registerexec` and `cpu.setbreak` disagreeing on the same instruction
+  -- a mechanism bug rather than a rate. `all-single=true any-double=false` at
+  speed 3 -- the condition the speed-3 assertion was written to catch is gone.
+
 ]]
 local Dev = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

@@ -33,6 +33,40 @@
     lemalta --target desktop test --alongside \
       --lua scripts/probes/engine/investigate_hook_point.lua \
       --log investigate_hook_point.log --marker HOOK_POINT_DONE --timeout 120
+
+  EXPECT, in the log body -- `SUMMARY: 4 passed, 0 failed` says only that the
+  run was measurable, not what it found. The answer is one line:
+
+    #   VERDICT: 0x8E16 is ONE TICK STALE - use a post-dispatch hook
+
+  and it is reached from this comparison:
+
+    #   over N comparable ticks: PRE matches POST(same tick) 171,
+    #                            POST(previous tick) 199
+
+  PRE MATCHING THE PREVIOUS TICK MORE OFTEN THAN THE CURRENT ONE IS THE
+  FINDING. 0x8E16 is BufferInput, before the dispatch runs, so a sample taken
+  there is last tick's state wearing this tick's number. The other verdict --
+  `0x8E16 is in step with post-dispatch` -- would mean the pre/post distinction
+  does not matter and any of the four points would do.
+
+  The two guards decide whether the verdict is allowed to print at all, and
+  both must pass first: `enough comparable ticks to say anything` (n > 20) and
+  `the watched byte actually changed` (more than one distinct value). If the
+  byte never moved, PRE and POST cannot differ and both match rates would read
+  100%.
+
+  `[OPEN]` -- NO LOG SITS BESIDE THIS PROBE. `investigate_hook_point.log` does
+  not exist in `scripts/probes/engine/`. A healthy 2026-07-31 run survives at
+  the PRE-MOVE path `scripts/investigate_hook_point.log` -- 4 passed, 0 failed,
+  `ONE TICK STALE`, 171 vs 199 over 199 ticks, 12 distinct watched values, and
+  `post-logic points agree on 200 of 200 ticks`. That file predates this probe
+  moving into `probes/engine/` on 2026-08-01, so it is a run of a relocated
+  copy and NOT evidence that this file has been run since. lemalta resolves
+  `--log` beside the script, so a run today writes into `probes/engine/` and
+  will not read that orphan -- it cannot be mistaken for a live result, but it
+  is not a current one either.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

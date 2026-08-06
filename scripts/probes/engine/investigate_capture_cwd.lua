@@ -22,6 +22,36 @@
   spelling that works at load time, the first `CALL ok` line names the one that
   works inside a frame callback, and a WROTE line says where a plain relative
   open actually lands.
+
+  EXPECT: `SUMMARY: 1 passed, 0 failed` -- AND THE COUNT IS NOT THE RESULT.
+  There is one check here and it is a non-vacuity guard (`the callback sweep
+  ran`); the answer is the two sweeps in the log body, which must be READ:
+
+    LOAD ok   ../../../scripts/dev/harness.lua       checkout root via ../x3
+    LOAD ok   verify_composited_readback.lua         cwd IS this probe's dir
+    CALL ok   ../../../scripts/dev/harness.lua       checkout root via ../x3
+    CALL ok   verify_composited_readback.lua         cwd IS this probe's dir
+    WROTE cwd-probe-marker.txt
+
+  THE FINDING IS WHETHER THE TWO COLUMNS AGREE. `LOAD` is the cwd while the
+  script chunk executes; `CALL` is the cwd inside `emu.registerafter`. If a
+  spelling opens in one phase and not the other, THAT is the result -- it would
+  mean a path that works at load time silently stops working in a callback,
+  which is how a capture ends up written somewhere nobody looks.
+
+  [MEASURED 2026-08-05] `capture_cwd.log` beside this file: 1 passed, 0 failed,
+  and the two sweeps AGREE. Exactly two spellings open in both phases -- the
+  probe's own directory, and the checkout root via `../../../`. Every
+  `captures/README.md` at depths 0..4 read `--`, as did `dev-scripts/savestates/`.
+  So the emulator's cwd is the probe's own directory in both phases, which is
+  what `--log <bare filename>` relies on.
+
+  FAIL LOOKS LIKE: any row where the LOAD and CALL columns differ -- that is
+  the finding this file is hunting, not a malfunction. `WROTE failed: could not
+  create cwd-probe-marker.txt` means the cwd is not writable at all. And the
+  single check failing means 300 frameadvances passed without `emu.registerafter`
+  ever firing, so only half the question was answered.
+
 ]]
 local Dev = require 'scripts.dev.harness'
 

@@ -26,6 +26,42 @@
   RUN:
     lemalta.py --display :3 test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/engine/bp_isolate.lua \
       --log bp_isolate.log --marker BP_ISOLATE_DONE --timeout 200 --needs-render
+
+  EXPECT, IN THE VERDICT BANNER -- THERE IS NO SUMMARY LINE. This probe writes
+  its own log with a bare `io.open` and makes no `Dev.check` calls, so it emits
+  no `SUMMARY: N passed` and `tools/probe_headers.py` cannot audit it. lemalta
+  sees `BP_ISOLATE_DONE` and calls the run a success WHATEVER it found. The
+  result is prose, and it is one of four banners:
+
+    # NOT attempt-gated: it fires with no input at all, ...
+    # ATTEMPT-GATED. Silent while idle, fires when the move is performed ...
+    # NO HITS AT ALL. ...
+    # Fired while idle but not while driving input -- unexpected ...
+
+  THE DECIDING LINE IS PHASE 1, and it needs no input to be trustworthy:
+
+    # phase 1 done: 2291 hits with NO input over 900 frames
+
+  Thousands of hits with the pad untouched settles it -- the hooked address is
+  the move's CHECK, not its trigger, so a hit means "checked", not "performed".
+  Nothing about phase 2 is needed to reach that.
+
+  `[OPEN]` -- NO LOG SITS BESIDE THIS PROBE. `bp_isolate.log` does not exist in
+  `scripts/probes/engine/`. A 2026-07-26 run survives at the PRE-MOVE path
+  `dev-scripts/bp_isolate.log`: 2291 idle hits vs 2307 driven over 900 frames
+  each, `idle rate 2.55/frame vs active 2.56/frame`, verdict NOT attempt-gated.
+
+  AND ITS PHASE 2 IS VOID, which is why the phase-1 wording above matters.
+  `bp_prove_move.log` from the same day records `special_entries=0` in BOTH
+  phases -- the qcf program never produced a single special. So the 2307 is not
+  "hits while performing the move", it is hits while pressing buttons that did
+  nothing, and the idle-vs-active COMPARISON proves nothing. The verdict
+  survives only because phase 1 alone is sufficient.
+
+  A `# NO HITS AT ALL.` banner, a `# resolved input keys: nil / nil / nil`
+  line, or `# WARNING joypad.get unavailable` all mean the run measured
+  nothing -- and each still ends with the marker and reads as a success.
+
 ]]
 
 local BP = require 'scripts.core.breakpoints'

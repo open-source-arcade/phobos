@@ -26,6 +26,35 @@
 
     lemalta test --alongside --lua scripts/probes/engine/verify_pertick_recorder.lua \
       --log pertick_recorder.log --marker PERTICK_DONE --timeout 200
+
+  EXPECT: `SUMMARY: 5 passed, 0 failed`, and the two lines that carry it:
+
+    # 180 frames carried 199 logic ticks; the recorder stored 199 samples
+    #   per-frame sampling could have stored at most 180
+
+  199 > 180 IS THE WHOLE CHECK. The claim is not "the recorder stored 199
+  samples" -- it is that it stored MORE than there were frames, which a
+  per-frame sampler could not have done however it was written. The second
+  line states the ceiling it beat.
+
+  THE DIVERGENCE GUARD COMES FIRST AND IS NOT OPTIONAL. This runs at turbo on
+  purpose (`normal_speed = false`), because at speed 0 one frame is one tick
+  and the check cannot fail. So `the two clocks diverged: 199 ticks over 180
+  frames` has to pass before the sample count means anything, and
+  `the speed byte held for the whole window (read back 3)` has to pass before
+  that -- the game rewrites 0xFF8116 on round start, and a reverted byte would
+  put the run silently back in the regime where everything passes.
+
+  [MEASURED 2026-08-02] `pertick_recorder.log` beside this file: 5 passed, 0
+  failed; 180 frames, 199 ticks, 199 samples, speed read back 3.
+
+  FAIL LOOKS LIKE: `# 180 frames carried 180 logic ticks` with the divergence
+  check failing -- turbo never engaged and the run is worthless whatever the
+  other checks say. `the speed byte held for the whole window (read back 6)` --
+  the game reset the selector mid-window. And the regression this exists for:
+  `every tick captured (180 samples for 199 ticks)` alongside a PASSING
+  divergence check, which is a per-frame sampler dropping 19 ticks silently.
+
 ]]
 local Dev = require 'scripts.dev.harness'
 

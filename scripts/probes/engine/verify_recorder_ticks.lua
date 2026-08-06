@@ -22,6 +22,37 @@
 
     lemalta test --alongside --lua scripts/probes/engine/verify_recorder_ticks.lua \
       --log recorder_ticks.log --marker RECORDER_DONE --timeout 300
+
+  EXPECT: `SUMMARY: 9 passed, 0 failed`, from two regimes plus a control:
+
+    # speed 0: 60 ticks recorded over 60 steps; counter span 60
+    # turbo (speed 8): 80 ticks recorded over 60 steps; counter span 80
+    # turbo: 80 ticks over 60 steps = 1.333 ticks/frame
+    # control: two identical 30-step rollouts, 30 vs 30 rows
+
+  THE TURBO ROW IS THE CLAIM. 80 ticks over 60 frames is the difference a
+  frame-clock recorder loses: it would have scored 60 and reported a shorter
+  exchange than happened. `1.333 ticks/frame` is that stated as a rate.
+
+  THE CONTROL HAS A CONTROL, and this is the best-built part of the file.
+  Two identical rollouts must record identical state -- but a recorder writing
+  constant rows would pass that perfectly, so the probe then drives P2 and
+  asserts the recording CHANGES: `driving P2 DOES change the recording -- so
+  'identical' above is a real result`. If that line ever fails it retroactively
+  voids the identity pass above it.
+
+  [MEASURED 2026-08-04] `recorder_ticks.log` beside this file (Demitri): 9
+  passed, 0 failed; speed 0 gave 60/60, turbo gave 80 ticks over 60 steps for a
+  counter span of 80.
+
+  FAIL LOOKS LIKE: `the rollout was observable: 0 ticks recorded` -- exec hooks
+  were silent inside the rollout, which without this line surfaces as a
+  bewildering coverage failure instead of a plain one. `TURBO: 60 ticks
+  recorded over 60 frames` -- the recorder is on the frame clock after all, or
+  speed 8 did not take. `TURBO: 60 samples for a counter span of 80` -- the
+  original coverage bug. `two identical rollouts recorded identical state --
+  first difference: row 14, x: 148 vs 151` -- capture is not atomic.
+
 ]]
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

@@ -76,6 +76,46 @@
   frame taken at the very beginning of one. Capturing in the first moments, or
   finding what toggles them (or a launch flag that suppresses them), is the
   route. That is the next thing to try, not another window-management trick.
+
+  EXPECT: `SUMMARY: 2 passed, 0 failed` -- AND THAT IS NOT THE RESULT. This
+  file holds a machine state so a human can photograph it; it asserts nothing
+  about the HUD because it cannot see the screen. The two checks establish
+  only that the rig is CPS2 and that the sprite bit really cleared:
+
+    # hardware cps2 | mask 0xFF | sprites true | scroll1 true
+    # after setlayers: mask 0xFE | sprites false
+
+  `mask 0xFF -> 0xFE` IS THE NON-VACUITY CHECK, and the file says so. If the
+  mask does not change, the frame you are about to photograph is an ordinary
+  one and every conclusion drawn from it is wrong.
+
+  THE ACTUAL PASS IS AN IMAGE, and it has a precondition: THE FIGHTERS MUST BE
+  ABSENT in the sprites-off shot. If they are still there the picture says
+  nothing, whatever the SUMMARY says. Whether the HUD goes with them is the
+  answer to docs/video-layers-decoded.md section 8.1 -- HUD still visible means
+  the HUD is not sprites; HUD gone with the fighters means it is.
+
+  Note the header command is `launch`, not `test`: this holds for ten minutes
+  so a screenshot can be taken from another shell.
+
+  [MEASURED 2026-08-06] `hold_sprites_off.log` beside this file: 2 passed, 0
+  failed, `mask 0xFF | sprites true` before and `mask 0xFE | sprites false`
+  after -- so the hold is real and the state is photographable.
+
+  `[OPEN]` THE PHOTOGRAPH ITSELF IS STILL NOT USABLE, and the blocker is the
+  camera rather than the experiment: every capture path composites the ImGui
+  panels over the game, so the shots taken so far contain panels rather than a
+  clean frame. Moving the windows apart did not help. Until a clean capture
+  exists, this probe has held a correct state that nobody has been able to
+  read -- a passing SUMMARY here has never yet produced an answer.
+
+  FAIL LOOKS LIKE: `# after setlayers: mask 0xFF | sprites true` with the
+  non-vacuity check failing -- the binding did not take. `the binding
+  recognises this as CPS2 (got cps1)` or `(got nil)` -- the bit meanings belong
+  to a different driver, so the bit that cleared is not necessarily the sprite
+  bit. And, invisible to the log entirely, a photograph in which the fighters
+  are still present.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

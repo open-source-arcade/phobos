@@ -21,6 +21,39 @@
     lemalta test --alongside --lua scripts/probes/engine/playground_hold_knockdown.lua \
       --setup 'sleep 15; lemalta screenshot ~/Documents/screencaps4claude/strip.png' \
       --log hold_knockdown.log --marker HOLD_READY --timeout 300
+
+  EXPECT: `SUMMARY: 6 passed, 0 failed` -- AND THAT IS A STAGING REPORT, NOT A
+  FINDING. This is a playground: it drives a real knockdown, pins P1 at the
+  slide phase and holds it so the strip can be photographed. The downed machine
+  runs 48 ticks -- under a second -- so without the pin there is nothing to aim
+  a camera at. The evidence is the PNG.
+
+    # P1 substate 10, landed 4
+    # holding at LANDED_STATE 6 (slide phase 6), rolled=true
+    # lanes published: 2, strip bars: 2, actionable: nil
+    # strip placed: surface 380x222  bar x=22..358 y=145..154  label 'P1' at y=132
+
+  CHECK `holding at LANDED_STATE N (slide phase M)` YOURSELF: N MUST EQUAL M.
+  The slide-phase search result is deliberately not asserted, so a run that
+  never reached the wanted phase holds whatever tick it stopped on and passes
+  every check while photographing a different phase than intended. That one is
+  on the reader.
+
+  ONE OF THE SIX PASSES CANNOT FAIL -- `Dev.check(run, true, "holding the frame
+  -- capture during this window")` is a timestamp, not an assertion. `6 passed`
+  is five checked facts and one log line.
+
+  [MEASURED 2026-08-04] `hold_knockdown.log` beside this file (Morrigan): 6
+  passed, 0 failed; `LANDED_STATE 6 (slide phase 6)` -- the pin landed where it
+  aimed -- `rolled=true`, 2 bars, and the rectangle above.
+
+  FAIL LOOKS LIKE: `P1 reached the downed machine` failing -- the sweep traded
+  as a normal hit, the run finishes early with no strip lines at all, and there
+  is nothing to photograph. `# lanes published: -1` -- `vsav.publishedlanes`
+  returned nothing. A `LANDED_STATE` that differs from the slide phase beside
+  it -- passes silently, wrong photograph. Geometry off the surface, or a label
+  overlapping the bar it names.
+
 ]]
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

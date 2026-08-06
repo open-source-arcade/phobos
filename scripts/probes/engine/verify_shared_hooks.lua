@@ -33,6 +33,31 @@
 
     lemalta test --alongside --lua scripts/probes/engine/verify_shared_hooks.lua \
       --log shared_hooks.log --marker SHARED_HOOKS_DONE --timeout 200
+
+  EXPECT: `SUMMARY: 10 passed, 0 failed`. The three lines that carry it:
+
+    # after 30 frames: registerexec owner=30, hookexec a=30 b=30
+    # after unhooking a, +20 frames: owner +20, a +0, b +20
+    # control: two registerexec calls -> first=0 second=20
+
+  THE CONTROL IS THE POINT, and it is the third line. `first=0` is what proves
+  `memory.registerexec` STILL replaces silently -- so the shared behaviour on
+  the first two lines is the new `hookexec` API doing something the old one
+  could not, rather than a property the emulator always had. If the control
+  ever reads `first=20 second=20`, every conclusion above it is measuring the
+  emulator instead of the API and must be re-derived.
+
+  [MEASURED 2026-08-02] `shared_hooks.log` beside this file: 10 passed, 0
+  failed, with exactly the three lines above.
+
+  FAIL LOOKS LIKE: any of `owner=0` / `a=0` / `b=0` after 30 frames -- a hook
+  was stomped, or the address never executed, and the two are not
+  distinguishable from the count alone. `a` and `b` differing means the two
+  shared hooks are not on the same schedule. After the unhook, `the unhooked
+  one stopped (+20)` failing means removal does not remove. And the control
+  passing is a failure of a different kind: it does not break this run, it
+  invalidates it.
+
 ]]
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

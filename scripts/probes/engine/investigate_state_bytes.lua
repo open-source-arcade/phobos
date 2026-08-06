@@ -34,6 +34,40 @@
 
     lemalta test --alongside --lua scripts/probes/engine/investigate_state_bytes.lua \
       --log investigate_state_bytes.log --marker STATE_BYTES_DONE --timeout 150
+
+  EXPECT, in the log body -- `SUMMARY: 4 passed, 0 failed` says the sweeps
+  landed, not what they found. The answer is the summary table:
+
+    #   situation      MO attacking      DE attacking      agree
+    #   block          2                 2                 YES
+    #   hit            (none/0)          (none/0)          YES
+    #   knockdown      4,10              4,10              YES
+
+  THE `agree` COLUMN IS THE QUESTION. All YES means the `+0x140` sub-state
+  values are ENGINE behaviour -- the same whichever character is attacking. A
+  single NO is not a bug, it is the other answer: those values would then be
+  one character's arrangement, and every conclusion drawn from a Demitri-only
+  capture would be a local rule published as a global one.
+
+  THE KNOCKDOWN GATE IS `LANDED_STATE >= 6`, DELIBERATELY NOT `ACTION_STATE ==
+  0x02020200` -- that sentinel is the thing this run discredits, so gating on
+  it would assume the answer. And it is paired with a negative control, `a
+  plain hit does NOT reach knockdown depth`, without which the gate could be
+  satisfied by anything at all.
+
+  `[OPEN]` -- NO LOG SITS BESIDE THIS PROBE.
+  `investigate_state_bytes.log` does not exist in `scripts/probes/engine/`. A
+  healthy 2026-07-31 run survives at the PRE-MOVE path
+  `scripts/investigate_state_bytes.log` -- 4 passed, 0 failed, the table above
+  with three YES, and `deepest LANDED_STATE: hit 4/4, knockdown 8/8`. It
+  predates the move into `probes/engine/`, so it is a run of a relocated copy
+  rather than evidence about this file today.
+
+  FAIL LOOKS LIKE: `deepest LANDED_STATE: ... knockdown 4/4` -- the sweep
+  traded as a normal hit and never knocked down, which is the silent failure a
+  previous attempt hit with Morrigan's crouching HK. A hit reaching >= 6 --
+  then `LANDED_STATE` is not the ladder assumed and the gate proves nothing.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

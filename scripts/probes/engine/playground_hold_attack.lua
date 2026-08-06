@@ -46,6 +46,38 @@
   PASS: 4 checks, and the last one holds the frame for ~45s. What a WRONG
   result looks like: "the strip has geometry" failing means the model published
   nothing for an attacker, which is the 50-empty-ticks bug in a new place.
+
+  EXPECT: `SUMMARY: 4 passed, 0 failed` -- AND THAT IS A STAGING REPORT, NOT A
+  FINDING. This is a playground: it holds the first ACTIVE tick of a normal on
+  screen so the strip can be photographed, and the evidence is the PNG. What
+  the log tells you is whether the frame being held is the one you aimed at:
+
+    # P1 attacking=1, anim=0x17D554, slot=0x07 after 7 frames
+    # lanes: active=4@0  recovery=24@4
+    # strip bars: 2, span: 28, actionable: nil
+    # strip placed: surface 380x222  bar x=22..358 y=168..178  label 'P1 hit 4' at y=155
+
+  READ `slot=0x07` AND THE PIXEL RECTANGLE BEFORE TRUSTING THE PHOTOGRAPH.
+  Those two lines are what say the picture shows the moment you wanted, at the
+  geometry you expected -- so that a wrong-looking PNG can be attributed to the
+  overlay rather than to having held the wrong frame.
+
+  ONE OF THE FOUR PASSES CANNOT FAIL. `Dev.check(run, true, "holding the frame
+  -- capture during this window")` is a timestamp marking the capture window,
+  not an assertion. So `4 passed` is three checked facts and one log line;
+  reading it as four verified facts over-counts by one.
+
+  [MEASURED 2026-08-04] `hold_attack.log` beside this file (Morrigan): 4
+  passed, 0 failed, with the four lines above.
+
+  FAIL LOOKS LIKE: `the attack box came out` failing -- `slot=0x00`, the move
+  whiffed into a state with no attack frame, and the held frame is somewhere
+  else in the move, so the PNG photographs the wrong moment rather than a
+  broken overlay. `# strip bars: 0` -- the model published nothing for an
+  attacker, which is the fifty-empty-ticks bug in a new place. `the bar is
+  inside the surface` failing -- geometry correct in 0..1 and off the edge in
+  pixels, which is the class of bug only a photograph caught the first time.
+
 ]]
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

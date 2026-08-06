@@ -21,6 +21,47 @@
   RUN:
     lemalta.py --display :3 test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/engine/bp_prove_move.lua \
       --log bp_prove_move.log --marker BP_PROVE_DONE --timeout 220 --needs-render
+
+  EXPECT, IN THE VERDICT BANNER -- THERE IS NO SUMMARY LINE. Bare `io.open`, no
+  `Dev.check`, no `SUMMARY: N passed`, no audit by `tools/probe_headers.py`.
+  The result is one of three banners, read against the two phase lines:
+
+    # phase 1 (IDLE):  special_entries=N special_frames=N anim_changes=N meter=lo..hi
+    # phase 2 (qcf+P): special_entries=N ...
+    # INPUT CONFIRMED: N special activations while driving vs M idle.
+    # INPUT NOT CONFIRMED: no special ever activated, in either phase.
+    # AMBIGUOUS: specials seen in both phases at similar rates.
+
+  `special_entries` IN PHASE 2, GREATER THAN PHASE 1, IS THE PASS. This probe
+  exists to be the non-vacuity check for its two siblings: it watches GAME
+  STATE (`ACTION_SUB_STATE == 0x0E`, the animation pointer, the meter) rather
+  than the breakpoint, so "the input worked" becomes evidence about the game
+  instead of about the hook. An input program that did nothing at all produces
+  the same two hook counts as one that works.
+
+  `[OPEN]` -- NO LOG SITS BESIDE THIS PROBE. `bp_prove_move.log` does not exist
+  in `scripts/probes/engine/`.
+
+  THE 2026-07-26 RUN THAT SURVIVES AT THE PRE-MOVE PATH
+  `dev-scripts/bp_prove_move.log` IS A NEGATIVE RESULT, and it is worth more
+  than a pass would have been:
+
+    # phase 1 (IDLE):  special_entries=0 special_frames=0 anim_changes=165 meter=0..0 hook_hits=2291
+    # phase 2 (qcf+P): special_entries=0 special_frames=0 anim_changes=164 meter=0..0 hook_hits=2301
+    # INPUT NOT CONFIRMED: no special ever activated, in either phase.
+
+  The qcf program never produced a special, so phase 2 of `bp_isolate.lua`
+  drove nothing and its idle-vs-active comparison is void (its verdict survives
+  on phase 1 alone -- see that file). `anim_changes` at 165 vs 164 across the
+  two phases is the same fact from the other side: the input changed nothing.
+
+  A RUN REPORTING `INPUT CONFIRMED` WOULD THEREFORE BE THE SURPRISING RESULT
+  and needs explaining before it is believed -- most likely a fixed input
+  program, which would also mean the sibling probes need re-running.
+
+  `anim_changes=0` or `meter=-1..-1` would mean the state reads themselves were
+  dead, and the run measured nothing at all.
+
 ]]
 
 local MemoryMap = require 'scripts.state.memory-map'

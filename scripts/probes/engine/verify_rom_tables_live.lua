@@ -59,6 +59,37 @@
   table must agree with a live read and the PC-relative ones must not. Both
   directions matter -- if a PC-relative table ever started agreeing, the
   emulator's decryption or the Lua read path would have changed underneath us.
+
+  EXPECT: `SUMMARY: 4 passed, 0 failed`, and the line that carries the finding
+  is not the count -- it is:
+
+    # 1 of 3 anchors agree with a live read; 1 is the CORRECT number
+
+  ONE OF THREE IS THE PASS. Two of the three anchors are SUPPOSED to disagree,
+  and their checks are worded that way (`does NOT agree with a live read -- it
+  is fetched in PROGRAM space`). The addressing mode decides which image a
+  table is read from: PC-relative resolves against the decrypted opcode image
+  (CpsCode), an address register against the raw one (CpsRom), and a live Lua
+  read is always the raw one. So three-of-three agreeing would be as wrong as
+  zero.
+
+  The control comes first and guards the rest:
+
+    # control: dword at 0x000000 = 0xFDFCF205 (ROM reads return data)
+
+  [MEASURED 2026-08-02] `verify_rom_tables_live.log` beside this file:
+  4 passed, 0 failed; Roll_Handlers[5] read back 0x039112 against a wanted
+  0x039112, while assigner[73] resolved to 0x02C7B2 against a wanted 0x0239A8
+  and substate dispatch[4] to 0x031387 against 0x024B24.
+
+  FAIL LOOKS LIKE: `(ROM reads look DEAD)` with the zero check failing -- the
+  ROM is unreadable and the three anchor results below it mean nothing, which
+  is what the control exists to separate. Or the count moving to `2 of 3` /
+  `3 of 3`: a PC-relative anchor that now matches means the emulator's
+  decryption or the Lua read path changed under us, and every table address in
+  the flow panel needs re-deriving. Roll_Handlers ceasing to match is the same
+  fact from the other side.
+
 ]]
 local Dev = require 'scripts.dev.harness'
 

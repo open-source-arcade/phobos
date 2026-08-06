@@ -27,6 +27,35 @@
 
     lemalta test --alongside --lua scripts/probes/engine/verify_panel_axis.lua \
       --log panel_axis.log --marker PANEL_AXIS_DONE --timeout 200
+
+  EXPECT: `SUMMARY: 18 passed, 0 failed`. Every case here is a hand-built
+  literal, so there is nothing to measure vacuously -- what the log carries is
+  four shapes, and they are the claims:
+
+    # speed 0     offs 0,1,2,3  widths 1,1,1,1  total 4
+    # turbo       offs 0,1,3    widths 1,2,2    total 5
+    # byte wrap   offs 0,1,2,3  widths 1,1,1,1  seams 0,0,0,0
+    # seam        offs 0,1,2    widths 1,1,1    seams 0,0,1
+
+  READ THE WIDTHS, NOT THE COUNT. The turbo row is the whole point: three
+  samples spanning five ticks must be laid out `widths 1,2,2` covering
+  `total 5`, because a sample that covered two ticks is two cells wide. The
+  failure this replaces drew one cell per SAMPLE, which renders as
+  `widths 1,1,1 total 3` -- a timeline that silently compresses turbo.
+
+  The byte-wrap row is the other half: the tick counter rolling past 255 must
+  produce `seams 0,0,0,0`, not a 194-tick gap.
+
+  [MEASURED 2026-08-02] `panel_axis.log` beside this file: 18 passed, 0 failed,
+  with exactly the four rows above.
+
+  FAIL LOOKS LIKE: `turbo ... widths 1,1,1` (compression back to one cell per
+  sample). `byte wrap ... seams 0,0,0,1` (a rollover misread as a clock break).
+  `an empty axis is one tick wide, never zero (0)` -- a zero-width axis divides
+  by zero downstream. `past the end, the axis grows to fit (300, expected 338)`
+  -- a projection clipped at the live edge, which on screen looks like a move
+  that ends early rather than an axis that stopped.
+
 ]]
 local Dev = require 'scripts.dev.harness'
 

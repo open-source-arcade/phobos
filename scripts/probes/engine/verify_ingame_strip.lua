@@ -26,6 +26,46 @@
     VSAV_ROLL_CHAR=morrigan lemalta test --alongside \
       --lua scripts/probes/engine/verify_ingame_strip.lua \
       --log ingame_strip-morrigan.log --marker STRIP_DONE --timeout 250
+
+  EXPECT: `SUMMARY: 11 passed, 0 failed`, from a real driven knockdown:
+
+    # neutral: 73 tick(s), 0 with geometry
+    # downed: 48 tick(s), 48 with geometry, 45 carrying an actionable marker
+    # furthest bar edge across the knockdown: 0.9792 of the strip
+    # furthest actionable marker: 0.9787
+    # filter: 'roll slide' removed a bar on 27 downed tick(s)
+
+  READ THE NEUTRAL LINE FIRST. `0 with geometry` is the load-bearing control:
+  "the strip had geometry during the knockdown" is worth nothing on its own,
+  because a layout that returned a rectangle for anything would pass it.
+
+  BOTH `furthest` FIGURES MUST BE UNDER 1.0 AND THE SECOND MUST NOT BE 1.0000.
+  A bar past 1.0 is drawn outside the strip and clipped -- which looks exactly
+  like a segment that was never there. An actionable marker at exactly 1.0000
+  sits flush with the right edge, where it cannot be seen, and it is the one
+  thing on the strip a player is looking for.
+
+  THE FILTER TEST IS COUNTED ONLY OVER TICKS THAT HAD SOMETHING TO HIDE
+  (`27 tick(s)`), so it cannot be satisfied by ticks with no bar. A previous
+  version sampled after the rollout, against a restored neutral player, and so
+  compared nothing to nothing: it passed and could not have failed.
+
+  [MEASURED 2026-08-03] `ingame_strip-morrigan.log` beside this file: 11
+  passed, 0 failed over 190 sampled ticks, with the five lines above.
+
+  `[OPEN]` MORRIGAN ONLY. No `ingame_strip-<other>.log` exists, so the strip
+  has been confirmed against real published state on one character. Per this
+  repo's per-character rule that is one character's result until a second
+  agrees -- and the roll kinds differ (see verify_panel_knockdown).
+
+  FAIL LOOKS LIKE: `a neutral player draws NO strip (N tick(s) did)` with N > 0
+  -- the layout returns rectangles for a player doing nothing, and every
+  positive result in the run is meaningless. `every segment fits inside the
+  strip (furthest edge 1.0xxx)`. `...it never sits on the right edge (1.0000)`.
+  `the filtered label was actually present to be hidden (0 tick(s))` -- the
+  filter test went vacuous again. `the strip ran during the rollout (0 ticks)`
+  -- the subscription never fired.
+
 ]]
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

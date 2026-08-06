@@ -20,6 +20,40 @@
   RUN (from the fbneo-rr checkout, script path absolute -- no symlink needed):
     lemalta.py --display :3 test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/engine/bp_live_check.lua \
       --log bp_live_check.log --marker BP_LIVE_DONE --timeout 180
+
+  EXPECT, IN THE VERDICT BANNER -- THERE IS NO SUMMARY LINE. Bare `io.open`, no
+  `Dev.check`, so no `SUMMARY: N passed` and no audit by
+  `tools/probe_headers.py`. lemalta sees `BP_LIVE_DONE` and reports success
+  whatever happened. Two results are wanted, both prose:
+
+    # total armed: N              <- the library works at all
+    # BOTH Soul Fist entries fired -> table is indexed per VARIANT (confirmed)
+
+  THE SECOND IS THE QUESTION: is `_Attempt` indexed per MOVE or per move
+  VARIANT? Both the ground and the air Soul Fist entry firing settles it as
+  per-variant. The two weaker banners -- `only one Soul Fist entry fired ->
+  inconclusive` and `neither Soul Fist entry fired` -- are non-answers, not
+  failures, and must not be read as the negative case.
+
+  `[OPEN]` -- NO LOG SITS BESIDE THIS PROBE. `bp_live_check.log` does not exist
+  in `scripts/probes/engine/`. A 2026-07-26 run survives at the PRE-MOVE path
+  `dev-scripts/bp_live_check.log`, ending `BOTH Soul Fist entries fired ->
+  table is indexed per VARIANT (confirmed)`.
+
+  TWO THINGS IN THAT LOG THE PROBE DOES NOT COMMENT ON, and a reader should:
+  every one of the ten Morrigan handlers reports `first=0 last=2399` at about
+  `x6121` -- near-identical counts from unrelated addresses, which is the
+  anomaly `bp_isolate.lua` was written to chase and which `bp_prove_move.lua`
+  then traced to an input program that produced no specials at all. And eight
+  handlers were armed for LE while zero LE entries appear in the hit list,
+  which nothing in the output explains.
+
+  So `BOTH ... fired` is a real observation about which addresses executed, but
+  it is NOT evidence that either Soul Fist was ever performed.
+
+  A `# NO HITS.` banner or `# total armed: 0` means the library did not arm, or
+  the addresses never executed -- and the run still ends with its marker.
+
 ]]
 
 local BP        = require 'scripts.core.breakpoints'

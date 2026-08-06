@@ -21,6 +21,37 @@
 
     lemalta test --alongside --lua scripts/probes/engine/verify_panel_feed.lua \
       --log panel_feed.log --marker PANEL_FEED_DONE --timeout 200
+
+  EXPECT: `SUMMARY: 17 passed, 0 failed`, ending with the live line:
+
+    # live publication: 0 lane(s), span 0, actionable none
+
+  TWO CLAIMS CARRY THIS FILE and neither is the count. First, EXPIRY:
+  `STALE after 12 unpublished frames -- the panel stops drawing it`. A
+  publication that never goes stale is a frozen projection that looks exactly
+  like a live one on screen, which is the single most misleading thing this
+  transport could do. Second, the NEUTRAL control: `a neutral player publishes
+  no lanes (0)` -- a transport that published one fixed lane every tick would
+  satisfy every round-trip check above it.
+
+  The round-trip checks are about not silently improving the data: a PENDING
+  lane must come back with NO frame count rather than zero ("not knowable" is
+  not "free next tick"), publishing no skips must read back as NO CLAIM rather
+  than "none are skipped", and `actionable.exact = true` with no figure must be
+  downgraded rather than believed.
+
+  [MEASURED 2026-08-03] `panel_feed.log` beside this file: 17 passed, 0 failed.
+  Note the log predates a rename -- it reads `wakeup-feed.publish() restores a
+  fresh publication` where this file now says `phase-feed.publish()`. Same
+  check, older module name; the counts still match.
+
+  FAIL LOOKS LIKE: `a PENDING lane reads back with no frame count, not zero`
+  failing -- the transport invented a number. `a future segment keeps its
+  offset (got 0)` -- the chain collapsed to a common origin, so every bar draws
+  from the same edge and the move reads as simultaneous. `STALE after 12
+  unpublished frames` failing -- nothing expires. `a neutral player publishes
+  no lanes (1)` -- the phantom lane on an idle panel.
+
 ]]
 local Dev  = require 'scripts.dev.harness'
 local Feed = require 'scripts.state.phase-feed'

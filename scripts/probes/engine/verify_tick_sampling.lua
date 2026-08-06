@@ -30,6 +30,45 @@
     VSAV_ROLL_CHAR=morrigan lemalta test --alongside \
       --lua scripts/probes/engine/verify_tick_sampling.lua \
       --log tick_sampling.log --marker SAMPLING_DONE --timeout 250
+
+  EXPECT: `SUMMARY: 9 passed, 0 failed`, and three lines carry the claims:
+
+    # ticks advanced per frameadvance: 1 tick(s) x205
+    # service firing: 206 tick(s) seen once, 0 seen MORE than once, 1 tick(s)
+    #   the game passed and it never saw
+    #   offset +1 on 25 tick(s)
+
+  `1 tick(s) x205` ALONE is the headline: at speed 0 every frameadvance is
+  exactly one logic tick, so a probe may sample on the frame boundary without
+  every duration coming out doubled. A second entry in that list (`2 tick(s)
+  x40`) means the speed pin did not hold and the run is measuring turbo.
+
+  `0 seen MORE than once` and `1 ... never saw` are the frameskip service's
+  own rate. The single unseen tick is the one before the subscription
+  attached, and the check says so; a second unseen tick is a service that
+  skips.
+
+  THE +1 IS EXPECTED, NOT A DEFECT. The publication is one tick older than the
+  counter read beside it, which is a join between two samplers rather than a
+  moving model -- so what is asserted is that the offset is SINGLE and
+  CONSTANT, not that it is zero.
+
+  [MEASURED 2026-08-03] `tick_sampling.log` beside this file (Morrigan): 9
+  passed, 0 failed; 206 samples from both samplers, `1 distinct offsets`,
+  `offset 1`.
+
+  ONE ARITHMETIC ODDITY IN THAT LOG, so it is not read as an inconsistency:
+  `# comparable downed ticks: 27, disagreeing: 27` sits above `offset +1 on 25
+  tick(s)`. The two rows missing from the offset tally are ones where a
+  sampler's figure was not a number -- visible as `service says 27, boundary
+  says nil` -- which counts as a disagreement but has no offset to bucket.
+
+  FAIL LOOKS LIKE: `2 tick(s) x40` in the per-frameadvance list, or a nonzero
+  `seen MORE than once`. `(%d distinct offsets)` above 1, or a single offset
+  that is not +1 -- that is the model moving under one sampler rather than the
+  join being off by a constant, and the live coach would carry the drift.
+  `both samplers ran (boundary 0, service 0)` means nothing was measured.
+
 ]]
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

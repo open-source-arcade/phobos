@@ -33,6 +33,56 @@
     VSAV_ROLL_CHAR=zabel lemalta test --alongside \
       --lua scripts/probes/engine/verify_panel_knockdown.lua \
       --log panel_knockdown-zabel.log --marker PANEL_KD_DONE --timeout 300
+
+  EXPECT: `SUMMARY: 12 passed, 0 failed` on a current run, from a REAL driven
+  knockdown. The lines that carry it:
+
+    # neutral: 89 tick(s), 0 of them published lanes
+    # downed: 32 tick(s), 32 published lanes, max 2 lane(s) at once
+    #   lanes 'roll slide+roll recovery' on 27 tick(s)
+    # this character's roll is kind=physics
+
+  THE NEUTRAL CONTROL IS THE LOAD-BEARING LINE. `0 of them published lanes` is
+  what makes everything below it mean something: a feed that published
+  unconditionally would satisfy "the panel received lanes while P1 was DOWN"
+  perfectly. Read the neutral count first, then the downed one.
+
+  A `roll slide` lane must appear by name -- that is what says the ROLL is
+  being drawn rather than some other model that happens to produce lanes.
+
+  THE EXACT-COUNTDOWN CHECK IS PER ROLL KIND, so it is character-dependent by
+  design: `kind=physics` and `kind=animation` give the panel an exact figure,
+  and the assertion is worded for whichever kind the loaded character has.
+
+  [MEASURED 2026-08-02/03] three logs beside this file, one per roll kind,
+  which is the right shape for a per-character rule:
+
+    zabel     kind=animation   12 passed, 0 failed   36 exact tick(s)
+    morrigan  kind=timer       12 passed, 0 failed   45 exact tick(s)
+    bulleta   kind=physics     11 passed, 0 failed   24 exact tick(s)
+
+  Bulleta's 11 is not a failure -- that log predates the segment-stagger check
+  and ran one assertion fewer.
+
+  ==========================================================================
+  DO NOT READ `panel_knockdown.log` (THE UN-SUFFIXED ONE). It carries
+  `SUMMARY: 9 passed, 1 failed` and it is neither current nor reproducible:
+  this probe's log name is `"panel_knockdown-" .. slug .. ".log"` with `slug`
+  forced non-empty, so NO code path can emit the bare name any more. Its lone
+  FAIL tests an assertion that has since been INVERTED -- its message string no
+  longer exists in this file. It is a 2026-08-02 Zabel run superseded the same
+  day by `panel_knockdown-zabel.log` at 12/12. `tools/probe_headers.py
+  --stale-logs` lists it for exactly this reason.
+  ==========================================================================
+
+  FAIL LOOKS LIKE: `the feed ran during the rollout (0 ticks)` -- the
+  subscription never fired and every count below is vacuous. `P1 was knocked
+  down (MOVE_SUBSTATE 4)` failing -- the sweep missed, so nobody got hit and
+  the lane checks would have passed on an empty run. `a neutral player
+  publishes NO lanes (82 did)` -- the control is gone. And the quiet one:
+  `a 'roll slide' lane reached the panel` failing while the panel DID receive
+  lanes means it is drawing a model, just not the roll.
+
 ]]
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'
