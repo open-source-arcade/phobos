@@ -16,6 +16,7 @@
 -- into a tab nobody is looking at costs the sample and nothing else.
 
 local Readout = require 'scripts.state.video.readout'
+local WakeupScenario = require 'scripts.state.wakeup-scenario'
 
 local Publish = {}
 
@@ -35,6 +36,31 @@ function Publish.tick()
   local rows
   ok, rows = pcall(Readout.rows, sample)
   if not ok or type(rows) ~= "table" then return end
+
+  -- THE SCENARIO FEATURE'S SURFACE. Appended here rather than inside
+  -- Readout.rows because readout.lua is about the video hardware and the HUD,
+  -- and its sample() would then have to sample something that is not memory.
+  --
+  -- It appends a row even when nothing is armed -- that row is how a user finds
+  -- out the feature exists and which hotkey reaches it. Row-building is a pure
+  -- function specced in scripts/tests/wakeup_scenario_spec.lua, so a wording or
+  -- kind bug is catchable offline; only the values are live.
+  --
+  -- THIS FUNCTION RUNS EVERY FRAME, so readout_rows() must stay free:
+  -- NO spec.*, NO macro.*, NO memory.*, and nothing that walks a structure some
+  -- other per-frame call grows. One 60-step rollout is 1.78 frames of wall
+  -- clock, and an accumulating walk is superlinear -- ten frames look healthy
+  -- and forty do not. Two spec cases enforce both (search that file for "the
+  -- readout path CANNOT reach"); the rule and its cost model are stated in full
+  -- at the top of scripts/state/wakeup-scenario.lua. Anything expensive is
+  -- computed once behind an explicit action and cached, and read from here.
+  --
+  -- Measured offline 2026-08-06: 1.3 us idle, 9.1 us worst case, flat from 10
+  -- calls to 100,000, against a 16,667 us frame.
+  local ok_s, srows = pcall(WakeupScenario.readout_rows)
+  if ok_s and type(srows) == "table" then
+    for _, r in ipairs(srows) do rows[#rows + 1] = r end
+  end
 
   local published, res = pcall(vsav.publishreadout, { rows = rows })
   if not published or type(res) ~= "table" then return end
