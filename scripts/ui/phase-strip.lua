@@ -238,12 +238,69 @@ end
 -- compiles, and the failure only shows up as a run that never reaches its
 -- marker -- 280 seconds to learn what `luac -p` cannot tell you and an offline
 -- call can, in about a second. Hence the smoke test in the spec.
-local CHAR_W  = 11    -- measured against the hires font
-local LINE_H  = 11
--- 9, WAS 7. The bar is drawn on a ~222px-tall surface and then scaled down to
--- whatever the window is; at 7 it survived the numbers and disappeared into the
--- stage art. Photographed before and after.
-local BAR_H   = 9
+-- ------------------------------------------------------------ font metrics --
+--
+-- THE OVERLAY FONT DOES NOT SCALE WITH THE SURFACE. Assuming it did is the
+-- whole of the legend-overlap bug, and it is why the numbers below are named
+-- and sourced rather than left as two 11s that happened to be equal.
+--
+-- `gui.hirestext` rasterises through GDI at a FIXED pixel height and blits the
+-- resulting texture 1:1 into the window: see fbneo-rr
+-- `src/intf/video/win32/vid_luaoverlay.cpp`, `RasterizeTextToTexture` (w =
+-- extent + 4, h = tmHeight + 2) and `VidLuaOverlayDrawText` (the quad is
+-- `x1 + tw, y1 + th` -- there is no scale factor anywhere in that path). So a
+-- line of text is the SAME number of pixels tall on a 131px surface and on a
+-- 1136px one, while every other number in this file is proportional to H.
+--
+-- MEASURED off ~/Documents/screencaps4claude/2026-08-06_08-45.png, a 1297x899
+-- window whose game viewport -- and therefore `gui.hiresresolution()` -- is
+-- 1136x662:
+--
+--     convert <shot> -crop 400x60+70+20 +repage -threshold 60% txt:- \
+--       | grep white | awk -F'[,:]' '{print $1}' | sort -n | uniq -c
+--
+--   * "Controlling: P1" starts a glyph every 11 columns (12, 23, 34, 45, 56,
+--     67, ...) -- so CHAR_W = 11 was already RIGHT;
+--   * its ink spans rows 28..49 -- 22px from cap top to the 'g' descender --
+--     inside a ~26px line box (tmHeight 24, plus the rasteriser's 2px slack).
+--
+-- 11 against 26 is the defect: six legend rows stepped 11px apart, each
+-- carrying 22px of ink, drew straight through one another.
+--
+-- ONE FACE, PROCESS-WIDE. `gui.font` and `gui.hiresfont` are the same setting
+-- (lua_gui.cpp: "one shared setting - one pipeline") and NOTHING in this stack
+-- calls either -- `grep -rn 'gui\.font\|hiresfont' --include='*.lua' .` finds
+-- only the test fake. `scripts/ui/menu/render.lua` draws through `gui.text`,
+-- which scales COORDINATES only and then calls the identical
+-- `VidLuaOverlayDrawText`. So the strip is ALREADY drawing in the training
+-- menu's font, at the training menu's size: the bundled default "jp"
+-- (PixelMplus12, GDI height 24). There is no face to carry over.
+PhaseStrip.FONT = {
+  char_w = 11,   -- glyph advance, measured
+  line_h = 26,   -- the height the texture actually occupies
+  ink_h  = 22,   -- cap top to descender, for centring a swatch against text
+  -- Where that ink band starts inside the line box. A 24px cell carrying 22px
+  -- of ink leaves two, and GDI puts the leading at the top. Approximate on
+  -- purpose -- it only ever decides where a 12px swatch sits against the
+  -- letters, and being a pixel out there is invisible.
+  ink_top = 2,
+  pad_w  = 4,    -- the rasteriser's own horizontal slack, part of the width
+}
+
+local CHAR_W = PhaseStrip.FONT.char_w
+local TEXT_H = PhaseStrip.FONT.line_h
+-- Clearance between a text line and whatever is under it. Small, because
+-- TEXT_H already contains the font's own leading.
+local TEXT_GAP = 3
+
+-- HOW WIDE A STRING REALLY IS, including the 4px the rasteriser adds. Pure, and
+-- the single answer every width check in this file uses -- the advantage line
+-- has overflowed twice by measuring the same thing two ways.
+function PhaseStrip.text_w(s)
+  if type(s) ~= "string" then return 0 end
+  return #s * CHAR_W + PhaseStrip.FONT.pad_w
+end
+
 
 -- COLOUR BY LABEL, NOT BY THE PANEL'S KIND ENUM.
 --
@@ -298,6 +355,17 @@ local COL = {
 
   pending = 0x9AA0ADD0,
   act     = 0x64E68CFF,
+
+  -- BEHIND TEXT, and behind the legend. White glyphs land on whatever the
+  -- stage happens to be doing, which changes every match -- the same argument
+  -- `track` already makes for the bars. This is a box, not a shadow or a
+  -- double-draw: the contrast is a fill you can point at rather than a trick
+  -- that has to be photographed to be believed.
+  --
+  -- `gui.hirestext` has no outline argument (gui.text's 1px halo is four extra
+  -- draw calls in gui_text(), not a font feature), so a plate is the only
+  -- contrast this call can be given.
+  plate   = 0x0A0D12C8,
   -- RED, and DELIBERATELY A DARK ONE. Was a dark olive (0x785A1E70), which read
   -- as dirt on the bar rather than as information.
   --
@@ -397,21 +465,39 @@ local function box(x1, y1, x2, y2, fill)
   pcall(gui.hiresbox, x1, y1, x2, y2, fill, fill)
 end
 
+-- A line of text with a dark plate under it. `y` is the TOP of the line box,
+-- the same convention gui.hirestext uses, so a caller can reserve TEXT_H and
+-- know exactly what it got. Declines rather than drawing off the top edge.
+local function plate_text(x, y, s, colour)
+  if not s or y < 0 then return false end
+  box(x - 2, y, x + PhaseStrip.text_w(s), y + TEXT_H, COL.plate)
+  pcall(gui.hirestext, x, y, s, colour or "white")
+  return true
+end
+
 -- HOW TALL ONE PLAYER'S BLOCK IS, given how many rows it needs.
 --
 -- PURE, so the vertical budget is checkable without a screenshot. The surface
--- is whatever the window is -- measured at 131x76 and at 380x222 in runs of the
--- same harness -- and two players' blocks plus their labels have to fit above
--- the game's own HUD. A per-row height that is fine at 222 puts the second
--- player off the bottom at 76.
+-- is whatever the window is -- 131x76 and 380x222 on the headless rig, 1136x662
+-- in the training window this was last photographed in -- and two players'
+-- blocks plus their labels have to fit above the game's own HUD. A per-row
+-- height that is fine at 222 puts the second player off the bottom at 76.
+--
+-- THE CAP IS PROPORTIONAL NOW, and it used to be the flat `BAR_H = 9`. Nine
+-- pixels is a readable bar on the 222px-tall surface it was photographed on and
+-- a hairline on a 662px one -- which is the "P1 35 and its colour bar are a few
+-- pixels tall" half of the screenshot this was fixed from. The floor stays
+-- absolute, because below ~4px a phase has a colour but no shape.
 local ROW_GAP = 1
 function PhaseStrip.row_height(H, rows)
   rows = (rows and rows > 0) and rows or 1
   -- The whole strip area gets about a fifth of the surface, shared by two
   -- players and their label lines.
-  local budget = math.floor(H * 0.09)
+  local budget = math.floor((H or 0) * 0.09)
   local rh = math.floor(budget / rows) - ROW_GAP
-  if rh > BAR_H then rh = BAR_H end  -- never taller than the single-row bar was
+  local cap = math.floor((H or 0) * 0.032)
+  if cap < 6 then cap = 6 end
+  if rh > cap then rh = cap end
   if rh < 2 then rh = 2 end          -- below this it is not a bar, it is a line
   return rh
 end
@@ -434,6 +520,32 @@ end
 -- is always the same size. That also makes the bar a real countdown: it drains
 -- rightward at a constant rate.
 PhaseStrip.TICK_PX = 6
+
+-- SIX PIXELS IS NOT THE SAME STRIP ON EVERY WINDOW, though, and the constant
+-- above quietly assumed it was. On the 380px surface it was chosen against, a
+-- 56-tick knockdown at 6px wants 336 of the 336 available -- the whole width.
+-- On the 1136px window this was last photographed in it wants 336 of 1000, so
+-- the strip occupied a fifth of the screen and the same phases were a third the
+-- size for no reason a player could see.
+--
+-- The invariant that matters is "a tick is the same width as every other tick
+-- IN THIS FRAME", not "6 forever". So the size is derived from the surface, on
+-- one rule: about 90 ticks across the drawable width. The longest thing the
+-- model publishes is a knockdown in the fifties plus headroom, so a full
+-- projection fits without truncation on any surface that can show one at all.
+--
+-- PURE, and clamped both ways: 2px is the point below which adjacent ticks
+-- stop being distinguishable, 14 the point past which a short move sprawls.
+function PhaseStrip.tick_px(W)
+  local px = math.floor((W or 0) / 90)
+  if px < 2 then px = 2 end
+  if px > 14 then px = 14 end
+  return px
+end
+
+-- Set false to pin the tick at PhaseStrip.TICK_PX instead -- for a probe that
+-- wants the same pixel geometry on two differently sized windows.
+PhaseStrip.tick_px_auto = true
 
 -- How wide the strip WANTS to be, and how many of its ticks actually fit.
 --
@@ -459,7 +571,12 @@ end
 -- tick size -- and `clip_w` is how much room there actually is. They differ
 -- when the projection is longer than the surface, and keeping them separate is
 -- what makes the far end get CUT rather than squeezed.
-function PhaseStrip.draw_one(g, x, y, w, h, label, clip_w)
+--
+-- `label_y` is the TOP of the label's line box. The caller owns it because the
+-- caller owns the whole vertical stack (`PhaseStrip.stack`); computing it here
+-- from `y` was how a 26px-tall line came to be placed 13px above the bar and
+-- drawn straight through it.
+function PhaseStrip.draw_one(g, x, y, w, h, label, clip_w, label_y)
   if not g then return end
   local rows = g.rows or 1
   local blockh = rows * (h + ROW_GAP)
@@ -510,28 +627,98 @@ function PhaseStrip.draw_one(g, x, y, w, h, label, clip_w)
     end
   end
 
-  -- ABOVE the bar with a full line of clearance. At y - 11 the glyphs landed
-  -- on the bar: the font is about that tall, so the text's own body ran into
-  -- the row below it.
-  if label then pcall(gui.hirestext, x, y - LINE_H - 2, label, "white") end
+  -- ABOVE the bar with a full line of clearance. At `y - 11 - 2` the glyphs
+  -- landed ON the bar -- the line box is 26px, not 11 -- which is the "P1 35
+  -- sits in its own colour bar" half of the 2026-08-06 screenshot.
+  if label then
+    plate_text(x, label_y or (y - TEXT_H - TEXT_GAP), label, "white")
+  end
 end
 
 -- Read the published stream for both players and draw. Safe to call every
 -- frame; draws nothing when nothing is published, which is what a neutral
 -- player should look like.
--- THE OVERLAY SURFACE IS NOT BIG, and assuming it was is what put the label
--- through the bar and off the right edge of the game.
+-- THE OVERLAY SURFACE VARIES BY AN ORDER OF MAGNITUDE, and BOTH ends of that
+-- range have cost a bug in this file.
 --
--- Measured on the headless rig: gui.hiresresolution() returns 131 x 76. The
--- hires font is roughly 11px per character there, so "P1  free in 23" wants
--- ~153px on a 131px surface -- it overflowed by 32 and nothing in the numeric
--- checks could see it, because the geometry was all in 0..1 and perfectly
--- correct. It took a photograph.
+-- On the headless rig `gui.hiresresolution()` returns 131 x 76, and the hires
+-- font is 11px per character there, so "P1  free in 23" wanted ~153px on a
+-- 131px surface -- it overflowed by 32 and nothing in the numeric checks could
+-- see it, because the geometry was all in 0..1 and perfectly correct. It took
+-- a photograph.
+--
+-- The correction, made 2026-08-06 from a second photograph: the surface is the
+-- game VIEWPORT in window pixels (vid_luaoverlay.cpp `VidLuaOverlayGetResolution`
+-- returns `s_dest`), so a real training window reports 1136 x 662, not 131 x 76.
+-- Every comment in this file that reasoned from "the overlay surface is 131px
+-- wide and 76 tall, one row is 11px" was half right: the WIDTH varies, and the
+-- 11px was never a row height at all -- it is the character advance. See the
+-- font-metrics block above.
 --
 -- So the label is short, the clearance is real, and both are checked against
 -- the surface actually reported rather than a default.
 local function fits(text, w)
-  return (#text * CHAR_W) <= w
+  return PhaseStrip.text_w(text) <= w
+end
+
+-- ------------------------------------------------------------- the stack --
+--
+-- WHERE EVERY LINE AND BLOCK GOES, in one pure function.
+--
+-- This did not exist, and the pieces disagreed. The strip's own label was
+-- placed at `y - LINE_H - 2` inside draw_one; the FREE line and the coach
+-- verdict were placed at `baseline - block_height(H, 1) * (2 - player)`, which
+-- is a DIFFERENT y from the block they replace as soon as either player needs
+-- more than one row; and the legend's ceiling was `tops[0] - (LINE_H + 2) * 2`,
+-- a third arithmetic for the same two lines. Three formulas for one column is
+-- how a 26px line came to be given 13px of space.
+--
+-- Bottom-up, because the baseline is the fixed thing -- it clears the game's
+-- own life and meter bars:
+--
+--     adv line          TEXT_H
+--     P1 label          TEXT_H
+--     P1 block          rows * (row_h + ROW_GAP)
+--     P2 label          TEXT_H
+--     P2 block          rows * (row_h + ROW_GAP)
+--     ------------------ baseline
+--
+-- A player with nothing published still gets a single-row block, so the stack
+-- does not jump every time an exchange ends -- and so FREE and the coach's
+-- verdict land exactly where the strip they replace was.
+--
+-- `rows` is { [0] = n or nil, [1] = n or nil }. Returns absolute y for every
+-- element plus `legend_bottom`, the line the legend must stay above, and
+-- `overflow`, true when the whole column does not fit on the surface at all
+-- (the 131x76 rig: three 26px text lines is more than a third of 76px, and
+-- pretending otherwise is what draws off the top edge).
+function PhaseStrip.stack(H, rows)
+  H = H or 0
+  local baseline = H - math.floor(H * 0.14)
+  local out = { H = H, baseline = baseline, text_h = TEXT_H, blocks = {} }
+
+  for p = 0, 1 do
+    local n = (rows and rows[p]) or 1
+    if n < 1 then n = 1 end
+    out.blocks[p] = { rows = n,
+                      row_h = PhaseStrip.row_height(H, n),
+                      h     = PhaseStrip.block_height(H, n),
+                      live  = (rows and rows[p]) ~= nil }
+  end
+
+  local b1 = out.blocks[1]
+  b1.y       = baseline - b1.h
+  b1.label_y = b1.y - TEXT_H - TEXT_GAP
+
+  local b0 = out.blocks[0]
+  b0.y       = b1.label_y - TEXT_GAP - b0.h
+  b0.label_y = b0.y - TEXT_H - TEXT_GAP
+
+  out.adv_y         = b0.label_y - TEXT_H - TEXT_GAP
+  out.legend_bottom = out.adv_y - TEXT_GAP
+  out.top           = out.adv_y
+  out.overflow      = out.top < 0
+  return out
 end
 
 -- Per-player FREE countdown state. Module-level because `draw` is called once
@@ -794,6 +981,80 @@ function PhaseStrip.legend_held_rows(held)
   return ordered(held or {})
 end
 
+-- ------------------------------------------------------- legend geometry --
+--
+-- A ROW OF CHIPS THAT WRAPS, not a column.
+--
+-- The column was six stacked rows. At the real line height that is 6 * 29 =
+-- 174px of a 662px surface -- a quarter of the screen spent on a key -- which
+-- is the wrong trade even once it stops overlapping: the legend is not the
+-- content. Laid out horizontally the same six entries are ONE row: the longest
+-- live set ("startup active recovery committed free skipped") is 41 characters
+-- and about 600px of the ~1000px drawable width.
+--
+-- It wraps rather than truncating, so a narrow surface costs rows instead of
+-- silently losing entries -- and an entry too wide for the surface at all is
+-- COUNTED in `dropped`, because a key that quietly says less than it means
+-- reads as complete.
+--
+-- The swatch is centred on the text's INK, not on its line box: the font's
+-- ascent and descent are not symmetric inside the 26px box, and a swatch
+-- centred on the box sits visibly low against the letters.
+--
+-- PURE, and returns rectangles, which is the whole reason a spec can assert
+-- that no two of them intersect at any surface size.
+PhaseStrip.LEGEND = {
+  swatch_w   = 10,
+  swatch_h   = 12,
+  swatch_gap = 5,    -- swatch to its own label
+  chip_gap   = 14,   -- one chip to the next, along a row
+  row_gap    = 3,    -- one wrapped row to the next
+  pad        = 5,    -- the backing plate's inset
+}
+
+function PhaseStrip.legend_layout(rows, w, opts)
+  local L = opts or PhaseStrip.LEGEND
+  local sw, sh   = L.swatch_w, L.swatch_h
+  local step     = TEXT_H + L.row_gap
+  local swatch_top = PhaseStrip.FONT.ink_top
+                     + math.floor((PhaseStrip.FONT.ink_h - sh) / 2)
+  local out = { items = {}, rows = 0, w = 0, h = 0, dropped = 0,
+                step = step, row_h = TEXT_H }
+  w = w or 0
+
+  local x, row = 0, 0
+  for _, r in ipairs(rows or {}) do
+    local cw = sw + L.swatch_gap + PhaseStrip.text_w(r.key)
+    if cw > w then
+      -- Not even alone on a row. Counted, never half-drawn.
+      out.dropped = out.dropped + 1
+    else
+      if x > 0 and x + cw > w then
+        row = row + 1
+        x = 0
+      end
+      local y = row * step
+      out.items[#out.items + 1] = {
+        key = r.key, col = r.col, row = row,
+        x = x, y = y, w = cw, h = TEXT_H,
+        -- The swatch, vertically centred on the INK rather than on the line
+        -- box: the box carries the font's leading at the top, so a swatch
+        -- centred on it sits visibly low against the letters.
+        sx0 = x, sy0 = y + swatch_top,
+        sx1 = x + sw,
+        sy1 = y + swatch_top + sh,
+        text_x = x + sw + L.swatch_gap, text_y = y,
+      }
+      if x + cw > out.w then out.w = x + cw end
+      x = x + cw + L.chip_gap
+      if row + 1 > out.rows then out.rows = row + 1 end
+    end
+  end
+
+  out.h = out.rows > 0 and (out.rows * step - L.row_gap) or 0
+  return out
+end
+
 function PhaseStrip.draw()
   if type(vsav) ~= "table" or not vsav.publishedlanes then return false end
   if type(gui) ~= "table" or not gui.hiresbox then return false end
@@ -820,23 +1081,19 @@ function PhaseStrip.draw()
   -- So: resolve both first, then place P2 against the baseline and P1 above
   -- whatever P2 actually occupies.
   local drew = false
-  local pubs, gs, blocks = {}, {}, {}
+  local pubs, gs, nrows = {}, {}, {}
   for player = 0, 1 do
     pubs[player] = vsav.publishedlanes(player, 8)
     gs[player] = PhaseStrip.layout(pubs[player], PhaseStrip.filters)
-    blocks[player] = gs[player]
-      and PhaseStrip.block_height(H, gs[player].rows) or 0
+    nrows[player] = gs[player] and gs[player].rows or nil
   end
 
-  -- CLEAR OF THE GAME'S OWN HUD. A 4px gap put the second strip straight
-  -- through the life and meter bars along the bottom -- legible in the numbers,
-  -- unreadable on screen. Proportional to the surface because the window is
-  -- whatever size it is: measured at 131x76 and at 380x222 in runs of the same
-  -- harness.
-  local baseline = H - math.floor(H * 0.14)
-  local tops = {}
-  tops[1] = baseline - blocks[1]
-  tops[0] = tops[1] - LINE_H - 2 - blocks[0]
+  -- CLEAR OF THE GAME'S OWN HUD, and every y in one place. A 4px gap put the
+  -- second strip straight through the life and meter bars along the bottom --
+  -- legible in the numbers, unreadable on screen. See PhaseStrip.stack.
+  local st = PhaseStrip.stack(H, nrows)
+  local tick = PhaseStrip.tick_px_auto and PhaseStrip.tick_px(W)
+               or PhaseStrip.TICK_PX
 
   for player = 0, 1 do
     local pub, g = pubs[player], gs[player]
@@ -850,21 +1107,22 @@ function PhaseStrip.draw()
     -- did about it. Shown where the strip was, so the eye does not move.
     local v = WakeupCoach.showing and WakeupCoach.showing(player) or nil
     if v and not g then
-      -- No block of its own to sit above, so it takes the place a single-row
-      -- block would have had.
-      local y = baseline - PhaseStrip.block_height(H, 1) * (2 - player)
+      -- EXACTLY WHERE THE STRIP WAS. `stack` reserves a single-row block for a
+      -- player with nothing published, so this is the same label line the bar
+      -- had -- the old `baseline - block_height(H, 1) * (2 - player)` was a
+      -- second formula and put it somewhere else whenever a block was taller
+      -- than one row.
       local txt = ("P%d  %s"):format(player + 1, v.text)
       if v.policy then txt = ("%s  [%s]"):format(txt, v.policy) end
-      if fits(txt, w) then
-        pcall(gui.hirestext, margin, y - LINE_H - 2, txt,
-              v.outcome == "exact" and "green" or "white")
+      if fits(txt, w) and plate_text(margin, st.blocks[player].label_y, txt,
+                                     v.outcome == "exact" and "green" or "white") then
         drew = true
       end
     end
 
     if g then
-      local y  = tops[player]
-      local rh = PhaseStrip.row_height(H, g.rows)
+      local y  = st.blocks[player].y
+      local rh = st.blocks[player].row_h
 
       -- SHORT. "P1 23" is five characters; the long form did not fit and there
       -- is no width to spend on prose over a game.
@@ -893,8 +1151,9 @@ function PhaseStrip.draw()
       -- FIXED PIXELS PER TICK: the axis is scaled to what it WANTS at the
       -- current tick size, and clipped to what there is. Passing `w` for both
       -- is what made a tick's width depend on the projection's length.
-      local want_px, vis = PhaseStrip.axis_px(g.total, w)
-      PhaseStrip.draw_one(g, margin, y, want_px, rh, txt, w)
+      local want_px, vis = PhaseStrip.axis_px(g.total, w, tick)
+      PhaseStrip.draw_one(g, margin, y, want_px, rh, txt, w,
+                          st.blocks[player].label_y)
       -- What the last draw actually decided, for a probe to read back. The
       -- geometry is checkable offline; WHERE it was put on a surface of a size
       -- only the running emulator knows is not, and that is where the label
@@ -904,14 +1163,19 @@ function PhaseStrip.draw()
       -- block is inside the surface, and a per-row figure would let a
       -- three-row block hang off the bottom while the check passed.
       PhaseStrip.last = { W = W, H = H, x = margin, y = y, w = w,
-                           h = blocks[player], rows = g.rows, row_h = rh,
+                           h = st.blocks[player].h, rows = g.rows, row_h = rh,
                            label = txt, player = player,
-                           text_y = txt and (y - LINE_H - 2) or nil,
+                           text_y = txt and st.blocks[player].label_y or nil,
+                           -- The line box the label really occupies, so a probe
+                           -- can assert clearance against the font instead of
+                           -- against a literal that was 11 and should have been
+                           -- 26.
+                           text_h = TEXT_H,
                            -- What the fixed tick size wanted, and what fit. A
                            -- strip cut off at the surface edge looks exactly
                            -- like a complete one, so the difference is recorded
                            -- rather than left for a photograph to reveal.
-                           tick_px = PhaseStrip.TICK_PX,
+                           tick_px = tick,
                            axis_px = want_px, ticks_total = g.total,
                            ticks_visible = vis,
                            truncated = math.max(0, (g.total or 0) - vis) }
@@ -921,10 +1185,9 @@ function PhaseStrip.draw()
       -- FREE, where the strip just was. Only when the coach has no verdict of
       -- its own for this player -- it owns this line and says something more
       -- specific when it speaks.
-      local fy = baseline - PhaseStrip.block_height(H, 1) * (2 - player)
+      local fy = st.blocks[player].label_y
       local ftxt = ("P%d FREE"):format(player + 1)
-      if fits(ftxt, w) then
-        pcall(gui.hirestext, margin, fy - LINE_H - 2, ftxt, "green")
+      if fits(ftxt, w) and plate_text(margin, fy, ftxt, "green") then
         -- MONOTONIC, for a probe to assert against. FREE is up for FREE_HOLD
         -- draws -- about a fifth of a second -- so a `sleep N; screenshot`
         -- catches it by luck and not otherwise. A counter turns "did this ever
@@ -936,11 +1199,17 @@ function PhaseStrip.draw()
     end
   end
 
-  -- THE LEGEND, top-left, above everything it explains.
+  -- THE LEGEND, DIRECTLY ABOVE THE THING IT EXPLAINS.
   --
-  -- Placed at 22% down rather than at the top: the game's own life bars own the
-  -- first tenth, and this stack's other overlays ("Controlling:", "PB Count:")
-  -- sit just under them. Proportional because the window is whatever size it is.
+  -- It used to sit at 22% down the surface, a third of the screen away from the
+  -- bars, in a column six rows tall. Two things wrong with that and only one of
+  -- them was the overlap: a key that is nowhere near its subject makes the eye
+  -- travel, and a key that is a quarter of the screen tall is competing with
+  -- the content instead of annotating it.
+  --
+  -- So it is bottom-aligned to `legend_bottom` -- immediately above the ADV
+  -- line, immediately above P1's block -- and it grows UPWARD as it wraps, so
+  -- adding a row never moves the strip.
   if PhaseStrip.legend_on then
     -- COMPACTED, not `{ gs[0], gs[1] }`. legend_hold's own loop tolerates a
     -- hole, but building the list densely means the caller cannot reintroduce
@@ -950,27 +1219,36 @@ function PhaseStrip.draw()
     LEGEND_HELD = PhaseStrip.legend_hold(LEGEND_HELD,
                                          PhaseStrip.legend_rows(live))
     local rows = PhaseStrip.legend_held_rows(LEGEND_HELD)
-    local SW = 6
-    local ly = math.floor(H * 0.22)
-    -- A legend that runs into the strip it explains is worse than no legend, so
-    -- it stops at whatever the ADV line and P1's block have already claimed.
-    local ceiling = tops[0] - (LINE_H + 2) * 2
+    local LG   = PhaseStrip.LEGEND
+    local ll   = PhaseStrip.legend_layout(rows, w)
+    local ly   = st.legend_bottom - ll.h
     local drawn = 0
-    for _, r in ipairs(rows) do
-      local y = ly + drawn * LINE_H
-      if y + LINE_H > ceiling then break end
-      if (SW + 3 + #r.key * CHAR_W) <= w then
-        if r.key == "free" then
+
+    if #ll.items > 0 and ly - LG.pad >= 0 then
+      -- One plate behind the whole key rather than one per row: the rows are a
+      -- single object and reading them as one is the point of the wrap.
+      box(margin - LG.pad, ly - LG.pad,
+          margin + ll.w + LG.pad, ly + ll.h + LG.pad, COL.plate)
+      for _, it in ipairs(ll.items) do
+        local sx0, sy0 = margin + it.sx0, ly + it.sy0
+        local sx1, sy1 = margin + it.sx1, ly + it.sy1
+        if it.key == "free" then
           -- THE SAME CALL THE MARKER ITSELF USES, deliberately. The marker is
           -- drawn with the literal "green" rather than COL.act, so a swatch
           -- filled from COL.act would be a legend showing a colour the strip
           -- never draws -- the exact failure a legend exists to prevent.
-          pcall(gui.hiresline, margin + 2, y + 1, margin + 2, y + LINE_H - 2,
-                "green", 2)
+          pcall(gui.hiresline, sx0 + 2, sy0, sx0 + 2, sy1, "green", 2)
+        elseif it.key == "skipped" then
+          -- Skip shading is an OVERLAY at alpha 0x70, never a bar of its own,
+          -- so the swatch is the same two layers the strip draws: the track,
+          -- then the banding over it. Filling the swatch with COL.skip alone
+          -- would show a colour that appears nowhere.
+          box(sx0, sy0, sx1, sy1, COL.track)
+          box(sx0, sy0, sx1, sy1, it.col)
         else
-          box(margin, y + 2, margin + SW, y + LINE_H - 2, r.col)
+          box(sx0, sy0, sx1, sy1, it.col)
         end
-        pcall(gui.hirestext, margin + SW + 3, y, r.key, "white")
+        pcall(gui.hirestext, margin + it.text_x, ly + it.text_y, it.key, "white")
         drawn = drawn + 1
       end
     end
@@ -979,7 +1257,9 @@ function PhaseStrip.draw()
     -- differing is the bounded-view case, and a legend that silently drops
     -- entries reads as a complete key.
     PhaseStrip.last_legend = { rows = #rows, drawn = drawn,
-                               x = margin, y = ly }
+                               x = margin, y = ly,
+                               w = ll.w, h = ll.h,
+                               wrapped = ll.rows, dropped = ll.dropped }
   else
     PhaseStrip.last_legend = nil
   end
@@ -1003,9 +1283,9 @@ function PhaseStrip.draw()
     PhaseStrip.advantage_field(PhaseFeed.advantage, PhaseFeed.last_exchange, 1)
   if adv_txt then
     -- Above P1's own label line, and only if the surface actually has the room
-    -- above it -- the overlay was measured at 131x76 on the headless rig, where
-    -- two label lines plus two blocks is most of the height there is.
-    local ay = tops[0] - (LINE_H + 2) * 2
+    -- above it -- on the 131x76 headless rig three 26px text lines plus two
+    -- blocks is more height than exists, and `stack` says so via `overflow`.
+    local ay = st.adv_y
     if ay >= 0 and fits(adv_txt, w) then
       -- THE SIGN IS P1'S, so the colour has to be too. Colouring from the
       -- attacker-oriented figure would paint "P1 -5" green whenever P2 was the
@@ -1017,7 +1297,7 @@ function PhaseStrip.draw()
       -- the hazard this whole field is built around.
       local col = adv_stale and "white"
                   or (((mine and mine.frames) or 0) >= 0 and "green" or "red")
-      pcall(gui.hirestext, margin, ay, adv_txt, col)
+      plate_text(margin, ay, adv_txt, col)
       PhaseStrip.last_advantage = { text = adv_txt, x = margin, y = ay,
                                     stale = adv_stale }
       drew = true

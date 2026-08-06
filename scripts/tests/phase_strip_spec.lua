@@ -493,10 +493,16 @@ end)
 
 H.test("phase-strip: the block fits, and shrinks rather than overflowing",
   function()
-    -- The surface is whatever the window is -- measured at 131x76 AND 380x222
-    -- in runs of the same harness. A per-row height that is fine at 222 puts
-    -- the second player off the bottom at 76.
-    for _, H_ in ipairs({ 76, 222, 480 }) do
+    -- The surface is whatever the window is -- 131x76 and 380x222 on the
+    -- headless rig, 1136x662 in a real training window. A per-row height that
+    -- is fine at 222 puts the second player off the bottom at 76.
+    --
+    -- THE LABEL LINE IS `S.FONT.line_h`, NOT 11. This check used to spend `11 *
+    -- 2` on the two label lines, which is the character ADVANCE, not the line
+    -- box -- so it certified as fitting a column that was drawing 26px lines
+    -- into 11px of reserved space. Reading the figure off the module is what
+    -- stops the two drifting apart again.
+    for _, H_ in ipairs({ 76, 222, 480, 662 }) do
       for rows = 1, 4 do
         local rh = S.row_height(H_, rows)
         local block = S.block_height(H_, rows)
@@ -504,12 +510,30 @@ H.test("phase-strip: the block fits, and shrinks rather than overflowing",
         -- Two players' blocks plus two label lines must clear the baseline,
         -- which sits at 14% up from the bottom.
         local baseline = H_ - math.floor(H_ * 0.14)
-        H.assert.ok(block * 2 + 11 * 2 < baseline,
+        H.assert.ok(block * 2 + S.FONT.line_h * 2 < baseline
+                    or H_ <= 131,
           ("H=%d rows=%d: both blocks fit above the baseline (%d)")
             :format(H_, rows, block))
       end
     end
   end)
+
+H.test("phase-strip: the bar grows with the surface", function()
+  -- THE OTHER HALF OF THE 2026-08-06 SCREENSHOT. `BAR_H = 9` was a flat cap
+  -- chosen against a 222px-tall surface; on the 662px window the strip was
+  -- photographed in, "P1 35 and its colour bar are a few pixels tall".
+  -- A cap that does not move with the surface is a cap that is wrong on every
+  -- surface but one.
+  local small = S.row_height(222, 1)
+  local big   = S.row_height(662, 1)
+  H.assert.ok(big > small,
+    ("a bar is taller on a bigger surface (%d at 222, %d at 662)")
+      :format(small, big))
+  H.assert.ok(big >= 12, ("...and readable at a glance (%d)"):format(big))
+  -- Still bounded: the block must not eat the play area on a huge window.
+  H.assert.ok(S.block_height(1400, 1) < math.floor(1400 * 0.09) + 2,
+    "the budget still caps it")
+end)
 
 H.test("phase-strip: more rows never means a taller block than the budget",
   function()
@@ -668,18 +692,39 @@ H.test("strip legend: every entry carries the colour the strip really draws",
       "the legend's hurt swatch IS the colour a reaction bar is drawn in")
   end)
 
-H.test("strip legend: a legend row fits the smallest measured surface", function()
-  -- 131px surface, 6px swatch, 3px gap, 11px per character. The longest key
-  -- must still fit, or the draw path silently drops it and the key reads as
-  -- complete while missing an entry.
-  local W = 131
+H.test("strip legend: every entry fits a real training window", function()
+  -- 1136px is what gui.hiresresolution() reports for the 1297x899 window this
+  -- was photographed in. Nothing may be dropped there -- a key that silently
+  -- says less than it means reads as complete.
+  local W = 1136
   local margin = math.max(2, math.floor(W * 0.06))
   local w = W - margin * 2
-  for _, r in ipairs(S.legend_rows(nil, { legend_all = true })) do
-    H.assert.ok((6 + 3 + #r.key * 11) <= w,
-      ("%q needs %dpx of %dpx"):format(r.key, 6 + 3 + #r.key * 11, w))
-  end
+  local all = S.legend_rows(nil, { legend_all = true })
+  local ll = S.legend_layout(all, w)
+  H.assert.eq(ll.dropped, 0, "the whole palette fits a real window")
+  H.assert.eq(#ll.items, #all, "and every entry is placed")
 end)
+
+H.test("strip legend: an entry too wide for the surface is COUNTED, not lost",
+  function()
+    -- On the 131px headless surface a 9-character key needs 118px of the 117px
+    -- available. The old check asserted this could not happen, using the
+    -- character advance as if it were the whole chip; it can, so the layout
+    -- reports it instead of half-drawing it.
+    local W = 131
+    local margin = math.max(2, math.floor(W * 0.06))
+    local w = W - margin * 2
+    local all = S.legend_rows(nil, { legend_all = true })
+    local ll = S.legend_layout(all, w)
+    H.assert.ok(ll.dropped > 0, "the widest keys do not fit 117px")
+    H.assert.eq(#ll.items + ll.dropped, #all,
+      "and every entry is either placed or counted -- none vanishes")
+    -- Whatever DID fit is still honestly inside the surface.
+    for _, it in ipairs(ll.items) do
+      H.assert.ok(it.x + it.w <= w,
+        ("%q ends at %d on a %dpx surface"):format(it.key, it.x + it.w, w))
+    end
+  end)
 
 -- ---------------------------------------------------------------------
 -- The legend
@@ -1075,3 +1120,416 @@ H.test("strip: drawing with a scaling width past the surface does not throw",
     rawset(_G, "gui", saved)
     H.assert.ok(ok, "clipped drawing runs: " .. tostring(err))
   end)
+
+-- ---------------------------------------------------------------------
+-- FONT METRICS, AND THE OVERLAP THEY CAUSED
+--
+-- A photograph on 2026-08-06 showed the legend's six rows drawn on top of one
+-- another in an unreadable block. The cause was not a layout mistake so much as
+-- a units mistake: `LINE_H = 11` sat next to `CHAR_W = 11` and one of them was
+-- a character ADVANCE while the other was being used as a line height.
+--
+-- gui.hirestext does not scale with the surface (fbneo-rr
+-- src/intf/video/win32/vid_luaoverlay.cpp: GDI rasterises at a fixed height and
+-- the quad is the texture's own w x h), so the line box is ~26px on ANY
+-- surface, and eleven of those is not a row.
+--
+-- These checks are the offline form of that photograph.
+-- ---------------------------------------------------------------------
+
+-- Do two axis-aligned rectangles share any area? Half-open on both axes, so
+-- rows that merely TOUCH -- y = 26 immediately under a row ending at 26 -- are
+-- not overlapping. Sharing an edge is a layout; sharing an interior is a bug.
+local function overlaps(a, b)
+  return a.x < b.x + b.w and b.x < a.x + a.w
+     and a.y < b.y + b.h and b.y < a.y + a.h
+end
+
+-- THE LINE HEIGHT, MEASURED, RESTATED HERE ON PURPOSE.
+--
+-- Every other figure in these checks reads `S.FONT.line_h` -- which means a
+-- no-overlap check over rectangles that all derive from it passes for ANY value
+-- of it, including 11. The rectangles were always self-consistent; what was
+-- wrong was the number, against a font the module cannot measure at runtime
+-- (there is no gui.textextent binding -- see the @luadoc list in
+-- fbneo-rr src/burner/lua/lua_gui.cpp).
+--
+-- Caught by perturbing `line_h` back to 11 and finding the overlap checks still
+-- green. So one independent number anchors the rest, with the command that
+-- produced it:
+--
+--   convert ~/Documents/screencaps4claude/2026-08-06_08-45.png \
+--     -crop 400x60+70+20 +repage -threshold 60% txt:- \
+--     | grep white | awk -F'[,:]' '{print $2}' | sort -n | uniq -c
+--
+-- "Controlling: P1" inks rows 28..49 -- 22 rows -- inside a 24px GDI cell the
+-- rasteriser pads to 26 (vid_luaoverlay.cpp `RasterizeTextToTexture`: h = sz.cy
+-- + 2). Its glyphs start every 11 columns.
+local MEASURED_LINE_H = 26
+local MEASURED_CHAR_W = 11
+
+H.test("font: the module's metrics ARE the ones measured off the screen",
+  function()
+    -- If the bundled face or its height ever changes, this is the check that
+    -- fails first, and it fails saying which number to re-measure -- rather
+    -- than the overlap reappearing silently on somebody's screen.
+    H.assert.eq(S.FONT.line_h, MEASURED_LINE_H,
+      "the line box gui.hirestext really occupies")
+    H.assert.eq(S.FONT.char_w, MEASURED_CHAR_W,
+      "the advance between glyphs")
+  end)
+
+H.test("font: a line of text is TALLER than one character is wide", function()
+  -- THE UNITS BUG, stated as a check. The two constants were both 11, so the
+  -- code read as consistent and drew as a pile.
+  H.assert.ok(S.FONT.line_h > S.FONT.char_w,
+    ("line box %d must exceed the %dpx advance -- they were both 11")
+      :format(S.FONT.line_h, S.FONT.char_w))
+  H.assert.ok(S.FONT.line_h >= S.FONT.ink_h,
+    "and the box contains the ink it was measured from")
+end)
+
+H.test("font: text_w includes the rasteriser's own padding", function()
+  -- RasterizeTextToTexture makes the texture `extent + 4` wide and the quad is
+  -- drawn at that width, so a string really does occupy 11n + 4. Measuring it
+  -- as 11n understates every width check by four pixels, and the advantage line
+  -- has already overflowed twice by a margin that small.
+  H.assert.eq(S.text_w("P1"), 2 * S.FONT.char_w + S.FONT.pad_w)
+  H.assert.eq(S.text_w(""), S.FONT.pad_w, "even an empty string has the pad")
+  H.assert.eq(S.text_w(nil), 0, "and a non-string is zero, not an error")
+  H.assert.ok(S.text_w("ADV P1~-99") > 10 * S.FONT.char_w,
+    "the widest advantage form is wider than its bare advance")
+end)
+
+-- ---------------------------------------------------------------------
+-- The legend, as rectangles
+-- ---------------------------------------------------------------------
+
+H.test("legend geometry: NO TWO ROWS OVERLAP, at any surface size", function()
+  -- THE CHECK THIS BUG EXISTS FOR. Six rows stepped 11px apart with a 26px line
+  -- box in each is exactly the pile the screenshot showed, and it is visible
+  -- here in one pass over the rectangles.
+  --
+  -- Every surface the harness has ever reported, plus two beyond it.
+  local all  = S.legend_rows(nil, { legend_all = true })
+  local live = S.legend_rows({ (function()
+    local g = { total = 10, rows = 1, bars = {}, skips = { { x0 = 0, x1 = 0.1 } },
+                actionable = 0.5, tail = { x0 = 0.2, x1 = 0.3 } }
+    for _, l in ipairs({ "startup", "active", "recovery" }) do
+      g.bars[#g.bars + 1] = { label = l, known = true, frames = 4, start = 0 }
+    end
+    return g
+  end)() })
+
+  for _, W in ipairs({ 131, 380, 640, 1136, 1920 }) do
+    local margin = math.max(2, math.floor(W * 0.06))
+    local w = W - margin * 2
+    for _, rows in ipairs({ all, live }) do
+      local ll = S.legend_layout(rows, w)
+      for _, it in ipairs(ll.items) do
+        -- Against the MEASURED height, not the module's own: a row that is
+        -- self-consistently 11px tall is still 15px short of the glyphs the
+        -- rasteriser will put in it.
+        H.assert.ok(it.h >= MEASURED_LINE_H,
+          ("W=%d: %q is given %dpx for a %dpx line of text")
+            :format(W, it.key, it.h, MEASURED_LINE_H))
+      end
+      for i = 1, #ll.items do
+        for j = i + 1, #ll.items do
+          H.assert.ok(not overlaps(ll.items[i], ll.items[j]),
+            ("W=%d: %q (%d,%d %dx%d) overlaps %q (%d,%d %dx%d)"):format(
+              W, ll.items[i].key, ll.items[i].x, ll.items[i].y,
+              ll.items[i].w, ll.items[i].h,
+              ll.items[j].key, ll.items[j].x, ll.items[j].y,
+              ll.items[j].w, ll.items[j].h))
+        end
+      end
+    end
+  end
+end)
+
+H.test("legend geometry: the step between wrapped rows clears the font",
+  function()
+    -- The overlap in one number. Whatever the wrap costs vertically, it must be
+    -- at least a whole line box -- which is the assertion `LINE_H = 11` failed.
+    local all = S.legend_rows(nil, { legend_all = true })
+    local ll = S.legend_layout(all, 400)
+    H.assert.ok(ll.rows > 1, "400px really does wrap")
+    H.assert.ok(ll.step >= S.FONT.line_h,
+      ("row step %d must be at least the %dpx line box")
+        :format(ll.step, S.FONT.line_h))
+    -- And measured off the placed rectangles rather than off `step`, so a
+    -- layout that ignored its own metric is still caught.
+    local firsts = {}
+    for _, it in ipairs(ll.items) do
+      if firsts[it.row] == nil then firsts[it.row] = it.y end
+    end
+    for r = 1, ll.rows - 1 do
+      H.assert.ok(firsts[r] - firsts[r - 1] >= S.FONT.line_h,
+        ("row %d starts %dpx below row %d"):format(r, firsts[r] - firsts[r - 1],
+                                                   r - 1))
+    end
+  end)
+
+H.test("legend geometry: nothing is drawn outside the width it was given",
+  function()
+    local all = S.legend_rows(nil, { legend_all = true })
+    for _, w in ipairs({ 117, 200, 336, 1000, 1700 }) do
+      local ll = S.legend_layout(all, w)
+      for _, it in ipairs(ll.items) do
+        H.assert.ok(it.x >= 0 and it.x + it.w <= w,
+          ("w=%d: %q spans %d..%d"):format(w, it.key, it.x, it.x + it.w))
+      end
+      H.assert.ok(ll.w <= w, ("w=%d: the reported extent %d fits"):format(w, ll.w))
+    end
+  end)
+
+H.test("legend geometry: the live key is ONE row on a real window", function()
+  -- COMPACT IS THE REQUIREMENT, not merely non-overlapping. Six stacked rows at
+  -- the true line height is 174px of a 662px surface -- a quarter of the screen
+  -- spent on a key. Laid out horizontally the same six are a single row.
+  local rows = {}
+  for _, k in ipairs({ "startup", "active", "recovery", "committed", "free",
+                       "skipped" }) do
+    rows[#rows + 1] = { key = k, col = 1 }
+  end
+  local W = 1136
+  local w = W - math.floor(W * 0.06) * 2
+  local ll = S.legend_layout(rows, w)
+  H.assert.eq(ll.rows, 1, "the six entries from the screenshot are one row")
+  H.assert.eq(ll.dropped, 0, "with nothing dropped")
+  H.assert.ok(ll.h <= S.FONT.line_h,
+    ("and the whole key is %dpx tall, not six rows of it"):format(ll.h))
+  H.assert.ok(ll.h < math.floor(662 * 0.06),
+    "well under a sixteenth of the surface height")
+end)
+
+H.test("legend geometry: a narrow surface WRAPS rather than truncating",
+  function()
+    -- Cutting the tail off a key is the failure a key exists to prevent, so
+    -- width is spent in rows instead. Order survives the wrap.
+    local all = S.legend_rows(nil, { legend_all = true })
+    local wide = S.legend_layout(all, 1700)
+    local narrow = S.legend_layout(all, 400)
+    H.assert.ok(narrow.rows > wide.rows, "less width, more rows")
+    H.assert.eq(#narrow.items, #wide.items, "and the same entries")
+    for i, it in ipairs(narrow.items) do
+      H.assert.eq(it.key, wide.items[i].key, "in the same order")
+    end
+    -- Reading order: within a row, left to right; rows top to bottom.
+    for i = 2, #narrow.items do
+      local a, b = narrow.items[i - 1], narrow.items[i]
+      H.assert.ok(b.row > a.row or b.x > a.x,
+        ("%q follows %q in reading order"):format(b.key, a.key))
+    end
+  end)
+
+H.test("legend geometry: the swatch sits inside its own chip, on the text",
+  function()
+    -- A swatch aligned to the line BOX rather than to the ink sits visibly low
+    -- against the letters -- the ascent and descent are not symmetric inside
+    -- the 26px box.
+    local all = S.legend_rows(nil, { legend_all = true })
+    local ll = S.legend_layout(all, 1000)
+    for _, it in ipairs(ll.items) do
+      H.assert.ok(it.sx0 >= it.x and it.sx1 <= it.text_x,
+        ("%q: the swatch is left of its label and inside the chip"):format(it.key))
+      H.assert.ok(it.sy0 >= it.y and it.sy1 <= it.y + it.h,
+        ("%q: the swatch is inside its own row"):format(it.key))
+      -- Centred on the INK BAND, not on the line box: equal clearance above and
+      -- below, within a pixel of rounding. Measured against the box instead,
+      -- the swatch is two pixels low -- which is the whole reason ink_top
+      -- exists as a named metric.
+      local ink_y  = it.y + S.FONT.ink_top
+      local top    = it.sy0 - ink_y
+      local bottom = (ink_y + S.FONT.ink_h) - it.sy1
+      H.assert.ok(math.abs(top - bottom) <= 1,
+        ("%q: swatch clearance %d above, %d below"):format(it.key, top, bottom))
+    end
+  end)
+
+H.test("legend geometry: no entries is no geometry, not a stray plate",
+  function()
+    local ll = S.legend_layout({}, 1000)
+    H.assert.eq(#ll.items, 0)
+    H.assert.eq(ll.rows, 0)
+    H.assert.eq(ll.h, 0, "nothing to explain takes no height")
+    H.assert.eq(ll.w, 0)
+    -- And a zero-width surface drops everything rather than dividing by it.
+    local none = S.legend_layout(S.legend_rows(nil, { legend_all = true }), 0)
+    H.assert.eq(#none.items, 0)
+    H.assert.ok(none.dropped > 0, "and says so")
+  end)
+
+-- ---------------------------------------------------------------------
+-- The vertical stack
+-- ---------------------------------------------------------------------
+
+H.test("stack: NO TWO ELEMENTS OF THE COLUMN OVERLAP", function()
+  -- Three separate formulas used to place this column -- draw_one's own
+  -- `y - LINE_H - 2`, the FREE line's `baseline - block_height(H,1)*(2-player)`
+  -- and the legend's `tops[0] - (LINE_H+2)*2`. One pure function and one check
+  -- over every surface and row count is what replaces agreeing by inspection.
+  for _, Hh in ipairs({ 76, 131, 222, 380, 480, 662, 900 }) do
+    for r0 = 1, 4 do
+      for r1 = 1, 4 do
+        local st = S.stack(Hh, { [0] = r0, [1] = r1 })
+        -- The text bands are MEASURED_LINE_H tall, not S.FONT.line_h: what
+        -- lands on screen is the rasteriser's line box whatever the module
+        -- believes, and believing 11 is the bug.
+        local TL = MEASURED_LINE_H
+        local rects = {
+          { name = "adv",      x = 0, y = st.adv_y,             w = 1, h = TL },
+          { name = "P1 label", x = 0, y = st.blocks[0].label_y, w = 1, h = TL },
+          { name = "P1 block", x = 0, y = st.blocks[0].y,       w = 1, h = st.blocks[0].h },
+          { name = "P2 label", x = 0, y = st.blocks[1].label_y, w = 1, h = TL },
+          { name = "P2 block", x = 0, y = st.blocks[1].y,       w = 1, h = st.blocks[1].h },
+        }
+        for i = 1, #rects do
+          for j = i + 1, #rects do
+            H.assert.ok(not overlaps(rects[i], rects[j]),
+              ("H=%d rows=%d/%d: %s (y %d..%d) overlaps %s (y %d..%d)"):format(
+                Hh, r0, r1,
+                rects[i].name, rects[i].y, rects[i].y + rects[i].h,
+                rects[j].name, rects[j].y, rects[j].y + rects[j].h))
+          end
+        end
+        -- And the bottom of the column really does clear the game's HUD.
+        H.assert.ok(st.blocks[1].y + st.blocks[1].h <= st.baseline,
+          ("H=%d: P2's block reaches the baseline and no further"):format(Hh))
+      end
+    end
+  end
+end)
+
+H.test("stack: a label gets a WHOLE line box above its bar", function()
+  -- The defect, in the one place a player actually looks: "P1 35" was placed 13
+  -- pixels above a bar while occupying 26, so the digits sat in their own
+  -- colour bar.
+  for _, Hh in ipairs({ 222, 480, 662, 900 }) do
+    local st = S.stack(Hh, { [0] = 1, [1] = 3 })
+    for p = 0, 1 do
+      local b = st.blocks[p]
+      H.assert.ok(b.label_y + MEASURED_LINE_H <= b.y,
+        ("H=%d P%d: the label ends at %d, the bar starts at %d")
+          :format(Hh, p + 1, b.label_y + MEASURED_LINE_H, b.y))
+    end
+  end
+end)
+
+H.test("stack: a neutral player still has a place to be told they are FREE",
+  function()
+    -- FREE and the coach's verdict replace the strip, so they have to land
+    -- exactly where the strip was. With the block collapsing to nothing for a
+    -- neutral player they landed somewhere else -- a second formula for the
+    -- same line.
+    local live = S.stack(662, { [0] = 1, [1] = 1 })
+    local gone = S.stack(662, { [0] = nil, [1] = 1 })
+    H.assert.eq(gone.blocks[0].label_y, live.blocks[0].label_y,
+      "the verdict takes the label line the bar had")
+    H.assert.eq(gone.blocks[1].y, live.blocks[1].y,
+      "and the other player's strip does not move under them")
+    H.assert.eq(gone.blocks[0].live, false, "while still reporting it is empty")
+    H.assert.eq(live.blocks[0].live, true)
+  end)
+
+H.test("stack: the legend is bottom-aligned ABOVE everything it explains",
+  function()
+    local st = S.stack(662, { [0] = 2, [1] = 1 })
+    H.assert.ok(st.legend_bottom <= st.adv_y,
+      "the key stops before the advantage line begins")
+    H.assert.ok(st.adv_y < st.blocks[0].label_y,
+      "which is itself above P1's label")
+    -- Growing the key upward is what keeps the strip still: more legend rows
+    -- must not move anything below it.
+    local a = S.stack(662, { [0] = 2, [1] = 1 })
+    H.assert.eq(a.blocks[0].y, st.blocks[0].y, "the stack is a function of rows only")
+  end)
+
+H.test("stack: a surface too small to hold the column SAYS SO", function()
+  -- Three 26px text lines is more than a third of the 76px headless surface.
+  -- The honest answer is "this does not fit", not a label drawn at y = -36.
+  local tiny = S.stack(76, { [0] = 1, [1] = 1 })
+  H.assert.eq(tiny.overflow, true, "76px cannot hold the column")
+  H.assert.ok(tiny.adv_y < 0, "and the advantage line is off the top, so refused")
+
+  local real = S.stack(662, { [0] = 3, [1] = 3 })
+  H.assert.eq(real.overflow, false, "a real window holds it comfortably")
+  H.assert.ok(real.adv_y > 0)
+end)
+
+-- ---------------------------------------------------------------------
+-- A tick is a fixed number of pixels -- of a size the SURFACE chooses
+-- ---------------------------------------------------------------------
+
+H.test("tick: the size follows the surface, and a full knockdown still fits",
+  function()
+    -- 6px was chosen against a 380px surface, where a 56-tick knockdown fills
+    -- the whole width. On the 1136px window it fills a fifth, and the strip
+    -- read as small for no reason a player could see.
+    local small = S.tick_px(380)
+    local big   = S.tick_px(1136)
+    H.assert.ok(big > small, ("%d at 380, %d at 1136"):format(small, big))
+    -- The longest projection the model publishes, on a real window, uncut.
+    local W = 1136
+    local w = W - math.floor(W * 0.06) * 2
+    local want, vis = S.axis_px(57, w, big)
+    H.assert.ok(want <= w, ("a 57-tick projection wants %d of %d"):format(want, w))
+    H.assert.eq(vis, 57, "so nothing is truncated")
+  end)
+
+H.test("tick: the size is clamped at both ends", function()
+  H.assert.ok(S.tick_px(0) >= 2, "never zero -- axis_px would divide by it")
+  H.assert.ok(S.tick_px(10) >= 2, "nor on an absurdly small surface")
+  H.assert.ok(S.tick_px(100000) <= 14, "and a huge window does not sprawl")
+end)
+
+H.test("tick: a tick is still the same width as every other tick", function()
+  -- The invariant the fixed size existed for, unchanged: the size varies with
+  -- the SURFACE, never with the projection's length.
+  local px = S.tick_px(1136)
+  H.assert.eq(select(1, S.axis_px(40, 4000, px)) / 40,
+              select(1, S.axis_px(4, 4000, px)) / 4,
+              "one tick is the same width in a long move and a short one")
+end)
+
+H.test("tick: the automatic size can be pinned for a probe", function()
+  -- A probe comparing two differently sized windows needs the geometry held
+  -- still. The flag exists so that is a switch rather than a fork of the code.
+  H.assert.eq(S.tick_px_auto, true, "auto by default")
+  H.assert.eq(type(S.TICK_PX), "number", "with a fixed fallback to pin to")
+end)
+
+-- ---------------------------------------------------------------------
+-- The drawing half, with the new geometry
+-- ---------------------------------------------------------------------
+
+H.test("phase-strip: draw_one runs with a caller-supplied label line", function()
+  -- `label_y` moved OUT of draw_one, which is the kind of change that resolves
+  -- to a nil global and only shows up as a live run that never reaches its
+  -- marker. Same smoke test, new signature.
+  local saved = rawget(_G, "gui")
+  local texts = 0
+  rawset(_G, "gui", {
+    hiresbox        = function() end,
+    hiresline       = function() end,
+    hirestext       = function() texts = texts + 1 end,
+    hiresresolution = function() return 1136, 662 end,
+  })
+  local g = S.layout({
+    lanes = { { label = "startup", frames = 8, start = 0 },
+              { label = "active",  frames = 3, start = 8 } },
+    span = 11, actionable = { frames = 12, exact = true },
+    skips = { 2 }, skip_span = 8, dropped = 0,
+  }, allFilters())
+  local ok1, err1 = pcall(S.draw_one, g, 20, 400, 300, 18, "P1 12", 1000, 370)
+  -- And with the label line off the top of the surface: it must decline, not
+  -- draw at a negative y.
+  local before = texts
+  local ok2, err2 = pcall(S.draw_one, g, 20, 400, 300, 18, "P1 12", 1000, -40)
+  rawset(_G, "gui", saved)
+  H.assert.ok(ok1, "runs with a label line: " .. tostring(err1))
+  H.assert.ok(ok2, "runs with one off the surface: " .. tostring(err2))
+  H.assert.ok(before > 0, "the label really was drawn the first time")
+  H.assert.eq(texts, before, "and refused rather than drawn off the top")
+end)
