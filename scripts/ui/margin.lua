@@ -27,7 +27,7 @@ local MarginLayout = require('scripts.ui.margin-layout')
 
 local Margin = {}
 
--- The legend's current rows, as PhaseStrip.legend_held_rows() returns them:
+-- The legend's current rows, as PhaseStrip.legend_entries() returns them:
 -- an ordered array of { key = string, col = colour }. Held here rather than
 -- read out of phase-strip, so the strip pushes and this module never has to
 -- know when the strip recomputes.
@@ -127,11 +127,24 @@ function Margin.tick(options)
   -- first frame is a column slightly too WIDE rather than one too narrow.
   local viewer_mode = geom and geom.viewer_mode or nil
 
+  -- NO TITLE LINE, and that is what pays for the permanent legend.
+  --
+  -- The band used to draw "phase" above the chips, costing a full line box
+  -- plus padding (18 + 8 = 26px of band height). With a DERIVED legend of
+  -- three or four chips that was affordable; with the permanent 16-chip key it
+  -- is not, because on a window narrower than 1138px the chips wrap to two
+  -- rows and 26px is exactly what the second row needs.
+  --
+  -- Dropping it is not a trade, it is a redundancy removed: a key that lists
+  -- every phase by name does not need a heading telling you it is about
+  -- phases. `[MEASURED 2026-08-06]` at the pinned 18px metrics the 16 chips
+  -- need 1138px for one row; one row is 22px and two are 47px, and the band's
+  -- own floor (MarginLayout.DEFAULT_BAND_PX) is 52 -- so BOTH cases sit inside
+  -- the height the band already had. The band does not grow, which matters
+  -- because the band's height comes out of the game's.
   local chips = Margin.legend_chips(legend_rows)
   local band_wants = {}
   local need = MarginLayout.chips_height_for(band_w, chips)
-  -- The title line the band draws above the chips.
-  need = need + MarginLayout.METRICS.text_line_h_px + 8
   band_wants.top, band_wants.bottom = need, need
 
   local cfg = MarginLayout.resolve(options, band_wants, viewer_mode)
@@ -154,7 +167,10 @@ function Margin.tick(options)
 
   local lr = legend_region(cfg)
   if lr and not cfg.conflicts[lr] then
-    margin.publish{ region = lr, title = "phase", chips = chips }
+    -- No title: see the band_wants note above. The C++ side draws a heading
+    -- only when title[0] is non-empty, so "" is "no heading" rather than an
+    -- empty line reserved for one.
+    margin.publish{ region = lr, title = "", chips = chips }
   end
 
   return cfg

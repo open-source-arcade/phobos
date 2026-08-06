@@ -608,7 +608,7 @@ Three things bite, and all three present identically as a silent hang:
    `scripts.app` instead, which does the same wiring and returns; call
    `app.run()` last, or `app.step()` to drive frames yourself.
 2. The stack reads assets **relative to cwd**, and FBNeo chdir()s to the
-   script's own directory. `inputHistory.lua` does
+   script's own directory. `legacy/vsavscriptv2.lua` does
    `gd.createFromPng("images/1_dir.png")`, which resolves only from `scripts/`.
    **This is why the five `playground_*.lua`, `alloc_profile_run.lua`,
    `hitbox_sync_run.lua` and `hitbox_fingerprint.lua` stayed at `scripts/` root

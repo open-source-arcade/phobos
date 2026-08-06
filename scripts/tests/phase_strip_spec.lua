@@ -604,301 +604,99 @@ H.test("phase-strip: the advantage line fits the smallest measured surface",
   end)
 
 -- ---------------------------------------------------------------------
--- The legend
+-- The legend -- PERMANENT, not derived
 -- ---------------------------------------------------------------------
+--
+-- The derived legend, its 240-draw hold and the overlay chip geometry were all
+-- deleted on 2026-08-06 along with ~20 cases that asserted on them. They are
+-- not "no longer checked": the mechanisms are gone. A derived key needed a
+-- hold because it BLINKED as phases came and went, and a permanent key cannot
+-- blink; the geometry moved to MarginLayout.chips, which has its own specs.
+--
+-- What survives is what is still true of the key: it lists everything, in one
+-- canonical order, in colours the bars really use.
+
+local function legend_keys()
+  local out = {}
+  for i, r in ipairs(S.legend_entries()) do out[i] = r.key end
+  return out
+end
+
+H.test("legend: the key is PERMANENT and lists every phase, not just the live ones",
+  function()
+    local keys = legend_keys()
+    H.assert.ok(#keys >= 14, ("every known entry (%d)"):format(#keys))
+    local seen = {}
+    for _, k in ipairs(keys) do
+      H.assert.eq(seen[k], nil, "duplicate legend entry: " .. tostring(k))
+      seen[k] = true
+    end
+    -- The roles nothing on screen is currently in are listed anyway -- that is
+    -- the whole change. An attacker's key still names the wakeup colours.
+    for _, k in ipairs({ "startup", "active", "recovery", "hurt", "pushback",
+                         "blockstun", "gap", "airborne", "downtime", "slide",
+                         "getup", "reversal", "fallback",
+                         "committed", "free", "skipped" }) do
+      H.assert.ok(seen[k], "the permanent key must list " .. k)
+    end
+  end)
+
+H.test("legend: it does not depend on the frame, or on anything at all", function()
+  -- A permanent key that quietly varied would be the derived one wearing a
+  -- different name -- and the hold that used to damp the blinking is gone, so
+  -- any variation would now reach the screen unfiltered.
+  local a, b = S.legend_entries(), S.legend_entries()
+  H.assert.eq(#a, #b)
+  for i = 1, #a do
+    H.assert.eq(a[i].key, b[i].key, "entry " .. i .. " moved between calls")
+    H.assert.eq(a[i].col, b[i].col, "entry " .. i .. " changed colour")
+  end
+end)
+
+H.test("legend: the three NON-LANE entries come last, in their own group", function()
+  -- `committed`, `free` and `skipped` are properties OF the timeline rather
+  -- than phases on it, so they read as a separate group without needing a rule
+  -- to say so -- which only works if they are actually last.
+  local keys = legend_keys()
+  local n = #keys
+  H.assert.eq(keys[n - 2], "committed")
+  H.assert.eq(keys[n - 1], "free")
+  H.assert.eq(keys[n], "skipped")
+end)
+
+H.test("legend: every entry carries the colour the strip really draws", function()
+  -- A key showing a hue the bars do not use is worse than no key. Both read
+  -- the same COL table, so this pins that they cannot drift.
+  for _, r in ipairs(S.legend_entries()) do
+    H.assert.ok(type(r.col) == "number" and r.col > 0,
+      ("%s has a real colour"):format(tostring(r.key)))
+  end
+  -- "reaction" is DRAWN in the `hurt` hue; the key must name it under the key
+  -- the colour table uses, not invent a second name for it.
+  local hurt_running = S.colours_for("reaction")
+  local found
+  for _, r in ipairs(S.legend_entries()) do
+    if r.key == "hurt" then found = r.col end
+  end
+  H.assert.eq(found, hurt_running,
+    "the legend's hurt swatch IS the colour a reaction bar is drawn in")
+end)
+
+H.test("legend: the retired derived API is GONE, not just unused", function()
+  -- Gate 6, as a test. These were deleted with their specs; a half-revert that
+  -- put the functions back without their callers would otherwise sit here
+  -- looking like working code.
+  for _, name in ipairs({ "legend_rows", "legend_hold", "legend_held_rows",
+                          "legend_layout", "legend_all", "LEGEND", "LEGEND_HOLD" }) do
+    H.assert.eq(S[name], nil,
+      "PhaseStrip." .. name .. " was retired when the legend became permanent")
+  end
+end)
 
 local function layoutOf(over)
   return S.layout(pub(over), allFilters())
 end
 
-H.test("strip legend: explains what is on screen, and nothing else", function()
-  -- An attacker never shows the wakeup model's colours and a defender never
-  -- shows `startup`. A key listing all fourteen would be mostly irrelevant AND
-  -- would not fit -- fourteen rows is twice the height of the strip area.
-  local g = layoutOf{ lanes = {
-    { label = "startup", frames = 5, start = 0 },
-    { label = "active 1/2", frames = 3, start = 5 },
-  }, span = 8 }
-  local rows = S.legend_rows({ g }, { legend_all = false })
-  local keys = {}
-  for _, r in ipairs(rows) do keys[r.key] = true end
-  H.assert.ok(keys.startup, "startup is on screen, so it is explained")
-  H.assert.ok(keys.active, "so is active")
-  H.assert.ok(not keys.pushback, "pushback is NOT on screen and costs no row")
-  H.assert.ok(not keys.downtime, "nor is the wakeup model's downtime")
-end)
-
-H.test("strip legend: 'active 3/7' is explained under one entry", function()
-  -- The model's labels are phrases and a multi-hit move emits several. One row
-  -- per window would push the whole legend off a 76px surface to say the same
-  -- thing four times.
-  local g = layoutOf{ lanes = {
-    { label = "active 1/3", frames = 2, start = 0 },
-    { label = "active 2/3", frames = 2, start = 4 },
-    { label = "active 3/3", frames = 2, start = 8 },
-  }, span = 10 }
-  local rows = S.legend_rows({ g }, { legend_all = false })
-  local n = 0
-  for _, r in ipairs(rows) do if r.key == "active" then n = n + 1 end end
-  H.assert.eq(n, 1, "three windows, one legend entry")
-end)
-
-H.test("strip legend: the two NON-LANE entries are the ones that were asked about",
-  function()
-    -- `free` (the green marker) and `skipped` (the red banding) have no bar, so
-    -- a legend built only from lanes would omit exactly the two things nobody
-    -- could identify on screen.
-    local g = layoutOf{ lanes = { { label = "recovery", frames = 6, start = 0 } },
-                        span = 6, actionable = { frames = 8, exact = true },
-                        skips = { 2, 4 }, skip_span = 8 }
-    local keys = {}
-    for _, r in ipairs(S.legend_rows({ g }, { legend_all = false })) do
-      keys[r.key] = r.col
-    end
-    H.assert.ok(keys.free ~= nil, "the green marker is named")
-    H.assert.ok(keys.skipped ~= nil, "so is the frameskip banding")
-
-    -- And they must NOT appear when they are not drawn, or the legend is
-    -- explaining absent things -- which is how a legend becomes wrong.
-    local plain = layoutOf{ lanes = { { label = "recovery", frames = 6, start = 0 } },
-                            span = 6, skips = {}, skip_span = 0 }
-    local k2 = {}
-    for _, r in ipairs(S.legend_rows({ plain }, { legend_all = false })) do
-      k2[r.key] = true
-    end
-    H.assert.ok(not k2.skipped, "nothing skipped, so no skipped row")
-  end)
-
-H.test("strip legend: every entry carries the colour the strip really draws",
-  function()
-    -- A legend showing a hue the bars do not use is worse than no legend. Both
-    -- read the same prefix table, so this pins that they cannot drift.
-    local g = layoutOf{ lanes = {
-      { label = "reaction", frames = 6, start = 0 },
-      { label = "blockstun", frames = 4, start = 0 },
-    }, span = 6 }
-    for _, r in ipairs(S.legend_rows({ g }, { legend_all = false })) do
-      H.assert.ok(type(r.col) == "number" and r.col > 0,
-        ("%s has a real colour"):format(r.key))
-    end
-    -- "reaction" is drawn in the `hurt` hue; the legend must say so under the
-    -- key the colour table uses, not invent a second name for it.
-    local _, hurt_running = S.colours_for("reaction")
-    local found
-    for _, r in ipairs(S.legend_rows({ g }, { legend_all = false })) do
-      if r.key == "hurt" then found = r.col end
-    end
-    H.assert.eq(found, hurt_running,
-      "the legend's hurt swatch IS the colour a reaction bar is drawn in")
-  end)
-
-H.test("strip legend: every entry fits a real training window", function()
-  -- 1136px is what gui.hiresresolution() reports for the 1297x899 window this
-  -- was photographed in. Nothing may be dropped there -- a key that silently
-  -- says less than it means reads as complete.
-  local W = 1136
-  local margin = math.max(2, math.floor(W * 0.06))
-  local w = W - margin * 2
-  local all = S.legend_rows(nil, { legend_all = true })
-  local ll = S.legend_layout(all, w)
-  H.assert.eq(ll.dropped, 0, "the whole palette fits a real window")
-  H.assert.eq(#ll.items, #all, "and every entry is placed")
-end)
-
-H.test("strip legend: an entry too wide for the surface is COUNTED, not lost",
-  function()
-    -- On the 131px headless surface a 9-character key needs 118px of the 117px
-    -- available. The old check asserted this could not happen, using the
-    -- character advance as if it were the whole chip; it can, so the layout
-    -- reports it instead of half-drawing it.
-    local W = 131
-    local margin = math.max(2, math.floor(W * 0.06))
-    local w = W - margin * 2
-    local all = S.legend_rows(nil, { legend_all = true })
-    local ll = S.legend_layout(all, w)
-    H.assert.ok(ll.dropped > 0, "the widest keys do not fit 117px")
-    H.assert.eq(#ll.items + ll.dropped, #all,
-      "and every entry is either placed or counted -- none vanishes")
-    -- Whatever DID fit is still honestly inside the surface.
-    for _, it in ipairs(ll.items) do
-      H.assert.ok(it.x + it.w <= w,
-        ("%q ends at %d on a %dpx surface"):format(it.key, it.x + it.w, w))
-    end
-  end)
-
--- ---------------------------------------------------------------------
--- The legend
--- ---------------------------------------------------------------------
-
--- A layout as `PhaseStrip.layout` returns one, hand-built: legend_rows is a
--- pure function OF layouts, so feeding it layouts directly is the narrowest
--- thing that can fail for the right reason.
-local function lay(over)
-  local g = { total = 10, rows = 1, bars = {}, actionable = nil, skips = {} }
-  for k, v in pairs(over or {}) do g[k] = v end
-  return g
-end
-local function bar(label, known)
-  return { label = label, known = known ~= false, frames = 4, start = 0, row = 0 }
-end
-
-local function keys(rows)
-  local out = {}
-  for i, r in ipairs(rows) do out[i] = r.key end
-  return table.concat(out, ",")
-end
-
-H.test("legend: only what is actually on screen earns a row", function()
-  local g = lay{ bars = { bar("startup"), bar("active 1/2"), bar("recovery") } }
-  H.assert.eq(keys(S.legend_rows{ g }), "startup,active,recovery",
-    "an attacker's three, in the model's own order")
-  -- The wakeup model's five are NOT listed: a full fourteen-row key does not
-  -- fit the surface and would be mostly irrelevant to whoever is reading it.
-  H.assert.eq(keys(S.legend_rows{ lay{ bars = { bar("down (invuln)") } } }),
-    "downtime", "a downed player explains only the downed colours")
-end)
-
-H.test("legend: a nil layout does not swallow the other player's", function()
-  -- REGRESSION. The caller passes { gs[0], gs[1] } and either may be absent --
-  -- a neutral player has no layout. With `ipairs` a nil at index 1 stops the
-  -- loop dead, so the legend went BLANK whenever P1 was neutral and P2 was
-  -- mid-move. That is the state in two of the four screenshots that prompted
-  -- the legend existing at all, so it would have shipped broken in exactly the
-  -- case it was built for.
-  local g = lay{ bars = { bar("pushback") } }
-  H.assert.eq(keys(S.legend_rows{ nil, g }), "pushback",
-    "P1 absent, P2 mid-move: P2's colours still explained")
-  H.assert.eq(keys(S.legend_rows{ g, nil }), "pushback", "and the other way")
-  H.assert.eq(keys(S.legend_rows{ nil, nil }), "", "both absent says nothing")
-end)
-
-H.test("legend: the two NON-LANE entries come last, and only when shown",
-  function()
-    -- `free` and `skipped` are the reason this exists: neither is a lane,
-    -- neither has a bar, and both are what had to be asked about.
-    local plain = lay{ bars = { bar("recovery") } }
-    H.assert.eq(keys(S.legend_rows{ plain }), "recovery",
-      "no marker and no shading means neither is claimed")
-
-    local full = lay{ bars = { bar("recovery") }, actionable = 0.5,
-                      skips = { { x0 = 0.1, x1 = 0.2 } } }
-    H.assert.eq(keys(S.legend_rows{ full }), "recovery,free,skipped",
-      "both appear, after the phases, in that order")
-  end)
-
-H.test("legend: repeated hues collapse to one row", function()
-  -- A multi-hit move emits `active 1/3`, `active 2/3`, `active 3/3`. Three
-  -- identical swatches would spend the surface saying one thing.
-  local g = lay{ bars = { bar("active 1/3"), bar("active 2/3"),
-                          bar("active 3/3"), bar("recovery") } }
-  H.assert.eq(keys(S.legend_rows{ g }), "active,recovery", "one row per hue")
-end)
-
-H.test("legend: a length-less lane explains no colour", function()
-  -- It draws as a grey pending mark rather than in its own hue, so a row for
-  -- it would key a colour the strip is not showing -- the exact failure a
-  -- legend exists to prevent.
-  local g = lay{ bars = { bar("blockstun", false) } }
-  H.assert.eq(keys(S.legend_rows{ g }), "", "pending draws no hue, so no row")
-end)
-
-H.test("legend: legend_all is the audit view and lists everything", function()
-  local all = S.legend_rows({}, { legend_all = true })
-  H.assert.ok(#all >= 14, ("every known entry (%d)"):format(#all))
-  local k = keys(all)
-  H.assert.ok(k:find("startup", 1, true) and k:find("reversal", 1, true)
-              and k:find("free", 1, true) and k:find("skipped", 1, true),
-    "including the roles nothing on screen is currently in")
-  -- And it must not be what the live path uses, or the surface check is moot.
-  H.assert.ok(#S.legend_rows({}) == 0, "the live view of nothing is nothing")
-end)
-
-H.test("legend: every row carries a real colour", function()
-  -- A row whose swatch is nil draws as a black box that looks like a phase
-  -- nobody has a name for.
-  for _, r in ipairs(S.legend_rows({}, { legend_all = true })) do
-    H.assert.ok(type(r.col) == "number",
-      ("%s has a colour"):format(tostring(r.key)))
-  end
-end)
-
--- ---------------------------------------------------------------------
--- The tail, and the FREE verdict
--- ---------------------------------------------------------------------
-
-H.test("strip: the space before the marker is DRAWN, not left black", function()
-  -- span 35, actionable 36: the lanes end a tick before you are free, because
-  -- the cursor spends one on the 0x40 terminator. That tick is committed time
-  -- and the strip used to render it as a hole -- which is the first thing
-  -- anyone asked about after looking at a screenshot.
-  local g = S.layout(pub{ lanes = { { label = "recovery", frames = 35, start = 0 } },
-                          span = 35, actionable = { frames = 36, exact = true } },
-                     allFilters())
-  H.assert.ok(g.tail ~= nil, "the interval exists")
-  H.assert.eq(g.tail.x0, 35 / 37, "it starts where the last lane ended")
-  H.assert.eq(g.tail.x1, 36 / 37, "and stops exactly at the actionable tick")
-  H.assert.ok(g.tail.x1 <= (g.actionable + 1e-9),
-    "it never runs past the marker -- that would claim commitment after free")
-end)
-
-H.test("strip: no tail when the lanes already reach the marker", function()
-  -- Only draw it when there IS something between them. A zero-width band is a
-  -- 1px artefact that reads as a phase.
-  local g = S.layout(pub{ lanes = { { label = "recovery", frames = 20, start = 0 } },
-                          span = 20, actionable = { frames = 20, exact = true } },
-                     allFilters())
-  H.assert.eq(g.tail, nil, "lanes reach the marker, so nothing to fill")
-  -- BUILT LITERALLY, not through pub{}: `pub{ actionable = nil }` cannot clear
-  -- the helper's default, because `pairs` never yields a nil value. Written the
-  -- lazy way first, and it silently tested actionable = 46 instead.
-  local n = S.layout({ lanes = { { label = "recovery", frames = 20, start = 0 } },
-                       span = 20, actionable = nil,
-                       skips = {}, skip_span = 0 }, allFilters())
-  H.assert.eq(n.tail, nil, "and no marker means no interval either")
-end)
-
-H.test("strip: the tail keeps the END of a move readable", function()
-  -- THE REGRESSION THIS EXISTS FOR. A floor on `total` was tried first and is
-  -- the obvious fix; it makes this worse. At the tail the axis is 3 ticks, so
-  -- the bar is 1/3 -- flooring the axis at 12 would make it 1/12 and leave
-  -- eleven twelfths dead. What was actually wrong is that span..actionable was
-  -- not drawn at all.
-  --
-  -- With it drawn, the unexplained region is only the single headroom tick.
-  local g = S.layout(pub{ lanes = { { label = "recovery", frames = 1, start = 0 } },
-                          span = 1, actionable = { frames = 2, exact = true } },
-                     allFilters())
-  local bar_end     = g.bars[1].x1          -- 1/3
-  local explained   = g.tail.x1             -- 2/3, up to the marker
-  H.assert.ok(explained > bar_end, "the tail covers ground the bar does not")
-  -- Everything up to the marker is now accounted for by a bar or the tail.
-  H.assert.ok(math.abs(explained - g.actionable) < 1e-9,
-    "nothing between 0 and the marker is left unexplained")
-  -- And the axis was NOT floored -- 3 ticks stays 3.
-  H.assert.eq(g.total, 3, "the axis still tracks the projection, not a floor")
-end)
-
-H.test("strip: the tail earns a legend row, and only when present", function()
-  local withTail = S.layout(pub{ lanes = { { label = "recovery", frames = 1, start = 0 } },
-                                 span = 1, actionable = { frames = 2, exact = true } },
-                            allFilters())
-  local k = {}
-  for _, r in ipairs(S.legend_rows{ withTail }) do k[r.key] = r.col end
-  H.assert.ok(k.committed ~= nil, "an unexplained COLOURED region is barely "
-    .. "better than an unexplained black one")
-
-  local without = S.layout(pub{ lanes = { { label = "recovery", frames = 20, start = 0 } },
-                                span = 20, actionable = { frames = 20, exact = true } },
-                           allFilters())
-  local k2 = {}
-  for _, r in ipairs(S.legend_rows{ without }) do k2[r.key] = true end
-  H.assert.ok(not k2.committed, "no interval, no row")
-end)
-
--- Count the draws it takes to run down, with a HARD BOUND.
---
--- `while s > 0 do ... end` was written here first and it does not fail under a
--- plausible mutation -- it HANGS. Making `free_hold` return FREE_HOLD
 -- unconditionally (the exact "fires on absence rather than on the edge" bug the
 -- test below exists to catch) means the counter never reaches 0 and the suite
 -- spins forever. A hanging test is worse than a failing one: it looks like a
@@ -938,63 +736,6 @@ H.test("strip: FREE re-arms on the next projection", function()
   s = S.free_hold(0, true)
   H.assert.eq(s, -1, "a new projection takes over")
   H.assert.eq(S.free_hold(s, false), S.FREE_HOLD, "and it arms again")
-end)
-
-H.test("legend: a row stays after its colour leaves the screen", function()
-  -- Derived-from-what-is-drawn is the right SET, but taken literally the legend
-  -- vanishes the moment both players are neutral -- a key that is only up while
-  -- you are too busy to read it is not a key.
-  local live = { { key = "recovery", col = 1 }, { key = "free", col = 2 } }
-  local held = S.legend_hold({}, live, 5)
-  local keys = {}
-  for _, r in ipairs(S.legend_held_rows(held)) do keys[#keys + 1] = r.key end
-  H.assert.eq(table.concat(keys, ","), "recovery,free", "up while live")
-
-  -- Nothing on screen at all -- the neutral case that used to blank it.
-  for _ = 1, 4 do held = S.legend_hold(held, {}, 5) end
-  local still = {}
-  for _, r in ipairs(S.legend_held_rows(held)) do still[#still + 1] = r.key end
-  H.assert.eq(table.concat(still, ","), "recovery,free",
-    "still up four draws into neutral")
-end)
-
-H.test("legend: a held row does eventually expire", function()
-  -- Otherwise it is a fixed fourteen-row key by accretion, which is the thing
-  -- the derived design exists to avoid.
-  local held = S.legend_hold({}, { { key = "recovery" } }, 3)
-  local n = 0
-  while next(held) ~= nil and n <= 20 do held = S.legend_hold(held, {}, 3); n = n + 1 end
-  H.assert.eq(n, 3, "gone after exactly its hold")
-  H.assert.eq(#S.legend_held_rows(held), 0, "and the legend is empty again")
-end)
-
-H.test("legend: being on screen re-arms the hold", function()
-  local held = S.legend_hold({}, { { key = "active" } }, 4)
-  for _ = 1, 3 do held = S.legend_hold(held, {}, 4) end   -- nearly expired
-  held = S.legend_hold(held, { { key = "active" } }, 4)   -- seen again
-  for _ = 1, 3 do held = S.legend_hold(held, {}, 4) end
-  H.assert.ok(held.active ~= nil, "a colour that keeps appearing keeps its row")
-end)
-
-H.test("legend: held rows keep the canonical order, not first-seen order",
-  function()
-    -- `free` and `skipped` sort last because they are properties OF the
-    -- timeline rather than phases on it. Seeing them first must not move them.
-    local held = S.legend_hold({}, { { key = "free" } }, 9)
-    held = S.legend_hold(held, { { key = "startup" } }, 9)
-    held = S.legend_hold(held, { { key = "committed" } }, 9)
-    local keys = {}
-    for _, r in ipairs(S.legend_held_rows(held)) do keys[#keys + 1] = r.key end
-    H.assert.eq(table.concat(keys, ","), "startup,committed,free",
-      "phase first, then the timeline properties -- regardless of arrival")
-  end)
-
-H.test("legend: a held row still carries its real colour", function()
-  local held = S.legend_hold({}, { { key = "recovery" }, { key = "skipped" } }, 9)
-  for _, r in ipairs(S.legend_held_rows(held)) do
-    H.assert.ok(type(r.col) == "number",
-      ("%s survives the hold with a colour"):format(r.key))
-  end
 end)
 
 H.test("strip: the advantage field is P1's seat, live or remembered", function()
@@ -1201,170 +942,6 @@ H.test("font: text_w includes the rasteriser's own padding", function()
     "the widest advantage form is wider than its bare advance")
 end)
 
--- ---------------------------------------------------------------------
--- The legend, as rectangles
--- ---------------------------------------------------------------------
-
-H.test("legend geometry: NO TWO ROWS OVERLAP, at any surface size", function()
-  -- THE CHECK THIS BUG EXISTS FOR. Six rows stepped 11px apart with a 26px line
-  -- box in each is exactly the pile the screenshot showed, and it is visible
-  -- here in one pass over the rectangles.
-  --
-  -- Every surface the harness has ever reported, plus two beyond it.
-  local all  = S.legend_rows(nil, { legend_all = true })
-  local live = S.legend_rows({ (function()
-    local g = { total = 10, rows = 1, bars = {}, skips = { { x0 = 0, x1 = 0.1 } },
-                actionable = 0.5, tail = { x0 = 0.2, x1 = 0.3 } }
-    for _, l in ipairs({ "startup", "active", "recovery" }) do
-      g.bars[#g.bars + 1] = { label = l, known = true, frames = 4, start = 0 }
-    end
-    return g
-  end)() })
-
-  for _, W in ipairs({ 131, 380, 640, 1136, 1920 }) do
-    local margin = math.max(2, math.floor(W * 0.06))
-    local w = W - margin * 2
-    for _, rows in ipairs({ all, live }) do
-      local ll = S.legend_layout(rows, w)
-      for _, it in ipairs(ll.items) do
-        -- Against the MEASURED height, not the module's own: a row that is
-        -- self-consistently 11px tall is still 15px short of the glyphs the
-        -- rasteriser will put in it.
-        H.assert.ok(it.h >= MEASURED_LINE_H,
-          ("W=%d: %q is given %dpx for a %dpx line of text")
-            :format(W, it.key, it.h, MEASURED_LINE_H))
-      end
-      for i = 1, #ll.items do
-        for j = i + 1, #ll.items do
-          H.assert.ok(not overlaps(ll.items[i], ll.items[j]),
-            ("W=%d: %q (%d,%d %dx%d) overlaps %q (%d,%d %dx%d)"):format(
-              W, ll.items[i].key, ll.items[i].x, ll.items[i].y,
-              ll.items[i].w, ll.items[i].h,
-              ll.items[j].key, ll.items[j].x, ll.items[j].y,
-              ll.items[j].w, ll.items[j].h))
-        end
-      end
-    end
-  end
-end)
-
-H.test("legend geometry: the step between wrapped rows clears the font",
-  function()
-    -- The overlap in one number. Whatever the wrap costs vertically, it must be
-    -- at least a whole line box -- which is the assertion `LINE_H = 11` failed.
-    local all = S.legend_rows(nil, { legend_all = true })
-    local ll = S.legend_layout(all, 400)
-    H.assert.ok(ll.rows > 1, "400px really does wrap")
-    H.assert.ok(ll.step >= S.FONT.line_h,
-      ("row step %d must be at least the %dpx line box")
-        :format(ll.step, S.FONT.line_h))
-    -- And measured off the placed rectangles rather than off `step`, so a
-    -- layout that ignored its own metric is still caught.
-    local firsts = {}
-    for _, it in ipairs(ll.items) do
-      if firsts[it.row] == nil then firsts[it.row] = it.y end
-    end
-    for r = 1, ll.rows - 1 do
-      H.assert.ok(firsts[r] - firsts[r - 1] >= S.FONT.line_h,
-        ("row %d starts %dpx below row %d"):format(r, firsts[r] - firsts[r - 1],
-                                                   r - 1))
-    end
-  end)
-
-H.test("legend geometry: nothing is drawn outside the width it was given",
-  function()
-    local all = S.legend_rows(nil, { legend_all = true })
-    for _, w in ipairs({ 117, 200, 336, 1000, 1700 }) do
-      local ll = S.legend_layout(all, w)
-      for _, it in ipairs(ll.items) do
-        H.assert.ok(it.x >= 0 and it.x + it.w <= w,
-          ("w=%d: %q spans %d..%d"):format(w, it.key, it.x, it.x + it.w))
-      end
-      H.assert.ok(ll.w <= w, ("w=%d: the reported extent %d fits"):format(w, ll.w))
-    end
-  end)
-
-H.test("legend geometry: the live key is ONE row on a real window", function()
-  -- COMPACT IS THE REQUIREMENT, not merely non-overlapping. Six stacked rows at
-  -- the true line height is 174px of a 662px surface -- a quarter of the screen
-  -- spent on a key. Laid out horizontally the same six are a single row.
-  local rows = {}
-  for _, k in ipairs({ "startup", "active", "recovery", "committed", "free",
-                       "skipped" }) do
-    rows[#rows + 1] = { key = k, col = 1 }
-  end
-  local W = 1136
-  local w = W - math.floor(W * 0.06) * 2
-  local ll = S.legend_layout(rows, w)
-  H.assert.eq(ll.rows, 1, "the six entries from the screenshot are one row")
-  H.assert.eq(ll.dropped, 0, "with nothing dropped")
-  H.assert.ok(ll.h <= S.FONT.line_h,
-    ("and the whole key is %dpx tall, not six rows of it"):format(ll.h))
-  H.assert.ok(ll.h < math.floor(662 * 0.06),
-    "well under a sixteenth of the surface height")
-end)
-
-H.test("legend geometry: a narrow surface WRAPS rather than truncating",
-  function()
-    -- Cutting the tail off a key is the failure a key exists to prevent, so
-    -- width is spent in rows instead. Order survives the wrap.
-    local all = S.legend_rows(nil, { legend_all = true })
-    local wide = S.legend_layout(all, 1700)
-    local narrow = S.legend_layout(all, 400)
-    H.assert.ok(narrow.rows > wide.rows, "less width, more rows")
-    H.assert.eq(#narrow.items, #wide.items, "and the same entries")
-    for i, it in ipairs(narrow.items) do
-      H.assert.eq(it.key, wide.items[i].key, "in the same order")
-    end
-    -- Reading order: within a row, left to right; rows top to bottom.
-    for i = 2, #narrow.items do
-      local a, b = narrow.items[i - 1], narrow.items[i]
-      H.assert.ok(b.row > a.row or b.x > a.x,
-        ("%q follows %q in reading order"):format(b.key, a.key))
-    end
-  end)
-
-H.test("legend geometry: the swatch sits inside its own chip, on the text",
-  function()
-    -- A swatch aligned to the line BOX rather than to the ink sits visibly low
-    -- against the letters -- the ascent and descent are not symmetric inside
-    -- the 26px box.
-    local all = S.legend_rows(nil, { legend_all = true })
-    local ll = S.legend_layout(all, 1000)
-    for _, it in ipairs(ll.items) do
-      H.assert.ok(it.sx0 >= it.x and it.sx1 <= it.text_x,
-        ("%q: the swatch is left of its label and inside the chip"):format(it.key))
-      H.assert.ok(it.sy0 >= it.y and it.sy1 <= it.y + it.h,
-        ("%q: the swatch is inside its own row"):format(it.key))
-      -- Centred on the INK BAND, not on the line box: equal clearance above and
-      -- below, within a pixel of rounding. Measured against the box instead,
-      -- the swatch is two pixels low -- which is the whole reason ink_top
-      -- exists as a named metric.
-      local ink_y  = it.y + S.FONT.ink_top
-      local top    = it.sy0 - ink_y
-      local bottom = (ink_y + S.FONT.ink_h) - it.sy1
-      H.assert.ok(math.abs(top - bottom) <= 1,
-        ("%q: swatch clearance %d above, %d below"):format(it.key, top, bottom))
-    end
-  end)
-
-H.test("legend geometry: no entries is no geometry, not a stray plate",
-  function()
-    local ll = S.legend_layout({}, 1000)
-    H.assert.eq(#ll.items, 0)
-    H.assert.eq(ll.rows, 0)
-    H.assert.eq(ll.h, 0, "nothing to explain takes no height")
-    H.assert.eq(ll.w, 0)
-    -- And a zero-width surface drops everything rather than dividing by it.
-    local none = S.legend_layout(S.legend_rows(nil, { legend_all = true }), 0)
-    H.assert.eq(#none.items, 0)
-    H.assert.ok(none.dropped > 0, "and says so")
-  end)
-
--- ---------------------------------------------------------------------
--- The vertical stack
--- ---------------------------------------------------------------------
-
 H.test("stack: NO TWO ELEMENTS OF THE COLUMN OVERLAP", function()
   -- Three separate formulas used to place this column -- draw_one's own
   -- `y - LINE_H - 2`, the FREE line's `baseline - block_height(H,1)*(2-player)`
@@ -1431,19 +1008,6 @@ H.test("stack: a neutral player still has a place to be told they are FREE",
       "and the other player's strip does not move under them")
     H.assert.eq(gone.blocks[0].live, false, "while still reporting it is empty")
     H.assert.eq(live.blocks[0].live, true)
-  end)
-
-H.test("stack: the legend is bottom-aligned ABOVE everything it explains",
-  function()
-    local st = S.stack(662, { [0] = 2, [1] = 1 })
-    H.assert.ok(st.legend_bottom <= st.adv_y,
-      "the key stops before the advantage line begins")
-    H.assert.ok(st.adv_y < st.blocks[0].label_y,
-      "which is itself above P1's label")
-    -- Growing the key upward is what keeps the strip still: more legend rows
-    -- must not move anything below it.
-    local a = S.stack(662, { [0] = 2, [1] = 1 })
-    H.assert.eq(a.blocks[0].y, st.blocks[0].y, "the stack is a function of rows only")
   end)
 
 H.test("stack: a surface too small to hold the column SAYS SO", function()

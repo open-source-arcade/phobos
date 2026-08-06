@@ -151,7 +151,7 @@ that throwaway a facility.
 And: **nothing anywhere records what buttons a probe pressed.** 36 bare
 `pcall(joypad.set, set)` call sites, zero recording. Drive a motion input
 and there is no artifact showing whether the buttons went down in the
-intended order. (`ui/inputHistory.lua` records the *human's* inputs at frame
+intended order. (`state/input-stream.lua` records the *human's* inputs at frame
 cadence — it cannot see probe-driven input and is the wrong clock.)
 
 ### What to build

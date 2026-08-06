@@ -218,40 +218,204 @@ end
 ]]
 MarginLayout.INPUT_INLINE_BUTTONS = 3
 
--- Air between the row content and each edge of the column. Matches the 4px
--- inset margin_panels.cpp gives the P1/P2 heading, so the heading and the rows
--- share one left edge rather than two that happen to look similar.
-MarginLayout.EDGE_PAD_PX = 4.0
+-- ONE GUTTER VALUE for the whole panel: between the three fields, and at both
+-- ends of the row. Having a single number is the difference between a panel
+-- that looks designed and one that looks assembled, and it means there is one
+-- thing to change rather than three that have to be kept equal by hand.
+-- margin_panels.cpp insets the P1/P2 heading by the same value, so the heading
+-- and the rows share one left edge rather than two that merely look similar.
+MarginLayout.EDGE_PAD_PX = 6.0
+
+--[[
+  THE COLUMN IS THREE FIELDS, not a left-to-right pack.
+
+  WHAT THIS FIXES, and it is what a photograph showed rather than what the
+  arithmetic said. Every number in the old row layout was correct and the
+  result still read badly: the direction icon was flush left, the hold count
+  was flush right, and on a 206px column with no buttons pressed -- which is
+  most rows, most of the time -- there were about 154px of nothing between
+  them. Two specks at opposite edges of a wide empty strip is not a panel.
+
+  So a row is laid out on a GRID of three fields at fixed x, rather than each
+  row packing from the left independently:
+
+      | pad |  dir  | gap |     buttons      | gap | count | pad |
+      |  4  |  26   |  6  |  n x 22 (+2 ea)  |  6  |  26   |  4  |
+
+  Every field's x is a function of the COLUMN WIDTH and the viewer mode only --
+  never of what is in the row. So the direction icons form a column, the
+  buttons form a column, and the counts form a column, and the eye can scan
+  down any one of them. `columns()` returns those extents so a spec can assert
+  exactly that: same x whatever the row contains.
+
+  GROUP_GAP separates the three fields; ICON_GAP separates buttons WITHIN the
+  button field. Two different gaps because they mean different things -- one is
+  a field boundary, the other is spacing inside a run -- and using one number
+  for both is how the fields stopped being legible as fields.
+
+  WRAPPED LINES START AT THE BUTTON FIELD, not at x=0. A continuation line is
+  more buttons, so it belongs under the buttons; starting it under the
+  direction icon put it in a different column from the thing it continues.
+]]
+MarginLayout.GROUP_GAP_PX = 6.0
+-- Same number, said once. (Kept as two names because they mean different
+-- things -- an edge inset and a field boundary -- and a future change might
+-- legitimately separate them.)
+
+--[[
+  THE COLUMN HAS A FIXED WIDTH, and that is a UI decision rather than a
+  derivation. It is the default; Auto (size-to-content) is still a choice.
+
+  WHY FIXED WINS HERE. An Auto width follows its content, and the content is
+  the player's inputs -- so the column, and therefore the GAME RECT, changes
+  size when the input pattern changes or when the viewer mode is switched. A
+  training HUD that resizes the play area while you are playing is the wrong
+  kind of motion, and it is the kind you notice most. Fixed costs a few pixels
+  that a given frame might not need and buys a layout that never moves.
+
+  152, and the number is a grid rather than a preference:
+
+      gutter 6 + group 134 + gutter 6                               = 146
+      rounded up to the 8px UI grid                                 = 152
+
+  where the group is dir 26 + gap 6 + buttons 70 + gap 6 + count 26, and
+  `buttons` is INPUT_INLINE_BUTTONS (3) slots of 22 with 2 between them. The
+  6px of surplus falls on the game-facing side, so the count keeps more than
+  its gutter of clearance from the play area -- which is the half of the
+  complaint that was about the count "almost overlapping the edge".
+
+  THE DERIVATION DID NOT GO TO WASTE -- IT BECAME THE FLOOR.
+  `default_input_margin_px()` still computes the width of the row that must not
+  wrap, and a spec asserts the fixed width is at least that in every viewer
+  mode. A fixed width below the floor would silently clip the row it was
+  supposed to hold, which is the one way "designed constant" could go wrong.
+
+  ONE WIDTH FOR ALL THREE MODES, deliberately. `motion` needs less (no count
+  column) and gets the slack as a fourth inline button slot instead of a
+  narrower margin -- because a margin that changed width when you changed mode
+  would be exactly the moving layout this is here to stop.
+]]
+MarginLayout.FIXED_INPUT_COLUMN_PX = 152.0
 
 -- The width one input row occupies: the direction icon, `n` buttons each with
--- its leading gap, and -- when the mode shows one -- the count column with
--- its own gap. Derived from METRICS so raising an icon size moves every width
+-- its leading gap, and -- when the mode shows one -- the count field behind a
+-- group gap. Derived from METRICS so raising an icon size moves every width
 -- below with it instead of silently overflowing.
 function MarginLayout.row_px_for(n, with_count)
-  local w = M.dir_px + (n or 0) * (M.btn_px + M.icon_gap_px)
-  if with_count then w = w + M.icon_gap_px + M.count_reserve_px end
+  local w = M.dir_px + MarginLayout.GROUP_GAP_PX
+          + (n or 0) * M.btn_px + max(0, (n or 0) - 1) * M.icon_gap_px
+  if with_count then w = w + MarginLayout.GROUP_GAP_PX + M.count_reserve_px end
   return w
 end
 
 -- The widest row that exists at all: every button and the count, on one line.
--- Not what a column is sized for any more (see INPUT_INLINE_BUTTONS) -- kept
--- because "the widest thing this can be asked to draw" is still a number the
--- specs and the wrapping rule reason about.
+-- Not what a column is sized for (see INPUT_INLINE_BUTTONS) -- kept because
+-- "the widest thing this can be asked to draw" is still a number the specs and
+-- the wrapping rule reason about.
 function MarginLayout.widest_row_px()
   return MarginLayout.row_px_for(6, true)
 end
 
--- A player's input column at Auto thickness, for a given viewer mode: the row
--- that must not wrap, plus the edge padding on both sides.
+-- THE FLOOR, and at Auto thickness also the width itself: the compact group,
+-- plus one gutter at each end.
 --
---   full / timing   26 + 3*(22+2) + 2 + 26 + 2*4 = 134px
---   motion          26 + 3*(22+2)          + 2*4 = 106px
+--   full / timing   6 + (26 + 6 + 70 + 6 + 26) + 6 = 146px
+--   motion          6 + (26 + 6 + 70)          + 6 = 114px
 --
--- (was 206px for every mode, budgeting six buttons inline)
+-- The fixed default (152) must be >= this in every mode, or it clips the row
+-- it was chosen to hold. A spec asserts that in all three.
 function MarginLayout.default_input_margin_px(mode)
   local m = MarginLayout.viewer_mode(mode)
   return MarginLayout.row_px_for(MarginLayout.INPUT_INLINE_BUTTONS, m.counts)
        + 2 * MarginLayout.EDGE_PAD_PX
+end
+
+--[[
+  columns(region_w, mode) -> { pad, group_x, group_w, dir_x, dir_w,
+                               btn_x, btn_w, count_x, count_w, ok }
+
+  The three fields' extents for a column of this width in this mode. PURE, and
+  a function of the width and the mode ONLY -- never of a row's contents, which
+  is the property that makes the fields read as columns.
+
+  ONE COMPACT GROUP, NOT `space-between`. THIS IS THE BUG THIS FUNCTION WAS
+  REWRITTEN TO FIX, and it is worth stating exactly, because the first version
+  of this grid had it too and looked fine in the arithmetic.
+
+  The direction icon was anchored to the column's OUTER edge and the hold count
+  to its INNER one, with the button field stretched to fill whatever lay
+  between. Every number was correct and the result was unreadable: measured off
+  ~/Documents/screencaps4claude/2026-08-06_12-03.png (a 1041px window, game rect
+  x=211..830), P1's glyph sat at x~10-20 hard against the window edge, its count
+  ended at x~209 hard against the game edge, and there were ~185px of empty
+  black between them on every row. The user's two complaints -- "all that black
+  space between direction input and text" and "the frame held number is almost
+  overlapping the edges of the screen" -- are one cause: the count was not NEAR
+  the edge, it was ANCHORED to it, and the margin's whole width was being spent
+  as a gap.
+
+  So the three fields are now a GROUP of fixed width, placed as a unit:
+
+      | pad |  dir  | gap |  buttons  | gap | count |   slack   |
+      |  6  |  26   |  6  |    70     |  6  |  26   |           |
+      \------------------ group: 134 -----------------/
+
+  The button field is a FIXED three slots, not "whatever is left over" -- that
+  substitution is what let the group stretch. It is a reserved column that is
+  often empty, the way a table cell is, rather than dead space.
+
+  The group is anchored to the OUTER edge (the window side) with one gutter of
+  padding, and any slack falls on the INNER side, between the group and the
+  game. So nothing touches either edge: the user's "hug the screen" is honoured
+  against the window, and the count keeps real clearance from the play area.
+
+  MIRRORING STAYS A REFLECTION OF EVERY ITEM, and that is correct now rather
+  than in spite of the above. Reflecting a COMPACT group both moves it to the
+  far edge and reverses the order within it -- so P2 reads count-nearest-the-
+  game and glyph-nearest-the-window, the mirror image of P1. It was never the
+  mirroring that was wrong; it was that the thing being mirrored spanned the
+  whole column.
+
+  `ok` is false when the width cannot hold even the direction icon and the
+  count with their padding; the caller draws nothing rather than a clipped
+  half-row.
+]]
+function MarginLayout.columns(region_w, mode, metrics)
+  local m = metrics or M
+  local vm = MarginLayout.viewer_mode(mode)
+  local pad   = MarginLayout.EDGE_PAD_PX
+  local ggap  = MarginLayout.GROUP_GAP_PX
+  local dir_w = num(m.dir_px, M.dir_px)
+  local btn_px = num(m.btn_px, M.btn_px)
+  local igap  = num(m.icon_gap_px, M.icon_gap_px)
+  local cnt_w = vm.counts and num(m.count_reserve_px, M.count_reserve_px) or 0
+
+  -- The button field is a fixed number of slots. This is the number that makes
+  -- the group compact instead of elastic.
+  local n = MarginLayout.INPUT_INLINE_BUTTONS
+  local btn_w = n * btn_px + max(0, n - 1) * igap
+
+  -- A column narrower than the design width loses button slots from the field
+  -- rather than letting the group overflow -- the count and the direction icon
+  -- are what the column exists to say, so they are the last things to go.
+  local room = region_w - 2 * pad - dir_w - ggap - (cnt_w > 0 and (ggap + cnt_w) or 0)
+  if btn_w > room then
+    btn_w = max(0, room)
+  end
+
+  local group_w = dir_w + ggap + btn_w + (cnt_w > 0 and (ggap + cnt_w) or 0)
+  local out = {
+    pad = pad, dir_w = dir_w, count_w = cnt_w,
+    btn_w = btn_w, group_w = group_w,
+  }
+  out.group_x = pad
+  out.dir_x   = out.group_x
+  out.btn_x   = out.dir_x + dir_w + ggap
+  out.count_x = out.btn_x + btn_w + (cnt_w > 0 and ggap or 0)
+  -- Room for the direction icon, the count and both gutters at minimum.
+  out.ok = region_w + 1e-9 >= 2 * pad + dir_w
+                              + (cnt_w > 0 and (ggap + cnt_w) or 0)
+  return out
 end
 
 -- Is this entry one where the player did nothing at all? The `motion` and
@@ -530,8 +694,22 @@ MarginLayout.DEFAULT_PLACEMENT = {
 -- readable two-line band, for a band). The rest are fixed pixel steps -- a
 -- menu cannot offer a slider, and these span "just the numbers" to "a wide
 -- reference panel".
-MarginLayout.THICK_AUTO    = 1
-MarginLayout.THICK_PX      = { 0, 60, 90, 120, 160, 200, 240, 300 }
+-- Thickness choices. 1 is "Default", the same contract every other list here
+-- keeps -- and for an input column Default now means the FIXED width
+-- (FIXED_INPUT_COLUMN_PX), not size-to-content. See the argument there: a
+-- width that follows its content moves the game rect while you are playing.
+--
+-- Auto is still reachable, at the END of the list rather than at the front.
+-- That ordering is deliberate: appending kept indices 2..8 meaning exactly the
+-- pixel values they already meant, so a training_settings.json written before
+-- this change still selects the same width it selected then. Putting Auto at
+-- index 1 and shifting everything would have silently re-armed every saved
+-- choice as the next size up.
+MarginLayout.THICK_DEFAULT = 1
+MarginLayout.THICK_AUTO    = 9
+-- Indices 1 and 9 carry no pixel value of their own -- they are resolved from
+-- the panel and its content. They are 0 here only so the array is dense.
+MarginLayout.THICK_PX      = { 0, 60, 90, 120, 160, 200, 240, 300, 0 }
 MarginLayout.THICK_COUNT   = #MarginLayout.THICK_PX
 
 -- A band with nothing published yet still needs a height, or the legend would
@@ -653,13 +831,19 @@ function MarginLayout.resolve(options, band_wants, viewer_mode)
     elseif #list == 1 then
       out.content[r] = list[1]
       local tc = choice_of(options, "margin_thick_" .. r,
-                           MarginLayout.THICK_COUNT, MarginLayout.THICK_AUTO)
-      if tc == MarginLayout.THICK_AUTO then
-        if list[1] == "inputs_p1" or list[1] == "inputs_p2" then
-          out.want[r] = MarginLayout.default_input_margin_px(viewer_mode)
-        else
-          out.want[r] = max(num(band_wants[r], 0), MarginLayout.DEFAULT_BAND_PX)
-        end
+                           MarginLayout.THICK_COUNT, MarginLayout.THICK_DEFAULT)
+      local is_input = (list[1] == "inputs_p1" or list[1] == "inputs_p2")
+      if tc == MarginLayout.THICK_DEFAULT then
+        -- An input column gets the FIXED width -- constant across viewer modes
+        -- and across whatever the player happens to be pressing, so the game
+        -- rect does not move. A band has no fixed size worth designing: its
+        -- content is published and varies by publisher, so Default and Auto
+        -- mean the same thing for it.
+        out.want[r] = is_input and MarginLayout.FIXED_INPUT_COLUMN_PX
+                      or max(num(band_wants[r], 0), MarginLayout.DEFAULT_BAND_PX)
+      elseif tc == MarginLayout.THICK_AUTO then
+        out.want[r] = is_input and MarginLayout.default_input_margin_px(viewer_mode)
+                      or max(num(band_wants[r], 0), MarginLayout.DEFAULT_BAND_PX)
       else
         out.want[r] = MarginLayout.THICK_PX[tc]
       end
@@ -770,32 +954,31 @@ function MarginLayout.input_rows(opts)
   local minus_w = num(m.minus_advance_px, M.minus_advance_px)
   local line_h  = num(m.text_line_h_px, M.text_line_h_px)
 
-  -- What the count column costs, INCLUDING the gap that separates it from the
-  -- buttons -- or nothing at all in a mode that does not draw one. One term,
-  -- so "the mode has no count" cannot leave a stray gap behind in one of the
-  -- three places the reserve is subtracted.
-  local tail = vmode.counts and (gap + reserve) or 0
+  -- THE GRID. Every x below comes from here, so no row's field position can
+  -- depend on that row's contents.
+  local C = MarginLayout.columns(region_w, opts.mode, m)
 
-  -- The narrowest useful row: a direction icon, and the count column when
-  -- there is one. Below this the column cannot say anything true, so it says
-  -- nothing at all.
-  local floor_w = dir_px + tail
   local out = { rows = {}, capacity = 0, too_narrow = false, widest_px = 0, used_h = 0,
-                mode = vmode.key }
-  if region_w + 1e-9 < floor_w or region_h <= 0 then
+                mode = vmode.key, columns = C }
+  -- The narrowest useful column: the direction icon and (when the mode draws
+  -- one) the count, with their padding and field gap. Below this the column
+  -- cannot say anything true, so it says nothing at all rather than a clipped
+  -- half-row.
+  if not C.ok or region_h <= 0 then
     out.too_narrow = true
     return out
   end
 
-  -- How many buttons fit on the first line beside the direction icon and the
-  -- count, and how many fit on a continuation line that has the full width.
-  local inline_budget = region_w - dir_px - gap - tail
+  -- How many buttons fit in the button FIELD -- the same number on the first
+  -- line and on a continuation line, because both are laid out in that field.
+  -- (It used to differ: continuation lines got the whole column width, which
+  -- put them in a different column from the buttons they continue.)
   local function n_fit(budget)
     if budget + 1e-9 < btn_px then return 0 end
     return math.floor((budget + gap) / (btn_px + gap))
   end
-  local inline_cap = n_fit(inline_budget)
-  local wrap_cap   = n_fit(region_w)
+  local inline_cap = n_fit(C.btn_w)
+  local wrap_cap   = inline_cap
 
   local first_line_h = max(dir_px, line_h)
 
@@ -842,11 +1025,10 @@ function MarginLayout.input_rows(opts)
     if y + row_h > region_h + 1e-9 then break end
 
     local items = {}
-    local x = 0
     items[#items + 1] = { kind = "dir", direction = e.direction or 5,
-                          x = x, w = dir_px, h = dir_px, line = 0 }
-    x = x + dir_px + gap
+                          x = C.dir_x, w = dir_px, h = dir_px, line = 0 }
 
+    local x = C.btn_x
     local shown_inline = min2(#pressed, inline_cap)
     for k = 1, shown_inline do
       items[#items + 1] = { kind = "btn", button = pressed[k],
@@ -862,10 +1044,10 @@ function MarginLayout.input_rows(opts)
     if vmode.counts then
       local txt = count_text(e.hold)
       local tw = text_w(txt)
-      local slot_x = region_w - reserve
+      local slot_x = C.count_x
       items[#items + 1] = { kind = "count", text = txt,
-                            x = slot_x + (reserve - tw), w = tw,
-                            h = line_h, slot_x = slot_x, slot_w = reserve, line = 0 }
+                            x = slot_x + (C.count_w - tw), w = tw,
+                            h = line_h, slot_x = slot_x, slot_w = C.count_w, line = 0 }
     end
 
     -- Continuation lines for the buttons that did not fit inline.
@@ -873,7 +1055,9 @@ function MarginLayout.input_rows(opts)
     if wrap_lines > 0 then
       local k = shown_inline + 1
       for ln = 1, wrap_lines do
-        local cx = 0
+        -- Under the button field, not under the direction icon: a
+        -- continuation line is more buttons and belongs in the buttons column.
+        local cx = C.btn_x
         for _ = 1, wrap_cap do
           if k > #pressed then break end
           items[#items + 1] = { kind = "btn", button = pressed[k],

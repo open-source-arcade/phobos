@@ -206,12 +206,15 @@ H.test("margins: the default side width is DERIVED from the metrics, not a liter
   -- icon size change would silently make the row overflow the column it was
   -- sized for.
   local M = ML.METRICS
-  local by_hand = M.dir_px + 6 * (M.btn_px + M.icon_gap_px) + M.icon_gap_px + M.count_reserve_px
+  -- The three fields, spelled out: dir | gap | six buttons | gap | count.
+  local by_hand = M.dir_px + ML.GROUP_GAP_PX
+                + 6 * M.btn_px + 5 * M.icon_gap_px
+                + ML.GROUP_GAP_PX + M.count_reserve_px
   A.ok(math.abs(ML.widest_row_px() - by_hand) < 1e-9, "widest_row_px drifted from its parts")
-  -- And the default is the INLINE row plus its padding, not the widest one.
+  -- And the FLOOR is the inline row plus its padding, not the widest one.
   local want = ML.row_px_for(ML.INPUT_INLINE_BUTTONS, true) + 2 * ML.EDGE_PAD_PX
   A.ok(math.abs(ML.default_input_margin_px(ML.VIEWER_FULL) - want) < 1e-9,
-    "the default margin drifted from row_px_for + padding")
+    "the floor width drifted from row_px_for + padding")
 end)
 
 H.test("margins: the default column fits EXACTLY the buttons it was sized for", function()
@@ -413,6 +416,233 @@ H.test("rows: an understated GLYPH ADVANCE is caught too", function()
   A.ok(#found > 0, "a 3x16=48px count in a 26px slot was NOT detected at any width")
 end)
 
+-- ------------------------------------------------- the fixed column, and
+-- ------------------------------------------------- its three fields
+
+H.test("fixed: the DEFAULT column width is fixed, and clears the floor in every mode",
+  function()
+    -- The one way "a designed constant" can go wrong: a number chosen for how
+    -- it looks that is narrower than the row it has to hold, which clips
+    -- silently. The derivation did not go to waste -- it is this floor.
+    for mode = 1, ML.VIEWER_COUNT do
+      local floor = ML.default_input_margin_px(mode)
+      A.ok(ML.FIXED_INPUT_COLUMN_PX + 1e-9 >= floor,
+        string.format("%s: fixed %.0f is under its own floor %.0f",
+          ML.VIEWER_MODES[mode].key, ML.FIXED_INPUT_COLUMN_PX, floor))
+    end
+    -- And it is the grid it claims to be: pad + dir + gap + 3 buttons + gap +
+    -- count + pad, rounded up to the 8px UI grid.
+    local M = ML.METRICS
+    local grid = 2 * ML.EDGE_PAD_PX + M.dir_px + ML.GROUP_GAP_PX
+               + 3 * M.btn_px + 2 * M.icon_gap_px
+               + ML.GROUP_GAP_PX + M.count_reserve_px
+    A.ok(ML.FIXED_INPUT_COLUMN_PX >= grid,
+      string.format("fixed %.0f is under its own grid %.0f",
+        ML.FIXED_INPUT_COLUMN_PX, grid))
+    A.ok(ML.FIXED_INPUT_COLUMN_PX - grid < 8,
+      "the fixed width should be the grid rounded to 8, not padded arbitrarily")
+    A.eq(ML.FIXED_INPUT_COLUMN_PX % 8, 0, "the fixed width should sit on the 8px grid")
+  end)
+
+H.test("fixed: an untouched config gets the FIXED width, not a content-derived one",
+  function()
+    -- The change of default. Someone who never opens the menu must get the
+    -- constant, because the whole point is that their layout does not move.
+    local cfg = ML.resolve(nil, nil, ML.VIEWER_FULL)
+    A.eq(cfg.want.left, ML.FIXED_INPUT_COLUMN_PX)
+    A.eq(cfg.want.right, ML.FIXED_INPUT_COLUMN_PX)
+    -- Auto is still reachable, and is the OTHER number.
+    local auto = ML.resolve({ margin_thick_left = ML.THICK_AUTO }, nil, ML.VIEWER_FULL)
+    A.eq(auto.want.left, ML.default_input_margin_px(ML.VIEWER_FULL))
+    A.ok(auto.want.left ~= ML.FIXED_INPUT_COLUMN_PX,
+      "Auto and Default must not be the same number, or one of them is a lie")
+  end)
+
+H.test("fixed: the width does NOT move when the viewer mode changes", function()
+  -- The property the whole decision buys. `motion` needs less room, and gets
+  -- the slack as another inline button slot rather than as a narrower margin --
+  -- a column that changed width when you changed mode would resize the game.
+  local widths = {}
+  for mode = 1, ML.VIEWER_COUNT do
+    widths[mode] = ML.resolve(nil, nil, mode).want.left
+  end
+  for mode = 2, ML.VIEWER_COUNT do
+    A.eq(widths[mode], widths[1],
+      ML.VIEWER_MODES[mode].key .. " changed the fixed column width")
+  end
+  -- and the game rect therefore does not move either
+  local a = ML.plan{ avail_w = 1286, avail_h = 620, viewer_mode = ML.VIEWER_FULL }
+  local b = ML.plan{ avail_w = 1286, avail_h = 620, viewer_mode = ML.VIEWER_MOTION }
+  A.ok(math.abs(a.layout.game.w - b.layout.game.w) < 1e-9,
+    "switching viewer mode resized the game")
+end)
+
+H.test("fields: a row's columns are at fixed x, whatever the row CONTAINS", function()
+  -- THE FORMATTING PROPERTY, stated so it can fail. Each field's x must be a
+  -- function of the column width and the mode only. If it were a function of
+  -- the row, the icons would not line up down the column and the panel would
+  -- read as a list of glyphs -- which is what it did.
+  local W = ML.FIXED_INPUT_COLUMN_PX
+  local rows = {
+    entry(5, {}, 1), entry(2, { 1 }, 12), entry(6, { 1, 2, 3 }, 999),
+    entry(8, { 4, 5 }, 7), entry(1, { 1, 2, 3, 4, 5, 6 }, 3),
+  }
+  local rs = ML.input_rows{ region_w = W, region_h = 900, entries = rows }
+  local dir_x, count_x, btn_x
+  for _, row in ipairs(rs.rows) do
+    for _, it in ipairs(row.items) do
+      if it.kind == "dir" then
+        dir_x = dir_x or it.x
+        A.eq(it.x, dir_x, "a direction icon left its column")
+      elseif it.kind == "count" then
+        count_x = count_x or it.slot_x
+        A.eq(it.slot_x, count_x, "a hold count left its column")
+      elseif it.kind == "btn" and it.line == 0 then
+        btn_x = btn_x or it.x
+        A.ok(it.x >= btn_x - 1e-9, "a button started left of the button field")
+      end
+    end
+  end
+  A.eq(dir_x, rs.columns.dir_x)
+  A.eq(count_x, rs.columns.count_x)
+  A.eq(btn_x, rs.columns.btn_x)
+  A.same(violations(rs, W), {}, "the grid overlaps itself")
+end)
+
+H.test("fields: the row is ONE COMPACT GROUP, not pinned to both edges", function()
+  -- THE REGRESSION TEST FOR THE PHOTOGRAPH. Measured off
+  -- ~/Documents/screencaps4claude/2026-08-06_12-03.png: the direction glyph was
+  -- hard against the window edge, the hold count hard against the game edge,
+  -- and ~185px of empty black lay between them on every row. Every number in
+  -- that layout was individually correct, which is why only a photograph found
+  -- it -- and why this assertion is about the SHAPE rather than about any one
+  -- coordinate.
+  --
+  -- The group must be compact: its total width is the fields plus their gaps,
+  -- and it must NOT scale with the column. Widen the column and the slack goes
+  -- to the edge, never inside the row.
+  local M = ML.METRICS
+  for mode = 1, ML.VIEWER_COUNT do
+    local key = ML.VIEWER_MODES[mode].key
+    local narrow = ML.columns(ML.FIXED_INPUT_COLUMN_PX, mode)
+    local wide   = ML.columns(ML.FIXED_INPUT_COLUMN_PX + 200, mode)
+    A.eq(wide.group_w, narrow.group_w,
+      key .. ": the group stretched with the column -- that is `space-between`")
+    A.eq(wide.btn_w, narrow.btn_w,
+      key .. ": the button field stretched with the column")
+    -- The count's distance from the direction icon is a property of the
+    -- CONTENT, not of the margin's width.
+    A.eq(wide.count_x - wide.dir_x, narrow.count_x - narrow.dir_x,
+      key .. ": the gap between the glyph and the count grew with the column")
+  end
+
+  -- NOTHING TOUCHES EITHER EDGE. The other half of the same complaint: the
+  -- count was not near the game edge by accident, it was anchored to it.
+  local W = ML.FIXED_INPUT_COLUMN_PX
+  local C = ML.columns(W, ML.VIEWER_FULL)
+  A.ok(C.dir_x >= C.pad - 1e-9,
+    "the direction icon must keep a gutter from the window edge")
+  A.ok(C.count_x + C.count_w <= W - C.pad + 1e-9,
+    string.format("the count ends at %.1f on a %.1f column -- no clearance from the game",
+      C.count_x + C.count_w, W))
+
+  -- And the same is true of the items a real row actually emits, mirrored or
+  -- not: a reflection of a compact group is still compact.
+  for _, align in ipairs({ "left", "right" }) do
+    local rs = ML.input_rows{ region_w = W, region_h = 400, align = align,
+                              entries = { entry(6, {}, 237), entry(4, { 1 }, 5) } }
+    for _, row in ipairs(rs.rows) do
+      for _, it in ipairs(row.items) do
+        A.ok(it.x >= C.pad - 1e-9,
+          string.format("%s %s item at x=%.1f is inside the gutter", align, it.kind, it.x))
+        A.ok(it.x + it.w <= W - C.pad + 1e-9,
+          string.format("%s %s item ends at %.1f, past the %.1f gutter",
+            align, it.kind, it.x + it.w, W - C.pad))
+      end
+    end
+  end
+end)
+
+H.test("fields: a 3-digit hold does not move the count column", function()
+  -- The digits are tabular in M+ 1p (all ten advance 8.000px, pinned in
+  -- METRICS and audited against the TTF), and the count is right-aligned in a
+  -- reserved slot -- so 237, 11 and 5, which were all live in the photograph,
+  -- share a right edge instead of shuffling the column.
+  local W = ML.FIXED_INPUT_COLUMN_PX
+  local rs = ML.input_rows{ region_w = W, region_h = 400,
+                            entries = { entry(6, {}, 237), entry(6, {}, 11),
+                                        entry(6, {}, 5) } }
+  local right, slot
+  for _, row in ipairs(rs.rows) do
+    for _, it in ipairs(row.items) do
+      if it.kind == "count" then
+        slot = slot or it.slot_x
+        A.eq(it.slot_x, slot, "the count SLOT moved between rows")
+        local r = it.x + it.w
+        right = right or r
+        A.ok(math.abs(r - right) < 1e-9,
+          string.format("a %s-wide count did not share the right edge", it.text))
+      end
+    end
+  end
+  A.ok(right ~= nil, "no counts were emitted -- the check would be vacuous")
+end)
+
+H.test("fields: a wrapped line continues UNDER the buttons, not under the direction",
+  function()
+    -- A continuation line is more buttons, so it belongs in the buttons
+    -- column. It used to restart at x = 0, which put it under the direction
+    -- icon -- a different column from the thing it continues.
+    local W = ML.FIXED_INPUT_COLUMN_PX
+    local rs = ML.input_rows{ region_w = W, region_h = 900,
+                              entries = { widest_entry() } }
+    A.ok(rs.rows[1].wrap_lines > 0, "expected a wrap at the fixed width")
+    for _, it in ipairs(rs.rows[1].items) do
+      if it.kind == "btn" and it.line > 0 then
+        A.ok(it.x >= rs.columns.btn_x - 1e-9,
+          string.format("wrapped button at x=%.1f is left of the field at %.1f",
+            it.x, rs.columns.btn_x))
+      end
+    end
+    A.same(violations(rs, W), {}, "a wrapped line left its field")
+  end)
+
+H.test("fixed: a column that does NOT fit is dropped or clamped, and says which",
+  function()
+    -- THE INTERESTING CASE for a fixed width, and the one an Auto width could
+    -- not produce: the number is a constant now, so it can be wider than the
+    -- window has room for. It must never resolve by overlapping.
+    --
+    -- 380px cannot hold a 320px game and two 144px columns.
+    local tight = ML.plan{ avail_w = 380, avail_h = 300 }
+    A.eq(tight.layout.regions.left.shown, false, "expected the column to be dropped")
+    A.eq(tight.layout.regions.left.reason, "no room")
+    no_overlap(tight.layout, "380x300 fixed")
+    -- and the game got the space back
+    local bare = ML.compute{ avail_w = 380, avail_h = 300 }
+    A.ok(math.abs(bare.game.w - tight.layout.game.w) < 1e-6,
+      "a dropped column must return its space to the game")
+
+    -- Between "fits" and "dropped" there is "fits, but thinner": that must be
+    -- REPORTED, because a margin quietly narrower than the constant you
+    -- designed reads as the setting not working.
+    local squeezed = ML.plan{ avail_w = 620, avail_h = 420 }
+    if squeezed.layout.regions.left.shown then
+      A.eq(squeezed.layout.regions.left.clamped, true,
+        "a column narrower than the fixed width must say it was narrowed")
+      A.ok(squeezed.layout.regions.left.w < ML.FIXED_INPUT_COLUMN_PX)
+    end
+    no_overlap(squeezed.layout, "620x420 fixed")
+
+    -- A clamped column is still a legal column: it must not draw a half-row.
+    for w = 40, 200, 1 do
+      local rs = ML.input_rows{ region_w = w, region_h = 400,
+                                entries = { widest_entry(), entry(5, {}, 4) } }
+      A.same(violations(rs, w), {},
+        string.format("a %.0fpx clamped column drew outside itself", w))
+    end
+  end)
+
 -- ---------------------------------------------------------- viewer modes
 --
 -- The input viewer's own settings. Their live values are owned by the shell's
@@ -458,9 +688,9 @@ H.test("viewer: a mode with no counts emits NO count item and costs exactly the 
   local M = ML.METRICS
   local saved = ML.default_input_margin_px(ML.VIEWER_FULL)
               - ML.default_input_margin_px(ML.VIEWER_MOTION)
-  A.ok(math.abs(saved - (M.icon_gap_px + M.count_reserve_px)) < 1e-9,
-    string.format("dropping the count saved %.2fpx, expected %.2f",
-      saved, M.icon_gap_px + M.count_reserve_px))
+  local expect = ML.GROUP_GAP_PX + M.count_reserve_px
+  A.ok(math.abs(saved - expect) < 1e-9,
+    string.format("dropping the count saved %.2fpx, expected %.2f", saved, expect))
 end)
 
 H.test("viewer: 'idle' is the entry where the player did nothing, and only that", function()
@@ -630,7 +860,13 @@ H.test("config: no shown margin overlaps the game or another margin, ANYWHERE in
   for p1 = 1, ML.PLACE_COUNT do
     for p2 = 1, ML.PLACE_COUNT do
       for lg = 1, ML.PLACE_COUNT do
-        for _, thick in ipairs({ { 1, 1, 1, 1 }, { 8, 8, 8, 8 }, { 2, 2, 2, 2 }, { 1, 8, 2, 5 } }) do
+        -- THICKNESS SETS. 1 is Default (the FIXED column width), 9 is Auto
+        -- (size-to-content); 2..8 are the fixed pixel steps. Both ends of the
+        -- list are swept because they resolve through different branches, and
+        -- because the fixed default is the one that can now be WIDER than the
+        -- window -- which is exactly the drop/clamp case this sweep exists for.
+        for _, thick in ipairs({ { 1, 1, 1, 1 }, { 8, 8, 8, 8 }, { 2, 2, 2, 2 },
+                                 { 1, 8, 2, 5 }, { 9, 9, 9, 9 }, { 1, 9, 8, 1 } }) do
           for _, shrink in ipairs({ ML.SHRINK_DEFAULT, ML.SHRINK_NEVER }) do
             for vm = 1, ML.VIEWER_COUNT do
               combos = combos + 1
@@ -659,11 +895,17 @@ H.test("config: no shown margin overlaps the game or another margin, ANYWHERE in
   -- Non-vacuity: a sweep that silently checked nothing passes every assertion
   -- in it. 6 placements cubed x 4 thickness sets x 2 shrink modes x 3 viewer
   -- modes x 14 sizes.
-  A.eq(combos, 6 * 6 * 6 * 4 * 2 * ML.VIEWER_COUNT,
+  A.eq(combos, 6 * 6 * 6 * 6 * 2 * ML.VIEWER_COUNT,
     "the placement cross product did not build")
   A.eq(checked, combos * #SIZES, "sizes were not swept for every combination")
   A.ok(ML.VIEWER_COUNT >= 2,
     "with one viewer mode this axis would be swept vacuously")
+  -- Non-vacuity on the thickness axis too: both the Default and the Auto
+  -- branches must actually be reachable, or half the sweep is one branch
+  -- checked six times.
+  A.ok(ML.THICK_DEFAULT ~= ML.THICK_AUTO,
+    "Default and Auto must be different choices for this sweep to mean anything")
+  A.ok(ML.THICK_COUNT >= ML.THICK_AUTO, "Auto must be inside the choice list")
 end)
 
 H.test("config: the viewer mode reaches the Auto thickness, and ONLY the Auto thickness", function()
@@ -671,7 +913,8 @@ H.test("config: the viewer mode reaches the Auto thickness, and ONLY the Auto th
   -- into a fixed choice, "200px" would silently be a different width in
   -- `motion` -- and a setting that does not do what it is labelled is worse
   -- than one that is missing.
-  local auto  = opts_from({ 1, 1, 6 }, { 1, 1, 1, 1 }, ML.SHRINK_DEFAULT)
+  local auto  = opts_from({ 1, 1, 6 },
+                          { ML.THICK_AUTO, ML.THICK_AUTO, 1, 1 }, ML.SHRINK_DEFAULT)
   local fixed = opts_from({ 1, 1, 6 }, { 6, 6, 1, 1 }, ML.SHRINK_DEFAULT)  -- 200px
   local a_full   = ML.resolve(auto, nil, ML.VIEWER_FULL)
   local a_motion = ML.resolve(auto, nil, ML.VIEWER_MOTION)

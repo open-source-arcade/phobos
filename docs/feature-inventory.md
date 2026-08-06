@@ -114,7 +114,7 @@ Each is a workaround the code itself flags.
 | **1-frame reversals are impossible from Lua** | `TRUE_REVERSAL_DESC`: *"On turbo speed a true frame one reversal is only possible 75% of the time, Due to the lack of granularity of FBNeo's LUA implementation"* | The workaround is `run_one_frame_special` — writing move id + strength + `ACTION_SUB_STATE=0x0E00` **directly into RAM** instead of pressing anything. Per-tick input injection retires the whole RAM-hack path, and with it `P2_REVERSAL_LIST_DESC`'s *"throws cannot be done with lights"* warning. |
 | **frame data is off by a frame or two** | `FRAME_DATA_DESC`: *"FBNEO is usually about a frame or two off :( If you are interested, the MAME-RR version is accurate."* | tick-native sampling; `phase-feed.lua` already proves the mechanism, the menu feature never moved onto it |
 | **a frame is 1–2 logic ticks, so per-frame sampling is structurally blind** | `handoff-wakeup-visualizer.md`: the old panel *"lost ~21 of 85 logic ticks at turbo"* | per-tick modelling in C++. `state/macro-timing.lua` says a tick-keyed playhead alone cannot fix it: *"Per-tick input would need the game's own input read hooked per tick, which is a different mechanism."* |
-| **timers jump by 2 across a skip** | `ui/inputHistory.lua:41`: *"not fixable Lua-side, tracked there as a native-hook TODO instead"* | a native hook on the timer decrement |
+| **timers jump by 2 across a skip** | `scripts/state/input-stream.lua`: *"not fixable from Lua at this cadence"* (the note moved there when `ui/inputHistory.lua` was deleted, 2026-08-06) | a native hook on the timer decrement |
 | **hitbox draw delay is an unmeasurable constant** | `dev/sync-hud.lua`: *">> LAG VARIES WITH SKIP STATE - no single DRAW_DELAY fits"*; `hitbox_sync_run.lua`: `DRAW_DELAY` was *"inherited from the MAME-era script and never measured here"* | a draw-time box read instead of a delay buffer |
 | **ROM reads below `0x100000` return the opcode view** | `playground_moves.lua`: a live read of Demitri's threshold table *"gets 23475/44916/384 where the data view holds 28/32/36. Garbage, and plausible-looking garbage at that."* | a data-view read API kills a class of committed-table drift |
 | **only ONE Lua function per exec address** | `hooks/register-start.lua`: *"the Lua hook table holds ONE function per address, so a second registerexec on MAIN_LOOP_POST_DISPATCH would replace the service that everything else here depends on"* | multi-subscriber exec hooks remove a repo-wide coupling constraint |
@@ -125,11 +125,16 @@ Each is a workaround the code itself flags.
 
 ### 4. Duplication to resolve
 
-1. **Two input displays, both running every frame.** `ui/inputHistory.lua` (gd
-   icons, GC/PB markers, scroll, negative-edge filter, gated on
-   `show_scrolling_input`) vs `legacy/vsavscriptv2.lua`'s Dammit9x display (gated
+1. ~~**Two input displays, both running every frame.**~~ **RESOLVED
+   2026-08-06.** `ui/inputHistory.lua` (gd icons, GC/PB markers, scroll,
+   negative-edge filter, gated on `show_scrolling_input`) was deleted: the
+   margin input columns replaced it, drawing from the emulator's own native
+   ring. Its capture half survives as `scripts/state/input-stream.lua`, which
+   draws nothing and exists only to feed `rawStateService.lua`'s console log.
+   **Still outstanding:** `legacy/vsavscriptv2.lua`'s Dammit9x display (gated
    on `display_hud`, P2 only, its own `gamekeys` table, its own
-   `registerSave`/`registerLoad`, its own `capcom-8.png` loader).
+   `registerSave`/`registerLoad`, its own `capcom-8.png` loader) — untouched,
+   and now the only remaining Lua-drawn input display.
 2. **Four hitbox drawers.** `state/cps2-hitboxes.lua` (live) ·
    `archive/cps2-hitboxes (Throw).lua` · `archive/cps2-hitboxes (Throw +
    No-Fill).lua` · `archive/jeds_vsav_tool.lua` (its own hotkeys: freeze

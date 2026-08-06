@@ -28,10 +28,10 @@
 
 local WakeupCoach = require 'scripts.state.wakeup-coach'
 local PhaseFeed   = require 'scripts.state.phase-feed'
--- The legend does not live on the game any more. This module still COMPUTES
--- it -- legend_rows / legend_hold / legend_held_rows are the model, and they
--- are unchanged -- but it hands the rows to the margin band instead of drawing
--- them over the play area. See "the legend" below.
+-- The legend does not live on the game any more, and it is no longer derived
+-- from what happens to be on screen: it is the PERMANENT full key, handed to
+-- the margin band. `legend_entries()` is all that is left of it here. See "the
+-- legend" below.
 local Margin      = require 'scripts.ui.margin'
 -- For `advantage_for` only -- the seat-change rule. The strip still computes no
 -- figure of its own; it re-reads one the model already produced.
@@ -693,8 +693,8 @@ end
 -- verdict land exactly where the strip they replace was.
 --
 -- `rows` is { [0] = n or nil, [1] = n or nil }. Returns absolute y for every
--- element plus `legend_bottom`, the line the legend must stay above, and
--- `overflow`, true when the whole column does not fit on the surface at all
+-- element plus `overflow`, true when the whole column does not fit on the
+-- surface at all
 -- (the 131x76 rig: three 26px text lines is more than a third of 76px, and
 -- pretending otherwise is what draws off the top edge).
 function PhaseStrip.stack(H, rows)
@@ -720,7 +720,6 @@ function PhaseStrip.stack(H, rows)
   b0.label_y = b0.y - TEXT_H - TEXT_GAP
 
   out.adv_y         = b0.label_y - TEXT_H - TEXT_GAP
-  out.legend_bottom = out.adv_y - TEXT_GAP
   out.top           = out.adv_y
   out.overflow      = out.top < 0
   return out
@@ -731,11 +730,6 @@ end
 -- is an EDGE -- "the strip was up last frame and is not now" -- which cannot be
 -- read from the current frame alone.
 local FREE = { [0] = 0, [1] = 0 }
-
--- Legend rows still being held, key -> draws remaining. Module-level for the
--- same reason FREE is: `draw` has no memory of its own and this is about what
--- was on screen BEFORE now.
-local LEGEND_HELD = {}
 
 -- WHAT TO SAY, from facts that are exact.
 --
@@ -851,31 +845,46 @@ end
 
 -- ------------------------------------------------------------------ legend --
 
--- WHAT IS ON SCREEN RIGHT NOW, not a key to all fourteen colours.
+-- THE WHOLE KEY, ALWAYS. Not "what is on screen right now".
 --
--- A full legend does not fit: the overlay surface the headless rig reports is
--- 131px wide and 76 tall, one row is 11px, and fourteen rows is more than twice
--- the height of the whole strip area. It would also be mostly irrelevant --
--- an attacker never shows the wakeup model's five, a defender never shows
--- `startup`.
+-- WHAT THIS USED TO BE, and why the argument for it was wrong. The legend was
+-- derived from the layouts actually being drawn, on this reasoning: "a full
+-- legend does not fit -- the overlay surface the headless rig reports is 131px
+-- wide and 76 tall, one row is 11px, and fourteen rows is more than twice the
+-- height of the whole strip area."
 --
--- So the legend is derived from the layouts actually being drawn. It shrinks to
--- three or four rows in practice, it is never wrong about what a colour means
--- because it reads the same prefix table the bars do, and a phase that is not
--- on screen does not spend a row explaining itself.
+-- BOTH NUMBERS IN THAT SENTENCE WERE WRONG, and the surface it describes is
+-- gone anyway:
 --
--- THE TWO NON-LANE ENTRIES ARE THE POINT, and they are why this exists at all:
--- `free` (the green marker) and `skipped` (the red banding) are not lanes, have
--- no bar, and are exactly the two things that had to be asked about.
+--   * 131x76 is the HEADLESS rig. A real training window reports ~1136x662 --
+--     `gui.hiresresolution()` returns the game viewport in window pixels, and
+--     the 131 was only ever the offscreen fixture.
+--   * 11 was the character ADVANCE, not a row height. The real line box is 26.
+--     (See the font-metrics block above: assuming those were the same number
+--     is the whole of the legend-overlap bug.)
+--   * and the legend is not on the overlay at all now. It is a wrapping row of
+--     chips in a margin band, which has its own room and covers no play area.
 --
--- PURE. Returns an ordered, deduped array of { key, col }, so what the legend
--- claims is checkable without a photograph -- which is the only way the rest of
--- this file's geometry is checked.
-PhaseStrip.legend_on  = true
--- Every known entry rather than the live ones. For auditing the palette, not
--- for play; it does not fit on a small surface and the draw path will drop the
--- rows that do not.
-PhaseStrip.legend_all = false
+-- So the reason to derive it is gone, and deriving it cost a mechanism: a
+-- derived key BLINKS as phases come and go, which is why it needed a 240-draw
+-- hold to stop rows popping in and out. A permanent key cannot blink, so the
+-- hold, its expiry bookkeeping and `legend_held_rows` were all deleted with it.
+--
+-- IT IS SMALL, MEASURED RATHER THAN HOPED. All 16 chips at the shell's pinned
+-- 18px need 1138px on one line, so a band wider than that is one row (22px) and
+-- a narrower one wraps to two (47px). The band's own floor is
+-- MarginLayout.DEFAULT_BAND_PX (52px) and the publisher no longer asks for a
+-- title line, so BOTH cases fit inside the height the band already had -- the
+-- permanent key does not grow the band, and the band's height is the game's
+-- space. margin.lua's `tick` carries that arithmetic.
+--
+-- CONSTANT, so it is built once at load rather than rebuilt per draw. Nothing
+-- about it depends on the frame.
+--
+-- Switching it off is the MENU's job (`margin_legend` = "off"), which removes
+-- the band and gives the room back. `legend_on` below is the module-level kill
+-- switch behind that, not a second user-facing setting.
+PhaseStrip.legend_on = true
 
 local LEGEND_ORDER = {
   "startup", "active", "recovery",             -- attacker
@@ -884,194 +893,38 @@ local LEGEND_ORDER = {
   "fallback",
 }
 
--- One ordering, used by both the live set and the held set, so a row cannot
--- appear in a different place depending on which path produced it. `want` is
--- any table keyed by legend key with a truthy value.
-local function ordered(want)
+-- The key, in one canonical order. The three non-lane entries come LAST and in
+-- this order: `committed`, `free` and `skipped` are properties OF the timeline
+-- rather than phases on it, so they read as a separate group without needing a
+-- rule to say so.
+--
+-- Every colour is read from the same `COL` table the bars are drawn from, so a
+-- hue and its key entry cannot drift apart -- there is one palette, read twice.
+local function build_entries()
   local rows = {}
   for _, k in ipairs(LEGEND_ORDER) do
-    if want[k] then rows[#rows + 1] = { key = k, col = COL[k] } end
+    rows[#rows + 1] = { key = k, col = COL[k] }
   end
-  -- Last, and in this order: they are properties OF the timeline rather than
-  -- phases on it, so they read as a separate group without needing a rule.
-  if want.committed then
-    rows[#rows + 1] = { key = "committed", col = COL.tail }
-  end
-  if want.free    then rows[#rows + 1] = { key = "free",    col = COL.act  } end
-  if want.skipped then rows[#rows + 1] = { key = "skipped", col = COL.skip } end
+  rows[#rows + 1] = { key = "committed", col = COL.tail }
+  rows[#rows + 1] = { key = "free",      col = COL.act  }
+  rows[#rows + 1] = { key = "skipped",   col = COL.skip }
   return rows
 end
 
-function PhaseStrip.legend_rows(layouts, opts)
-  local o = opts or PhaseStrip
-  local want, rows = {}, {}
+local LEGEND_ENTRIES = build_entries()
 
-  if o.legend_all then
-    for _, k in ipairs(LEGEND_ORDER) do want[k] = true end
-    want.free, want.skipped, want.committed = true, true, true
-  else
-    -- NOT `ipairs`, AND THAT IS A BUG FIX RATHER THAN A STYLE CHOICE.
-    --
-    -- The caller has one layout per player and either may be absent -- a
-    -- neutral player has none. Passing `{ gs[0], gs[1] }` with P1 neutral puts
-    -- a nil at index 1, and `ipairs` STOPS AT THE FIRST NIL: it visits zero
-    -- entries and the legend goes blank for a P2 that is mid-move. Measured,
-    -- not reasoned about -- and it is the exact state in two of the four
-    -- screenshots that prompted this legend.
-    --
-    -- The `if g then` guard below reads like it covers this. It cannot: with
-    -- ipairs the loop body never runs at all.
-    local n = 0
-    for k in pairs(layouts or {}) do
-      if type(k) == "number" and k > n then n = k end
-    end
-    for i = 1, n do
-      local g = layouts[i]
-      if g then
-        for _, b in ipairs(g.bars or {}) do
-          -- A bar with no length draws as a pending mark, not in its own hue,
-          -- so it would be a legend entry for a colour that is not on screen.
-          if b.known then want[key_for(b.label)] = true end
-        end
-        if g.actionable then want.free = true end
-        if g.tail then want.committed = true end
-        if #(g.skips or {}) > 0 then want.skipped = true end
-      end
-    end
-  end
-
-  return ordered(want)
+-- The permanent key. Returns the SAME table every call -- it is constant, and
+-- copying it per draw would be allocating once a frame to hand back something
+-- that never changes. Treat it as read-only.
+function PhaseStrip.legend_entries()
+  return LEGEND_ENTRIES
 end
 
--- ---------------------------------------------------------------- persistence
-
--- HOW LONG A ROW STAYS AFTER ITS COLOUR LEAVES THE SCREEN.
---
--- ~4 seconds at 60fps. Long enough to cover neutral between exchanges, which is
--- the whole point; short enough that a role you have stopped playing eventually
--- stops explaining itself.
-PhaseStrip.LEGEND_HOLD = 240
-
--- KEEP THE LEGEND UP INSTEAD OF BLINKING IT.
---
--- Derived-from-what-is-drawn is the right SET -- fourteen rows do not fit and
--- most would be irrelevant -- but taken literally it means the legend vanishes
--- the moment both players are neutral, and rows pop in and out as phases change
--- mid-move. A key that is only present while you are too busy to read it is not
--- a key.
---
--- So each row is remembered for LEGEND_HOLD draws after it was last actually on
--- screen. The legend becomes stable: it fills in over the first exchange and
--- then stays, rather than flickering with the state it is describing.
---
--- IT IS STILL NOT A FIXED FOURTEEN-ROW KEY. A row only ever appears because its
--- colour really was drawn, so the legend can still never explain something you
--- have not seen. Set PhaseStrip.legend_all for the full palette instead.
---
--- PURE. `prev` is the previous held table (key -> draws remaining), `live` is
--- the rows on screen this draw. Returns the new held table.
-function PhaseStrip.legend_hold(prev, live, hold)
-  hold = hold or PhaseStrip.LEGEND_HOLD
-  local out = {}
-  for k, n in pairs(prev or {}) do
-    if n > 1 then out[k] = n - 1 end
-  end
-  for _, r in ipairs(live or {}) do out[r.key] = hold end
-  return out
-end
-
--- The held table rendered back into ordered rows, so the display order does not
--- depend on when a colour happened to first appear.
-function PhaseStrip.legend_held_rows(held)
-  return ordered(held or {})
-end
-
--- ------------------------------------------------------- legend geometry --
---
--- `[OPEN 2026-08-06]` NOTHING CALLS `legend_layout` ANY MORE. The legend moved
--- into the bottom margin band and the band computes its own chip geometry
--- (MarginLayout.chips, mirrored by margin_panels.cpp's DrawBand), so this
--- function and `PhaseStrip.LEGEND` below are the overlay renderer's geometry
--- with no renderer left.
---
--- Left in place rather than deleted in the same change because ~8 cases in
--- scripts/tests/phase_strip_spec.lua assert against it, and deleting a
--- specced pure function is a separate, larger edit than moving a renderer.
--- SAID OUT LOUD because this repo's standing failure is the opposite --
--- configurable-but-never-configured code that reads as live. It is dead;
--- delete it and its specs together, or wire it to something.
---
--- A ROW OF CHIPS THAT WRAPS, not a column.
---
--- The column was six stacked rows. At the real line height that is 6 * 29 =
--- 174px of a 662px surface -- a quarter of the screen spent on a key -- which
--- is the wrong trade even once it stops overlapping: the legend is not the
--- content. Laid out horizontally the same six entries are ONE row: the longest
--- live set ("startup active recovery committed free skipped") is 41 characters
--- and about 600px of the ~1000px drawable width.
---
--- It wraps rather than truncating, so a narrow surface costs rows instead of
--- silently losing entries -- and an entry too wide for the surface at all is
--- COUNTED in `dropped`, because a key that quietly says less than it means
--- reads as complete.
---
--- The swatch is centred on the text's INK, not on its line box: the font's
--- ascent and descent are not symmetric inside the 26px box, and a swatch
--- centred on the box sits visibly low against the letters.
---
--- PURE, and returns rectangles, which is the whole reason a spec can assert
--- that no two of them intersect at any surface size.
-PhaseStrip.LEGEND = {
-  swatch_w   = 10,
-  swatch_h   = 12,
-  swatch_gap = 5,    -- swatch to its own label
-  chip_gap   = 14,   -- one chip to the next, along a row
-  row_gap    = 3,    -- one wrapped row to the next
-  pad        = 5,    -- the backing plate's inset
-}
-
-function PhaseStrip.legend_layout(rows, w, opts)
-  local L = opts or PhaseStrip.LEGEND
-  local sw, sh   = L.swatch_w, L.swatch_h
-  local step     = TEXT_H + L.row_gap
-  local swatch_top = PhaseStrip.FONT.ink_top
-                     + math.floor((PhaseStrip.FONT.ink_h - sh) / 2)
-  local out = { items = {}, rows = 0, w = 0, h = 0, dropped = 0,
-                step = step, row_h = TEXT_H }
-  w = w or 0
-
-  local x, row = 0, 0
-  for _, r in ipairs(rows or {}) do
-    local cw = sw + L.swatch_gap + PhaseStrip.text_w(r.key)
-    if cw > w then
-      -- Not even alone on a row. Counted, never half-drawn.
-      out.dropped = out.dropped + 1
-    else
-      if x > 0 and x + cw > w then
-        row = row + 1
-        x = 0
-      end
-      local y = row * step
-      out.items[#out.items + 1] = {
-        key = r.key, col = r.col, row = row,
-        x = x, y = y, w = cw, h = TEXT_H,
-        -- The swatch, vertically centred on the INK rather than on the line
-        -- box: the box carries the font's leading at the top, so a swatch
-        -- centred on it sits visibly low against the letters.
-        sx0 = x, sy0 = y + swatch_top,
-        sx1 = x + sw,
-        sy1 = y + swatch_top + sh,
-        text_x = x + sw + L.swatch_gap, text_y = y,
-      }
-      if x + cw > out.w then out.w = x + cw end
-      x = x + cw + L.chip_gap
-      if row + 1 > out.rows then out.rows = row + 1 end
-    end
-  end
-
-  out.h = out.rows > 0 and (out.rows * step - L.row_gap) or 0
-  return out
-end
+-- THE LEGEND'S GEOMETRY IS NOT HERE ANY MORE. `legend_layout` and
+-- `PhaseStrip.LEGEND` were the overlay renderer's chip rectangles; they were
+-- flagged dead when the legend moved to the margin band and are now deleted
+-- along with their specs. The band computes its own chip geometry through
+-- MarginLayout.chips(), mirrored by margin_panels.cpp's DrawBand.
 
 function PhaseStrip.draw()
   if type(vsav) ~= "table" or not vsav.publishedlanes then return false end
@@ -1226,10 +1079,9 @@ function PhaseStrip.draw()
   -- node, so there is room AROUND it, and the bottom margin band is a place a
   -- key costs the play area nothing at all.
   --
-  -- WHAT MOVED IS THE RENDERER, NOT THE MODEL. `legend_rows`, `legend_hold`
-  -- and `legend_held_rows` are untouched and still run here, on this draw's
-  -- cadence, because they are about what is ON SCREEN right now and this is
-  -- what draws it. Only the rectangles-and-glyphs half went away.
+  -- AND IT IS THE WHOLE KEY, NOT A DERIVED ONE. The set is constant, so this
+  -- hands over the same table every draw; there is no live scan, no hold and
+  -- no expiry, because a permanent key cannot blink.
   --
   -- THE CONSTRAINT ALSO CHANGED, and that is the point of the move. On the
   -- overlay the key had to be small because it was covering the thing it
@@ -1244,21 +1096,16 @@ function PhaseStrip.draw()
   -- simply go unpublished -- which is the same as today's "the legend did not
   -- fit", minus the guessing.
   if PhaseStrip.legend_on then
-    -- COMPACTED, not `{ gs[0], gs[1] }`. legend_hold's own loop tolerates a
-    -- hole, but building the list densely means the caller cannot reintroduce
-    -- the ipairs bug by passing it somewhere else later.
-    local live = {}
-    for p = 0, 1 do if gs[p] then live[#live + 1] = gs[p] end end
-    LEGEND_HELD = PhaseStrip.legend_hold(LEGEND_HELD,
-                                         PhaseStrip.legend_rows(live))
-    local rows = PhaseStrip.legend_held_rows(LEGEND_HELD)
-    Margin.set_legend(rows)
-    -- What the legend last handed over, for a probe to read back. `drawn` is
-    -- gone on purpose: this module no longer knows how many chips reached the
-    -- screen, and reporting a number it cannot observe is worse than reporting
-    -- none. The band's own overflow is counted by the renderer and readable
-    -- through margin.published().
-    PhaseStrip.last_legend = { rows = #rows, published = true }
+    -- The whole key, every draw. No hold, no live set, no bookkeeping: with a
+    -- permanent legend there is nothing that could blink, so there is nothing
+    -- to damp.
+    Margin.set_legend(PhaseStrip.legend_entries())
+    -- `last_legend` no longer reports how many chips were DRAWN, and with a
+    -- fixed set there is nothing left to observe -- the content is known in
+    -- advance, so a count would only restate LEGEND_ENTRIES. The band's own
+    -- overflow is counted by the renderer and readable through
+    -- margin.published().
+    PhaseStrip.last_legend = { rows = #LEGEND_ENTRIES, published = true }
   else
     -- Explicitly empty, not "never called": an empty band and an absent
     -- publisher are different facts and the band draws them differently.

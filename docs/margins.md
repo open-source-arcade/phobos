@@ -69,21 +69,9 @@ mirrors it.
   those are spent first. Beyond them a margin takes width from the game. The
   `margin_shrink_game` setting turns that off, in which case margins may use
   *only* the free bars.
-- **A side column is sized for the row that must not wrap, not for the widest
-  row that exists.** It used to ask for 198px + air = **206px** — a direction
-  icon, ALL SIX buttons and the hold count on one line, about a sixth of a
-  1286px window per side, with the game visibly squeezed between them. Six
-  simultaneous buttons is not an input anyone makes; it is the widest row the
-  layout must *survive*, and surviving it is what row wrapping is for. So the
-  ask is the direction icon, **three** buttons and the count:
-
-      26 + 3 x (22 + 2) + 2 + 26 + 2 x 4 edge = 134px   (106px with no count)
-
-  `MarginLayout.INPUT_INLINE_BUTTONS` is the one judgement in that line and is
-  stated as a number with a reason so it can be argued with. Two specs pin both
-  halves: the Auto width fits **exactly** three buttons inline (the width rule
-  and the packing rule are independent sources that have to agree), and all six
-  pressed at the Auto width wrap, drop nothing and overlap nothing.
+- **A side column is a FIXED 152px, and its row is one compact group.** Both
+  halves of that came from a photograph and neither is a derivation. →
+  "The column" below.
 - Floors: `min_game_w` 320, `min_game_h` 200, and **the two are coupled through
   the aspect** — a horizontal reserve budgeted only against `min_game_w` took a
   384x224 game to 320x186 and sailed past the height floor. Each budget
@@ -110,6 +98,93 @@ viewer setting and that a viewer key in the settings file changes nothing.
 Every list starts at "Default" and **an entirely absent options table resolves
 to the feature working** (P1 left, P2 right, legend bottom).
 
+### The column
+
+**`[MEASURED 2026-08-06]` The row used to be a `space-between` layout, and that
+was the bug.** From `~/Documents/screencaps4claude/2026-08-06_12-03.png`, a
+1041px window with the game rect at x=211..830:
+
+| | |
+|---|---|
+| P1 direction glyph | x ≈ 10–20, hard against the **window** edge |
+| P1 hold count | right-aligned ending x ≈ 209, hard against the **game** edge |
+| between them | **~185px of empty black, on every row** |
+
+P2 was the same thing mirrored. Every number in that layout was individually
+correct, which is why only a photograph found it. The user's two complaints —
+*"all that black space between direction input and text"* and *"the frame held
+number is almost overlapping the edges of the screen"* — are **one cause**: the
+count was not near the edge by accident, it was *anchored* to it, and the
+margin's whole width was being spent as a gap.
+
+The fix is that the three fields are now **one compact group of fixed width**,
+placed as a unit:
+
+```
+| gutter |  dir  | gap |  buttons  | gap | count |   slack   |
+|   6    |  26   |  6  |    70     |  6  |  26   |           |
+         \--------------- group: 134 ---------------/
+```
+
+- **The button field is a fixed three slots, not "whatever is left over."** That
+  substitution is what let the group stretch. It is a reserved column that is
+  often empty — the way a table cell is — and the renderer draws a faint fill
+  behind it so an empty cell reads as a cell rather than as a void.
+- **One gutter value (6px)** between fields and at both ends, so the panel has
+  one spacing unit rather than three that have to be kept equal by hand. The
+  heading shares it, so the column has one left edge.
+- **Nothing touches either edge.** The group is anchored to the window side with
+  a gutter; the slack falls on the game side, giving the count more than its
+  gutter of clearance from the play area.
+- **Mirroring stays a reflection of every item**, and that is now correct rather
+  than in spite of it: reflecting a *compact* group both moves it to the far
+  edge and reverses the order within it, so P2 reads count-nearest-the-game and
+  glyph-nearest-the-window. It was never the mirroring that was wrong.
+- **The count is right-aligned in its slot** and M+ 1p's digits are tabular (all
+  ten advance 8.000px, pinned and audited against the TTF), so `237`, `11` and
+  `5` — all live in that screenshot — share a right edge instead of shuffling
+  the column.
+
+**The width is 152px and it is FIXED, not Auto.** `MarginLayout.FIXED_INPUT_COLUMN_PX`:
+
+```
+gutter 6 + group 134 + gutter 6 = 146, rounded up to the 8px UI grid = 152
+```
+
+Fixed rather than size-to-content because an Auto width follows its content,
+and the content is the player's inputs — so the column, and therefore the game
+rect, would resize while you play. It is **the same number in all three viewer
+modes** for the same reason: `motion` needs less (no count column) and spends
+the difference on a wider button field rather than a narrower margin.
+
+The old derivation did not go to waste — **it became the floor.**
+`default_input_margin_px()` still computes the width of the row that must not
+wrap (146 full/timing, 114 motion) and a spec asserts the fixed width is at or
+above it in every mode. A designed constant below its own floor would clip the
+row it was chosen to hold, which is the one way "pick a nice number" goes
+wrong. Auto is still a menu choice, at the end of the list.
+
+**What happens when the fixed width does not fit** is now a case an Auto width
+could not produce, and it is swept: a column that cannot have its minimum is
+**dropped** with `reason = "no room"` and its space returned to the game; one
+that fits only partly is **clamped**, flagged `clamped`, and the panel prints
+"narrowed". It never resolves by overlapping — the game rect is computed from
+what is left after the margins are reserved, so overlap is inexpressible.
+
+### "Hug the screen" — what it turned out to mean
+
+`[MEASURED]` **The margins were already flush; there was no gap to close.**
+`##game_view` is positioned at the DockSpace central node's exact `Pos`/`Size`
+with `WindowPadding` pushed to `(0,0)` (`vid_imguioverlay.cpp`
+`VidImGuiDrawGameCentral`), so `GetContentRegionAvail()` *is* the node's full
+size and the left region starts at x=0 in it. Nothing was floating and no
+padding needed inventing.
+
+The perceived gap was **inside the row**, not at the window edge — the
+`space-between` layout above. So "hug the screen with a fixed size" was one ask,
+not three: make the group compact, and the width becomes a design choice
+because the content no longer spans the margin.
+
 ### The viewer's three modes
 
 Named for the question each answers rather than for what it looks like. The
@@ -118,9 +193,12 @@ rows — is not a question anyone asks and is not offered.
 
 | mode | counts | keeps idle rows | Auto column | the question |
 |---|---|---|---|---|
-| **full** (default) | yes | yes | 134px | what happened, and for how long |
-| **motion** | no | no | 106px | did my motion come out |
-| **timing** | yes | no | 134px | how tight was that link |
+| **full** (default) | yes | yes | 152px | what happened, and for how long |
+| **motion** | no | no | 152px | did my motion come out |
+| **timing** | yes | no | 152px | how tight was that link |
+
+The width is the same in all three on purpose — see "The column" above. The
+modes differ in what a row *contains*, never in how much room the margin takes.
 
 Rejected on purpose, each for a reason rather than for scope:
 
@@ -168,22 +246,25 @@ It also checks:
 
 ## Tests
 
-`scripts/tests/margin_layout_spec.lua` — **46 cases**, already registered in
+`scripts/tests/margin_layout_spec.lua` — **54 cases**, already registered in
 `scripts/tests/run.lua`. The whole suite:
 
 ```bash
-lua scripts/tests/run.lua        # 990 passed, 0 failed
+lua scripts/tests/run.lua        # 1017 passed, 0 failed
 ```
 
 The two load-bearing assertions are `no_overlap()` (no shown region touches the
 game or another region) and `violations()` (no two items in an input row share
-an x range). The config sweep runs `no_overlap` over **5184 configurations x 14
-window sizes** — every placement combination the menu can produce, four
-thickness sets, both shrink modes, **and all three viewer modes** — with a
+an x range). The config sweep runs `no_overlap` over **7776 configurations x 14
+window sizes** — every placement combination the menu can produce, **six**
+thickness sets (both the fixed Default and Auto, which resolve through
+different branches), both shrink modes, and all three viewer modes — with a
 non-vacuity assertion on the cross-product size, because a sweep that silently
-checked nothing passes every assertion in it. The viewer mode is *inside* the
-cross product rather than checked beside it: it changes what an Auto column
-asks for, so it is a config axis in the same sense the other three are.
+checked nothing passes every assertion in it. The viewer mode and the thickness
+choice are *inside* the cross product rather than checked beside it. The fixed
+default is the case that matters most here: it is a constant, so it can be
+wider than the window, and the drop/clamp path is exactly what the sweep is
+for.
 
 `MarginLayout.EPS` (1e-6 px) exists because a margin and the game are *meant*
 to share an edge and floating point disagrees with itself about where that edge
@@ -201,9 +282,23 @@ Six more were confirmed to fail for the narrower default and the viewer modes
 (2026-08-06): the width rule losing its icon gaps, so the packer fits two
 buttons where three were budgeted; `motion` still reserving the count slot it
 does not draw; the count item emitted in every mode, which puts a glyph under a
-button at 106px; the idle filter reversing row order; the `shown` cap applied
-one row late; and the sweep no longer crossing the viewer mode, which the
-non-vacuity assertion catches.
+button; the idle filter reversing row order; the `shown` cap applied one row
+late; and the sweep no longer crossing the viewer mode, which the non-vacuity
+assertion catches.
+
+Seven more for the fixed width and the compact group (2026-08-06). Four on the
+width: the fixed number set below its own floor; the direction icon packed at
+x=0 instead of its column; a wrapped line restarting under the direction icon;
+and Default silently resolving to Auto. Three on the group, and the first of
+them **reproduces the photographed bug exactly** — the button field going back
+to "whatever is left over", which restores the `space-between` layout and is
+caught by "the row is ONE COMPACT GROUP"; the count anchored to the inner edge
+with no gutter; and the count left-aligned in its slot, so a 3-digit hold
+shuffles the column.
+
+That the space-between case is now a *failing* test is the point of writing it:
+the original was invisible to every numeric check in the file and took a
+photograph to find.
 
 `[MEASURED 2026-08-06]` One perturbation did **not** fail, and recording it is
 cheaper than a successor re-deriving it: replacing `viewer_mode()`'s type guard
@@ -213,54 +308,67 @@ throws at it already misses. It is kept only to stop a future named key
 (`VIEWER_MODES.full = ...`) becoming reachable as a string, and no spec can
 currently tell the two implementations apart.
 
-## The legend lives in the bottom band
+## The legend lives in the bottom band, and it is PERMANENT
 
-`scripts/ui/phase-strip.lua` still COMPUTES the legend — `legend_rows`,
-`legend_hold` and `legend_held_rows` are unchanged, and still run on the draw
-cadence, because they are about what is on screen right now. What it no longer
-does is draw it. It hands the rows over:
+`scripts/ui/phase-strip.lua` hands the whole key to the margin band every draw:
 
 ```lua
-local Margin = require 'scripts.ui.margin'
--- ... where the held rows are resolved, once per draw:
-Margin.set_legend(PhaseStrip.legend_held_rows(LEGEND_HELD))
+Margin.set_legend(PhaseStrip.legend_entries())
 ```
 
-and `scripts/ui/margin.lua` publishes them into whichever region the config put
-the legend in (`bottom` by default), where `margin_panels.cpp`'s `DrawBand`
-lays them out as wrapping chips.
+`legend_entries()` returns a constant — all 16 entries, built once at load, in
+one canonical order, coloured from the same `COL` table the bars are drawn
+from. `margin_panels.cpp`'s `DrawBand` lays them out as wrapping chips.
 
-**The constraint changed completely, and that is the point of the move.** On the
-overlay the key had to be small because it was covering the thing it explained,
-and it was still too big: six stacked rows at the real 26px line height is 174px
-of a 662px surface, a quarter of the screen spent on a key. Wrapped into a band
-it costs the play area nothing, so it is laid out to be READ — the shell's own
-M+ 1p at 18px, as many rows as the band has, and the overflow counted and drawn
-as `+N` rather than silently dropped.
+**It used to be derived from what was on screen, and the argument for that was
+wrong on every number.** The comment read: *"a full legend does not fit — the
+overlay surface the headless rig reports is 131px wide and 76 tall, one row is
+11px, and fourteen rows is more than twice the height of the whole strip
+area."* But 131x76 is the **headless fixture**; a real training window reports
+~1136x662. And 11 was the character **advance**, not a row height — the real
+line box is 26. (Conflating those two is the whole of the legend-overlap bug.)
+The legend is also not on the overlay at all any more.
 
-Passing `{}` is meaningful and different from never calling: it means "the
-legend is empty right now", which the band draws differently from "no
-publisher".
+**Deriving it cost a mechanism.** A derived key *blinks* as phases come and go,
+so it needed a 240-draw hold to stop rows popping in and out. A permanent key
+cannot blink, so `LEGEND_HOLD`, `legend_hold`, `legend_held_rows` and the hold
+bookkeeping were deleted with it — along with `legend_layout` and
+`PhaseStrip.LEGEND` (the overlay chip geometry, flagged dead when the renderer
+moved) and the derived branch of `legend_rows`. **About 20 specs went with
+them**: they asserted on mechanisms that no longer exist, and a spec passing
+against a deleted feature is worse than no spec. Five replaced them, plus one
+that asserts the retired names are *gone* rather than merely unused.
 
-`scripts/hooks/register-start.lua` drives it:
+**`[MEASURED 2026-08-06]` It is small enough, and that is photographed rather
+than predicted.** `2026-08-06_12-03.png` shows all 16 chips in a **single row**
+across a 1041px window — `startup … skipped` — and the user's verdict was "the
+legend looks chill". The arithmetic in `MarginLayout.chips` is deliberately
+conservative (it charges every character the widest digit advance, 8.0px), so
+it predicts 1138px for one row where reality fits in ~1005px. The over-estimate
+errs toward wrapping early, which is visible and harmless.
+
+**The band did not grow.** The publisher stopped asking for a title line —
+`margin.publish{ title = "" }` — which was costing a full line box plus padding
+(26px). A key that lists every phase by name does not need a heading saying it
+is about phases. Even in the wrapped two-row case the band stays inside
+`MarginLayout.DEFAULT_BAND_PX` (52px), which matters because the band's height
+comes out of the game's.
+
+Switching it off is still the menu's job (`margin_legend` = "off"); permanent
+means *not derived*, not *not disableable*.
+
+`scripts/hooks/register-start.lua` drives the publication:
 
 ```lua
-margin.attach(function() return globals.config.options end)
+marginModule.attach(function() return globals.config.options end)
 ```
 
 per LOGIC TICK, riding the frameskip service for the same reason `phase-feed`
 does — the Lua hook table holds one function per address, so a second
 `registerexec` on `MAIN_LOOP_POST_DISPATCH` would replace the service everything
-else depends on. `scripts/hooks/register-exit.lua` calls `margin.detach()`;
-going quiet **is** the restore, because the shell expires a publication after 8
-ticks and falls back to its own built-in arrangement, which is the same one.
-
-`[OPEN]` `PhaseStrip.legend_layout` and `PhaseStrip.LEGEND` are now DEAD — they
-were the overlay renderer's chip geometry and nothing calls them. They are left
-in place because ~8 cases in `scripts/tests/phase_strip_spec.lua` assert against
-them, and deleting a specced pure function is a separate, larger edit than
-moving a renderer. Delete the function and its specs together, or wire it to
-something.
+else depends on. `register-exit.lua` calls `marginModule.detach()`; going quiet
+**is** the restore, because the shell expires a publication after 8 ticks and
+falls back to its own built-in arrangement.
 
 ## The old Lua input overlay is gone
 
@@ -296,30 +404,30 @@ so no spec depends on the order specs happen to load in.
 
 ## What is still open
 
-- **`[OPEN]` the C++ was NOT BUILT.** This session was asked not to run
-  `lemalta` (a training instance was live), so `lemalta build` has not been run
-  and **nothing in `fbneo-rr` here has been compiled**. Six files changed:
-  `input_history_data.{h,cpp}`, `input_history_panel.{h,cpp}`,
-  `margin_panels.cpp`, `margin_publish.{h,cpp}`, `lua_margin.cpp`,
-  `vid_secondwindow.cpp`. Build before believing any of it:
+- **`[OPEN]` the C++ was NOT BUILT.** Every session on this has been asked not
+  to run `lemalta` (a training instance is live), so `lemalta build` has never
+  been run and **nothing in `fbneo-rr` has been compiled**. Build before
+  believing any of it:
 
   ```bash
   lemalta build
   ```
+- **`[OPEN]` the running binary is behind the source.** The 2026-08-06 12:03
+  photograph shows a ~211px margin, which is the pre-change 206px default — so
+  what was photographed is the OLD C++ with the newer Lua. Anything measured off
+  that shot describes the layout that is being replaced, not the one in the
+  tree.
 - **`[OPEN]` the C++ mirror has never been compared against the module.**
   `scripts/probes/engine/verify_margin_geometry.lua` does exactly that and has
-  **not been run**. Its header carries the command and what a pass looks like.
-  It compares the LAYOUT RULE, which this change did not touch — only what Lua
-  *asks for* moved — so it should still pass, and that is a prediction rather
-  than a measurement.
-- **`[OPEN]` the legend has never been seen in the band.** The 2026-08-06
-  screenshot predates the move; it shows the legend still on the game. Chip
-  colours, contrast and whether the band's Auto height is right are unverified
-  by eye.
-- **`[OPEN]` the Input Viewer tab has never been seen at all.** It was rewritten
-  from a list into a config panel and not once opened. The live sample row, the
-  radio buttons and the "margins are off" warning are all unphotographed.
+  **not been run**. It compares REGIONS and the game rect, which this change
+  moves only through `want_px`, so it should still pass — a prediction, not a
+  measurement. The row-internal grid (`columns()` vs `DrawInputRow`) is mirrored
+  by hand and is **not** covered by that probe at all; nothing checks the two
+  agree.
+- **`[OPEN]` the compact group has never been seen.** The button-field fill, the
+  new gutters and the 152px width are all unphotographed. So is the Input Viewer
+  tab's live sample row at the new grid.
 - **`[OPEN]` the `fbneo-rr` checkout's generated Lua API reference needs
-  regenerating** for the `margin.*` entries — now including `viewer_mode` on
+  regenerating** for the `margin.*` entries, including `viewer_mode` on
   `margin.layout()`. It is built from the `@luadoc` comments, which are written;
   the generator was not run.
