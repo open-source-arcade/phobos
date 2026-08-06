@@ -314,7 +314,13 @@ def main() -> int:
         src = float(min(w, h))
         print("OK  icon art          %d PNGs are all %dx%d" % (16, w, h))
         cmp("icon_src_px", src, tol=0.5)
-        for key in ("dir_px", "btn_px"):
+        # Every DRAW size, not just the two the row uses. `pad_btn_px` is the
+        # `layout` viewer mode's cluster cell, and it is the one most likely to
+        # be raised for legibility -- which is exactly the edit that would
+        # upscale the art. It is also the size fbneo-rr's input_icons.cpp
+        # resamples a third copy of each button texture to, so a value above the
+        # source would blur that copy rather than merely stretch a draw.
+        for key in ("dir_px", "btn_px", "pad_btn_px"):
             checks += 1
             drawn = pinned.get(key, -1.0)
             if drawn > src + 0.01:

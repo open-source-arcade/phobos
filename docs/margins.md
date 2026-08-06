@@ -185,20 +185,46 @@ The perceived gap was **inside the row**, not at the window edge — the
 not three: make the group compact, and the width becomes a design choice
 because the content no longer spans the margin.
 
-### The viewer's three modes
+### The viewer's four modes
 
-Named for the question each answers rather than for what it looks like. The
-fourth combination of the two underlying facts — no counts but keep the idle
-rows — is not a question anyone asks and is not offered.
+Named for the question each answers rather than for what it looks like. Of the
+counts/idle pair, the fourth combination — no counts but keep the idle rows —
+is not a question anyone asks and is not offered.
 
 | mode | counts | keeps idle rows | Auto column | the question |
 |---|---|---|---|---|
 | **full** (default) | yes | yes | 152px | what happened, and for how long |
 | **motion** | no | no | 152px | did my motion come out |
 | **timing** | yes | no | 152px | how tight was that link |
+| **layout** | yes | no | 152px | which button IS that |
 
-The width is the same in all three on purpose — see "The column" above. The
-modes differ in what a row *contains*, never in how much room the margin takes.
+The width is the same in all four on purpose — see "The column" above. The
+first three differ in what a row *contains*, never in how much room the margin
+takes.
+
+`layout` is the one that differs in what the COLUMN draws rather than what a
+row contains, which is why it is a mode and not a third flag. It puts the
+classic arcade panel at the top of the column — LP MP HP over LK MK HK, the
+stick beside it — lit for what is held right now, and then carries on with
+`timing`'s rows underneath. It does not replace the history; a column tall
+enough for twenty rows has room for both.
+
+Two things about it are load-bearing:
+
+- **The stick sits BESIDE the cluster, not above it.** Beside costs `26 + 6` of
+  width, of which the fixed column has exactly enough (`26 + 6 + 104 = 136`
+  against 140 of inner width); above would spend a third of the block's height
+  on one glyph and leave the cluster's slack unused. It is also what a cabinet
+  looks like.
+- **Lit is a tint, not a layout.** All six cells are drawn always, in the same
+  places always, and pressing one changes its alpha, its cell fill and its
+  border. A cluster that drew only what was held would be a different picture
+  every frame and could not be learned, which is the entire point of it.
+
+The geometry is `MarginLayout.pad_cluster()` (pure, specced) and the drawing is
+`DrawInputPad` in `margin_panels.cpp`. **No probe covers the C++ side**:
+`margin.layout().viewer_mode` is read-only from Lua by design, so nothing can
+select the mode — it was verified by clicking the radio and photographing.
 
 Rejected on purpose, each for a reason rather than for scope:
 
@@ -402,32 +428,127 @@ module-scope `require "gd"` would resolve, then cleared `package.preload` but
 a module by `scripts/tests/fake-emulator.lua` and torn down in its `restore()`,
 so no spec depends on the order specs happen to load in.
 
+## The mirror is checked at both levels
+
+`scripts/probes/engine/verify_margin_geometry.lua` now answers two questions in
+one run, and **both are `[MEASURED 2026-08-06]`: SUMMARY 13 passed, 0 failed.**
+
+| | what it compares | result |
+|---|---|---|
+| check 1 | `ComputeLayout` vs `MarginLayout.compute` — the region rects | 0 regions disagreeing by >0.5px |
+| check 2 | `DrawInputRow` vs `MarginLayout.columns` — the row's three fields | 0 drawn fields disagreeing by >0.5px |
+
+Check 2 is new and it closes the gap this doc recorded: check 1 passed 6/6
+while the row inside those regions was `space-between` with ~185px of black in
+it. Region geometry was perfect throughout — the bug was one level down, where
+nothing was looking.
+
+**What makes it a check rather than a tautology.** Every x it compares is the
+literal float handed to an ImGui draw call, captured *at the call site*
+(`margin_panels.cpp`, the `probe->` writes; `MarginRowGrid` in
+`margin_publish.h`), published through the existing `MarginGeometry` channel.
+Nothing recomputes the grid for publication. The Lua side then *predicts* what
+should have been drawn from `columns()` plus the mirror rule and compares — two
+languages, two code paths, so the comparison can actually fail.
+
+**It does fail, on purpose.** `GUTTER_PX` was changed 6 → 8 in the C++ alone
+and the probe went red naming both columns, with the mirrored one moving −2
+where the unmirrored moved +2 — a reflected gutter, which is what proves the P2
+path is genuinely covered and not merely visited:
+
+```
+FAIL row grid: 6 drawn fields disagreeing with columns() by more than 0.5px
+  left.dir_x:   drawn   8.00 vs columns()   6.00 (mirrored=false)
+  right.dir_x:  drawn 118.00 vs columns() 120.00 (mirrored=true)
+```
+
+**One viewer mode, and that is a real limit.** `viewer_mode` is read-only from
+Lua by design — the Input Viewer panel is its only writer — so the probe checks
+the mode being drawn (`full`), names it in the output, and does not pretend to
+cover the other two. Adding a Lua setter to make the probe prettier would break
+the property the design rests on. The offline sweep covers all three on the Lua
+side; **what nothing covers is the C++ renderer in `motion` or `timing`** — set
+the mode in the Input Viewer tab and run again to check one of those.
+
+### Two hazards found on the way, both worth keeping
+
+**`[RETRACTED 2026-08-06]` "The incremental build produces a mixed-layout
+binary" was WRONG, and how it was got wrong is the useful part.** This doc
+briefly claimed that changing `margin_publish.h` left ~26 stale objects built
+against the old `MarginGeometry`, and prescribed a `find obj -path
+"*burner/lua/*" -delete` purge.
+
+None of it was true. The "~26 TUs" came from `grep -l margin_publish.h` over
+`src/`, which matched **a comment** in `lua_engine_internal.h` — the file
+mentions the header in prose and does not include it. The prescribed purge was
+therefore wrong in both directions at once: it deleted 26 objects that never
+depended on the header, and missed `input_history_panel.o`, which does (it
+includes `margin_publish.h` directly and is not under `burner/lua`).
+
+The build was right the whole time. Measured by touching the header and reading
+what `make` schedules — the `.d` files are the authority, not a grep:
+
+```
+$ touch src/burner/margin_publish.h && lemalta build
+Compiling burner/lua/lua_margin.cpp
+Compiling burner/margin_publish.cpp
+Compiling intf/video/win32/vid_imguioverlay.cpp
+Compiling intf/video/win32/input_history_panel.cpp
+Compiling intf/video/win32/margin_panels.cpp
+```
+
+Exactly the five real dependents, which is exactly what
+`grep -rl margin_publish obj --include='*.d'` lists. No purge is needed. If you
+ever do want to force one, that grep is the exhaustive form — but the honest
+finding here is that **an empty `grep` result and a matching `grep` result are
+both claims until you check what they matched.**
+
+**`[MEASURED]` The probe's overlap check used a double-precision tolerance on
+single-precision numbers.** As committed it failed 1/6 on a 1041px window with
+`right overlaps the game: region 757.07,0.00 … vs game 283.93,0.00 473.14x…` —
+and 283.93 + 473.14 *is* 757.07. `MarginGeometry` publishes float; one float32
+ulp near 757 is ~9e-5, while `MarginLayout.EPS` is 1e-6. A shared edge read as
+an intrusion. The overlap test now uses the same half-pixel tolerance the rest
+of the probe reasons in, and measures penetration *depth* so the message can
+distinguish "overlaps" from "overlaps by 0.4px".
+
 ## What is still open
 
-- **`[OPEN]` the C++ was NOT BUILT.** Every session on this has been asked not
-  to run `lemalta` (a training instance is live), so `lemalta build` has never
-  been run and **nothing in `fbneo-rr` has been compiled**. Build before
-  believing any of it:
+- **`[OPEN]` the C++ renderer has only been checked in the `full` viewer mode.**
+  `motion` and `timing` change what a row contains, and no probe has seen either
+  drawn. The Lua module's side of them is swept offline.
+- **`[OPEN]` the emulation sometimes halts mid-run, and it is NOT a flake.**
+  An earlier revision of this doc and of the probe header called it one and
+  said to retry; that was wrong, and a recorded "just retry it" trains the next
+  reader to retry through a real defect. Bisected 2026-08-06:
 
-  ```bash
-  lemalta build
+  | evidence | finding |
+  |---|---|
+  | per-frame trace | the log ends at `# frame 16/90 sampled, advancing` — it stalls **inside `emu.frameadvance()`**, after that frame's sampling completed |
+  | timeout evidence | five live windows, screenshot of a normal match with both margins drawing; two stalls gave pixel-identical shots. The ImGui shell keeps presenting the last frame — **emulation stopped, presentation did not** |
+  | timings | flat: 5/10/20/30/40/60 frames all finish in 3–4s wall. Not a growing curve, so not accumulation |
+  | monotonicity | none: 45 frames stalled, 60 passed. So not a frame-count threshold, and no knee to find |
+  | where | both traced stalls were **early** — frame 16 of 90, frame 17 of 40. Not what a uniform per-frame hazard looks like; ~frames 15–20 is where to look. Not deterministic there: 20/30/40/60/90-frame runs all pass through that window repeatedly |
+  | rate | 1 stall in 11 runs at 90 here, 1 in 2 at 40; 3 consecutive at 90 on another machine. Rig-dependent, and too small a sample to rank frame counts |
+
+  It is **below the probe**: a control run of the committed probe against the
+  committed build stalled identically. The comparison code is not implicated.
+  The probe now advances only `MIN_SAMPLES + 10` frames — justified purely
+  because every frame past the sample floor buys no evidence (the layout is
+  static, so each frame's comparison is identical), **not** as a fix for the
+  stall, which a 40-frame run meets just as readily. What does help is that it
+  now logs one line per frame, so the log alone says whether it stalled in the
+  emulator or failed a check:
+
   ```
-- **`[OPEN]` the running binary is behind the source.** The 2026-08-06 12:03
-  photograph shows a ~211px margin, which is the pre-change 206px default — so
-  what was photographed is the OLD C++ with the newer Lua. Anything measured off
-  that shot describes the layout that is being replaced, not the one in the
-  tree.
-- **`[OPEN]` the C++ mirror has never been compared against the module.**
-  `scripts/probes/engine/verify_margin_geometry.lua` does exactly that and has
-  **not been run**. It compares REGIONS and the game rect, which this change
-  moves only through `want_px`, so it should still pass — a prediction, not a
-  measurement. The row-internal grid (`columns()` vs `DrawInputRow`) is mirrored
-  by hand and is **not** covered by that probe at all; nothing checks the two
-  agree.
-- **`[OPEN]` the compact group has never been seen.** The button-field fill, the
-  new gutters and the 152px width are all unphotographed. So is the Input Viewer
-  tab's live sample row at the new grid.
+  # frame 17/40 sampled, advancing     <- last line, no SUMMARY = emulation halted
+  ```
+
+  **The cause has been characterised, not found**, and it is outside phobos.
+- **`[OPEN]` the compact group has never been photographed.** The button-field
+  fill, the new gutters and the 152px width are verified by arithmetic against
+  the drawing, not by eye.
 - **`[OPEN]` the `fbneo-rr` checkout's generated Lua API reference needs
-  regenerating** for the `margin.*` entries, including `viewer_mode` on
-  `margin.layout()`. It is built from the `@luadoc` comments, which are written;
-  the generator was not run.
+  regenerating** for the `margin.*` entries — now including `rows` and
+  `viewer_mode` on `margin.layout()`. It is built from the `@luadoc` comments,
+  which are written; the generator was not run.

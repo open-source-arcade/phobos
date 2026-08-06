@@ -88,6 +88,20 @@ MarginLayout.METRICS = {
   btn_px           = 22.0,
   icon_gap_px      = 2.0,
   row_gap_px       = 3.0,
+  -- The `layout` viewer mode's 2x3 button cluster. 32 is an exact HALF of the
+  -- 64px source art, which since the icons are resampled to their draw size at
+  -- load (fbneo-rr texture_loader.h, LoadTextureFromPNGFitted) makes it the one
+  -- draw size in this table that costs nothing at all to produce. It is also
+  -- simply bigger than btn_px because in that mode the cluster IS the display
+  -- rather than one field of a row.
+  pad_btn_px       = 32.0,
+  -- Its own gap, not icon_gap_px. Two pixels between 22px icons in a row reads
+  -- as a run of buttons, which is what a row wants; two pixels between 32px
+  -- cells reads as one block, and the cluster's whole job is to look like six
+  -- separate buttons. 4 is also what makes the block fit the fixed column with
+  -- slack left over -- see `pad_block_px`, which the spec checks against
+  -- FIXED_INPUT_COLUMN_PX rather than against this number.
+  pad_gap_px       = 4.0,
 }
 
 -- VSAV's native resolution. Only the ratio is used; passing the pair rather
@@ -124,8 +138,8 @@ local function min2(a, b) if a < b then return a end return b end
   WHAT A MODE IS. The margin input columns ARE the input viewer -- there is no
   second renderer any more. A mode is a named answer to "which question am I
   asking of my inputs", and each one is a set of pure facts about what a row
-  contains. Three of them, because there are three questions, and because a
-  named mode a user can pick is worth more than four independent toggles that
+  contains. Four of them, because there are four questions, and because a
+  named mode a user can pick is worth more than three independent toggles that
   interact in ways nobody has swept.
 
     full    everything, including the rows where you did nothing.
@@ -135,10 +149,24 @@ local function min2(a, b) if a < b then return a end return b end
     timing  direction, buttons AND hold counts, pure-neutral entries dropped.
             "How tight was that link" without spending rows on the gaps
             between attempts.
+    layout  the classic arcade 2x3 button cluster -- LP MP HP over LK MK HK,
+            with the stick beside it -- lit for what is held RIGHT NOW, drawn
+            once at the top of the column, and `timing`'s rows underneath.
+            "Which button IS that." See `pad_cluster`.
 
-  The fourth combination -- no counts but keep the idle rows -- is not a
-  question anyone asks, so it is not offered. That is the whole argument for
-  modes over switches: 2 booleans is 4 states, 3 of which are worth naming.
+  Of the counts/idle pair, the fourth combination -- no counts but keep the
+  idle rows -- is not a question anyone asks, so it is not offered. That is the
+  argument for modes over switches: 2 booleans is 4 states, 3 of which are
+  worth naming.
+
+  WHY `layout` IS A MODE AND NOT A FOURTH TOGGLE. It changes what the column
+  DRAWS rather than what a row contains, so it does not compose with the other
+  two facts -- and it is the answer to a different question from all three of
+  them. "Which physical button is MP" is not a question about your input
+  history at all; it is a question about the panel, and the row list answers it
+  badly by design (the icons are 22px and the answer is a colour). It also does
+  not replace the history: the pad says what is held now, the rows say what you
+  just did, and a column tall enough for twenty rows has room for both.
 
   WHAT IS *NOT* A MODE, and why:
     - WHICH PLAYERS are shown. Already expressible in the layout config
@@ -162,10 +190,16 @@ local function min2(a, b) if a < b then return a end return b end
 MarginLayout.VIEWER_FULL   = 1
 MarginLayout.VIEWER_MOTION = 2
 MarginLayout.VIEWER_TIMING = 3
+MarginLayout.VIEWER_LAYOUT = 4
+-- APPENDED, NOT INSERTED. 1..3 keep the values they had, so a
+-- training_settings.json or an imgui-shell.ini written before this change
+-- still selects the mode it selected then. Same argument as THICK_AUTO going
+-- to the end of its list rather than the front.
 MarginLayout.VIEWER_MODES = {
-  { key = "full",   counts = true,  idle = true  },
-  { key = "motion", counts = false, idle = false },
-  { key = "timing", counts = true,  idle = false },
+  { key = "full",   counts = true,  idle = true,  pad = false },
+  { key = "motion", counts = false, idle = false, pad = false },
+  { key = "timing", counts = true,  idle = false, pad = false },
+  { key = "layout", counts = true,  idle = false, pad = true  },
 }
 MarginLayout.VIEWER_COUNT   = #MarginLayout.VIEWER_MODES
 MarginLayout.VIEWER_DEFAULT = MarginLayout.VIEWER_FULL
@@ -316,18 +350,124 @@ function MarginLayout.widest_row_px()
   return MarginLayout.row_px_for(6, true)
 end
 
+--[[
+  THE PAD BLOCK -- the classic arcade layout, as a width.
+
+      | pad |  stick  | gap |   LP   MP   HP   |    slack    |
+      |     |         |     |   LK   MK   HK   |             |
+      |  6  |   26    |  6  |  32+4+32+4+32    |             |
+                             \--- cluster 104 ---/
+      \------------- block 136 -------------/
+
+  Six cells in two rows of three, in the order they sit on a cabinet: punches
+  on top, kicks beneath, light-to-heavy left to right. That ordering is the
+  whole point of the mode -- it is the layout the player's hand is on -- so it
+  is not derived from anything and not configurable.
+
+  THE STICK GOES BESIDE THE CLUSTER, NOT ABOVE IT, and that is what keeps the
+  block inside the fixed column: beside costs 26 + 6 of WIDTH, of which the
+  column has exactly enough, while above would cost a third of the block's
+  height for one glyph and leave the cluster's row of slack unused. It is also
+  what a cabinet looks like.
+
+  136 + two 6px gutters = 148, against FIXED_INPUT_COLUMN_PX = 152. That 4px of
+  slack is checked by a spec rather than asserted here, because the interesting
+  failure is the one where somebody raises pad_btn_px and the block silently
+  stops fitting the column it is drawn in.
+]]
+function MarginLayout.pad_block_px(metrics)
+  local m = metrics or M
+  local cell = num(m.pad_btn_px, M.pad_btn_px)
+  local gap  = num(m.pad_gap_px, M.pad_gap_px)
+  return num(m.dir_px, M.dir_px) + MarginLayout.GROUP_GAP_PX
+       + 3 * cell + 2 * gap
+end
+
+--[[
+  pad_cluster(region_w, mode, metrics, mirror) -> { ok, w, h, dir_x, dir_y,
+      dir_w, cluster_x, cell_w, cells = { {button, x, y, w, h}, ... } }
+
+  PURE, and a function of the column width and the mode ONLY -- never of what
+  is pressed. `cells` always holds all six, in button order (1..6 = LP MP HP
+  LK MK HK, matching InputHistoryEntry::buttons); WHICH of them is lit is the
+  renderer's business, and keeping the six positions independent of the six
+  states is what stops the cluster reflowing as you play. That is the same
+  property `columns()` has for a row, and for the same reason.
+
+  Returns ok = false for a mode with no pad, or a column too narrow to hold
+  the block. The caller draws nothing rather than a clipped cabinet.
+
+  `mirror` reflects the block for a right-hand column, item by item, using the
+  same [w - (x + width)] reflection `input_rows` uses -- so the two columns
+  read as a facing pair. Note this reverses the cluster left-to-right, which is
+  correct for the same reason it is correct for a row: P2's panel is the mirror
+  of P1's, and half the point of mirroring is that the two stick glyphs end up
+  on the outside where they can be told apart at a glance.
+]]
+function MarginLayout.pad_cluster(region_w, mode, metrics, mirror)
+  local m  = metrics or M
+  local vm = MarginLayout.viewer_mode(mode)
+  local out = { ok = false, w = 0, h = 0, cells = {} }
+  if not vm.pad then return out end
+
+  local pad   = MarginLayout.EDGE_PAD_PX
+  local dir_w = num(m.dir_px, M.dir_px)
+  local cell  = num(m.pad_btn_px, M.pad_btn_px)
+  local gap   = num(m.pad_gap_px, M.pad_gap_px)
+
+  out.w = MarginLayout.pad_block_px(m)
+  out.h = 2 * cell + gap
+  out.cell_w = cell
+  -- A column that cannot hold the block whole shows none of it. A half-drawn
+  -- cabinet is worse than no cabinet: it would still look like a button
+  -- layout, and it would be the wrong one.
+  if num(region_w, 0) + 1e-9 < out.w + 2 * pad then return out end
+  out.ok = true
+
+  out.dir_x = pad
+  out.dir_w = dir_w
+  -- Centred on the cluster's height, so the stick reads as being at the same
+  -- place on the panel as the buttons rather than floating above them.
+  out.dir_y = (out.h - dir_w) / 2
+  out.cluster_x = pad + dir_w + MarginLayout.GROUP_GAP_PX
+
+  for i = 1, 6 do
+    local col = (i - 1) % 3
+    local row = math.floor((i - 1) / 3)
+    out.cells[i] = {
+      button = i,
+      x = out.cluster_x + col * (cell + gap),
+      y = row * (cell + gap),
+      w = cell, h = cell,
+    }
+  end
+
+  if mirror then
+    local rw = num(region_w, 0)
+    out.dir_x = rw - (out.dir_x + out.dir_w)
+    out.cluster_x = rw - (out.cluster_x + 3 * cell + 2 * gap)
+    for _, c in ipairs(out.cells) do c.x = rw - (c.x + c.w) end
+  end
+  return out
+end
+
 -- THE FLOOR, and at Auto thickness also the width itself: the compact group,
 -- plus one gutter at each end.
 --
 --   full / timing   6 + (26 + 6 + 70 + 6 + 26) + 6 = 146px
 --   motion          6 + (26 + 6 + 70)          + 6 = 114px
+--   layout          6 + (26 + 6 + 104)         + 6 = 148px   <- the PAD BLOCK,
+--                   which is wider than that mode's row, so it is what the
+--                   floor has to clear. Taking the row's width here would be a
+--                   floor that the thing actually drawn does not fit in.
 --
--- The fixed default (152) must be >= this in every mode, or it clips the row
--- it was chosen to hold. A spec asserts that in all three.
+-- The fixed default (152) must be >= this in every mode, or it clips the thing
+-- it was chosen to hold. A spec asserts that in all four.
 function MarginLayout.default_input_margin_px(mode)
   local m = MarginLayout.viewer_mode(mode)
-  return MarginLayout.row_px_for(MarginLayout.INPUT_INLINE_BUTTONS, m.counts)
-       + 2 * MarginLayout.EDGE_PAD_PX
+  local w = MarginLayout.row_px_for(MarginLayout.INPUT_INLINE_BUTTONS, m.counts)
+  if m.pad then w = max(w, MarginLayout.pad_block_px()) end
+  return w + 2 * MarginLayout.EDGE_PAD_PX
 end
 
 --[[

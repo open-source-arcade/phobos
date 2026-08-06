@@ -652,15 +652,15 @@ H.test("fixed: a column that does NOT fit is dropped or clamped, and says which"
 -- drift verify_margin_geometry.lua exists to catch, and it starts with the two
 -- descriptions disagreeing.
 
-H.test("viewer: the three modes are three DIFFERENT answers, not three names", function()
-  -- A mode that changes nothing observable is a menu entry that lies. Each of
-  -- the three has to differ from the other two in what it draws or how wide it
-  -- needs to be, or it should not be offered.
+H.test("viewer: the modes are DIFFERENT answers, not different names", function()
+  -- A mode that changes nothing observable is a menu entry that lies. Each one
+  -- has to differ from all the others in what it draws or how wide it needs to
+  -- be, or it should not be offered.
   local seen = {}
   for i = 1, ML.VIEWER_COUNT do
     local m = ML.VIEWER_MODES[i]
-    local sig = string.format("%s/%s/%.1f", tostring(m.counts), tostring(m.idle),
-                              ML.default_input_margin_px(i))
+    local sig = string.format("%s/%s/%s/%.1f", tostring(m.counts), tostring(m.idle),
+                              tostring(m.pad), ML.default_input_margin_px(i))
     A.eq(seen[sig], nil, "mode '" .. m.key .. "' is indistinguishable from an earlier one")
     seen[sig] = m.key
   end
@@ -776,6 +776,150 @@ H.test("viewer: no overlap in ANY mode, at ANY column width", function()
     end
     A.same(worst, {}, ML.VIEWER_MODES[mode].key .. " overlaps at some column width")
   end
+end)
+
+-- --------------------------------------------------- the 6-button cluster
+--
+-- `layout` mode's pad. The thing being protected is that six cells at fixed
+-- positions stay six cells at fixed positions: the request was "an image of
+-- the classic 6 button layout", and a cluster whose cells move when you press
+-- one is not an image of anything.
+
+H.test("pad: exactly one mode draws a pad, and only that mode returns a cluster", function()
+  -- The other three must return ok = false rather than a cluster nobody asked
+  -- for -- a mode that silently carried a pad would draw the block over the
+  -- rows, since the rows do not know to start below it.
+  local with = 0
+  for mode = 1, ML.VIEWER_COUNT do
+    local c = ML.pad_cluster(ML.FIXED_INPUT_COLUMN_PX, mode)
+    A.eq(c.ok, ML.VIEWER_MODES[mode].pad and true or false,
+      ML.VIEWER_MODES[mode].key .. ": pad flag and cluster disagree")
+    if ML.VIEWER_MODES[mode].pad then with = with + 1 end
+  end
+  A.eq(with, 1, "expected exactly one pad mode")
+  A.eq(ML.VIEWER_MODES[ML.VIEWER_LAYOUT].key, "layout")
+  A.eq(#ML.pad_cluster(ML.FIXED_INPUT_COLUMN_PX, ML.VIEWER_FULL).cells, 0,
+    "a non-pad mode must emit no cells at all, not six unused ones")
+end)
+
+H.test("pad: it is the ARCADE layout -- LP MP HP over LK MK HK, in two rows of three",
+  function()
+    -- The one fact the mode exists to communicate. Written out per cell rather
+    -- than as a loop mirroring the generator, because a loop that reproduces
+    -- the arithmetic would agree with a transposed cluster.
+    local c = ML.pad_cluster(ML.FIXED_INPUT_COLUMN_PX, ML.VIEWER_LAYOUT)
+    A.eq(#c.cells, 6)
+    for i = 1, 6 do A.eq(c.cells[i].button, i, "cell " .. i .. " holds the wrong button") end
+    -- top row: the three punches, left to right, all sharing a y
+    A.eq(c.cells[1].y, c.cells[2].y); A.eq(c.cells[2].y, c.cells[3].y)
+    A.ok(c.cells[1].x < c.cells[2].x and c.cells[2].x < c.cells[3].x,
+      "the punches are not left-to-right")
+    -- bottom row: the three kicks, same x's as the punches above them
+    A.eq(c.cells[4].y, c.cells[5].y); A.eq(c.cells[5].y, c.cells[6].y)
+    A.ok(c.cells[4].y > c.cells[1].y, "the kicks are not BELOW the punches")
+    A.eq(c.cells[4].x, c.cells[1].x, "LK is not under LP")
+    A.eq(c.cells[5].x, c.cells[2].x, "MK is not under MP")
+    A.eq(c.cells[6].x, c.cells[3].x, "HK is not under HP")
+  end)
+
+H.test("pad: no two cells overlap, and the whole block stays inside the column", function()
+  -- The same property violations() checks for a row, for the block. Swept over
+  -- widths because a cluster is correct at the width its author looked at.
+  local w = ML.FIXED_INPUT_COLUMN_PX
+  while w <= 400 do
+    for _, mirror in ipairs({ false, true }) do
+      local c = ML.pad_cluster(w, ML.VIEWER_LAYOUT, nil, mirror)
+      A.eq(c.ok, true, string.format("w=%.0f mirror=%s: the block should fit", w,
+        tostring(mirror)))
+      local items = { { x = c.dir_x, y = c.dir_y, w = c.dir_w, h = c.dir_w } }
+      for _, cell in ipairs(c.cells) do items[#items + 1] = cell end
+      for i = 1, #items do
+        local a = items[i]
+        A.ok(a.x >= -1e-9 and a.x + a.w <= w + 1e-9,
+          string.format("w=%.0f: an item ran outside the column (%.1f..%.1f)",
+            w, a.x, a.x + a.w))
+        for j = i + 1, #items do
+          local b = items[j]
+          A.eq(ML.overlaps(a, b), false,
+            string.format("w=%.0f mirror=%s: two pad items overlap", w, tostring(mirror)))
+        end
+      end
+    end
+    w = w + 1
+  end
+end)
+
+H.test("pad: the block FITS the fixed column, with slack -- and that can fail", function()
+  -- THE CHECK THAT BINDS THE NEW METRIC TO SOMETHING REAL. pad_btn_px is a
+  -- design choice, so the thing worth asserting is not its value but that the
+  -- column it is drawn in can hold it. The two sides are independent:
+  -- FIXED_INPUT_COLUMN_PX was derived from the ROW's grid and knows nothing
+  -- about the cluster.
+  local need = ML.pad_block_px() + 2 * ML.EDGE_PAD_PX
+  A.ok(ML.FIXED_INPUT_COLUMN_PX + 1e-9 >= need,
+    string.format("the pad block needs %.0fpx and the fixed column is %.0f",
+      need, ML.FIXED_INPUT_COLUMN_PX))
+  A.eq(need, ML.default_input_margin_px(ML.VIEWER_LAYOUT),
+    "the layout mode's floor is not the pad block -- it is sized for the wrong thing")
+
+  -- Perturbed: a bigger cell must be REPORTED as not fitting, not clipped.
+  local big = {}
+  for k, v in pairs(ML.METRICS) do big[k] = v end
+  big.pad_btn_px = 48.0
+  A.ok(ML.pad_block_px(big) + 2 * ML.EDGE_PAD_PX > ML.FIXED_INPUT_COLUMN_PX,
+    "a 48px cell should not fit -- this check cannot fail as written")
+  A.eq(ML.pad_cluster(ML.FIXED_INPUT_COLUMN_PX, ML.VIEWER_LAYOUT, big).ok, false,
+    "a block too wide for the column was reported as fitting")
+end)
+
+H.test("pad: the cells do not move with what is pressed -- there is nothing to press",
+  function()
+    -- Stated as a type fact rather than a behavioural one, because it is: the
+    -- cluster is a function of (width, mode, metrics, mirror) and takes no
+    -- entry at all. Two calls with the same arguments are the same cluster,
+    -- which is what makes "lit" a per-cell tint rather than a relayout.
+    local a = ML.pad_cluster(ML.FIXED_INPUT_COLUMN_PX, ML.VIEWER_LAYOUT)
+    local b = ML.pad_cluster(ML.FIXED_INPUT_COLUMN_PX, ML.VIEWER_LAYOUT)
+    for i = 1, 6 do
+      A.eq(a.cells[i].x, b.cells[i].x)
+      A.eq(a.cells[i].y, b.cells[i].y)
+    end
+    -- and every cell is the same size, so no button can look "bigger"
+    for i = 1, 6 do
+      A.eq(a.cells[i].w, a.cells[1].w)
+      A.eq(a.cells[i].h, a.cells[1].h)
+    end
+  end)
+
+H.test("pad: a right-hand column is a true reflection of a left-hand one", function()
+  -- The same assertion input_rows gets, and it catches the same defect: a
+  -- mirror applied to the cells but not to the stick, which leaves the two
+  -- overlapping in the middle of the column.
+  local W = ML.FIXED_INPUT_COLUMN_PX
+  local l = ML.pad_cluster(W, ML.VIEWER_LAYOUT, nil, false)
+  local r = ML.pad_cluster(W, ML.VIEWER_LAYOUT, nil, true)
+  A.eq(r.dir_x, W - (l.dir_x + l.dir_w), "the stick was not reflected")
+  for i = 1, 6 do
+    A.eq(r.cells[i].x, W - (l.cells[i].x + l.cells[i].w),
+      "cell " .. i .. " was not reflected")
+    A.eq(r.cells[i].y, l.cells[i].y, "the reflection is horizontal only")
+  end
+  -- The stick ends up on the OUTSIDE of a right-hand column, which is the
+  -- point of mirroring: the two panels face each other.
+  A.ok(l.dir_x < l.cells[1].x, "left column: the stick should be inboard-first")
+  A.ok(r.dir_x > r.cells[3].x, "right column: the stick should be at the far edge")
+end)
+
+H.test("pad: a column too narrow shows NO cluster rather than a clipped one", function()
+  -- A half-drawn cabinet still looks like a button layout, and it is the wrong
+  -- one. Dropping it whole is the same rule a too-thin margin follows.
+  local need = ML.pad_block_px() + 2 * ML.EDGE_PAD_PX
+  A.eq(ML.pad_cluster(need, ML.VIEWER_LAYOUT).ok, true, "the exact fit must fit")
+  A.eq(ML.pad_cluster(need - 1, ML.VIEWER_LAYOUT).ok, false,
+    "one pixel under must be refused")
+  A.eq(#ML.pad_cluster(need - 1, ML.VIEWER_LAYOUT).cells, 0,
+    "a refused cluster must emit no cells")
+  A.eq(ML.pad_cluster(0, ML.VIEWER_LAYOUT).ok, false)
 end)
 
 -- ------------------------------------------------------------------ chips
