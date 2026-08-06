@@ -169,8 +169,28 @@ local RELATIONS = {
 local ticks, moved, bad = 0, 0, {}
 local prev = nil
 
+-- DRIVE THE CAMERA, or the six relations below compare two constants sixty
+-- times. Measured 2026-08-06: with nobody walking, the camera moved on 1 of 60
+-- ticks and the non-vacuity gate correctly refused the result. Walking P1 back
+-- and forth scrolls the stage, which is the only thing that makes a
+-- staged-vs-logical comparison say anything.
+--
+-- The key names are DISCOVERED, never invented -- a probe that guessed them
+-- once pressed nothing for 180 frames, passed its neutral control, and reported
+-- zero exchanges.
+local joypadKeys = require 'scripts.utilities.joypad-keys'
+local keys1 = joypadKeys.discover(log, 1)
+local function walk(t)
+  -- Long enough sweeps that the camera actually travels rather than jittering
+  -- around the stage centre, where scroll is clamped and nothing changes.
+  local dir = (math.floor(t / 20) % 2 == 0) and "left" or "right"
+  local k = keys1 and keys1[dir]
+  if k then pcall(joypad.set, { [k] = true }) end
+end
+
 for _ = 1, SAMPLES do
   Dev.hold(run)
+  walk(ticks)
   local L = {
     s1x = rw(V.SCROLL1_X), s1y = rw(V.SCROLL1_Y),
     s2x = rw(V.SCROLL2_X), s2y = rw(V.SCROLL2_Y),

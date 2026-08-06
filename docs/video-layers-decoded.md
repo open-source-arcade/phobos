@@ -1,0 +1,349 @@
+# VSAV's video layers, the HUD, and what can be switched off
+
+What draws the picture, which of it is readable from work RAM, and — the part
+this was actually for — **which of it can be turned off, by what mechanism, and
+what cannot.**
+
+Confidence tags per `CLAUDE.md`: `[ROM]` decoded from instructions,
+`[ANNOTATION]` from Ghidra/the Mizuumi RAM map, `[MEASURED]` observed live,
+`[OPEN]` not established. **Nothing here is `[MEASURED]`** — no emulator was
+run. `scripts/probes/video/verify_video_shadow_live.lua` is the probe that
+converts the load-bearing claims, and it has not been run either.
+
+---
+
+## The short answer
+
+| you want to hide | can you | how |
+|---|---|---|
+| the stage background | **yes** | clear bits 2+3 of the layer-control shadow at `0xFF8032` (and `0xFF8156`). `scripts/state/video/layers.lua` |
+| the 8x8 tile layer | **yes** | clear bit 1 of the same word |
+| **sprites** (fighters, and almost certainly the HUD) | **no**, not from the game | there is no enable bit. Emulator-side `nBurnLayer` bit 0 only, and it is not bound to Lua |
+| an individual HUD element | **not safely** | the candidates are object slots reused across phases and unmeasured — see §5 |
+
+The one-line reason the background toggle is safe: **the game does not write
+the video register directly per frame. It writes a work-RAM shadow and copies
+shadow → hardware once per frame.** So the toggle is an ordinary
+`memory.writeword` into work RAM, the game itself programs the hardware, no
+frame is ever half-configured, and the original is a word we saved. `[ROM]`
+
+---
+
+## 1. What already existed, and what was new
+
+**Already written down and correct** — `docs/cps2-hardware-registers.md` and
+`docs/dasm/video-init.asm`, from the stranded `vsav-knowledge/vsav-wiki-clean`
+thread (`fbneo-rr/TODO.md` → *publication debt*). Between them they had: the
+CPS-A/CPS-B register file and that CPS-1 documentation applies byte-for-byte;
+the `0x804000` mirror and why searching for `0x800100` finds nothing; the
+work-RAM shadow at `0xFF8018`; the layer-control bit layout; the tile-ID grid;
+the global sprite offsets. **Do not re-derive any of it.**
+
+Those commits are on `vsav-wiki-clean`'s `master` and pushed (only `af8c129` is
+ahead of `origin`). "Stranded" means *unpublished*, not unpushed: they live in
+the Mizuumi-wiki mirror markdown, and the live site is the hand-written root
+`index.html` that fetches generated JSON. There is also a `cps2-video-registers`
+branch, fully merged — nothing sits on it that master lacks. I found no
+retraction relating to video; the two retractions in that thread are about the
+move-class ordering and the `+0x1C` recovery constant.
+
+**What had to be derived here**, all `[ROM]`, all in
+`docs/dasm/video-commit.asm`:
+
+- the **per-frame commit** — `cps2-hardware-registers.md`'s first unchased
+  lead, and the thing that turns every shadow row from "boot value" into "live
+  state";
+- the **staged/latched third copy** at `0xFF8040..0xFF8056`, which is what the
+  hardware actually receives;
+- **what `0xFF8154` / `0xFF8156` are for** — an `[OPEN]` in the old doc;
+- **`0xFF803A` / `0xFF803C` / `0xFF803E`** — the layer-vs-sprite priority word
+  and the global sprite offsets, with a correction to two published wiki names;
+- the **~190 sites** that reconfigure the layers per stage, and the fact that
+  the value quoted at init (`0x1B02`) is used by **none** of them.
+
+### The scan that found it, and why the old one missed it
+
+`video-init.asm`'s scan whitelisted opcodes where the absolute-long address is
+the *first* extension word. Every commit site is `move.w (d16,A5), abs.l`
+(opcode `0x33ED`), where the **displacement comes first** — so all of them were
+invisible. Widening the discriminator to "any `move` whose destination EA is
+absolute-long, accounting for the source's own extension words" takes the site
+count from 20 to **74**.
+
+```python
+# 68000 move: 00 ss rrr mmm MMM RRR.  Destination absolute-long is
+# dst reg = 001, dst mode = 111, i.e. (op & 0x0FC0) == (1<<9)|(7<<6).
+# The abs.l long sits AFTER the source EA's own extension words.
+```
+
+Two negative results from the same scan, recorded so nobody repeats them:
+
+- **Zero** `movea.l #imm32,An` and **zero** `lea abs.l,An` in the low megabyte
+  target `0x800000-0x807FFF`. Every register access in this game is a direct
+  absolute-long move. There is no pointer-walking path to look for. `[ROM]`
+- The **only** direct writes to CPS-B `0x66` in the low megabyte are the two
+  init sites and the four commit sites. Everything that *changes* the layer
+  configuration writes the shadow. `[ROM]`
+
+---
+
+## 2. The three copies of every scroll value
+
+`[ROM]` — `docs/dasm/video-commit.asm`, block 1 and block 3.
+
+```
+0xFF8018..0xFF802E   working / LOGICAL   what the game computes this frame
+0xFF8040..0xFF8056   STAGED              hardware form, pushed NEXT frame
+CPS-A via 0x804100   live                what this frame is drawn from
+```
+
+Once per frame, in adjacent instructions:
+
+```
+move.w  0x40(a5), $00804102      ; hardware <- staged
+move.w  0x18(a5), 0x40(a5)       ; staged   <- working
+```
+
+and for the scroll axes, the staged word is not a copy but a **conversion**:
+
+| staged | from | conversion |
+|---|---|---|
+| `0xFF804A` SCROLL1 X | `0xFF8022` | `logical - 0x40` |
+| `0xFF804C` SCROLL1 Y | `0xFF8024` | `0x100 - logical` |
+| `0xFF804E` SCROLL2 X | `0xFF8026` | `logical - 0x100` |
+| `0xFF8050` SCROLL2 Y | `0xFF8028` | `0x300 - logical` |
+| `0xFF8052` SCROLL3 X | `0xFF802A` | `logical - 0x40` |
+| `0xFF8054` SCROLL3 Y | `0xFF802C` | `0x700 - logical` |
+| `0xFF8056` ROWSCROLL | `0xFF802E` | `0x300 - logical` |
+
+**X is `logical - k` and Y is `k - logical`.** Both appear in the same block,
+four instructions apart. Reading one and generalising produces a camera that
+tracks on one axis and mirrors on the other — which reads as a bug in whatever
+consumes it rather than in the decode.
+
+**Consequence worth the whole section: a screenshot shows the STAGED values,
+one frame behind the logical camera.** Anything correlating a captured frame
+against `MemoryMap.Video.SCROLL2_X` is wrong by a frame *and* by `0x100`.
+
+This also **settles `cps2-hardware-registers.md`'s "order-inferred, `[OPEN]`"
+rows** — the six scroll X/Y shadows are the registers that doc guessed, but
+they are the *logical* values, not mirrors of the hardware word. Both halves of
+that correction matter.
+
+---
+
+## 3. Layer control — the switch
+
+`0xFF8032` (`MemoryMap.Video.LAYER_CONTROL`), pushed to CPS-B `0x66`.
+Decoded per FBNeo `Cps2Layers()` with `CPS_B_21_DEF`:
+
+```
+bit  1        SCROLL1 enable   (0x02)
+bit  2        SCROLL2 enable   (0x04)
+bit  3        SCROLL3 enable   (0x08)
+bits 7..6     layer id drawn BOTTOM      id: 0 OBJ, 1 SCROLL1, 2 SCROLL2, 3 SCROLL3
+bits 9..8     next up
+bits 11..10   next up
+bits 13..12   layer id drawn TOP
+```
+
+### The values VSAV actually uses `[ROM]`
+
+`0x1B02` at init is a **boot** state — `cps2-hardware-registers.md` already
+warned not to quote it as "VSAV's layer order", and the scan confirms it
+harder than expected: **none** of the ~190 stage-setup sites write it. The
+in-match value is:
+
+| shadow word | enable | draw order (bottom → top) | paired priority (`0xFF803A`) | seen at |
+|---|---|---|---|---|
+| **`0x1B0E`** | S1 S2 S3 | OBJ > SCROLL3 > SCROLL2 > SCROLL1 | `0x2461` | the overwhelming majority |
+| `0x1E0E` | S1 S2 S3 | OBJ > SCROLL3 > SCROLL1 > SCROLL2 | `0x4261` | `0x0052E2`, `0x005F3C`, `0x009D66` |
+| `0x2D0E` | S1 S2 S3 | SCROLL1 > SCROLL3 > SCROLL2 > OBJ | `0x4621` | `0x005724`, `0x007E30` |
+| `0x270E` | S1 S2 S3 | SCROLL3 > SCROLL1 > SCROLL2 > OBJ | `0x2641` | `0x007854`, `0x08CFC2` |
+| `0x360E` | S1 S2 S3 | SCROLL2 > SCROLL1 > SCROLL3 > OBJ | `0x6241` | `0x08CD5C`, `0x08FCA6` |
+| `0x1B0C`/`0x1B0A`/`0x1B08`/`0x1B04`/`0x1B00` | partial | as `0x1B0E` | `0x2461` | ~15 sites |
+
+The layer word and the priority word are always written as an adjacent pair —
+`move.w #lc, 0x32(a5)` then `move.w #prio, 0x3A(a5)`. That pairing is the
+mechanical evidence that `0xFF803A` is the video register and not what its
+wiki name says (§6).
+
+### Repeated layer ids
+
+FBNeo discards a duplicate and **the lower slot loses** (`CRP(a,b)` with
+`a > b` sets `Draw[b] = -1`). So the bits and the picture differ; only the
+post-discard list describes the screen. `Registers.decode_layer_control()`
+returns both (`order` and `drawn`) and the spec pins the direction — getting it
+backwards is right for every non-repeating word, which is most of them.
+
+### Layer-vs-sprite priority `0xFF803A` → `0x400004`
+
+Three 3-bit thresholds, keyed by layer id: nibble 3 → SCROLL3, 2 → SCROLL2,
+1 → SCROLL1; OBJ's own entry is hardcoded `0`. A layer draws over every sprite
+whose own 3-bit priority is below the layer's threshold. `0x2461` decodes to
+`S1=6 S2=4 S3=2`.
+
+This is why VSAV's **20 software priority buckets collapse to 8 hardware
+levels** — do not read a bucket index as a z-order.
+
+---
+
+## 4. Sprites cannot be switched off from the game
+
+`[ROM]` — `Cps2Layers()`:
+
+```c
+nDrawMask[nSlice] = 1;                                  // Sprites always on
+if (LayerCont & CpsLayEn[1]) nDrawMask[nSlice] |= 2;
+if (LayerCont & CpsLayEn[2]) nDrawMask[nSlice] |= 4;
+if (LayerCont & CpsLayEn[3]) nDrawMask[nSlice] |= 8;
+nDrawMask[nSlice] &= nBurnLayer;                        // User choice of layers
+```
+
+Bit 0 is unconditional. There is **no** enable bit for the object plane
+anywhere in the CPS-A/CPS-B register file. The OBJ id appearing in the order
+nibbles decides *where sprites sit in the priority stack*, not whether they
+draw.
+
+The only sprite switch is the **emulator's** `nBurnLayer` (`src/burn/burn.cpp:61`).
+Its bit 0 masks sprites and bits 1–3 the scroll layers, and it is exactly the
+non-destructive control this task wanted — but **it is not exposed to Lua in
+this build.** The only writers are the Win32 layer dialog
+(`src/burner/win32/sfactd.cpp`) and `ToggleLayer()` (`src/burner/win32/run.cpp:194`).
+
+> **Recommendation, stated once and not acted on** (this repo is not the place,
+> and `fbneo-rr/src/**` is another agent's lane right now): a five-line Lua
+> binding for `nBurnLayer` / `nSpriteEnable` would give a clean, completely
+> non-destructive per-layer switch **including sprites**, with none of the
+> game-state caveats in this document. That is the right shape for the ImGui
+> panel's toggle. Until then, backgrounds are switchable and sprites are not.
+
+**Do not** try to fake sprite-off by blanking object RAM at `0x708000`. The
+game rebuilds the whole list from its 20 priority buckets every frame
+(`BuildSpriteList` `0x01ABC8`), so a blank lasts one frame and races the build.
+
+---
+
+## 5. The HUD
+
+### Values `[ANNOTATION]` / `[ROM]`
+
+Health is **two** words per player — `WHITE_LIFE` (`+0x050`, recoverable) over
+`RED_LIFE` (`+0x052`, permanent); the bar merges them. Full bar is `0x120` at
+round start and `0x90` from the second bat (`Round_InitHealth 0x022374`,
+`0x018A60` "2nd Bat = Health 0x90").
+
+Meter is **stocks × `0x90` + fill**. `METER` (`+0x10A`) is the *current stock's
+fill only* and under-reports by a whole bar per banked stock — the single
+easiest way to misread this game, and why `Readout.meter_total` exists.
+
+Round clock `0xFF8109`; bats remaining `0xFF8108` (seeded from
+`TestMenu.BATS_PER_GAME` at `0x008FC0`); combo taken `+0x144`; banner selector
+`+0x3B5` (`0x0A` Fight, `0x0E` Winner!, …); deathblow type `+0x3B6`. All now in
+`MemoryMap.Hud` / `MemoryMap.HudPlayer` with their sources and their conflicts.
+
+### Which layer is it on? `[OPEN]`
+
+The inference is **sprites**: VSAV's HUD elements are objects in the shared
+`0xFFE800` array (`0x200` stride, driven from `0x088FE8`), and objects reach
+the screen through `BuildSpriteList`. If that is right, the HUD **cannot** be
+hidden by any bit in §3 — it goes when sprites go, i.e. not at all from Lua.
+
+It is an inference and the cheap way to settle it is a photograph, which is
+what `VSAV_HOLD=1` mode of the probe is for. If the HUD vanishes when SCROLL1
+is disabled, the HUD is on the 8x8 layer and this section is wrong — **that is
+the more interesting result and it should be written down here.**
+
+### Per-element enables `[OPEN]` — and why nothing ships
+
+Three annotations read like a per-element switch:
+
+- `0xFFF200` — *"Life Bar HUD is set to enabled"* (`0x0892E6`)
+- `0xFFF000` — *"Super Meters Indicator is set to enabled"* (`0x08B2B4`)
+- `0xFF800D` — HUD announcements: READY / FIGHT / K.O. / LOSE / PERFECT
+  (`Vampire_Savior_Hacks.md:431`, *"during battle"*)
+
+Two reasons the first two are not shipped as toggles:
+
+1. **`0xFFF200` is claimed by two different elements.** The same address is
+   *"FREE PLAY Indicator is set to enabled"* at `0x08C134`. These are generic
+   object slots reused per phase, not dedicated flags.
+2. **Prefer the instruction to the comment.** The instruction at `0x0892E6` is
+   `move.b #1, 0x1(a6)` — the byte is the object's **`+0x01`**, not its base.
+   The comment names the base; the write is one byte higher.
+
+So the honest state is: reachable, unmeasured, and a phase-dependent shared
+slot. §3's layer switch is `[ROM]` and does not need any of this.
+
+---
+
+## 6. Two published names this corrects
+
+**`0xFF803D` "HUD Location" / `0xFF803F` "HUD Origin"** (Mizuumi RAM map, in
+the annotations as `wiki_hud_location` / `wiki_hud_origin`). These are the
+**low bytes of `0xFF803C` and `0xFF803E`**, which the commit block pushes as
+words to `0x400008` / `0x40000A` — the **CPS2 global sprite X and Y offsets**
+(`0x40` / `0x10` at init; FBNeo's `pof->nShiftX` / `nShiftY`). They do move the
+HUD, because the HUD is sprites, but they move **every** sprite, fighters
+included. `[ROM]`
+
+**`0xFF803A` `wiki_standing_height_mirror_used_for_air_throw_e`**
+("Standing Height mirror - used for air-throw elevation checks"). `0x0012C8`
+pushes this word to `0x400004`, the layer-vs-sprite priority register, and
+~190 sites write it as `0x2461` / `0x4261` / `0x4621` / `0x2641` / `0x6241`
+immediately after writing the layer-control shadow. Those are priority
+nibbles, not a height. Either the wiki name is wrong or the word is reused
+across phases; **both claimants are recorded** in `memory-map.lua` rather than
+one being picked, per the phase-dependence rule. `[ROM]` vs `[ANNOTATION]`
+
+A third, smaller one: `m68k_english.py` resolves `A5` displacements against the
+**P2 player struct** when it cannot establish the base, so `0x52(a5)` in the
+commit block glosses as `P2.RED_LIFE` when it is `0xFF8052`, the staged
+SCROLL3 X. The gloss is confident and wrong; the byte column is not.
+
+---
+
+## 7. What ships
+
+| file | what |
+|---|---|
+| `scripts/state/video/registers.lua` | pure decoders. No memory, no globals |
+| `scripts/state/video/layers.lua` | the reversible toggle. `set` / `restore` / `plan` |
+| `scripts/state/video/readout.lua` | `sample()` (impure) and `rows(sample)` (pure) |
+| `scripts/tests/video_registers_spec.lua` | 13 cases |
+| `scripts/tests/video_readout_spec.lua` | 20 cases, incl. the panel row contract |
+| `scripts/probes/video/verify_video_shadow_live.lua` | the live check. **Not run** |
+| `docs/dasm/video-commit.asm` | 66 byte-verified lines |
+
+The panel contract, produced by `Readout.rows()`:
+
+```lua
+{ label = string, value = string, group = string,
+  kind  = "info" | "good" | "warn" | "bad" }
+```
+
+Groups, in emission order: `Phase`, `Layers`, `Palette`, `Camera`, `Sprites`,
+then `HUD` (match only) **or** `Select` (CSS only). The phase gate comes from
+`scripts/state/game-phase.lua` and is specced, because `+0x39` is the CSS
+restriction timer on one screen and an attack-hit flag on the other, and cursor
+`0x0B` is Random Select on CSS but Zabel as a mid-match char id.
+
+---
+
+## 8. Open, in the order worth chasing
+
+1. **Is the HUD on sprites or SCROLL1?** One photograph.
+   `VSAV_HOLD=1` + the probe. Everything in §5 turns on it.
+2. **Which shadow word is live** — `0xFF8032` or `0xFF8156`. The two commit
+   sites branch on `0xFF8096` (monitor Y-flip) with **opposite polarity**, and
+   `0xFF80EA`, the mask in the second one, is `clr.b` at init with no other
+   decoded writer. `layers.lua` writes both, so this is not blocking.
+3. **`0xFF80EA`.** Cleared at init, ANDed with the Y-flip in block 3. `[OPEN]`
+4. **`0xFF8038` → `0x400002` = `0x807D`.** Written at init, never committed.
+   `[OPEN]` and inherited from `video-init.asm`.
+5. **The rowscroll table** at `0x90E000`, `0x800` bytes. VSAV genuinely uses it
+   — FBNeo's mask comment names this game. Still nobody has looked at it.
+6. **`nBurnLayer` as a Lua binding** (§4). The only route to a sprite toggle.
+7. The `0x00092E..0x000A14` block is a **second, earlier video init** with
+   slightly different values (`VIDEOCONTROL 0x000E` not `0x000F`; SCROLL1 X
+   `0xFFC0`). Which of the two runs, and in what order, is `[OPEN]`.

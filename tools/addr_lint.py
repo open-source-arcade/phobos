@@ -119,9 +119,15 @@ def bitop_spans(line: str) -> list[tuple[int, int]]:
 P1_BASE, P2_BASE, SYSTEM_BASE = 0xFF8400, 0xFF8800, 0xFF8000
 
 # How each table's values combine with a base to make an absolute address.
-PLAYER_RELATIVE = ("Player",)
-SYSTEM_RELATIVE = ("Match",)
-ABSOLUTE = ("System", "PlayerAbsolute", "CharSelect")
+#
+# A table missing from every tuple below is not an error -- its entries are
+# simply never suggested, so a literal that HAS a name in memory-map.lua still
+# reports "UNKNOWN (not in memory-map.lua)". That is a confident wrong answer,
+# and it is why Video/VideoStaged/Hud/HudPlayer were added here in the same
+# change that added them to the map.
+PLAYER_RELATIVE = ("Player", "HudPlayer")
+SYSTEM_RELATIVE = ("Match", "TestMenu")
+ABSOLUTE = ("System", "PlayerAbsolute", "CharSelect", "Video", "VideoStaged", "Hud")
 CODE_TABLE = ("ExecHooks",)
 
 
@@ -161,8 +167,11 @@ def build_index(map_path: Path) -> dict[int, list[str]]:
         name, value = e.group(1), int(e.group(2), 16)
 
         if table in PLAYER_RELATIVE:
-            add(P1_BASE + value, f"MemoryMap.addr(1, MemoryMap.Player.{name})")
-            add(P2_BASE + value, f"MemoryMap.addr(2, MemoryMap.Player.{name})")
+            # The TABLE name, not a hardcoded "Player" -- HudPlayer offsets are
+            # player-relative too, and suggesting MemoryMap.Player.<name> for
+            # one of those names a field that does not exist.
+            add(P1_BASE + value, f"MemoryMap.addr(1, MemoryMap.{table}.{name})")
+            add(P2_BASE + value, f"MemoryMap.addr(2, MemoryMap.{table}.{name})")
         elif table in SYSTEM_RELATIVE:
             add(SYSTEM_BASE + value, f"MemoryMap.SYSTEM_BASE + MemoryMap.{table}.{name}")
         elif table in ABSOLUTE or table in CODE_TABLE:
