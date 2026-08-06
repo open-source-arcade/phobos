@@ -28,7 +28,8 @@ local neutralModule      = require 'scripts.trainers.dummyNeutral'
 local autoguardModule    = require 'scripts.trainers.autoguard'
 local guardCancelModule  = require 'scripts.trainers.guardCancel'
 local throwTechModule    = require 'scripts.trainers.throwTech'
-local inpHistoryModule   = require 'scripts.ui.inputHistory'
+local inputStreamModule  = require 'scripts.state.input-stream'
+local wakeupScenarioModule = require 'scripts.state.wakeup-scenario'
 local stateEvents        = require 'scripts.core.state-events'
 local stateCaptureModule = require 'scripts.core.state-capture'
 local snapshotHistory    = require 'scripts.state.snapshot-history'
@@ -141,9 +142,31 @@ local function frame()
 	globals.modules.controllerModule.process_pending_input_sequence(player_objects[1], globals.state._input)
 	globals.modules.controllerModule.process_pending_input_sequence(player_objects[2], globals.state._input)
 
+	-- THE SCENARIO FILL, LAST, and the position is load-bearing rather than
+	-- convenient. A fill policy writes EVERY bit of its player's input, releases
+	-- included (scripts/state/fill-policy.lua:142-156), so wherever it sits it
+	-- either clobbers or is clobbered -- and "which" would be decided by the
+	-- order of two lines, which is the C++ input-ordering defect one layer up.
+	--
+	-- So it is placed where its decision can actually hold, and the decision
+	-- itself is made by scripts/state/key-owner.lua rather than by this
+	-- ordering: the policy WRITES over the dummy trainers above (a macro row
+	-- explicitly opened at record time beats a standing menu default, and the
+	-- displaced trainer is named and counted in the "VSAV Readout" tab), and it
+	-- REFUSES on a player that MacroLua playback or a queued reversal sequence
+	-- is already driving deliberately. Nothing loses silently either way.
+	--
+	-- Two comparisons and a return whenever no scenario is armed.
+	P("wakeupScenario", wakeupScenarioModule.step_frame, globals.state._input)
+
 	joypad.set(globals.state._input)
 
-	inpHistoryModule.registerBefore(globals.state._input)
+	-- Playback ending, and the deferred oracle rollout. Separate from
+	-- step_frame because step_frame returns early once playback stops, and the
+	-- transition it would then miss is exactly the one that produces a verdict.
+	P("wakeupScenario.frame", wakeupScenarioModule.frame)
+
+	inputStreamModule.registerBefore(globals.state._input)
 
 	-- Charge-move detection research notes (unused today, kept for reference):
 	-- VerticalCharge value lives at PL1/PL2 + 0x33E & 0x34E. A successful

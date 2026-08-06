@@ -221,6 +221,22 @@ function Fake.install(opts)
     copyMerge = function() end,
   }
 
+  -- AND AS A MODULE, not only as a global. `gd` is the one stub here that
+  -- real code reaches through `require "gd"` (scripts/legacy/vsavscriptv2.lua)
+  -- rather than off _G, and require consults package.loaded/preload -- it
+  -- never sees an assignment to _G.gd.
+  --
+  -- This used to work by ACCIDENT and it is worth saying how, because the
+  -- accident was load-bearing for months: the deleted scripts/ui/inputHistory.lua
+  -- did `require "gd"` at module scope, and input_history_spec.lua preloaded a
+  -- gd stub to get that far. That require populated package.loaded["gd"], the
+  -- spec cleared package.preload but NOT package.loaded, and every later spec
+  -- -- app_spec in particular -- silently ran on the leftover. Deleting that
+  -- renderer broke five app_spec cases that had nothing to do with it.
+  --
+  -- Owned here now, and torn down in restore(), so no spec depends on the
+  -- order specs happen to load in.
+
   _G.savestate = {
     create = function() return {} end,
     save = function() end,
@@ -297,7 +313,11 @@ function Fake.install(opts)
     _G.globals = Fake.globals()
   end
 
+  local saved_gd_module = package.loaded["gd"]
+  package.loaded["gd"] = _G.gd
+
   env.restore = function()
+    package.loaded["gd"] = saved_gd_module
     for _, name in ipairs(GLOBAL_NAMES) do _G[name] = saved[name] end
   end
   return env
@@ -310,7 +330,6 @@ function Fake.globals()
   local g = { ui = zeros(), config = zeros(), state = zeros(),
               modules = zeros(), stats = {} }
   g.ui.gc_event = "gc_none"
-  g.ui.input_history = { {}, {} }
   g.ui.show_menu = false
   -- options read as 1 (a valid list index) rather than 0, since several
   -- are used to index choice tables.

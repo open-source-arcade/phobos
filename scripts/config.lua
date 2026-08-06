@@ -59,6 +59,12 @@ local default_training_settings = {
 	display_recording_gui = false,
 	use_recording_savestate = false,
 	delay_after = false,
+	-- WHO FILLS THE OPEN WAKEUP REGION in the scenario feature (hotkey 6).
+	-- A 1-based index into WakeupScenario.POLICY_NAMES -- the list is owned
+	-- there, not restated here, because a second copy of it is how the choice
+	-- and the behaviour drift apart. 3 = "roll toward", the behaviour a wakeup
+	-- scenario most wants on the other side.
+	wakeup_scenario_policy = 3,
 	-- Migrated from macro-options.lua (the standalone MacroLua library's
 	-- config file) -- these four are read once at script-load time, before
 	-- training_settings.json is merged in, so a training_settings.json
@@ -147,7 +153,6 @@ local default_training_settings = {
 	display_hitbox_default = true,
 	display_hud = true,
 	input_event_type = 0,
-	inp_history_scroll = 0,
 	show_move_strength = 0,
 	show_pb_pushback_timer = 0,
 	show_pb_timer = 0,
@@ -167,7 +172,30 @@ local default_training_settings = {
 	display_bishamon_ubk_trainer = false,
 	display_pb_stats = false,
 	display_jump_in_trainer = false,
-	skip_nedge_displays = false,
+	----------------------------------------------------------------
+	-- The margins around the game (the "Margins" menu category)
+	----------------------------------------------------------------
+	-- Every one of these is 1 = Default, and Default asserts nothing: an
+	-- entirely absent options table resolves to the same arrangement these
+	-- values do -- P1's inputs left, P2's right, the phase legend along the
+	-- bottom, Auto thickness, the game free to shrink.
+	-- scripts/ui/margin-layout.lua owns what each index MEANS; these are only
+	-- the starting choices, and an illegal one falls back rather than arming a
+	-- layout the menu could not produce.
+	--
+	-- The input viewer's own settings (mode, how many entries, how long they
+	-- are kept) are deliberately NOT here. They belong to the Input Viewer
+	-- panel in the second window, which is their only writer -- one fact with
+	-- two writers is the failure this project keeps paying for.
+	margin_inputs_p1 = 1,
+	margin_inputs_p2 = 1,
+	margin_legend = 1,
+	margin_thick_left = 1,
+	margin_thick_right = 1,
+	margin_thick_top = 1,
+	margin_thick_bottom = 1,
+	margin_shrink_game = 1,
+
 	-- Migrated from macro-options.lua. use_hb_config/hb_config_* are read
 	-- once in cps2-hitboxes.lua's registerStart, not per-frame, so a
 	-- training_settings.json edit needs a script reload (registerStart

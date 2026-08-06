@@ -7,6 +7,9 @@
 -- by this move -- preserved exactly rather than silently "fixed" here.
 
 local videoLayers = require 'scripts.trainers.vsav-video-layers'
+-- NOT `margin`: that name belongs to the emulator's global binding table, which
+-- scripts/ui/margin.lua reads by name.
+local marginModule = require 'scripts.ui.margin'
 
 return function()
 	if recording then recording = false finalize(recinputstream) end
@@ -23,4 +26,15 @@ return function()
 	-- cleared. No-op when nothing is hidden, and on a build with no
 	-- emu.setlayers binding.
 	videoLayers.restore()
+
+	-- Stop publishing the margin layout. UNLIKE the layer restore above, this
+	-- writes nothing back: the shell expires a publication after 8 logic ticks
+	-- and falls back to its own built-in arrangement, which is the same one.
+	-- So going quiet IS the restore, and publishing a "default" on the way out
+	-- would be asserting a layout at the moment we stop being responsible for
+	-- it.
+	--
+	-- Without this the subscription would survive a script reload and a second
+	-- one would stack on top, publishing twice per tick.
+	marginModule.detach()
 end

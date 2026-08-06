@@ -97,10 +97,11 @@ MarginLayout.GAME_W, MarginLayout.GAME_H = 384, 224
 -- Defaults a caller can override per side. `want` is what a side asks for;
 -- `min` is the width below which drawing it is worse than not drawing it.
 --
--- The left/right defaults are derived, not chosen: an input row at its widest
--- is a direction icon, six buttons and the count column, and `MarginLayout.
--- widest_row_px()` computes that from METRICS. Writing a literal here would be
--- the LINE_H mistake again, one indirection further out.
+-- The left/right defaults are derived, not chosen -- see
+-- `MarginLayout.default_input_margin_px()` and the note above it, which is
+-- where the "how many buttons must fit on one line" decision is argued.
+-- Writing a literal here would be the LINE_H mistake again, one indirection
+-- further out.
 MarginLayout.DEFAULT_MIN = { left = 40, right = 40, top = 20, bottom = 20 }
 MarginLayout.DEFAULT_MIN_GAME_W = 320
 MarginLayout.DEFAULT_MIN_GAME_H = 200
@@ -115,20 +116,166 @@ end
 local function max(a, b) if a > b then return a end return b end
 local function min2(a, b) if a < b then return a end return b end
 
--- The width of the widest input row that can be laid out on ONE line: the
--- direction icon, all six buttons, and the count column, with a gap between
--- each. Derived from METRICS so raising an icon size moves the default margin
--- with it instead of silently overflowing.
-function MarginLayout.widest_row_px()
-  return M.dir_px
-       + 6 * (M.btn_px + M.icon_gap_px)
-       + M.icon_gap_px + M.count_reserve_px
+--[[
+  ===========================================================================
+  THE INPUT VIEWER'S MODES
+  ===========================================================================
+
+  WHAT A MODE IS. The margin input columns ARE the input viewer -- there is no
+  second renderer any more. A mode is a named answer to "which question am I
+  asking of my inputs", and each one is a set of pure facts about what a row
+  contains. Three of them, because there are three questions, and because a
+  named mode a user can pick is worth more than four independent toggles that
+  interact in ways nobody has swept.
+
+    full    everything, including the rows where you did nothing.
+            "What exactly happened, and for how long."  DEFAULT.
+    motion  direction and buttons, NO hold counts, and pure-neutral entries
+            dropped. "Did my motion come out." The narrowest column.
+    timing  direction, buttons AND hold counts, pure-neutral entries dropped.
+            "How tight was that link" without spending rows on the gaps
+            between attempts.
+
+  The fourth combination -- no counts but keep the idle rows -- is not a
+  question anyone asks, so it is not offered. That is the whole argument for
+  modes over switches: 2 booleans is 4 states, 3 of which are worth naming.
+
+  WHAT IS *NOT* A MODE, and why:
+    - WHICH PLAYERS are shown. Already expressible in the layout config
+      (`margin_inputs_p1` = "off"). A second way to say it is a second writer
+      for one fact, which is the defect this project keeps paying for.
+    - NEWEST AT TOP VS BOTTOM. A margin column is fixed-height and does not
+      scroll, so the entry you just made is the one that must not be able to
+      fall off. Bottom-first is not a preference here, it is wrong, and
+      offering it would be offering a setting that makes the panel lie.
+    - HOW MANY ENTRIES. Owned by the viewer's `shown` slider (see `max_rows`
+      below), not by the mode.
+    - ICONS VS TEXT. A real axis -- text is much narrower -- but it needs a
+      second row renderer in C++ and a second width rule here, and nobody
+      asked for it. `[OPEN]`, deliberately unbuilt.
+
+  ONE WRITER. The live value is owned by the shell's viewer panel and read
+  back through `margin.layout()`. Nothing in Lua writes it; this table is the
+  MODEL of what each value means, so the layout can size a column for the mode
+  and the spec can sweep them.
+]]
+MarginLayout.VIEWER_FULL   = 1
+MarginLayout.VIEWER_MOTION = 2
+MarginLayout.VIEWER_TIMING = 3
+MarginLayout.VIEWER_MODES = {
+  { key = "full",   counts = true,  idle = true  },
+  { key = "motion", counts = false, idle = false },
+  { key = "timing", counts = true,  idle = false },
+}
+MarginLayout.VIEWER_COUNT   = #MarginLayout.VIEWER_MODES
+MarginLayout.VIEWER_DEFAULT = MarginLayout.VIEWER_FULL
+
+-- Anything that is not a legal mode is `full`, for the same reason an illegal
+-- placement choice is the default one: a stale settings file must not be able
+-- to arm a viewer the panel could not produce.
+--
+-- `[MEASURED 2026-08-06]` THE TYPE GUARD BELOW IS CURRENTLY REDUNDANT, and
+-- saying so is cheaper than a successor re-deriving it. VIEWER_MODES is a
+-- 1..3 sequence, so a bare `VIEWER_MODES[v]` already returns nil for every
+-- junk value the spec throws at it (0, -1, 99, 2.5, "motion", true, nil) --
+-- replacing this whole test with the bare lookup leaves the suite at 990
+-- passed. It is kept because it is what stops a NAMED key ever becoming
+-- reachable: add `VIEWER_MODES.full = {...}` as an alias and the bare lookup
+-- would accept the string, which is the kind of accident that only shows up
+-- as a mode nobody can reproduce.
+function MarginLayout.viewer_mode(v)
+  if type(v) == "number" and v == math.floor(v)
+     and v >= 1 and v <= MarginLayout.VIEWER_COUNT then
+    return MarginLayout.VIEWER_MODES[v]
+  end
+  return MarginLayout.VIEWER_MODES[MarginLayout.VIEWER_DEFAULT]
 end
 
--- A comfortable ask for a player's input column: the widest single-line row,
--- plus a little breathing room on both sides.
-function MarginLayout.default_input_margin_px()
-  return MarginLayout.widest_row_px() + 8
+--[[
+  HOW MANY BUTTONS MUST FIT ON ONE LINE -- the number the column's default
+  width is built out of, and the one thing here that is a JUDGEMENT rather
+  than a measurement. It is stated as a number with a reason rather than
+  buried in an expression, so it can be argued with.
+
+  THREE. Not six, which is what this used to budget for and what made the
+  margins ~206px a side -- about a sixth of the window each, with the game
+  visibly squeezed between them.
+
+  Six is not an input. It is the widest row the layout must SURVIVE, and
+  surviving it is what `input_rows`' wrapping is for: a 4-to-6 button row
+  costs a second line inside the column and nothing else. Sizing every column,
+  on every window, for a row nobody produces spends about seventy pixels a
+  side permanently to avoid one extra line in a case that does not arise.
+
+  Three is what a hand does: a punch or a kick is one, the two-button inputs
+  (PP / KK dashes, guard cancel, Dark Force) are two, and three is the ceiling
+  on what is reachable at once. Past that the row wraps and says so.
+
+  The spec pins both halves of this: that the Auto width fits EXACTLY this
+  many buttons inline (so the width rule and the packing rule are two
+  independent sources that have to agree), and that all six pressed at the
+  Auto width still overlap nothing.
+]]
+MarginLayout.INPUT_INLINE_BUTTONS = 3
+
+-- Air between the row content and each edge of the column. Matches the 4px
+-- inset margin_panels.cpp gives the P1/P2 heading, so the heading and the rows
+-- share one left edge rather than two that happen to look similar.
+MarginLayout.EDGE_PAD_PX = 4.0
+
+-- The width one input row occupies: the direction icon, `n` buttons each with
+-- its leading gap, and -- when the mode shows one -- the count column with
+-- its own gap. Derived from METRICS so raising an icon size moves every width
+-- below with it instead of silently overflowing.
+function MarginLayout.row_px_for(n, with_count)
+  local w = M.dir_px + (n or 0) * (M.btn_px + M.icon_gap_px)
+  if with_count then w = w + M.icon_gap_px + M.count_reserve_px end
+  return w
+end
+
+-- The widest row that exists at all: every button and the count, on one line.
+-- Not what a column is sized for any more (see INPUT_INLINE_BUTTONS) -- kept
+-- because "the widest thing this can be asked to draw" is still a number the
+-- specs and the wrapping rule reason about.
+function MarginLayout.widest_row_px()
+  return MarginLayout.row_px_for(6, true)
+end
+
+-- A player's input column at Auto thickness, for a given viewer mode: the row
+-- that must not wrap, plus the edge padding on both sides.
+--
+--   full / timing   26 + 3*(22+2) + 2 + 26 + 2*4 = 134px
+--   motion          26 + 3*(22+2)          + 2*4 = 106px
+--
+-- (was 206px for every mode, budgeting six buttons inline)
+function MarginLayout.default_input_margin_px(mode)
+  local m = MarginLayout.viewer_mode(mode)
+  return MarginLayout.row_px_for(MarginLayout.INPUT_INLINE_BUTTONS, m.counts)
+       + 2 * MarginLayout.EDGE_PAD_PX
+end
+
+-- Is this entry one where the player did nothing at all? The `motion` and
+-- `timing` modes drop these. Pure, and the single definition -- the C++
+-- renderer mirrors this test, and "neutral" meaning two different things on
+-- the two sides is exactly the drift the mirror probe exists to catch.
+function MarginLayout.is_idle(e)
+  if type(e) ~= "table" then return true end
+  if (e.direction or 5) ~= 5 then return false end
+  local b = e.buttons or {}
+  for i = 1, 6 do if b[i] then return false end end
+  return true
+end
+
+-- The entries a mode actually shows, in the order given. Pure, so the filter
+-- is checkable without a running column.
+function MarginLayout.visible_entries(entries, mode)
+  local m = MarginLayout.viewer_mode(mode)
+  if m.idle then return entries or {} end
+  local out = {}
+  for _, e in ipairs(entries or {}) do
+    if not MarginLayout.is_idle(e) then out[#out + 1] = e end
+  end
+  return out
 end
 
 -- Aspect-preserving fit of `aspect` into a box. Returns 0,0 for a degenerate box.
@@ -329,6 +476,27 @@ end
   pinned, and audited by tools/font_metrics.py --check, and the layout adapts
   around them.
 
+  TWO OWNERS, AND THEY OWN DIFFERENT FACTS. This is the split that keeps the
+  training menu and the shell's viewer panel from becoming two writers of one
+  setting:
+
+    LAYOUT       -- which panel is on which side, how thick, on/off, whether
+                    the game may shrink. Owned by the TRAINING MENU (it is
+                    what you change without a mouse, mid-session), lives in
+                    training_settings.json, resolved here, published to the
+                    shell. MENU_ITEMS below is the list.
+    THE VIEWER   -- what a row of inputs contains: the mode, how many entries
+                    are shown, how long they are kept. Owned by the SHELL's
+                    Input Viewer panel, because sliders and a live preview are
+                    native there and a list-of-choices menu fits them poorly.
+                    Lua never writes these; `resolve` READS the mode back
+                    (through margin.layout()) only to size an Auto column.
+
+  No key is written by both, so they cannot drift. That is deliberate: this
+  repo's standing example of one fact with two writers is
+  globals.stats.p*_current_move_list against globals.state.char_moves, where a
+  same-frame character switch yields a nil move object.
+
   THE DEFAULTS ARE THE PATH THAT HAS TO BE GOOD. Every choice list starts at
   "Default" and an entirely absent options table resolves to inputs left and
   right and the legend along the bottom -- which is the feature working. This
@@ -404,7 +572,7 @@ local function choice_of(options, key, count, dflt)
 end
 
 --[[
-  resolve(options, [band_wants]) -> plan
+  resolve(options, [band_wants], [viewer_mode]) -> plan
 
   The pure config -> layout mapping. No emulator, no drawing, no globals; the
   sweep in the spec is only possible because of that.
@@ -412,6 +580,14 @@ end
   `band_wants` is optional: { top = px, bottom = px, ... }, what a publisher
   says its content needs (chips_height_for()). Used only where the thickness
   choice is Auto.
+
+  `viewer_mode` is likewise only consulted at Auto: a mode that draws no hold
+  counts needs a narrower column, and Auto's whole job is to be the width the
+  content needs. It is NOT read from `options` -- the viewer's own settings are
+  owned by the shell's viewer panel and read back through margin.layout(), and
+  putting a second copy in the training settings would be two writers for one
+  fact. A fixed thickness ignores the mode entirely, which is the point of
+  picking one.
 
   returns:
     {
@@ -431,7 +607,7 @@ end
   silently shows P2's inputs where P1's were configured is the single failure
   an input display must not have.
 ]]
-function MarginLayout.resolve(options, band_wants)
+function MarginLayout.resolve(options, band_wants, viewer_mode)
   band_wants = band_wants or {}
 
   local placed = {}      -- region -> array of panels wanting it
@@ -480,7 +656,7 @@ function MarginLayout.resolve(options, band_wants)
                            MarginLayout.THICK_COUNT, MarginLayout.THICK_AUTO)
       if tc == MarginLayout.THICK_AUTO then
         if list[1] == "inputs_p1" or list[1] == "inputs_p2" then
-          out.want[r] = MarginLayout.default_input_margin_px()
+          out.want[r] = MarginLayout.default_input_margin_px(viewer_mode)
         else
           out.want[r] = max(num(band_wants[r], 0), MarginLayout.DEFAULT_BAND_PX)
         end
@@ -500,12 +676,12 @@ end
   plan(opts) -> { config = <resolve()>, layout = <compute()> }
 
   One entry point, so the shell and a spec go through the same two steps in
-  the same order. opts carries avail_w/avail_h/aspect plus `options` and
-  `band_wants`.
+  the same order. opts carries avail_w/avail_h/aspect plus `options`,
+  `band_wants` and `viewer_mode`.
 ]]
 function MarginLayout.plan(opts)
   opts = opts or {}
-  local cfg = MarginLayout.resolve(opts.options, opts.band_wants)
+  local cfg = MarginLayout.resolve(opts.options, opts.band_wants, opts.viewer_mode)
   local layout = MarginLayout.compute{
     avail_w = opts.avail_w, avail_h = opts.avail_h, aspect = opts.aspect,
     want = cfg.want, min = opts.min,
@@ -555,6 +731,19 @@ end
                         outward, which reads as a pair rather than two copies.
     metrics             optional METRICS override (the shell passes the values
                         it actually measured at runtime).
+    mode                viewer mode index (MarginLayout.VIEWER_*). Decides
+                        whether a row carries a count at all -- and therefore
+                        whether the count's slot is reserved, which changes how
+                        many buttons fit inline. Illegal values are `full`.
+    max_rows            optional cap on rows emitted, the viewer's `shown`
+                        setting. The column is ALSO bounded by its height; this
+                        is a cap BELOW that, for someone who wants the last
+                        eight inputs and not a full tall column of them. nil or
+                        <= 0 means "as many as fit".
+
+  Callers filter idle entries themselves via `visible_entries` -- this function
+  lays out what it is handed. Two steps rather than one because the caller has
+  the whole ring and this only ever sees what fits.
 
   Each row is { y=, h=, items = { {kind, x, w, ...}, ... } } where every item
   carries the width it will actually OCCUPY, not the width of its slot. That
@@ -569,6 +758,8 @@ function MarginLayout.input_rows(opts)
   local region_h = num(opts.region_h, 0)
   local entries = opts.entries or {}
   local mirror = (opts.align == "right")
+  local vmode  = MarginLayout.viewer_mode(opts.mode)
+  local max_rows = num(opts.max_rows, 0)
 
   local dir_px  = num(m.dir_px, M.dir_px)
   local btn_px  = num(m.btn_px, M.btn_px)
@@ -579,10 +770,18 @@ function MarginLayout.input_rows(opts)
   local minus_w = num(m.minus_advance_px, M.minus_advance_px)
   local line_h  = num(m.text_line_h_px, M.text_line_h_px)
 
-  -- The narrowest useful row: a direction icon and the count column. Below
-  -- this the column cannot say anything true, so it says nothing at all.
-  local floor_w = dir_px + gap + reserve
-  local out = { rows = {}, capacity = 0, too_narrow = false, widest_px = 0, used_h = 0 }
+  -- What the count column costs, INCLUDING the gap that separates it from the
+  -- buttons -- or nothing at all in a mode that does not draw one. One term,
+  -- so "the mode has no count" cannot leave a stray gap behind in one of the
+  -- three places the reserve is subtracted.
+  local tail = vmode.counts and (gap + reserve) or 0
+
+  -- The narrowest useful row: a direction icon, and the count column when
+  -- there is one. Below this the column cannot say anything true, so it says
+  -- nothing at all.
+  local floor_w = dir_px + tail
+  local out = { rows = {}, capacity = 0, too_narrow = false, widest_px = 0, used_h = 0,
+                mode = vmode.key }
   if region_w + 1e-9 < floor_w or region_h <= 0 then
     out.too_narrow = true
     return out
@@ -590,7 +789,7 @@ function MarginLayout.input_rows(opts)
 
   -- How many buttons fit on the first line beside the direction icon and the
   -- count, and how many fit on a continuation line that has the full width.
-  local inline_budget = region_w - dir_px - gap - reserve - gap
+  local inline_budget = region_w - dir_px - gap - tail
   local function n_fit(budget)
     if budget + 1e-9 < btn_px then return 0 end
     return math.floor((budget + gap) / (btn_px + gap))
@@ -602,7 +801,9 @@ function MarginLayout.input_rows(opts)
 
   -- The count string, capped at three digits so the reserve is a bounded
   -- promise rather than a hope. "-" is what "longer than we will print" looks
-  -- like, matching inputHistory.lua's own convention.
+  -- like -- the convention the old Lua input overlay used, carried over
+  -- because it is already what a reader of this HUD expects. margin_panels.cpp
+  -- prints the same "-" for the same case.
   local function count_text(hold)
     if type(hold) ~= "number" or hold < 0 then return "-" end
     if hold > 999 then return "-" end
@@ -615,6 +816,9 @@ function MarginLayout.input_rows(opts)
 
   local y = 0
   for i = 1, #entries do
+    -- The viewer's `shown` cap, checked BEFORE the row is measured so the cap
+    -- and the height limit cannot disagree about what "the last row" was.
+    if max_rows > 0 and #out.rows >= max_rows then break end
     local e = entries[i] or {}
     local pressed = {}
     local btns = e.buttons or {}
@@ -652,13 +856,17 @@ function MarginLayout.input_rows(opts)
 
     -- The count is right-aligned inside its reserved slot at the region's
     -- right edge. Its slot is what the layout PROMISED it; `w` is what the
-    -- glyphs actually take.
-    local txt = count_text(e.hold)
-    local tw = text_w(txt)
-    local slot_x = region_w - reserve
-    items[#items + 1] = { kind = "count", text = txt,
-                          x = slot_x + (reserve - tw), w = tw,
-                          h = line_h, slot_x = slot_x, slot_w = reserve, line = 0 }
+    -- glyphs actually take. A mode that does not show counts emits no item at
+    -- all rather than a zero-width one -- an item nothing draws is an item a
+    -- later overlap check still has to reason about.
+    if vmode.counts then
+      local txt = count_text(e.hold)
+      local tw = text_w(txt)
+      local slot_x = region_w - reserve
+      items[#items + 1] = { kind = "count", text = txt,
+                            x = slot_x + (reserve - tw), w = tw,
+                            h = line_h, slot_x = slot_x, slot_w = reserve, line = 0 }
+    end
 
     -- Continuation lines for the buttons that did not fit inline.
     local dropped = 0

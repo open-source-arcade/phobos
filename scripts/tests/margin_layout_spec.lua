@@ -203,13 +203,84 @@ end)
 
 H.test("margins: the default side width is DERIVED from the metrics, not a literal", function()
   -- The LINE_H lesson pointed the other way: if this were a magic number, an
-  -- icon size change would silently make the widest row overflow the column
-  -- it was sized for.
-  A.ok(ML.default_input_margin_px() >= ML.widest_row_px(),
-    "the default margin must hold the widest row")
+  -- icon size change would silently make the row overflow the column it was
+  -- sized for.
   local M = ML.METRICS
   local by_hand = M.dir_px + 6 * (M.btn_px + M.icon_gap_px) + M.icon_gap_px + M.count_reserve_px
   A.ok(math.abs(ML.widest_row_px() - by_hand) < 1e-9, "widest_row_px drifted from its parts")
+  -- And the default is the INLINE row plus its padding, not the widest one.
+  local want = ML.row_px_for(ML.INPUT_INLINE_BUTTONS, true) + 2 * ML.EDGE_PAD_PX
+  A.ok(math.abs(ML.default_input_margin_px(ML.VIEWER_FULL) - want) < 1e-9,
+    "the default margin drifted from row_px_for + padding")
+end)
+
+H.test("margins: the default column fits EXACTLY the buttons it was sized for", function()
+  -- THE TWO SIDES OF THIS COMPARISON NEVER TOUCH, which is the whole reason it
+  -- can fail. `default_input_margin_px` computes a WIDTH from the metrics;
+  -- `input_rows` independently computes HOW MANY BUTTONS FIT in a width, using
+  -- its own packing arithmetic. Sizing a column for three buttons and then
+  -- having the packer fit two is a silent off-by-one that no amount of
+  -- eyeballing the constant would catch -- it is the same shape as the
+  -- reserve-vs-advance check further down.
+  local n = ML.INPUT_INLINE_BUTTONS
+  for mode = 1, ML.VIEWER_COUNT do
+    local w = ML.default_input_margin_px(mode)
+    local rs = ML.input_rows{
+      region_w = w, region_h = 600, mode = mode,
+      entries = { entry(3, { 1, 2, 3 }, 999) },
+    }
+    local inline = 0
+    for _, it in ipairs(rs.rows[1].items) do
+      if it.kind == "btn" and it.line == 0 then inline = inline + 1 end
+    end
+    A.eq(inline, n, ML.VIEWER_MODES[mode].key
+      .. ": the Auto width fits a different number of buttons than it budgeted for")
+    A.eq(rs.rows[1].wrap_lines, 0,
+      ML.VIEWER_MODES[mode].key .. ": the row it was sized for should not wrap")
+  end
+end)
+
+H.test("margins: SIX buttons at the default width WRAP -- they are not lost, and they do not overlap", function()
+  -- The trade the narrower default makes, stated as a test rather than left in
+  -- a comment. The column is no longer wide enough for every button on one
+  -- line; the promise is that the rare wide row costs a SECOND LINE and
+  -- nothing else -- not a dropped button, and not a glyph outside the column.
+  for mode = 1, ML.VIEWER_COUNT do
+    local w = ML.default_input_margin_px(mode)
+    local rs = ML.input_rows{ region_w = w, region_h = 600, mode = mode,
+                              entries = { widest_entry() } }
+    A.eq(#rs.rows, 1)
+    A.ok(rs.rows[1].wrap_lines > 0,
+      ML.VIEWER_MODES[mode].key .. ": expected the extra buttons to wrap")
+    A.eq(rs.rows[1].dropped, 0,
+      ML.VIEWER_MODES[mode].key .. ": no button may be dropped when wrapping is possible")
+    local btns = 0
+    for _, it in ipairs(rs.rows[1].items) do
+      if it.kind == "btn" then btns = btns + 1 end
+    end
+    A.eq(btns, 6, ML.VIEWER_MODES[mode].key .. ": all six buttons must still be laid out")
+    A.same(violations(rs, w), {},
+      ML.VIEWER_MODES[mode].key .. ": a wrapped row left the column")
+  end
+end)
+
+H.test("margins: the narrower default is a REAL saving, and the game gets it", function()
+  -- Why any of the above was worth doing. On the window the margins were
+  -- photographed in, two 206px columns squeezed the game between them; the
+  -- point of sizing for the inline row is that the play area gets the
+  -- difference back.
+  local old_style = ML.row_px_for(6, true) + 2 * ML.EDGE_PAD_PX
+  local now = ML.default_input_margin_px(ML.VIEWER_FULL)
+  A.ok(now < old_style - 60,
+    string.format("expected a substantial narrowing, %.0f -> %.0f", old_style, now))
+
+  local wide = ML.compute{ avail_w = 1286, avail_h = 620,
+                           want = { left = old_style, right = old_style, bottom = 60 } }
+  local slim = ML.compute{ avail_w = 1286, avail_h = 620,
+                           want = { left = now, right = now, bottom = 60 } }
+  A.ok(slim.game.w > wide.game.w,
+    string.format("the game did not grow: %.1f -> %.1f", wide.game.w, slim.game.w))
+  no_overlap(slim, "slim default")
 end)
 
 -- ------------------------------------------------------------- input rows
@@ -342,6 +413,141 @@ H.test("rows: an understated GLYPH ADVANCE is caught too", function()
   A.ok(#found > 0, "a 3x16=48px count in a 26px slot was NOT detected at any width")
 end)
 
+-- ---------------------------------------------------------- viewer modes
+--
+-- The input viewer's own settings. Their live values are owned by the shell's
+-- Input Viewer panel; what is checked here is the MODEL of what each mode
+-- means, because that is what sizes an Auto column and what the C++ renderer
+-- mirrors. A mode that means one thing here and another there is exactly the
+-- drift verify_margin_geometry.lua exists to catch, and it starts with the two
+-- descriptions disagreeing.
+
+H.test("viewer: the three modes are three DIFFERENT answers, not three names", function()
+  -- A mode that changes nothing observable is a menu entry that lies. Each of
+  -- the three has to differ from the other two in what it draws or how wide it
+  -- needs to be, or it should not be offered.
+  local seen = {}
+  for i = 1, ML.VIEWER_COUNT do
+    local m = ML.VIEWER_MODES[i]
+    local sig = string.format("%s/%s/%.1f", tostring(m.counts), tostring(m.idle),
+                              ML.default_input_margin_px(i))
+    A.eq(seen[sig], nil, "mode '" .. m.key .. "' is indistinguishable from an earlier one")
+    seen[sig] = m.key
+  end
+  A.eq(ML.VIEWER_MODES[ML.VIEWER_DEFAULT].key, "full",
+    "the default mode must be the one that withholds nothing")
+end)
+
+H.test("viewer: a mode with no counts emits NO count item and costs exactly the reserve", function()
+  -- Two claims, and the second is the one that could quietly be wrong: not
+  -- drawing the count has to also stop RESERVING for it, or `motion` would be
+  -- a narrower-looking column with a hole in it.
+  local ents = { entry(6, { 1, 2 }, 42) }
+  local full = ML.input_rows{ region_w = 200, region_h = 400, entries = ents,
+                              mode = ML.VIEWER_FULL }
+  local motion = ML.input_rows{ region_w = 200, region_h = 400, entries = ents,
+                                mode = ML.VIEWER_MOTION }
+  local function count_items(rs)
+    local n = 0
+    for _, it in ipairs(rs.rows[1].items) do if it.kind == "count" then n = n + 1 end end
+    return n
+  end
+  A.eq(count_items(full), 1, "full mode must carry a hold count")
+  A.eq(count_items(motion), 0, "motion mode must not emit a count item at all")
+
+  local M = ML.METRICS
+  local saved = ML.default_input_margin_px(ML.VIEWER_FULL)
+              - ML.default_input_margin_px(ML.VIEWER_MOTION)
+  A.ok(math.abs(saved - (M.icon_gap_px + M.count_reserve_px)) < 1e-9,
+    string.format("dropping the count saved %.2fpx, expected %.2f",
+      saved, M.icon_gap_px + M.count_reserve_px))
+end)
+
+H.test("viewer: 'idle' is the entry where the player did nothing, and only that", function()
+  A.eq(ML.is_idle(entry(5, {}, 30)), true, "neutral stick, no buttons")
+  A.eq(ML.is_idle(entry(6, {}, 30)), false, "a direction is not idle")
+  A.eq(ML.is_idle(entry(5, { 4 }, 30)), false, "a button is not idle")
+  A.eq(ML.is_idle(nil), true, "a missing entry cannot be an input")
+end)
+
+H.test("viewer: the modes that drop idle entries drop THOSE entries and keep the rest", function()
+  local ents = { entry(5, {}, 40), entry(2, {}, 3), entry(5, { 3 }, 5),
+                 entry(5, {}, 120), entry(6, { 1 }, 2) }
+  local kept = ML.visible_entries(ents, ML.VIEWER_FULL)
+  A.eq(#kept, 5, "full mode must keep every entry, idle included")
+  for _, mode in ipairs({ ML.VIEWER_MOTION, ML.VIEWER_TIMING }) do
+    local out = ML.visible_entries(ents, mode)
+    A.eq(#out, 3, ML.VIEWER_MODES[mode].key .. ": expected the two idle rows dropped")
+    for _, e in ipairs(out) do
+      A.eq(ML.is_idle(e), false,
+        ML.VIEWER_MODES[mode].key .. " kept an idle entry")
+    end
+    -- ORDER IS PRESERVED. A filter that reversed or reordered would put the
+    -- newest input somewhere other than next to the heading, which for a
+    -- non-scrolling column is the one row that must not move.
+    A.eq(out[1].direction, 2)
+    A.eq(out[3].direction, 6)
+  end
+end)
+
+H.test("viewer: an illegal mode is 'full', never a viewer the panel could not produce", function()
+  -- The same contract as an illegal placement choice. A stale settings file, a
+  -- build whose mode enum has moved on, or a read-back that arrived as nil,
+  -- must all land on the mode that withholds nothing.
+  for _, junk in ipairs({ 0, -1, 99, 2.5, "motion", true }) do
+    A.eq(ML.viewer_mode(junk).key, "full",
+      "junk mode " .. tostring(junk) .. " did not fall back")
+  end
+  A.eq(ML.viewer_mode(nil).key, "full", "an absent mode must be full")
+  -- and a nil mode must size a column as full does, or the first frame before
+  -- the shell has laid out would be a column too NARROW for what it draws.
+  A.eq(ML.default_input_margin_px(nil), ML.default_input_margin_px(ML.VIEWER_FULL))
+end)
+
+H.test("viewer: the 'shown' cap bounds the rows BELOW what the height allows", function()
+  -- The cap and the height limit are two different bounds and the tighter one
+  -- has to win. A tall column with `shown = 4` showing forty rows is the
+  -- setting silently not working.
+  local ents = {}
+  for i = 1, 40 do ents[i] = entry(5, { 1 }, i) end
+  local w = ML.default_input_margin_px(ML.VIEWER_FULL)
+  local uncapped = ML.input_rows{ region_w = w, region_h = 4000, entries = ents }
+  A.ok(uncapped.capacity > 4, "the control must not already be limited by height")
+  local capped = ML.input_rows{ region_w = w, region_h = 4000, entries = ents, max_rows = 4 }
+  A.eq(capped.capacity, 4, "the cap did not bound the rows")
+  A.same(violations(capped, w), {}, "capping changed the row layout")
+  -- A short column is still bounded by its height, cap or no cap.
+  local short = ML.input_rows{ region_w = w, region_h = 60, entries = ents, max_rows = 40 }
+  A.ok(short.capacity < 40, "the height limit stopped applying once a cap was set")
+  A.ok(short.used_h <= 60 + 1e-9, "capped rows ran past the column")
+  -- 0 and nil both mean "as many as fit", not "none".
+  A.eq(ML.input_rows{ region_w = w, region_h = 4000, entries = ents, max_rows = 0 }.capacity,
+       uncapped.capacity, "max_rows = 0 must mean unbounded, not empty")
+end)
+
+H.test("viewer: no overlap in ANY mode, at ANY column width", function()
+  -- The width sweep, per mode. `motion` changes the packing arithmetic (the
+  -- count's slot stops being subtracted), so a width that is safe in `full` is
+  -- not automatically safe in it -- which is the whole reason this is swept
+  -- again rather than assumed to follow.
+  for mode = 1, ML.VIEWER_COUNT do
+    local worst = {}
+    local w = 20
+    while w <= 260 do
+      local rs = ML.input_rows{
+        region_w = w, region_h = 400, mode = mode,
+        entries = { entry(5, { 1, 2, 3, 4, 5, 6 }, 999),
+                    entry(3, { 1, 2, 3, 4, 5 }, 120),
+                    entry(7, { 6 }, 4), entry(5, {}, 300) },
+      }
+      local v = violations(rs, w)
+      if #v > 0 then worst[#worst + 1] = string.format("w=%.0f: %s", w, v[1]) end
+      w = w + 1
+    end
+    A.same(worst, {}, ML.VIEWER_MODES[mode].key .. " overlaps at some column width")
+  end
+end)
+
 -- ------------------------------------------------------------------ chips
 
 H.test("chips: a band wraps its chips and none of them overlap", function()
@@ -415,26 +621,35 @@ local SIZES = {
 }
 
 H.test("config: no shown margin overlaps the game or another margin, ANYWHERE in the config space", function()
+  -- THE VIEWER MODE IS IN THE CROSS PRODUCT, not checked beside it. It changes
+  -- what an Auto input column ASKS FOR (`motion` needs ~28px less), so it is a
+  -- config axis in exactly the sense the other three are, and a mode swept on
+  -- its own at one window size would miss the case this sweep exists for: a
+  -- narrower ask changing which side survives its floor on a small window.
   local combos, checked = 0, 0
   for p1 = 1, ML.PLACE_COUNT do
     for p2 = 1, ML.PLACE_COUNT do
       for lg = 1, ML.PLACE_COUNT do
         for _, thick in ipairs({ { 1, 1, 1, 1 }, { 8, 8, 8, 8 }, { 2, 2, 2, 2 }, { 1, 8, 2, 5 } }) do
           for _, shrink in ipairs({ ML.SHRINK_DEFAULT, ML.SHRINK_NEVER }) do
-            combos = combos + 1
-            local options = opts_from({ p1, p2, lg }, thick, shrink)
-            for _, s in ipairs(SIZES) do
-              local P = ML.plan{ avail_w = s[1], avail_h = s[2], options = options }
-              checked = checked + 1
-              no_overlap(P.layout, string.format(
-                "place(%d,%d,%d) thick(%d,%d,%d,%d) shrink=%d @ %dx%d",
-                p1, p2, lg, thick[1], thick[2], thick[3], thick[4], shrink, s[1], s[2]))
-              -- and the game never leaves the region it was given
-              local g = P.layout.game
-              A.ok(g.x >= -1e-9 and g.y >= -1e-9
-                   and g.x + g.w <= s[1] + 1e-9 and g.y + g.h <= s[2] + 1e-9,
-                "the game left the content region")
-              A.ok(g.w >= -1e-9 and g.h >= -1e-9, "negative game size")
+            for vm = 1, ML.VIEWER_COUNT do
+              combos = combos + 1
+              local options = opts_from({ p1, p2, lg }, thick, shrink)
+              for _, s in ipairs(SIZES) do
+                local P = ML.plan{ avail_w = s[1], avail_h = s[2],
+                                   options = options, viewer_mode = vm }
+                checked = checked + 1
+                no_overlap(P.layout, string.format(
+                  "place(%d,%d,%d) thick(%d,%d,%d,%d) shrink=%d viewer=%s @ %dx%d",
+                  p1, p2, lg, thick[1], thick[2], thick[3], thick[4], shrink,
+                  ML.VIEWER_MODES[vm].key, s[1], s[2]))
+                -- and the game never leaves the region it was given
+                local g = P.layout.game
+                A.ok(g.x >= -1e-9 and g.y >= -1e-9
+                     and g.x + g.w <= s[1] + 1e-9 and g.y + g.h <= s[2] + 1e-9,
+                  "the game left the content region")
+                A.ok(g.w >= -1e-9 and g.h >= -1e-9, "negative game size")
+              end
             end
           end
         end
@@ -442,9 +657,51 @@ H.test("config: no shown margin overlaps the game or another margin, ANYWHERE in
     end
   end
   -- Non-vacuity: a sweep that silently checked nothing passes every assertion
-  -- in it. 6 placements cubed x 4 thickness sets x 2 shrink modes x 14 sizes.
-  A.eq(combos, 6 * 6 * 6 * 4 * 2, "the placement cross product did not build")
+  -- in it. 6 placements cubed x 4 thickness sets x 2 shrink modes x 3 viewer
+  -- modes x 14 sizes.
+  A.eq(combos, 6 * 6 * 6 * 4 * 2 * ML.VIEWER_COUNT,
+    "the placement cross product did not build")
   A.eq(checked, combos * #SIZES, "sizes were not swept for every combination")
+  A.ok(ML.VIEWER_COUNT >= 2,
+    "with one viewer mode this axis would be swept vacuously")
+end)
+
+H.test("config: the viewer mode reaches the Auto thickness, and ONLY the Auto thickness", function()
+  -- Picking a fixed thickness has to mean what it says. If the mode leaked
+  -- into a fixed choice, "200px" would silently be a different width in
+  -- `motion` -- and a setting that does not do what it is labelled is worse
+  -- than one that is missing.
+  local auto  = opts_from({ 1, 1, 6 }, { 1, 1, 1, 1 }, ML.SHRINK_DEFAULT)
+  local fixed = opts_from({ 1, 1, 6 }, { 6, 6, 1, 1 }, ML.SHRINK_DEFAULT)  -- 200px
+  local a_full   = ML.resolve(auto, nil, ML.VIEWER_FULL)
+  local a_motion = ML.resolve(auto, nil, ML.VIEWER_MOTION)
+  A.ok(a_motion.want.left < a_full.want.left,
+    string.format("Auto ignored the mode: %.1f vs %.1f", a_motion.want.left, a_full.want.left))
+  A.eq(a_full.want.left, ML.default_input_margin_px(ML.VIEWER_FULL))
+  A.eq(a_motion.want.left, ML.default_input_margin_px(ML.VIEWER_MOTION))
+
+  local f_full   = ML.resolve(fixed, nil, ML.VIEWER_FULL)
+  local f_motion = ML.resolve(fixed, nil, ML.VIEWER_MOTION)
+  A.eq(f_full.want.left, ML.THICK_PX[6], "a fixed thickness must be the number chosen")
+  A.eq(f_motion.want.left, f_full.want.left,
+    "the viewer mode must not move a fixed thickness")
+end)
+
+H.test("config: the viewer mode is NOT a training setting -- it has one writer", function()
+  -- The split that keeps the training menu and the shell's viewer panel from
+  -- becoming two writers of one fact. Nothing in MENU_ITEMS may name the
+  -- viewer, and putting a viewer key in the options table must change nothing.
+  for _, item in ipairs(ML.MENU_ITEMS) do
+    A.ok(item.option:find("viewer") == nil,
+      "the training menu must not own a viewer setting: " .. item.option)
+    A.ok(item.kind == "place" or item.kind == "thick" or item.kind == "shrink",
+      "unexpected menu item kind: " .. tostring(item.kind))
+  end
+  local plain  = ML.resolve({}, nil, ML.VIEWER_FULL)
+  local salted = ML.resolve({ margin_viewer_mode = ML.VIEWER_MOTION,
+                              viewer_mode = ML.VIEWER_MOTION }, nil, ML.VIEWER_FULL)
+  A.eq(salted.want.left, plain.want.left,
+    "a viewer key in the settings file changed the layout -- that is a second writer")
 end)
 
 H.test("config: two panels on the same side is a LOUD failure, not a quiet stack", function()

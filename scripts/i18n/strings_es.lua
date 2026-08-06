@@ -87,14 +87,6 @@ Dash",
 		DEBUG_UNABLE_TO_OPEN_PREFIX = "Advertencia: no se pudo abrir '",
 		DEBUG_UNABLE_TO_OPEN_SUFFIX = "'"
 	},
-	input_history = {
-		DEBUG_EQUAL_GC = "Retornando porque el gc es igual",
-		DEBUG_EQUAL_PB = "Retornando porque el pb es igual",
-		DEBUG_UNKNOWN_EDGE_CASE = "caso límite desconocido en observable_input_update",
-		GC = "GC",
-		IDLE = "INACTIVO",
-		PB = "PB"
-	},
 	macro = {
 		CANCELED_PLAYBACK_PREFIX = "Reproducción cancelada en el frame ",
 		CONVERTED_PREFIX = "Convertido ",
@@ -175,6 +167,7 @@ Dash",
 			DISPLAY = "Pantalla",
 			ETC = "Otros",
 			GAUGE = "Medidores",
+			MARGINS = "Márgenes",
 			MATCHUP = "Matchup",
 			PLAYER = "Jugador",
 			RECORDING = "Grabación",
@@ -276,6 +269,29 @@ Dash",
 				"Japanese",
 				"Spanish",
 				"Portuguese"
+			},
+			MARGIN_PLACE = {
+				"Predeterminado",
+				"Izquierda",
+				"Derecha",
+				"Arriba",
+				"Abajo",
+				"Desactivado"
+			},
+			MARGIN_SHRINK = {
+				"Predeterminado",
+				"Puede reducir el juego",
+				"Nunca reducir el juego"
+			},
+			MARGIN_THICK = {
+				"Automático",
+				"60 px",
+				"90 px",
+				"120 px",
+				"160 px",
+				"200 px",
+				"240 px",
+				"300 px"
 			},
 			MIN_PB_INPUTS = {
 				"Normal",
@@ -454,6 +470,24 @@ Surte efecto al recargar el script Lua.",
 			LOOPED_PLAYBACK_DESC = "La ranura de reproducción se reproducirá cuando termine la grabación actual\
 Esto funciona con las ranuras de reproducción aleatoria activadas abajo\
 así como con las acciones de guardia",
+			MARGIN_INPUTS_P1_DESC = "En qué margen se muestran las entradas de 1P.\
+Predeterminado pone a 1P a la izquierda y a 2P a la derecha.\
+Desactivado oculta la columna y devuelve el espacio al juego.\
+Poner a los dos jugadores en el mismo lado se rechaza, y se avisa en ese margen: nunca elige a uno.",
+			MARGIN_INPUTS_P2_DESC = "En qué margen se muestran las entradas de 2P.\
+Predeterminado pone a 1P a la izquierda y a 2P a la derecha.\
+Desactivado oculta la columna y devuelve el espacio al juego.\
+Poner a los dos jugadores en el mismo lado se rechaza, y se avisa en ese margen: nunca elige a uno.",
+			MARGIN_LEGEND_DESC = "En qué margen se muestra la leyenda de fases: la clave de los colores de la barra de frames.\
+Por defecto, la banda inferior.\
+Antes se dibujaba sobre el área de juego, donde tenía que ser pequeña; en una banda no tapa nada.",
+			MARGIN_SHRINK_DESC = "Si un margen puede encoger la imagen del juego para hacer sitio.\
+Predeterminado (y Puede reducir el juego) lo permite: primero se gastan las franjas negras y, pasadas esas, el juego se encoge.\
+Nunca reducir el juego mantiene la imagen a su tamaño, así que los márgenes solo usan las franjas que la relación de aspecto ya desperdiciaba; en una ventana parecida a la forma del juego eso puede significar ningún margen, y lo dirán.",
+			MARGIN_THICK_DESC = "Grosor que pide este margen.\
+Automático es el que necesita su contenido: una columna de entradas para una fila, una banda para lo que se haya publicado.\
+Un margen gasta primero las franjas negras (son gratis) y solo después quita espacio al juego.\
+Un lado demasiado estrecho para decir algo cierto se elimina entero en vez de dibujarse a medias, y un grosor que no se pudo respetar avisa con \"narrowed\".",
 			MATCHUP_GO_DESC = "Return to character select and load the matchup above.\
 The cursors are driven automatically.",
 			MATCHUP_P1_DESC = "Character P1 will play in the next matchup",
@@ -499,11 +533,8 @@ Será sobrescrita por la reproducción aleatoria",
 			REFILL_TIMER_DESC = "Este temporizador controla cuándo se recargará la barra de vida.\
 Ocurre estos segundos después de ser golpeado",
 			ROLL_DIRECTION_DESC = "Determina hacia qué dirección rodará el maniquí al caer",
-			SCROLLING_INPUT_DESC = "Muestra el visor de entradas deslizantes",
-			SCROLL_INPUT_VIEWER_DESC = "Te permite desplazarte por elementos pasados en el visor de entradas.",
 			SHORT_HOP_COUNTER_DESC = "Muestra cuántos short hops has.\
 hecho seguidos con Sasquatch",
-			SKIP_NEDGE_DISPLAYS_DESC = "Reduce el desorden en el historial ocultando las sueltas de botón.",
 			TECH_THROWS_DESC = "El maniquí hará tech de agarres a este %.",
 			TEST_AUTO_GUARD_SELECT_DESC = "Permite elegir auto-guardia en la selección de personaje.\
 Se aplica en la PRÓXIMA selección de personaje, que es donde el juego lo lee.",
@@ -571,6 +602,14 @@ No hay opción para ocultar solo el HUD: medido el 2026-08-06, todos los objetos
 			LEI_LEI_STUN_ITEM = "Lei-Lei siempre lanza objeto",
 			LILITH_GPS = "Gloomy Puppet Show",
 			LOOPED_PLAYBACK = "Reproducción en bucle",
+			MARGIN_INPUTS_P1 = "Visor de entradas 1P",
+			MARGIN_INPUTS_P2 = "Visor de entradas 2P",
+			MARGIN_LEGEND = "Leyenda de fases",
+			MARGIN_SHRINK = "El juego puede reducirse",
+			MARGIN_THICK_BOTTOM = "Tamaño del margen inferior",
+			MARGIN_THICK_LEFT = "Tamaño del margen izquierdo",
+			MARGIN_THICK_RIGHT = "Tamaño del margen derecho",
+			MARGIN_THICK_TOP = "Tamaño del margen superior",
 			MASH_TIMER = "Mostrar temp. de mash",
 			MATCHUP_GO = "Load This Matchup",
 			MATCHUP_P1 = "P1 Character",
@@ -605,10 +644,7 @@ No hay opción para ocultar solo el HUD: medido el 2026-08-06, todos los objetos
 			RECORDING_SLOT = "Ranura de grabación",
 			REVERSAL_STRENGTH = "Fuerza del Reversal",
 			ROLL_DIRECTION = "Levantada",
-			SCROLLING_INPUT = "Mostrar entradas deslizantes",
-			SCROLL_INPUT_VIEWER = "Desplazar visor de entradas",
 			SHORT_HOP_COUNTER = "Mostrar contador de short hop",
-			SKIP_NEDGE_DISPLAYS = "Ocultar entradas de negative edge",
 			TECH_THROWS = "Tech de agarres",
 			TEST_AUTO_GUARD_SELECT = "Selección libre de auto-guardia",
 			TEST_BATS_PER_GAME = "Bats por partida",

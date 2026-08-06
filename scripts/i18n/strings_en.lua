@@ -14,7 +14,7 @@
   strings (nothing to translate).
 
   Progress: Phase 1 extraction complete for every non-vendored-excluded
-  file -- menu, hud, timers, inputHistory, cps2-hitboxes, healthAndMeter,
+  file -- menu, hud, timers, cps2-hitboxes, healthAndMeter,
   framedata, tech-hit-inputs, input-display, gui-register, guardCancel,
   utilities, rawStateService, macro, and vsavscriptv2. (vsavscriptv2's
   move-input notation is represented by translatable tokens only --
@@ -85,6 +85,19 @@ return {
 			-- was there", and a third state that force-enables a layer
 			-- would fight whoever else set it.
 			VIDEO_HIDE = { "Game Default", "Hidden" },
+
+			-- The margins around the game. Index order is fixed by
+			-- MarginLayout.PLACE_CHOICES / THICK_PX / SHRINK_* -- these are
+			-- LABELS for those indices, so reordering one without the other
+			-- silently arms a different layout than the one that is shown.
+			MARGIN_PLACE = { "Default", "Left", "Right", "Top", "Bottom", "Off" },
+			-- Index 1 is Auto: the panel's own derived size (the widest row it
+			-- can be asked to draw without wrapping, for an input column; the
+			-- published content's own height for a band). The rest are fixed
+			-- pixel steps -- a menu list cannot offer a slider.
+			MARGIN_THICK = { "Auto", "60 px", "90 px", "120 px", "160 px",
+			                 "200 px", "240 px", "300 px" },
+			MARGIN_SHRINK = { "Default", "May Shrink Game", "Never Shrink Game" },
 		},
 
 		-- Menu-tab/section names (get_menu()'s top-level `name` fields).
@@ -97,6 +110,7 @@ return {
 			ETC = "Etc",
 			TEST_MENU = "Test Menu",
 			VIDEO = "Video",
+			MARGINS = "Margins",
 		},
 
 		-- Menu item labels + descriptions. *_DESC holds a single string;
@@ -144,7 +158,6 @@ return {
 			MIN_PB_INPUTS = "Minimum PB Inputs",
 			GUARD = "Guard",
 			GUARD_ACTION_TYPE = "Guard Action Type",
-			SCROLL_INPUT_VIEWER = "Scroll input viewer",
 			HUD = "HUD",
 			MOVELIST = "Movelist",
 			FRAME_DATA = "Frame Data",
@@ -153,7 +166,6 @@ return {
 			PB_COUNTER = "Show Pushblock Counter",
 				COMBO_COUNTER = "Show Combo Counter",
 			DAMAGE_CALC = "Show Damage Calc",
-			SCROLLING_INPUT = "Show Scrolling Input",
 			GC_TRAINER = "Show GC Trainer",
 			PUSHBOX_DISTANCE = "Show Pushbox Distance",
 			IAD_TRAINER = "Show IAD Trainer",
@@ -166,7 +178,6 @@ return {
 			BISHAMON_UBK_TRAINER = "Show Bishamon UBK Trainer",
 			PB_STATS = "Show PB Stats",
 			JUMP_IN_TRAINER = "Show Jump In Trainer",
-			SKIP_NEDGE_DISPLAYS = "Hide negative edge inputs",
 			BGM_ON = "BGM On",
 			GAME_SPEED = "Game Speed",
 			TEST_DIFFICULTY = "Difficulty",
@@ -178,6 +189,14 @@ return {
 			-- Named for what it does, not for what was asked for. The HUD
 			-- cannot be hidden on its own -- see VIDEO_HIDE_SPRITES_DESC.
 			VIDEO_HIDE_SPRITES = "Hide Fighters + HUD",
+			MARGIN_INPUTS_P1 = "P1 Input Viewer",
+			MARGIN_INPUTS_P2 = "P2 Input Viewer",
+			MARGIN_LEGEND = "Phase Legend",
+			MARGIN_THICK_LEFT = "Left Margin Size",
+			MARGIN_THICK_RIGHT = "Right Margin Size",
+			MARGIN_THICK_TOP = "Top Margin Size",
+			MARGIN_THICK_BOTTOM = "Bottom Margin Size",
+			MARGIN_SHRINK = "Game May Shrink",
 			PUSHBOX_AXIS = "Display Pushbox X Center",
 			INVULN_TIMER = "Show Invuln Timer",
 			MASH_TIMER = "Show Mash Timer",
@@ -249,7 +268,6 @@ return {
 				"Play recording after pushblock",
 			},
 			GUARD_ACTION_TYPE_DEFAULT_DESC = "Use this to set up various counter attacks.",
-			SCROLL_INPUT_VIEWER_DESC = "Allows you to scroll through past items in the input viewer.",
 			HUD_DESC = "Shows Health and Meter values",
 			MOVELIST_DESC = "Shows a character specific move list",
 			FRAME_DATA_DESC = "Shows a breakdown of frame data. \nKeep in mind that this is subject to turbo 3 frameskip\nIn addition FBNEO is usually about a frame or two off :(\nIf you are interested, the MAME-RR version is accurate.",
@@ -258,7 +276,6 @@ return {
 			PB_COUNTER_DESC = "This option tracks how many PB buttons were registered during the pushblock window",
 			COMBO_COUNTER_DESC = "Shows a running hit count + damage total while a combo is in progress.\nKnown limitation: can't yet tell a real hit from a blocked chip-damage string, so a blocked string may count as hits.",
 			DAMAGE_CALC_DESC = "This shows a damage calculation.\nDamage calculations are recalculated on hit",
-			SCROLLING_INPUT_DESC = "Display the Scrolling Input Viewer",
 			GC_TRAINER_DESC = "This option shows the GC window in the input viewer.\nThe Green GC shows when the window begins,\nand Red when it is performed or ends.",
 			PUSHBOX_DISTANCE_DESC = "Gives a numerical / visual representation of the distances between characters",
 			IAD_TRAINER_DESC = "This option shows the HEIGHT of your last few aidashes.\nGreen is best! Red is Worst!",
@@ -271,7 +288,6 @@ return {
 			BISHAMON_UBK_TRAINER_DESC = "Overlays onto P2 whether you are in a crouch or standing\n unblockable distance for Karame Dama or Bricks",
 			PB_STATS_DESC = "Displays your succeeded, failed and total attempts at pushblocking.\n Turning this feature off and on will reset the data to 0",
 			JUMP_IN_TRAINER_DESC = "Displays the frame differnce between p2 getting hit and your character landing",
-			SKIP_NEDGE_DISPLAYS_DESC = "Reduce clutter in the input history by hiding button releases.",
 			BGM_ON_DESC = "Return to CSS if toggling or bgm will be kinda low(lua hotkey 4)",
 			GAME_SPEED_DESC = "Change the game speed\n0 = normal, 1-3 = turbo 1-3",
 			TEST_DAMAGE_LEVEL_DESC = "Cabinet test-menu damage level.\nTakes effect on the next hit -- the game reads this byte where damage is computed.",
@@ -281,6 +297,11 @@ return {
 			TEST_Y_FLIP_DESC = "Flip the screen vertically (the cabinet's monitor Y-axis setting).\nTakes effect immediately.",
 			VIDEO_HIDE_BACKGROUND_DESC = "Hide the stage art (all three scroll layers).\nThe fighters and the life bars stay -- those are sprites.\nThis is a display setting only: it changes no game memory, so it is not saved into a savestate and does not affect replays.\nGame Default puts back exactly what was there.",
 			VIDEO_HIDE_SPRITES_DESC = "Hide the whole sprite plane -- this takes the FIGHTERS as well as the HUD.\nThere is no HUD-only option: measured 2026-08-06, every VSAV object sits in one hardware priority band, so nothing can separate the life bars from the characters.\nUseful for looking at a stage on its own.\nGame Default puts back exactly what was there.",
+			MARGIN_INPUTS_P1_DESC = "Which margin around the game shows P1's inputs.\nDefault puts P1 on the left and P2 on the right.\nOff hides the column and gives the space back to the game.\nPointing both players at the same side is refused, loudly, in that margin -- it never picks a winner.",
+			MARGIN_INPUTS_P2_DESC = "Which margin around the game shows P2's inputs.\nDefault puts P1 on the left and P2 on the right.\nOff hides the column and gives the space back to the game.\nPointing both players at the same side is refused, loudly, in that margin -- it never picks a winner.",
+			MARGIN_LEGEND_DESC = "Which margin shows the phase legend -- the key to the colours on the frame strip.\nDefault is the band along the bottom.\nIt used to be drawn over the play area, where it had to be small; in a band it does not cover anything.",
+			MARGIN_THICK_DESC = "How thick this margin asks to be.\nAuto is the size its content needs: an input column sized for one row, a band sized for what was published into it.\nA margin spends the letterbox bars first -- those are free -- and only then takes space from the game.\nA side too thin to say anything true is dropped entirely rather than half-drawn, and a thickness that could not be honoured says \"narrowed\".",
+			MARGIN_SHRINK_DESC = "Whether a margin may make the game image smaller to make room.\nDefault (and May Shrink) lets it: the free letterbox bars are spent first, and past those the game shrinks.\nNever Shrink Game holds the picture at its size, so margins get only the bars the aspect fit was already wasting -- on a window close to the game's own shape that can mean no margins at all, and they will say so.",
 			PUSHBOX_AXIS_DESC = "Display the x center of the pushbox",
 			LANGUAGE_DESC = "Select the interface language.\nTakes effect after reloading the Lua script.",
 			MATCHUP_P1_DESC = "Character P1 will play in the next matchup",
@@ -360,16 +381,6 @@ return {
 		P2_PUSHBACK_TIMER_PREFIX = "P2 Push Back Timer Value : ",
 	},
 
-	input_history = {
-		-- Scrolling input-viewer event markers (drawn over the input log).
-		GC = "GC",
-		PB = "PB",
-		IDLE = "IDLE",
-		-- Debug console output.
-		DEBUG_EQUAL_GC = "Returning because equal gc",
-		DEBUG_EQUAL_PB = "Returning because equal pb",
-		DEBUG_UNKNOWN_EDGE_CASE = "unknown edge case in observable_input_update",
-	},
 
 	cps2_hitboxes = {
 		DISTANCE_PREFIX = "Distance: ",

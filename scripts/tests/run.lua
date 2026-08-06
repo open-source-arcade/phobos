@@ -78,6 +78,8 @@ local specs = {
   "phase_strip_spec",
   "fill_policy_spec",
   "macro_oracle_spec",
+  "key_owner_spec",
+  "wakeup_scenario_spec",
   "wakeup_coach_spec",
   "pointer_panel_spec",
   "moves_panel_spec",

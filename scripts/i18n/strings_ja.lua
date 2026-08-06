@@ -86,14 +86,6 @@ Luaホットキー4でいつでもCSSに戻る",
 		DEBUG_UNABLE_TO_OPEN_PREFIX = "警告: 開けません '",
 		DEBUG_UNABLE_TO_OPEN_SUFFIX = "'"
 	},
-	input_history = {
-		DEBUG_EQUAL_GC = "GCが同一のため戻ります",
-		DEBUG_EQUAL_PB = "PBが同一のため戻ります",
-		DEBUG_UNKNOWN_EDGE_CASE = "observable_input_update で未知のエッジケース",
-		GC = "GC",
-		IDLE = "待機",
-		PB = "PB"
-	},
 	macro = {
 		CANCELED_PLAYBACK_PREFIX = "再生をキャンセル フレーム ",
 		CONVERTED_PREFIX = "変換しました ",
@@ -174,6 +166,7 @@ Luaホットキー4でいつでもCSSに戻る",
 			DISPLAY = "表示",
 			ETC = "その他",
 			GAUGE = "ゲージ",
+			MARGINS = "余白",
 			MATCHUP = "Matchup",
 			PLAYER = "プレイヤー",
 			RECORDING = "録画",
@@ -275,6 +268,29 @@ Luaホットキー4でいつでもCSSに戻る",
 				"Japanese",
 				"Spanish",
 				"Portuguese"
+			},
+			MARGIN_PLACE = {
+				"デフォルト",
+				"左",
+				"右",
+				"上",
+				"下",
+				"オフ"
+			},
+			MARGIN_SHRINK = {
+				"デフォルト",
+				"縮小を許可",
+				"縮小しない"
+			},
+			MARGIN_THICK = {
+				"自動",
+				"60 px",
+				"90 px",
+				"120 px",
+				"160 px",
+				"200 px",
+				"240 px",
+				"300 px"
 			},
 			MIN_PB_INPUTS = {
 				"ノーマル",
@@ -453,6 +469,24 @@ Luaスクリプトの再読み込み後に反映されます。",
 			LOOPED_PLAYBACK_DESC = "現在の録画が終わると再生スロットが再生されます\
 下のランダム再生スロット有効時にも機能します\
 ガードアクションでも同様です",
+			MARGIN_INPUTS_P1_DESC = "1Pの入力をどの余白に表示するか。\
+デフォルトは1Pが左、2Pが右です。\
+オフで列を隠し、その分をゲーム画面に返します。\
+両プレイヤーを同じ側に指定すると、その余白に警告が出て拒否されます。どちらか一方を勝手に選ぶことはありません。",
+			MARGIN_INPUTS_P2_DESC = "2Pの入力をどの余白に表示するか。\
+デフォルトは1Pが左、2Pが右です。\
+オフで列を隠し、その分をゲーム画面に返します。\
+両プレイヤーを同じ側に指定すると、その余白に警告が出て拒否されます。どちらか一方を勝手に選ぶことはありません。",
+			MARGIN_LEGEND_DESC = "フェーズ凡例（フレームバーの色の見方）をどの余白に表示するか。\
+デフォルトは下側のバンドです。\
+以前はプレイ画面の上に描いていたため小さくせざるを得ませんでしたが、バンドなら何も隠しません。",
+			MARGIN_SHRINK_DESC = "余白のためにゲーム画面を縮小してよいか。\
+デフォルト（および縮小を許可）は許可します。まず黒帯を使い、足りなければ画面が縮みます。\
+縮小しないは画面サイズを維持するので、余白はアスペクト比の都合で元から余っていた黒帯しか使えません。ゲームの縦横比に近いウィンドウでは余白がまったく出ないこともあり、その旨が表示されます。",
+			MARGIN_THICK_DESC = "この余白が要求する幅（高さ）。\
+自動は中身に必要なサイズです。入力列は1行分、バンドは publish された内容に合わせます。\
+余白はまず黒帯（レターボックス）を使い、それを使い切ってからゲーム画面の領域を取ります。\
+正しく表示できないほど狭い側は中途半端に描かず丸ごと省かれ、要求どおりにできなかった場合は「narrowed」と表示します。",
 			MATCHUP_GO_DESC = "Return to character select and load the matchup above.\
 The cursors are driven automatically.",
 			MATCHUP_P1_DESC = "Character P1 will play in the next matchup",
@@ -498,11 +532,8 @@ EXはES値で行ってください",
 			REFILL_TIMER_DESC = "体力ゲージが回復するタイミングを制御します。\
 被弾からこの秒数後に発生します",
 			ROLL_DIRECTION_DESC = "ダウン時にダミーが受け身を取る方向を決めます",
-			SCROLLING_INPUT_DESC = "スクロール入力ビューアを表示",
-			SCROLL_INPUT_VIEWER_DESC = "入力ビューアの過去の項目をスクロールできます。",
 			SHORT_HOP_COUNTER_DESC = "サスカッチで連続して行った\
 ショートホップ数を表示します",
-			SKIP_NEDGE_DISPLAYS_DESC = "ボタン離しを隠して入力履歴を見やすくします。",
 			TECH_THROWS_DESC = "ダミーがこの%で投げ抜けします。",
 			TEST_AUTO_GUARD_SELECT_DESC = "キャラクター選択でオートガードを選べるようにします。\
 次のキャラクター選択から反映されます。",
@@ -570,6 +601,14 @@ HUDのみを隠す方法はありません（2026-08-06計測：VSAVのオブジ
 			LEI_LEI_STUN_ITEM = "レイレイ 常にスタン道具",
 			LILITH_GPS = "グルーミーパペットショウ",
 			LOOPED_PLAYBACK = "ループ再生",
+			MARGIN_INPUTS_P1 = "1P入力ビューア",
+			MARGIN_INPUTS_P2 = "2P入力ビューア",
+			MARGIN_LEGEND = "フェーズ凡例",
+			MARGIN_SHRINK = "ゲーム画面の縮小",
+			MARGIN_THICK_BOTTOM = "下余白の高さ",
+			MARGIN_THICK_LEFT = "左余白の幅",
+			MARGIN_THICK_RIGHT = "右余白の幅",
+			MARGIN_THICK_TOP = "上余白の高さ",
 			MASH_TIMER = "連打タイマー表示",
 			MATCHUP_GO = "Load This Matchup",
 			MATCHUP_P1 = "P1 Character",
@@ -604,10 +643,7 @@ HUDのみを隠す方法はありません（2026-08-06計測：VSAVのオブジ
 			RECORDING_SLOT = "録画スロット",
 			REVERSAL_STRENGTH = "リバーサル強度",
 			ROLL_DIRECTION = "起き上がり",
-			SCROLLING_INPUT = "スクロール入力表示",
-			SCROLL_INPUT_VIEWER = "入力ビューアをスクロール",
 			SHORT_HOP_COUNTER = "ショートホップカウンタ表示",
-			SKIP_NEDGE_DISPLAYS = "ネガティブエッジ入力を隠す",
 			TECH_THROWS = "投げ抜け",
 			TEST_AUTO_GUARD_SELECT = "オートガード選択可",
 			TEST_BATS_PER_GAME = "1ゲームのバット数",

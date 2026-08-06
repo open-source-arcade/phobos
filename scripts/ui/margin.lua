@@ -115,6 +115,18 @@ function Margin.tick(options)
     band_w = geom.avail.w
   end
 
+  -- THE VIEWER MODE IS READ, NEVER WRITTEN. The Input Viewer panel in the
+  -- second window owns it; this reads it back purely so an Auto-thickness
+  -- input column can be sized for the mode that is actually being drawn (the
+  -- `motion` mode has no hold counts, so it needs ~28px less). Writing it from
+  -- here as well would make one fact have two writers, which is the failure
+  -- this project keeps paying for.
+  --
+  -- Before the shell has laid out once there is no mode to read and
+  -- `viewer_mode()` resolves nil to `full` -- the widest of the three, so the
+  -- first frame is a column slightly too WIDE rather than one too narrow.
+  local viewer_mode = geom and geom.viewer_mode or nil
+
   local chips = Margin.legend_chips(legend_rows)
   local band_wants = {}
   local need = MarginLayout.chips_height_for(band_w, chips)
@@ -122,7 +134,7 @@ function Margin.tick(options)
   need = need + MarginLayout.METRICS.text_line_h_px + 8
   band_wants.top, band_wants.bottom = need, need
 
-  local cfg = MarginLayout.resolve(options, band_wants)
+  local cfg = MarginLayout.resolve(options, band_wants, viewer_mode)
 
   -- Hand the shell the RESOLVED layout, including any conflict as a message
   -- to draw rather than a difference to notice.
@@ -146,6 +158,69 @@ function Margin.tick(options)
   end
 
   return cfg
+end
+
+--[[
+  attach()
+
+  Drive tick() once per LOGIC TICK, which is not the same as once per drawn
+  frame: at turbo one frame computes one to two ticks, and the legend rows the
+  strip pushes are a per-tick fact. Rides the frameskip service for the same
+  reason scripts/state/phase-feed.lua does -- the Lua hook table holds ONE
+  function per address, so a second registerexec on MAIN_LOOP_POST_DISPATCH
+  would replace the service everything else here depends on.
+
+  `options_fn` is called each tick rather than an options table being captured,
+  because globals.config.options is REPLACED (not mutated) when the settings
+  are reloaded -- capturing it once would pin the margins to whatever was
+  configured at startup and look exactly like the menu not working.
+
+  Returns the unsubscribe function, or nil when there is nothing to attach to
+  (a stock FBNeo build with no margin seam, which is the normal case). It is
+  also kept here so `detach()` can be called without the caller having to hold
+  it -- a bare global for one subscription is how this codebase acquired the
+  bare globals it keeps unpicking.
+
+  Attaching twice would publish twice per tick, so a second call replaces the
+  first rather than stacking.
+]]
+local unsubscribe = nil
+
+function Margin.attach(options_fn)
+  if type(margin) ~= "table" or type(margin.publishconfig) ~= "function" then
+    return nil
+  end
+  local frameskip = require 'scripts.core.frameskip-service'
+  if not (frameskip and frameskip.get_current_frame_frameskip_data) then return nil end
+  Margin.detach()
+  unsubscribe = frameskip.get_current_frame_frameskip_data():subscribe(function()
+    Margin.tick(options_fn and options_fn() or nil)
+  end)
+  return unsubscribe
+end
+
+--[[
+  detach()
+
+  Stop publishing. NOT the same as publishing a default: the shell treats a
+  publication older than 8 ticks as stale and falls back to its OWN built-in
+  layout, which is deliberately the same arrangement (P1 left, P2 right).
+
+  So "put it back" is achieved by going quiet, and that is the honest version
+  -- writing a default on the way out would be this module asserting a layout
+  at the moment it stops being responsible for one. It is also why quitting the
+  trainer cannot strand anyone in a margin they cannot reach a menu to change:
+  the margins revert on their own a few ticks later.
+
+  Safe to call when never attached.
+]]
+function Margin.detach()
+  if unsubscribe then
+    pcall(unsubscribe)
+    unsubscribe = nil
+    return true
+  end
+  return false
 end
 
 return Margin

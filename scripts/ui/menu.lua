@@ -17,7 +17,6 @@ local function togglemenu()
 		globals.modules.controllerModule.disable_both_players()
 	else
 		globals.modules.controllerModule.enable_both_players()
-		globals.modules.inpHistoryModule.reset_inp_history_scroll()
 	end
 end
 

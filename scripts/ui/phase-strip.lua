@@ -28,6 +28,11 @@
 
 local WakeupCoach = require 'scripts.state.wakeup-coach'
 local PhaseFeed   = require 'scripts.state.phase-feed'
+-- The legend does not live on the game any more. This module still COMPUTES
+-- it -- legend_rows / legend_hold / legend_held_rows are the model, and they
+-- are unchanged -- but it hands the rows to the margin band instead of drawing
+-- them over the play area. See "the legend" below.
+local Margin      = require 'scripts.ui.margin'
 -- For `advantage_for` only -- the seat-change rule. The strip still computes no
 -- figure of its own; it re-reads one the model already produced.
 local PhaseModel  = require 'scripts.state.phase-model'
@@ -983,6 +988,19 @@ end
 
 -- ------------------------------------------------------- legend geometry --
 --
+-- `[OPEN 2026-08-06]` NOTHING CALLS `legend_layout` ANY MORE. The legend moved
+-- into the bottom margin band and the band computes its own chip geometry
+-- (MarginLayout.chips, mirrored by margin_panels.cpp's DrawBand), so this
+-- function and `PhaseStrip.LEGEND` below are the overlay renderer's geometry
+-- with no renderer left.
+--
+-- Left in place rather than deleted in the same change because ~8 cases in
+-- scripts/tests/phase_strip_spec.lua assert against it, and deleting a
+-- specced pure function is a separate, larger edit than moving a renderer.
+-- SAID OUT LOUD because this repo's standing failure is the opposite --
+-- configurable-but-never-configured code that reads as live. It is dead;
+-- delete it and its specs together, or wire it to something.
+--
 -- A ROW OF CHIPS THAT WRAPS, not a column.
 --
 -- The column was six stacked rows. At the real line height that is 6 * 29 =
@@ -1199,17 +1217,32 @@ function PhaseStrip.draw()
     end
   end
 
-  -- THE LEGEND, DIRECTLY ABOVE THE THING IT EXPLAINS.
+  -- THE LEGEND IS NOT DRAWN HERE ANY MORE. It is HANDED OVER.
   --
-  -- It used to sit at 22% down the surface, a third of the screen away from the
-  -- bars, in a column six rows tall. Two things wrong with that and only one of
-  -- them was the overlap: a key that is nowhere near its subject makes the eye
-  -- travel, and a key that is a quarter of the screen tall is competing with
-  -- the content instead of annotating it.
+  -- It used to sit on the game: first at 22% down the surface, then
+  -- bottom-aligned just above the ADV line. Both placements were arguments
+  -- about where on the play area a key does the least damage, and the answer
+  -- to that argument is "nowhere". The shell composites the game inside a dock
+  -- node, so there is room AROUND it, and the bottom margin band is a place a
+  -- key costs the play area nothing at all.
   --
-  -- So it is bottom-aligned to `legend_bottom` -- immediately above the ADV
-  -- line, immediately above P1's block -- and it grows UPWARD as it wraps, so
-  -- adding a row never moves the strip.
+  -- WHAT MOVED IS THE RENDERER, NOT THE MODEL. `legend_rows`, `legend_hold`
+  -- and `legend_held_rows` are untouched and still run here, on this draw's
+  -- cadence, because they are about what is ON SCREEN right now and this is
+  -- what draws it. Only the rectangles-and-glyphs half went away.
+  --
+  -- THE CONSTRAINT ALSO CHANGED, and that is the point of the move. On the
+  -- overlay the key had to be small because it was covering the thing it
+  -- explained, and it was still too big. In a band it is not covering
+  -- anything, so the band renderer (margin_panels.cpp's DrawBand, via
+  -- MarginLayout.chips) can lay it out to be READ -- real proportional text at
+  -- the shell's own font size, wrapping into as many rows as the band has,
+  -- with the overflow counted rather than silently dropped.
+  --
+  -- Nothing is gated on the band existing. If the margins are off, or a build
+  -- has no margin seam, `Margin.set_legend` is pure bookkeeping and the rows
+  -- simply go unpublished -- which is the same as today's "the legend did not
+  -- fit", minus the guessing.
   if PhaseStrip.legend_on then
     -- COMPACTED, not `{ gs[0], gs[1] }`. legend_hold's own loop tolerates a
     -- hole, but building the list densely means the caller cannot reintroduce
@@ -1219,48 +1252,17 @@ function PhaseStrip.draw()
     LEGEND_HELD = PhaseStrip.legend_hold(LEGEND_HELD,
                                          PhaseStrip.legend_rows(live))
     local rows = PhaseStrip.legend_held_rows(LEGEND_HELD)
-    local LG   = PhaseStrip.LEGEND
-    local ll   = PhaseStrip.legend_layout(rows, w)
-    local ly   = st.legend_bottom - ll.h
-    local drawn = 0
-
-    if #ll.items > 0 and ly - LG.pad >= 0 then
-      -- One plate behind the whole key rather than one per row: the rows are a
-      -- single object and reading them as one is the point of the wrap.
-      box(margin - LG.pad, ly - LG.pad,
-          margin + ll.w + LG.pad, ly + ll.h + LG.pad, COL.plate)
-      for _, it in ipairs(ll.items) do
-        local sx0, sy0 = margin + it.sx0, ly + it.sy0
-        local sx1, sy1 = margin + it.sx1, ly + it.sy1
-        if it.key == "free" then
-          -- THE SAME CALL THE MARKER ITSELF USES, deliberately. The marker is
-          -- drawn with the literal "green" rather than COL.act, so a swatch
-          -- filled from COL.act would be a legend showing a colour the strip
-          -- never draws -- the exact failure a legend exists to prevent.
-          pcall(gui.hiresline, sx0 + 2, sy0, sx0 + 2, sy1, "green", 2)
-        elseif it.key == "skipped" then
-          -- Skip shading is an OVERLAY at alpha 0x70, never a bar of its own,
-          -- so the swatch is the same two layers the strip draws: the track,
-          -- then the banding over it. Filling the swatch with COL.skip alone
-          -- would show a colour that appears nowhere.
-          box(sx0, sy0, sx1, sy1, COL.track)
-          box(sx0, sy0, sx1, sy1, it.col)
-        else
-          box(sx0, sy0, sx1, sy1, it.col)
-        end
-        pcall(gui.hirestext, margin + it.text_x, ly + it.text_y, it.key, "white")
-        drawn = drawn + 1
-      end
-    end
-    -- What the legend actually managed to say, for a probe to read back: `rows`
-    -- is what it wanted to show, `drawn` is what the surface allowed. Those
-    -- differing is the bounded-view case, and a legend that silently drops
-    -- entries reads as a complete key.
-    PhaseStrip.last_legend = { rows = #rows, drawn = drawn,
-                               x = margin, y = ly,
-                               w = ll.w, h = ll.h,
-                               wrapped = ll.rows, dropped = ll.dropped }
+    Margin.set_legend(rows)
+    -- What the legend last handed over, for a probe to read back. `drawn` is
+    -- gone on purpose: this module no longer knows how many chips reached the
+    -- screen, and reporting a number it cannot observe is worse than reporting
+    -- none. The band's own overflow is counted by the renderer and readable
+    -- through margin.published().
+    PhaseStrip.last_legend = { rows = #rows, published = true }
   else
+    -- Explicitly empty, not "never called": an empty band and an absent
+    -- publisher are different facts and the band draws them differently.
+    Margin.set_legend({})
     PhaseStrip.last_legend = nil
   end
 

@@ -7,7 +7,8 @@
 ]]
 
 -- text_default_color stays an intentional bare global (like training_settings
--- / globals elsewhere in this codebase) -- inputHistory.lua reads it
+-- / globals elsewhere in this codebase) -- the deleted ui/inputHistory.lua
+-- read it
 -- directly for its own history-log rendering. The other three colors are
 -- only used within the menu, so they're module-local (Render.*).
 text_default_color = 0xF7FFF7FF

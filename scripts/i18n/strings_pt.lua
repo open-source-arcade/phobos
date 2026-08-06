@@ -87,14 +87,6 @@ Dash",
 		DEBUG_UNABLE_TO_OPEN_PREFIX = "Aviso: não foi possível abrir '",
 		DEBUG_UNABLE_TO_OPEN_SUFFIX = "'"
 	},
-	input_history = {
-		DEBUG_EQUAL_GC = "Retornando porque o gc é igual",
-		DEBUG_EQUAL_PB = "Retornando porque o pb é igual",
-		DEBUG_UNKNOWN_EDGE_CASE = "caso extremo desconhecido em observable_input_update",
-		GC = "GC",
-		IDLE = "INATIVO",
-		PB = "PB"
-	},
 	macro = {
 		CANCELED_PLAYBACK_PREFIX = "Reprodução cancelada no frame ",
 		CONVERTED_PREFIX = "Convertido ",
@@ -175,6 +167,7 @@ Dash",
 			DISPLAY = "Tela",
 			ETC = "Outros",
 			GAUGE = "Medidores",
+			MARGINS = "Margens",
 			MATCHUP = "Matchup",
 			PLAYER = "Jogador",
 			RECORDING = "Gravação",
@@ -276,6 +269,29 @@ Dash",
 				"Japanese",
 				"Spanish",
 				"Portuguese"
+			},
+			MARGIN_PLACE = {
+				"Padrão",
+				"Esquerda",
+				"Direita",
+				"Topo",
+				"Base",
+				"Desligado"
+			},
+			MARGIN_SHRINK = {
+				"Padrão",
+				"Pode reduzir o jogo",
+				"Nunca reduzir o jogo"
+			},
+			MARGIN_THICK = {
+				"Automático",
+				"60 px",
+				"90 px",
+				"120 px",
+				"160 px",
+				"200 px",
+				"240 px",
+				"300 px"
 			},
 			MIN_PB_INPUTS = {
 				"Normal",
@@ -454,6 +470,24 @@ Entra em vigor ao recarregar o script Lua.",
 			LOOPED_PLAYBACK_DESC = "O slot de reprodução será reproduzido quando a gravação atual terminar\
 Isto funciona com os slots de reprodução aleatória ativados abaixo\
 assim como com as ações de defesa",
+			MARGIN_INPUTS_P1_DESC = "Em qual margem aparecem os comandos do 1P.\
+Padrão põe o 1P à esquerda e o 2P à direita.\
+Desligado oculta a coluna e devolve o espaço ao jogo.\
+Apontar os dois jogadores para o mesmo lado é recusado, com aviso naquela margem: nunca escolhe um vencedor.",
+			MARGIN_INPUTS_P2_DESC = "Em qual margem aparecem os comandos do 2P.\
+Padrão põe o 1P à esquerda e o 2P à direita.\
+Desligado oculta a coluna e devolve o espaço ao jogo.\
+Apontar os dois jogadores para o mesmo lado é recusado, com aviso naquela margem: nunca escolhe um vencedor.",
+			MARGIN_LEGEND_DESC = "Em qual margem aparece a legenda de fases: a chave das cores da barra de frames.\
+O padrão é a faixa inferior.\
+Antes era desenhada sobre a área de jogo, onde tinha de ser pequena; numa faixa não cobre nada.",
+			MARGIN_SHRINK_DESC = "Se uma margem pode encolher a imagem do jogo para abrir espaço.\
+Padrão (e Pode reduzir o jogo) permite: gastam-se primeiro as barras pretas e, passadas essas, o jogo encolhe.\
+Nunca reduzir o jogo mantém a imagem no tamanho, então as margens só usam as barras que o ajuste de proporção já desperdiçava; numa janela parecida com o formato do jogo isso pode significar nenhuma margem, e elas dirão isso.",
+			MARGIN_THICK_DESC = "Espessura que esta margem pede.\
+Automático é o tamanho de que o conteúdo precisa: uma coluna de comandos para uma linha, uma faixa para o que foi publicado nela.\
+Uma margem gasta primeiro as barras pretas (são de graça) e só depois tira espaço do jogo.\
+Um lado estreito demais para dizer algo verdadeiro é removido inteiro em vez de meio desenhado, e uma espessura que não pôde ser respeitada avisa com \"narrowed\".",
 			MATCHUP_GO_DESC = "Return to character select and load the matchup above.\
 The cursors are driven automatically.",
 			MATCHUP_P1_DESC = "Character P1 will play in the next matchup",
@@ -499,11 +533,8 @@ Será sobrescrito pela reprodução aleatória",
 			REFILL_TIMER_DESC = "Este timer controla quando a barra de vida será recarregada.\
 Ocorre estes segundos após ser atingido",
 			ROLL_DIRECTION_DESC = "Determina para qual direção o dummy vai rolar ao cair",
-			SCROLLING_INPUT_DESC = "Mostra o visor de inputs deslizante",
-			SCROLL_INPUT_VIEWER_DESC = "Permite rolar pelos itens passados no visor de inputs.",
 			SHORT_HOP_COUNTER_DESC = "Mostra quantos short hops você.\
 fez seguidos com o Sasquatch",
-			SKIP_NEDGE_DISPLAYS_DESC = "Reduz a bagunça no histórico de inputs ocultando as soltas de botão.",
 			TECH_THROWS_DESC = "O dummy fará tech de agarrão nesta %.",
 			TEST_AUTO_GUARD_SELECT_DESC = "Permite escolher auto-defesa na seleção de personagem.\
 Vale na PRÓXIMA seleção de personagem, que é onde o jogo lê isso.",
@@ -571,6 +602,14 @@ Não existe opção só para o HUD: medido em 2026-08-06, todos os objetos do VS
 			LEI_LEI_STUN_ITEM = "Lei-Lei sempre joga item de stun",
 			LILITH_GPS = "Gloomy Puppet Show",
 			LOOPED_PLAYBACK = "Reprodução em loop",
+			MARGIN_INPUTS_P1 = "Visor de comandos 1P",
+			MARGIN_INPUTS_P2 = "Visor de comandos 2P",
+			MARGIN_LEGEND = "Legenda de fases",
+			MARGIN_SHRINK = "O jogo pode encolher",
+			MARGIN_THICK_BOTTOM = "Tamanho da margem inferior",
+			MARGIN_THICK_LEFT = "Tamanho da margem esquerda",
+			MARGIN_THICK_RIGHT = "Tamanho da margem direita",
+			MARGIN_THICK_TOP = "Tamanho da margem superior",
 			MASH_TIMER = "Mostrar timer de mash",
 			MATCHUP_GO = "Load This Matchup",
 			MATCHUP_P1 = "P1 Character",
@@ -605,10 +644,7 @@ Não existe opção só para o HUD: medido em 2026-08-06, todos os objetos do VS
 			RECORDING_SLOT = "Slot de gravação",
 			REVERSAL_STRENGTH = "Força do Reversal",
 			ROLL_DIRECTION = "Levantar",
-			SCROLLING_INPUT = "Mostrar inputs deslizantes",
-			SCROLL_INPUT_VIEWER = "Rolar visor de inputs",
 			SHORT_HOP_COUNTER = "Mostrar contador de short hop",
-			SKIP_NEDGE_DISPLAYS = "Ocultar inputs de negative edge",
 			TECH_THROWS = "Tech de agarrão",
 			TEST_AUTO_GUARD_SELECT = "Seleção livre de auto-defesa",
 			TEST_BATS_PER_GAME = "Bats por partida",

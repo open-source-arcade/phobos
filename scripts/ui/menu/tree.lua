@@ -334,7 +334,6 @@ return {
       name = S.menu.categories.DISPLAY,
       entries = {
 
-        Widgets.integer_menu_item(S.menu.labels.SCROLL_INPUT_VIEWER, training_settings, "inp_history_scroll", 0, 80, false, 0,0,S.menu.descriptions.SCROLL_INPUT_VIEWER_DESC),
         Widgets.checkbox_menu_item(S.menu.labels.HUD, training_settings, "display_hud", S.menu.descriptions.HUD_DESC),
         Widgets.checkbox_menu_item(S.menu.labels.MOVELIST, training_settings, "display_movelist", 1,S.menu.descriptions.MOVELIST_DESC),
         Widgets.checkbox_menu_item(S.menu.labels.FRAME_DATA, training_settings, "mo_enable_frame_data",0, S.menu.descriptions.FRAME_DATA_DESC),
@@ -343,7 +342,6 @@ return {
         Widgets.checkbox_menu_item(S.menu.labels.PB_COUNTER, training_settings, "display_pb_counter",1, S.menu.descriptions.PB_COUNTER_DESC),
         Widgets.checkbox_menu_item(S.menu.labels.COMBO_COUNTER, training_settings, "display_combo_counter",0, S.menu.descriptions.COMBO_COUNTER_DESC),
         Widgets.checkbox_menu_item(S.menu.labels.DAMAGE_CALC, training_settings, "show_damage_calc",1, S.menu.descriptions.DAMAGE_CALC_DESC),
-        Widgets.checkbox_menu_item(S.menu.labels.SCROLLING_INPUT, training_settings, "show_scrolling_input",1, S.menu.descriptions.SCROLLING_INPUT_DESC),
         Widgets.checkbox_menu_item(S.menu.labels.GC_TRAINER, training_settings, "show_gc_trainer", 1,S.menu.descriptions.GC_TRAINER_DESC),
         Widgets.list_menu_item(S.menu.labels.PUSHBOX_DISTANCE, training_settings, "show_x_distance", S.menu.choices.SHOW_PUSHBOX_DISTANCE,1,S.menu.descriptions.PUSHBOX_DISTANCE_DESC),
 
@@ -356,8 +354,7 @@ return {
         Widgets.checkbox_menu_item(S.menu.labels.FRAME_TRAP_TRAINER, training_settings, "display_frame_trap_trainer", false,S.menu.descriptions.FRAME_TRAP_TRAINER_DESC),
         Widgets.checkbox_menu_item(S.menu.labels.BISHAMON_UBK_TRAINER, training_settings, "display_bishamon_ubk_trainer", false,S.menu.descriptions.BISHAMON_UBK_TRAINER_DESC),
         Widgets.checkbox_menu_item(S.menu.labels.PB_STATS, training_settings, "display_pb_stats", false,S.menu.descriptions.PB_STATS_DESC),
-        Widgets.checkbox_menu_item(S.menu.labels.JUMP_IN_TRAINER, training_settings, "display_jump_in_trainer", false,S.menu.descriptions.JUMP_IN_TRAINER_DESC),
-        Widgets.checkbox_menu_item(S.menu.labels.SKIP_NEDGE_DISPLAYS, training_settings, "skip_nedge_displays", false, S.menu.descriptions.SKIP_NEDGE_DISPLAYS_DESC)
+        Widgets.checkbox_menu_item(S.menu.labels.JUMP_IN_TRAINER, training_settings, "display_jump_in_trainer", false,S.menu.descriptions.JUMP_IN_TRAINER_DESC)
       }
     },
     {
@@ -418,6 +415,36 @@ return {
       entries = {
         Widgets.list_menu_item(S.menu.labels.VIDEO_HIDE_BACKGROUND, training_settings, "video_hide_background", S.menu.choices.VIDEO_HIDE, 1, S.menu.descriptions.VIDEO_HIDE_BACKGROUND_DESC),
         Widgets.list_menu_item(S.menu.labels.VIDEO_HIDE_SPRITES, training_settings, "video_hide_sprites", S.menu.choices.VIDEO_HIDE, 1, S.menu.descriptions.VIDEO_HIDE_SPRITES_DESC),
+      }
+    },
+    -- THE MARGINS AROUND THE GAME. Resolved by scripts/ui/margin-layout.lua
+    -- and published to the shell once per logic tick by scripts/ui/margin.lua.
+    --
+    -- LAYOUT ONLY. What a row of inputs CONTAINS -- the viewer mode, how many
+    -- entries, how long they are kept -- is not here: it belongs to the Input
+    -- Viewer panel in the second window (Alt+L), where a slider and a live
+    -- preview are native and a list-of-choices is a poor fit. The two own
+    -- disjoint keys on purpose, so neither can overwrite the other's setting.
+    --
+    -- Every list starts at Default and Default ASSERTS NOTHING -- it resolves
+    -- to the built-in arrangement (P1 left, P2 right, legend along the
+    -- bottom), which is the same thing someone who never opens this menu gets.
+    --
+    -- An unsatisfiable choice is not silently fixed up. Two panels pointed at
+    -- the same side is drawn as a red message IN that margin naming both,
+    -- because a HUD that quietly shows P2's inputs where P1's were configured
+    -- is the one failure an input display must not have.
+    {
+      name = S.menu.categories.MARGINS,
+      entries = {
+        Widgets.list_menu_item(S.menu.labels.MARGIN_INPUTS_P1, training_settings, "margin_inputs_p1", S.menu.choices.MARGIN_PLACE, 1, S.menu.descriptions.MARGIN_INPUTS_P1_DESC),
+        Widgets.list_menu_item(S.menu.labels.MARGIN_INPUTS_P2, training_settings, "margin_inputs_p2", S.menu.choices.MARGIN_PLACE, 1, S.menu.descriptions.MARGIN_INPUTS_P2_DESC),
+        Widgets.list_menu_item(S.menu.labels.MARGIN_LEGEND, training_settings, "margin_legend", S.menu.choices.MARGIN_PLACE, 1, S.menu.descriptions.MARGIN_LEGEND_DESC),
+        Widgets.list_menu_item(S.menu.labels.MARGIN_THICK_LEFT, training_settings, "margin_thick_left", S.menu.choices.MARGIN_THICK, 1, S.menu.descriptions.MARGIN_THICK_DESC),
+        Widgets.list_menu_item(S.menu.labels.MARGIN_THICK_RIGHT, training_settings, "margin_thick_right", S.menu.choices.MARGIN_THICK, 1, S.menu.descriptions.MARGIN_THICK_DESC),
+        Widgets.list_menu_item(S.menu.labels.MARGIN_THICK_TOP, training_settings, "margin_thick_top", S.menu.choices.MARGIN_THICK, 1, S.menu.descriptions.MARGIN_THICK_DESC),
+        Widgets.list_menu_item(S.menu.labels.MARGIN_THICK_BOTTOM, training_settings, "margin_thick_bottom", S.menu.choices.MARGIN_THICK, 1, S.menu.descriptions.MARGIN_THICK_DESC),
+        Widgets.list_menu_item(S.menu.labels.MARGIN_SHRINK, training_settings, "margin_shrink_game", S.menu.choices.MARGIN_SHRINK, 1, S.menu.descriptions.MARGIN_SHRINK_DESC),
       }
     }
 }

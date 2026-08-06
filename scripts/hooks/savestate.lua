@@ -14,6 +14,7 @@ local frameDataModule   = require 'scripts.trainers.framedata'
 local vsavScriptModule  = require 'scripts.legacy.vsavscriptv2'
 local cps2HitboxModule  = require 'scripts.state.cps2-hitboxes'
 local snapshotHistory   = require 'scripts.state.snapshot-history'
+local inputStreamModule = require 'scripts.state.input-stream'
 
 local SavestateHooks = {}
 
@@ -40,8 +41,10 @@ function SavestateHooks.registerLoad(slot)
 	macroLuaModule.registerLoad(slot)
 	globals.state.dmg_calc.red_life = 0
 	globals.state.dmg_calc.white_life = 0
-	globals.ui.input_history[1] = {}
-	globals.ui.input_history[2] = {}
+	-- A load jumps the frame counter and restores an input state unrelated to
+	-- the one before it, so the dedup anchor has to be dropped or the first
+	-- genuine input after a load is suppressed as "unchanged".
+	inputStreamModule.reset()
 	globals.stats.last_dash_ended = nil
 	globals.stats.last_dash_started = nil
 	globals.stats.last_attack_started = nil

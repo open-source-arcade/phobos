@@ -22,7 +22,6 @@ local guardCancelModule      = require 'scripts.trainers.guardCancel'
 local util                   = require 'scripts.utilities'
 local configModule           = require 'scripts.config'
 local controllerModule       = require 'scripts.core.controller'
-local inpHistoryModule       = require 'scripts.ui.inputHistory'
 local menuModule              = require 'scripts.ui.menu'
 local charMovesModule        = require 'scripts.state.charMoves'
 local playerObject            = require 'scripts.state.playerObject'
@@ -33,6 +32,11 @@ local macroLuaModule          = require 'scripts.vendor.macro'
 local phaseFeed              = require 'scripts.state.phase-feed'
 local phaseStrip             = require 'scripts.ui.phase-strip'
 local wakeupCoach             = require 'scripts.state.wakeup-coach'
+local wakeupScenario          = require 'scripts.state.wakeup-scenario'
+-- NOT `margin`: that is the name of the emulator's own global binding table
+-- (margin.publishconfig / margin.layout), which scripts/ui/margin.lua reads by
+-- name. A file-local called `margin` would shadow it for the rest of this file.
+local marginModule           = require 'scripts.ui.margin'
 
 return function()
 	globals.modules.frameskipService.registerStart()
@@ -60,6 +64,44 @@ return function()
 	-- at turbo a frame is one or two of them.
 	wakeupCoach.attach()
 
+	-- THE SCENARIO FEATURE: record a knockdown, open the wakeup region, let a
+	-- named fill policy answer for the defender there, judge it. Hotkey 6 arms
+	-- it, hotkey 7 asks the oracle, and everything it does shows in the "VSAV
+	-- Readout" tab under the group "Scenario".
+	--
+	-- This attaches only the TICK half (the judgement); the fill runs on the
+	-- frame clock in hooks/register-before.lua, because that is where the shared
+	-- key table is and because FillPolicy.step's one-row lead is calibrated
+	-- against joypad.set landing on the NEXT frame.
+	--
+	-- Its coach is PRIVATE and not the pair wakeupCoach.attach() just made: those
+	-- read joypad.getdown(), the physical pad, and a policy's press is never on
+	-- the physical pad -- judging it there would report "nothing was pressed" on
+	-- every run and look exactly like a policy that is not wired.
+	--
+	-- Silent until armed; returns nil on a build with no frameskip service.
+	wakeupScenario.attach()
+
+	-- THE MARGINS AROUND THE GAME. Resolves the "Margins" menu category and
+	-- publishes the layout to the shell, plus whatever the phase strip handed
+	-- over for the legend band.
+	--
+	-- PER TICK, for the same reason phaseFeed above is: it rides the frameskip
+	-- service rather than hooking the tick address itself, because the Lua hook
+	-- table holds ONE function per address and a second registerexec on
+	-- MAIN_LOOP_POST_DISPATCH would replace the service everything here depends
+	-- on.
+	--
+	-- The options are read through a function rather than captured, because
+	-- globals.config.options is REPLACED (not mutated) when the settings are
+	-- reloaded -- capturing the table once would pin the margins to whatever was
+	-- configured at startup, which looks exactly like the menu not working.
+	--
+	-- Returns nil on a build with no margin.* bridge, which is the normal case
+	-- for stock FBNeo; the shell then keeps its own built-in default, which is
+	-- the same arrangement.
+	marginModule.attach(function() return globals.config.options end)
+
 	-- state-events.lua's delta subjects must exist before any tracker
 	-- subscribes to them.
 	stateEvents.registerStart()
@@ -78,8 +120,6 @@ return function()
 	globals.ui.show_menu = false
 	globals.modules.controllerModule = controllerModule.registerStart()
 	globals.modules.util = util.registerStart()
-	globals.modules.inpHistoryModule = inpHistoryModule.registerStart()
-	globals.modules.inpHistoryModule.reset_inp_history_scroll()
 	globals.modules.menuModule = menuModule.registerStart()
 	globals.modules.getCharacter = util.get_character
 	globals.modules.get_bishamon_ubk_ranges_by_char = charMovesModule.get_bishamon_ubk_ranges_by_char()
