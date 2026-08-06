@@ -14,7 +14,39 @@
   measuring anyway. lemalta sees the marker plus a parseable SUMMARY and fails
   immediately with the reason, instead of waiting out the whole timeout.
 
-  THE QUESTION: is the per-character _Attempt table indexed per MOVE or per move
+  MOSTLY ANSWERED FROM THE ANNOTATIONS, 2026-08-06 [ROM] -- gate 1 rather than a
+  fourth probe. All 161 _Attempt labels across the cast, and the axes separate
+  differently:
+
+    BUTTON STRENGTH (L/M/H)  -> NOT indexed. Demitri has exactly ONE
+                                DE_ChaosFlare_Attempt (0x02FF7C), not four,
+                                even though Chaos Flare has L, M, H and ES
+                                versions. There is no _L_/_M_/_H_ or per-button
+                                _Attempt label anywhere in the 161.
+    AIR vs GROUND            -> INDEXED. GA_Beast-Diagonal_Air_Attempt is a
+                                separate entry from the ground one, which is
+                                the MO_SoulFist / MO_SPCL_SoulFist_Air pair
+                                this file was written about.
+    ES / EX                  -> SOMETIMES. GA_EX_DragonCannon_Attempt and
+                                DE_CommaEX_MidnightPleasure_Attempt exist as
+                                their own entries; most moves have none.
+
+  That is coherent if these are INPUT-MOTION RECOGNISERS rather than move
+  entries: L/M/H share one motion (qcf+P) and differ only in the button, so one
+  check serves all three; airborne is a different input context; a two-button ES
+  move is a genuinely different check. The tables are fixed-stride -- Demitri's
+  eight run 0x02FF44, 0x02FF52, 0x02FF60 ... 14 bytes apart -- and the head
+  entry is <XX>_Handle_Special_Attempt, i.e. a dispatcher.
+
+  WHAT IS STILL WORTH RUNNING, and it is now a sharper question than the one
+  below: if one entry serves L/M/H, WHERE is the strength resolved? Either the
+  handler reads the button after the motion matches, or the strength never
+  reaches this path at all. A probe that drives qcf+LP and qcf+HP and watches
+  whether the SAME address hits both times answers it -- and unlike hit counts,
+  that comparison is not defeated by the ~2.55 hits/frame idle rate, because it
+  asks which address rather than how many.
+
+  THE ORIGINAL QUESTION: is the per-character _Attempt table indexed per MOVE or per move
   VARIANT? MO_SoulFist_Attempt and MO_SPCL_SoulFist_Air_Attempt are separate
   labels for what char-moves records as one move. But the addresses are the
   input CHECK, which runs every frame regardless (2.55 hits/frame with nothing
