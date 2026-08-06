@@ -523,6 +523,37 @@ Two things ship with it and matter:
 - The Lua tier is forced to **OBSERVER** for the rollout's duration, so a
   mutating call is refused by name rather than quietly undone by the restore.
 
+### Three ways `inputs =` silently does not control the rollout `[source, fbneo-rr @ 2026-08-06]`
+
+A rollout is only bit-exact if the whole plan actually reaches the machine.
+Three things in the C++ break that while leaving a run that completes and
+reports numbers. All three were read out of the source, not measured — the
+citations are the check.
+
+- **A plan shorter than `steps` leaves the tail UNCONTROLLED, not neutral.**
+  `lua_spec.cpp`'s `stageCb` is `if ((size_t)step < c->rows.size()) MacroInjectRow(…)`
+  — past the end of `inputs` nothing is staged, so **live input applies** for
+  the rest of the rollout. Always pass exactly `steps` rows.
+- **An OPEN row is skipped per player at inject time.** `injectRow`
+  (`macro_data.cpp`): "an OPEN row is the same decision made per row: the macro
+  declines to answer here, so whatever is live flows through." A take recorded
+  with an open region — the normal shape for a scenario — replayed through a
+  rollout takes live input across it.
+- **A player the macro does not claim is not injected at all.** `injectRow`
+  again: `if (!s_drives[p]) continue;`. `macro.drives(p)` defaults true but is
+  **set from what a recording actually touched** (`macro_data.cpp:498`), so
+  after a P1-only take a plan pressing P2 presses *nothing* — and the run
+  reports "no divergence", a real-sounding and completely wrong finding. Gate
+  on `macro.drives(p)` before believing an "it made no difference" result.
+
+`scripts/state/macro-oracle.lua` handles the first two (pads to the budget,
+closes open rows and counts them) and cannot see the third; its probe
+`scripts/probes/macro/verify_macro_oracle.lua` gates on it.
+
+`spec.rollout` also truncates `inputs` at `steps` silently
+(`for (i = 1; i <= n && i <= steps; i++)`), so handing it a whole 900-row take
+works, discards the tail, and leaves no record that it did.
+
 ---
 
 ## 5. Hook rates are an emulator property, and it has flipped TWICE
