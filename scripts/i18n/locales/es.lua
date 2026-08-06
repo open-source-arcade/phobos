@@ -36,6 +36,7 @@ return {
 			REVERSAL_STRENGTH = { "Débil", "Medio", "Fuerte", "ES" },
 			MIN_PB_INPUTS = { "Normal", "4", "5", "6" },
 			SHOW_PUSHBOX_DISTANCE = { "Apagado", "Solo X", "X,Y,Triángulo" },
+			VIDEO_HIDE = { "Predeterminado", "Oculto" },
 		},
 
 		categories = {
@@ -45,6 +46,7 @@ return {
 			DISPLAY = "Pantalla",
 			ETC = "Otros",
 			TEST_MENU = "Menú de prueba",
+			VIDEO = "Vídeo",
 		},
 
 		labels = {
@@ -115,6 +117,8 @@ return {
 			TEST_BATS_PER_GAME = "Bats por partida",
 			TEST_AUTO_GUARD_SELECT = "Selección libre de auto-guardia",
 			TEST_Y_FLIP = "Voltear pantalla verticalmente",
+			VIDEO_HIDE_BACKGROUND = "Ocultar fondo",
+			VIDEO_HIDE_SPRITES = "Ocultar luchadores + HUD",
 			PUSHBOX_AXIS = "Mostrar centro X del pushbox",
 			INVULN_TIMER = "Mostrar temp. de invulnerabilidad",
 			MASH_TIMER = "Mostrar temp. de mash",
@@ -206,6 +210,8 @@ return {
 			TEST_BATS_PER_GAME_DESC = "Bats por partida del menú de prueba del mueble.\nSe aplica en el PRÓXIMO COMBATE, por la misma razón que la Dificultad.",
 			TEST_AUTO_GUARD_SELECT_DESC = "Permite elegir auto-guardia en la selección de personaje.\nSe aplica en la PRÓXIMA selección de personaje, que es donde el juego lo lee.",
 			TEST_Y_FLIP_DESC = "Voltea la pantalla verticalmente (ajuste del eje Y del monitor).\nSe aplica de inmediato.",
+			VIDEO_HIDE_BACKGROUND_DESC = "Oculta el escenario (las tres capas de scroll).\nLos luchadores y las barras de vida se quedan: son sprites.\nEs solo un ajuste de imagen: no toca la memoria del juego, así que no se guarda en un savestate ni afecta a las repeticiones.\n\"Predeterminado\" devuelve exactamente lo que había.",
+			VIDEO_HIDE_SPRITES_DESC = "Oculta todo el plano de sprites: se lleva a los LUCHADORES además del HUD.\nNo hay opción para ocultar solo el HUD: medido el 2026-08-06, todos los objetos de VSAV están en una única banda de prioridad del hardware, así que nada puede separar las barras de vida de los personajes.\nÚtil para ver un escenario a solas.\n\"Predeterminado\" devuelve exactamente lo que había.",
 			PUSHBOX_AXIS_DESC = "Muestra el centro X del pushbox",
 			LANGUAGE_DESC = "Selecciona el idioma de la interfaz.\nSurte efecto al recargar el script Lua.",
 		},

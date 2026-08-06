@@ -77,6 +77,14 @@ return {
 			-- reached by a TST.B / BEQ that skips the feature on zero
 			-- (auto-guard 0x020AF8, Y-flip 0x01EAE0).
 			TEST_ON_OFF = { "Game Default", "Off", "On" },
+
+			-- Video layer hiding. Same contract as the test-menu lists:
+			-- index 1 is "Game Default" and asserts nothing at all, so the
+			-- picture is untouched until asked. There is deliberately no
+			-- "Shown" -- Game Default already means "put back exactly what
+			-- was there", and a third state that force-enables a layer
+			-- would fight whoever else set it.
+			VIDEO_HIDE = { "Game Default", "Hidden" },
 		},
 
 		-- Menu-tab/section names (get_menu()'s top-level `name` fields).
@@ -88,6 +96,7 @@ return {
 			MATCHUP = "Matchup",
 			ETC = "Etc",
 			TEST_MENU = "Test Menu",
+			VIDEO = "Video",
 		},
 
 		-- Menu item labels + descriptions. *_DESC holds a single string;
@@ -165,6 +174,10 @@ return {
 			TEST_BATS_PER_GAME = "Bats Per Game",
 			TEST_AUTO_GUARD_SELECT = "Auto-Guard Free Select",
 			TEST_Y_FLIP = "Flip Screen Vertically",
+			VIDEO_HIDE_BACKGROUND = "Hide Background",
+			-- Named for what it does, not for what was asked for. The HUD
+			-- cannot be hidden on its own -- see VIDEO_HIDE_SPRITES_DESC.
+			VIDEO_HIDE_SPRITES = "Hide Fighters + HUD",
 			PUSHBOX_AXIS = "Display Pushbox X Center",
 			INVULN_TIMER = "Show Invuln Timer",
 			MASH_TIMER = "Show Mash Timer",
@@ -266,6 +279,8 @@ return {
 			TEST_BATS_PER_GAME_DESC = "Cabinet test-menu bats per game.\nTakes effect NEXT MATCH, for the same reason as Difficulty.",
 			TEST_AUTO_GUARD_SELECT_DESC = "Let players pick auto-guard at character select.\nTakes effect at the NEXT character select, which is where the game reads it.",
 			TEST_Y_FLIP_DESC = "Flip the screen vertically (the cabinet's monitor Y-axis setting).\nTakes effect immediately.",
+			VIDEO_HIDE_BACKGROUND_DESC = "Hide the stage art (all three scroll layers).\nThe fighters and the life bars stay -- those are sprites.\nThis is a display setting only: it changes no game memory, so it is not saved into a savestate and does not affect replays.\nGame Default puts back exactly what was there.",
+			VIDEO_HIDE_SPRITES_DESC = "Hide the whole sprite plane -- this takes the FIGHTERS as well as the HUD.\nThere is no HUD-only option: measured 2026-08-06, every VSAV object sits in one hardware priority band, so nothing can separate the life bars from the characters.\nUseful for looking at a stage on its own.\nGame Default puts back exactly what was there.",
 			PUSHBOX_AXIS_DESC = "Display the x center of the pushbox",
 			LANGUAGE_DESC = "Select the interface language.\nTakes effect after reloading the Lua script.",
 			MATCHUP_P1_DESC = "Character P1 will play in the next matchup",

@@ -92,6 +92,7 @@ local specs = {
   "rom_anim_spec",
   "prejump_spec",
   "qbee_float_spec",
+  "video_layers_spec",
 }
 
 for _, s in ipairs(specs) do

@@ -36,6 +36,7 @@ return {
 			REVERSAL_STRENGTH = { "Fraco", "Médio", "Forte", "ES" },
 			MIN_PB_INPUTS = { "Normal", "4", "5", "6" },
 			SHOW_PUSHBOX_DISTANCE = { "Desligado", "Só X", "X,Y,Triângulo" },
+			VIDEO_HIDE = { "Padrão do jogo", "Oculto" },
 		},
 
 		categories = {
@@ -45,6 +46,7 @@ return {
 			DISPLAY = "Tela",
 			ETC = "Outros",
 			TEST_MENU = "Menu de teste",
+			VIDEO = "Vídeo",
 		},
 
 		labels = {
@@ -115,6 +117,8 @@ return {
 			TEST_BATS_PER_GAME = "Bats por partida",
 			TEST_AUTO_GUARD_SELECT = "Seleção livre de auto-defesa",
 			TEST_Y_FLIP = "Inverter tela verticalmente",
+			VIDEO_HIDE_BACKGROUND = "Ocultar fundo",
+			VIDEO_HIDE_SPRITES = "Ocultar lutadores + HUD",
 			PUSHBOX_AXIS = "Mostrar centro X do pushbox",
 			INVULN_TIMER = "Mostrar timer de invulnerabilidade",
 			MASH_TIMER = "Mostrar timer de mash",
@@ -206,6 +210,8 @@ return {
 			TEST_BATS_PER_GAME_DESC = "Bats por partida do menu de teste do gabinete.\nVale na PRÓXIMA PARTIDA, pelo mesmo motivo da Dificuldade.",
 			TEST_AUTO_GUARD_SELECT_DESC = "Permite escolher auto-defesa na seleção de personagem.\nVale na PRÓXIMA seleção de personagem, que é onde o jogo lê isso.",
 			TEST_Y_FLIP_DESC = "Inverte a tela verticalmente (ajuste do eixo Y do monitor).\nVale imediatamente.",
+			VIDEO_HIDE_BACKGROUND_DESC = "Oculta o cenário (as três camadas de scroll).\nOs lutadores e as barras de vida ficam: são sprites.\nÉ só um ajuste de imagem: não mexe na memória do jogo, então não entra no savestate nem afeta replays.\n\"Padrão do jogo\" devolve exatamente o que estava lá.",
+			VIDEO_HIDE_SPRITES_DESC = "Oculta todo o plano de sprites: leva os LUTADORES junto com o HUD.\nNão existe opção só para o HUD: medido em 2026-08-06, todos os objetos do VSAV ficam numa única faixa de prioridade do hardware, então nada separa as barras de vida dos personagens.\nÚtil para ver um cenário sozinho.\n\"Padrão do jogo\" devolve exatamente o que estava lá.",
 			PUSHBOX_AXIS_DESC = "Mostra o centro X do pushbox",
 			LANGUAGE_DESC = "Seleciona o idioma da interface.\nEntra em vigor ao recarregar o script Lua.",
 		},

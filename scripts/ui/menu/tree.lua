@@ -388,6 +388,23 @@ return {
         Widgets.list_menu_item(S.menu.labels.TEST_AUTO_GUARD_SELECT, training_settings, "test_auto_guard_select", S.menu.choices.TEST_ON_OFF, 1, S.menu.descriptions.TEST_AUTO_GUARD_SELECT_DESC),
         Widgets.list_menu_item(S.menu.labels.TEST_Y_FLIP, training_settings, "test_y_flip", S.menu.choices.TEST_ON_OFF, 1, S.menu.descriptions.TEST_Y_FLIP_DESC),
       }
+    },
+    -- Layer hiding, asserted by scripts/trainers/vsav-video-layers.lua. Both
+    -- lists start at "Game Default", which writes nothing, and Game Default
+    -- also PUTS BACK exactly what was there rather than an assumed 0xFF.
+    --
+    -- These reach the EMULATOR's nBurnLayer, not the game's layer-control
+    -- shadow, so nothing here is emulated memory: it cannot travel inside a
+    -- savestate or reach a rollout. That module's header has the whole
+    -- argument for the choice, and for why the second entry is named for the
+    -- fighters as well as the HUD -- nSpriteEnable cannot separate them in
+    -- this game, and the label may not promise what the hardware will not do.
+    {
+      name = S.menu.categories.VIDEO,
+      entries = {
+        Widgets.list_menu_item(S.menu.labels.VIDEO_HIDE_BACKGROUND, training_settings, "video_hide_background", S.menu.choices.VIDEO_HIDE, 1, S.menu.descriptions.VIDEO_HIDE_BACKGROUND_DESC),
+        Widgets.list_menu_item(S.menu.labels.VIDEO_HIDE_SPRITES, training_settings, "video_hide_sprites", S.menu.choices.VIDEO_HIDE, 1, S.menu.descriptions.VIDEO_HIDE_SPRITES_DESC),
+      }
     }
 }
 end

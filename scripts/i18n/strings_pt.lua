@@ -178,7 +178,8 @@ Dash",
 			MATCHUP = "Matchup",
 			PLAYER = "Jogador",
 			RECORDING = "Gravação",
-			TEST_MENU = "Menu de teste"
+			TEST_MENU = "Menu de teste",
+			VIDEO = "Vídeo"
 		},
 		choices = {
 			ANAK_PROJECTILE = {
@@ -352,6 +353,10 @@ Dash",
 				"Game Default",
 				"Off",
 				"On"
+			},
+			VIDEO_HIDE = {
+				"Padrão do jogo",
+				"Oculto"
 			}
 		},
 		descriptions = {
@@ -518,7 +523,15 @@ reversal ficam 1-2 frames após o momento mais cedo possível de reversal",
 Caso contrário são usados slots não específicos de personagem",
 			USE_RECORDING_SAVESTATE_DESC = "BETA! EXPERIMENTAL! (Mas funciona!)\
 Cria um savestate quando você aperta gravar, e o carrega antes de reproduzir.\
-Use para treino sensível ao timing. MUITO ÚTIL!!!!"
+Use para treino sensível ao timing. MUITO ÚTIL!!!!",
+			VIDEO_HIDE_BACKGROUND_DESC = "Oculta o cenário (as três camadas de scroll).\
+Os lutadores e as barras de vida ficam: são sprites.\
+É só um ajuste de imagem: não mexe na memória do jogo, então não entra no savestate nem afeta replays.\
+\"Padrão do jogo\" devolve exatamente o que estava lá.",
+			VIDEO_HIDE_SPRITES_DESC = "Oculta todo o plano de sprites: leva os LUTADORES junto com o HUD.\
+Não existe opção só para o HUD: medido em 2026-08-06, todos os objetos do VSAV ficam numa única faixa de prioridade do hardware, então nada separa as barras de vida dos personagens.\
+Útil para ver um cenário sozinho.\
+\"Padrão do jogo\" devolve exatamente o que estava lá."
 		},
 		labels = {
 			ANAK_PROJECTILE = "Projétil de Anakaris",
@@ -605,7 +618,9 @@ Use para treino sensível ao timing. MUITO ÚTIL!!!!"
 			THROW_INVULN_TIMER = "Mostrar timer de invuln. a agarrão",
 			TRUE_REVERSAL = "Reversal exato",
 			USE_CHARACTER_SPECIFIC_SLOTS = "Usar slots por personagem",
-			USE_RECORDING_SAVESTATE = "Usar savestate ao gravar"
+			USE_RECORDING_SAVESTATE = "Usar savestate ao gravar",
+			VIDEO_HIDE_BACKGROUND = "Ocultar fundo",
+			VIDEO_HIDE_SPRITES = "Ocultar lutadores + HUD"
 		},
 		widget = {
 			BUTTON_VALIDATE_LEGEND = "LP: Confirmar",

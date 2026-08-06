@@ -18,7 +18,8 @@ converts the load-bearing claims, and it has not been run either.
 |---|---|---|
 | the stage background | **yes** | clear bits 2+3 of the layer-control shadow at `0xFF8032` (and `0xFF8156`). `scripts/state/video/layers.lua` |
 | the 8x8 tile layer | **yes** | clear bit 1 of the same word |
-| **sprites** (fighters, and almost certainly the HUD) | **not from the game**, but YES from the emulator | there is no enable bit in the register file. `emu.setlayers{sprites = false}` binds `nBurnLayer` bit 0 (landed 2026-08-06). `nSpriteEnable` additionally filters by sprite PRIORITY BAND on CPS2, which is how the HUD's band could be isolated |
+| **sprites** (fighters AND the HUD, together) | **not from the game**, but YES from the emulator | there is no enable bit in the register file. `emu.setlayers{sprites = false}` binds `nBurnLayer` bit 0 (landed 2026-08-06) |
+| **the HUD on its own** | **NO.** Measured, not assumed | `[MEASURED 2026-08-06]` the HUD is sprites, and `nSpriteEnable`'s per-priority-band bits cannot cut the plane any finer in this game — every VSAV object sits in one band. See §8.1 |
 | an individual HUD element | **not safely** | the candidates are object slots reused across phases and unmeasured — see §5 |
 
 The one-line reason the background toggle is safe: **the game does not write
@@ -218,6 +219,33 @@ this build.** The only writers are the Win32 layer dialog
 > game-state caveats in this document. That is the right shape for the ImGui
 > panel's toggle. Until then, backgrounds are switchable and sprites are not.
 
+**DONE 2026-08-06.** That binding landed: `emu.layers()` / `emu.setlayers(t)`
+(`fbneo-rr/src/burner/lua/lua_fba.cpp`, `@luadoc` in
+`fbneo-rr/docs/LUA_API.md`). It reads and writes both globals, and `setlayers`
+returns the **previous** `{mask, sprite_mask}` so a restore puts back what the
+user had rather than an assumed `0xFF`. It is rendering-only: no emulated
+memory, not scanned into a savestate, a rewind snapshot or a movie, and never
+evaluated by `spec.rollout` (which sets `pBurnDraw = NULL`).
+
+`scripts/trainers/vsav-video-layers.lua` is what consumes it — the training
+menu's **Video** category. It uses `emu.setlayers` rather than
+`layers.lua` for both toggles, and its header carries the whole argument: a
+view preference must not be able to travel inside a savestate, and sprites are
+not reachable from the game side at all. **`layers.lua` is not superseded** —
+it remains the right tool for questions about the *game's* view of its own
+layers (the readout panel, the register decode, what a stage asked for).
+
+Two facts to carry into any future work here, both from the source:
+
+* `nBurnLayer` is reset to `0xFF` by `DrvInit`; **`nSpriteEnable` is not.**
+  So anything hidden via `nBurnLayer` comes back on a game load or hard reset,
+  and anything hidden via `nSpriteEnable` does not. The first is the safe
+  direction and is the one the menu uses.
+* `SFactdExit()` (`src/burner/win32/sfactd.cpp`) restores `nBurnLayer` from
+  the value captured when the layer dialog opened, and sets
+  `nSpriteEnable = 0xFF` **unconditionally** — it would silently discard a
+  Lua-set sprite mask. A second reason not to keep state there.
+
 **Do not** try to fake sprite-off by blanking object RAM at `0x708000`. The
 game rebuilds the whole list from its 20 priority buckets every frame
 (`BuildSpriteList` `0x01ABC8`), so a blank lasts one frame and races the build.
@@ -310,10 +338,30 @@ SCROLL3 X. The gloss is confident and wrong; the byte column is not.
 | `scripts/state/video/registers.lua` | pure decoders. No memory, no globals |
 | `scripts/state/video/layers.lua` | the reversible toggle. `set` / `restore` / `plan` |
 | `scripts/state/video/readout.lua` | `sample()` (impure) and `rows(sample)` (pure) |
+| `scripts/trainers/vsav-video-layers.lua` | the **user-facing** toggles: the training menu's Video category, driving `emu.setlayers` |
 | `scripts/tests/video_registers_spec.lua` | 13 cases |
 | `scripts/tests/video_readout_spec.lua` | 20 cases, incl. the panel row contract |
+| `scripts/tests/video_layers_spec.lua` | 22 cases: which mask a choice produces, and every way a restore could strand the user |
 | `scripts/probes/video/verify_video_shadow_live.lua` | the live check. **Not run** |
+| `scripts/probes/video/verify_hud_is_sprites.lua` | the HUD is sprites. **Run** |
+| `scripts/probes/video/investigate_sprite_bands.lua` | the band sweep. **Run** — §8.1 |
 | `docs/dasm/video-commit.asm` | 66 byte-verified lines |
+
+### The Video menu
+
+Open the training menu (Coin/Select) and go to **Video**. Two entries, both
+starting on **Game Default**, which asserts nothing at all:
+
+| entry | what it clears | note |
+|---|---|---|
+| **Hide Background** | `nBurnLayer` bits 1–3 (all three scroll layers) | the fighters and the life bars stay — those are sprites |
+| **Hide Fighters + HUD** | `nBurnLayer` bit 0 | named for what it does; there is no HUD-only option (§8.1) |
+
+"Game Default" puts back **exactly** what was there, from the previous-value
+return, and only the bits the toggle actually cleared — so it composes with
+the Win32 layer dialog instead of clobbering it. The exit hook does the same
+on script reload or quit, which matters because `nBurnLayer` does not restore
+itself when the Lua goes away.
 
 The panel contract, produced by `Readout.rows()`:
 
@@ -332,8 +380,50 @@ restriction timer on one screen and an attack-hit flag on the other, and cursor
 
 ## 8. Open, in the order worth chasing
 
-1. **[ANSWERED 2026-08-06 — the HUD IS SPRITES.]** `verify_hud_is_sprites.lua`, by counting changed pixels rather than photographing: with sprites off the HUD band changed 56.9% while the fighter band (the control) changed 40.6%. It cannot be hidden with the scroll-layer shadow; `nSpriteEnable`'s per-priority-band bits are the route. The original question, for context: 1. **Is the HUD on sprites or SCROLL1?** One photograph.
-   `VSAV_HOLD=1` + the probe. Everything in §5 turns on it.
+1. **[ANSWERED 2026-08-06 — the HUD IS SPRITES, AND IT CANNOT BE HIDDEN ALONE.]**
+   Two measurements, in order, and the second one closed the door the first
+   one opened.
+
+   `verify_hud_is_sprites.lua` counted changed pixels rather than
+   photographing: with sprites off the HUD band changed **56.9%** while the
+   fighter band (the control) changed **40.6%**. So the HUD is drawn as
+   objects and no scroll-layer bit touches it.
+
+   That left `nSpriteEnable`, whose 8 bits filter by the object's 3-bit
+   hardware priority band on CPS2 (`cps_obj.cpp:411`,
+   `v = ps[0] >> 13; if ((nSpriteEnable & (1 << v)) == 0) continue;`) — so if
+   the HUD occupied bands the fighters do not, a HUD-only toggle would be a
+   mask value. `investigate_sprite_bands.lua` (commit `b1cb544`) swept it one
+   bit at a time. **It does not.** The decisive line is not the per-band
+   table, it is the direct comparison:
+
+   ```
+   CONFIRM 0x7F vs 0x00 (band 7 cleared vs ALL sprites off):
+     fighter region differs by 0.0%
+     HUD  region differs by 0.0%
+   ```
+
+   Clearing band 7 alone gives a frame identical to clearing every sprite.
+   Every VSAV object appears to live in band 7; bands 0–6 move nothing
+   because nothing uses them, and band 7 only reads as "the HUD band" because
+   it is the whole plane. **There is no mask value that hides the HUD and
+   keeps the fighters.** The menu ships the honest toggle instead — *Hide
+   Fighters + HUD* — and its label says so.
+
+   `[OPEN]` whether band 7 is genuinely every object's hardware priority, or
+   whether `sprite_mask` bit 7 acts as a master enable in this build. The
+   frames are identical either way, so it is indistinguishable from Lua;
+   separating them means reading the priority nibble in `cps_obj.cpp`, which
+   is `fbneo-rr`'s lane. **Nothing depends on the answer** — either way there
+   is no HUD-only mask.
+
+   Read `investigate_sprite_bands.lua`'s header before repeating any of this:
+   it records two measurement errors that each produced a confident wrong
+   answer first (a missing null control, and a fighter band wide enough to
+   swallow the meter bars).
+
+   The original question, for context: *Is the HUD on sprites or SCROLL1?*
+   Everything in §5 turns on it.
 2. **Which shadow word is live** — `0xFF8032` or `0xFF8156`. The two commit
    sites branch on `0xFF8096` (monitor Y-flip) with **opposite polarity**, and
    `0xFF80EA`, the mask in the second one, is `clr.b` at init with no other

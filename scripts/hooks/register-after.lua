@@ -9,6 +9,7 @@ local charSelect     = require 'scripts.state.char-select'
 local vsavTestMenu   = require 'scripts.trainers.vsav-test-menu'
 local allocProfiler  = require 'scripts.dev.alloc-profiler'
 local videoPublish   = require 'scripts.state.video.publish'
+local videoLayers    = require 'scripts.trainers.vsav-video-layers'
 local P = allocProfiler.measure
 
 local function frame()
@@ -44,6 +45,15 @@ local function frame()
 	-- correctly reports that nothing has published to it, which is a true
 	-- statement and a useless panel.
 	P("after.videoReadout", videoPublish.tick)
+
+	-- Above the match_begun gate for the same reason as the four above, and
+	-- one of its own: a player who hides the stage art wants it hidden on
+	-- character select and between rounds too, not only once a match is
+	-- live. Unlike the test-menu settings there is no phase to respect --
+	-- this writes the EMULATOR's nBurnLayer and no emulated memory at all,
+	-- so there is no cabinet menu to fight and no match state to disturb.
+	-- Silent (and returns 0) while both menu entries sit at Game Default.
+	P("after.videoLayers", videoLayers.registerAfter, globals.config.options)
 
 	if globals.state.game_state.match_begun == false then
 		return

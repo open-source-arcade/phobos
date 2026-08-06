@@ -39,6 +39,7 @@ return {
 			REVERSAL_STRENGTH = { "弱", "中", "強", "ES" },
 			MIN_PB_INPUTS = { "ノーマル", "4", "5", "6" },
 			SHOW_PUSHBOX_DISTANCE = { "オフ", "Xのみ", "X,Y,三角" },
+			VIDEO_HIDE = { "ゲーム標準", "非表示" },
 		},
 
 		categories = {
@@ -48,6 +49,7 @@ return {
 			DISPLAY = "表示",
 			ETC = "その他",
 			TEST_MENU = "テストメニュー",
+			VIDEO = "映像",
 		},
 
 		labels = {
@@ -118,6 +120,8 @@ return {
 			TEST_BATS_PER_GAME = "1ゲームのバット数",
 			TEST_AUTO_GUARD_SELECT = "オートガード選択可",
 			TEST_Y_FLIP = "画面上下反転",
+			VIDEO_HIDE_BACKGROUND = "背景を隠す",
+			VIDEO_HIDE_SPRITES = "キャラ+HUDを隠す",
 			PUSHBOX_AXIS = "押し判定X中心表示",
 			INVULN_TIMER = "無敵タイマー表示",
 			MASH_TIMER = "連打タイマー表示",
@@ -209,6 +213,8 @@ return {
 			TEST_BATS_PER_GAME_DESC = "筐体テストメニューの1ゲームのバット数。\n難易度と同じ理由で、次の試合から反映されます。",
 			TEST_AUTO_GUARD_SELECT_DESC = "キャラクター選択でオートガードを選べるようにします。\n次のキャラクター選択から反映されます。",
 			TEST_Y_FLIP_DESC = "画面を上下反転します（筐体のモニターY軸設定）。\n即座に反映されます。",
+			VIDEO_HIDE_BACKGROUND_DESC = "ステージの背景（スクロール3層すべて）を隠します。\nキャラクターと体力ゲージは残ります（どちらもスプライトのため）。\n表示のみの設定です。ゲームメモリは書き換えないので、セーブステートやリプレイには影響しません。\n「ゲーム標準」で元の状態にそのまま戻ります。",
+			VIDEO_HIDE_SPRITES_DESC = "スプライト面全体を隠します。HUDだけでなくキャラクターも消えます。\nHUDのみを隠す方法はありません（2026-08-06計測：VSAVのオブジェクトはすべて同じ優先度バンドにあり、分離できません）。\nステージだけを見たいときに使います。\n「ゲーム標準」で元の状態にそのまま戻ります。",
 			PUSHBOX_AXIS_DESC = "押し判定のX中心を表示",
 			LANGUAGE_DESC = "インターフェイス言語を選択。\nLuaスクリプトの再読み込み後に反映されます。",
 		},

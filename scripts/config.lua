@@ -98,6 +98,13 @@ local default_training_settings = {
 	test_bats_per_game = 1,
 	test_auto_guard_select = 1,
 	test_y_flip = 1,
+	-- Video layer hiding, driven by scripts/trainers/vsav-video-layers.lua.
+	-- 1 = "Game Default", which asserts nothing at all, so the shipped
+	-- default renders exactly as an untouched build does. 2 = "Hidden".
+	-- These reach the EMULATOR's nBurnLayer, never emulated memory, so they
+	-- do not travel inside a savestate and cannot affect a rollout.
+	video_hide_background = 1,
+	video_hide_sprites = 1,
 	-- Matchup menu: 1-based indices into char-select's selectable roster
 	-- (the 15 fighters in id order; Random Select excluded). Defaults are
 	-- the game's own CSS starting cursors: Demitri and Morrigan.

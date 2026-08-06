@@ -178,7 +178,8 @@ Dash",
 			MATCHUP = "Matchup",
 			PLAYER = "Jugador",
 			RECORDING = "Grabación",
-			TEST_MENU = "Menú de prueba"
+			TEST_MENU = "Menú de prueba",
+			VIDEO = "Vídeo"
 		},
 		choices = {
 			ANAK_PROJECTILE = {
@@ -352,6 +353,10 @@ Dash",
 				"Game Default",
 				"Off",
 				"On"
+			},
+			VIDEO_HIDE = {
+				"Predeterminado",
+				"Oculto"
 			}
 		},
 		descriptions = {
@@ -518,7 +523,15 @@ acciones de reversal van 1-2 frames tras el reversal más temprano posible",
 De lo contrario se usan ranuras no específicas de personaje",
 			USE_RECORDING_SAVESTATE_DESC = "¡BETA! ¡EXPERIMENTAL! (¡Pero funciona!)\
 Crea un savestate al pulsar grabar, y lo carga antes de reproducir.\
-Úsalo para entrenamiento sensible al tiempo. ¡MUY ÚTIL!!!!"
+Úsalo para entrenamiento sensible al tiempo. ¡MUY ÚTIL!!!!",
+			VIDEO_HIDE_BACKGROUND_DESC = "Oculta el escenario (las tres capas de scroll).\
+Los luchadores y las barras de vida se quedan: son sprites.\
+Es solo un ajuste de imagen: no toca la memoria del juego, así que no se guarda en un savestate ni afecta a las repeticiones.\
+\"Predeterminado\" devuelve exactamente lo que había.",
+			VIDEO_HIDE_SPRITES_DESC = "Oculta todo el plano de sprites: se lleva a los LUCHADORES además del HUD.\
+No hay opción para ocultar solo el HUD: medido el 2026-08-06, todos los objetos de VSAV están en una única banda de prioridad del hardware, así que nada puede separar las barras de vida de los personajes.\
+Útil para ver un escenario a solas.\
+\"Predeterminado\" devuelve exactamente lo que había."
 		},
 		labels = {
 			ANAK_PROJECTILE = "Proyectil de Anakaris",
@@ -605,7 +618,9 @@ Crea un savestate al pulsar grabar, y lo carga antes de reproducir.\
 			THROW_INVULN_TIMER = "Mostrar temp. de invuln. a agarres",
 			TRUE_REVERSAL = "Reversal exacto",
 			USE_CHARACTER_SPECIFIC_SLOTS = "Usar ranuras por personaje",
-			USE_RECORDING_SAVESTATE = "Usar savestate al grabar"
+			USE_RECORDING_SAVESTATE = "Usar savestate al grabar",
+			VIDEO_HIDE_BACKGROUND = "Ocultar fondo",
+			VIDEO_HIDE_SPRITES = "Ocultar luchadores + HUD"
 		},
 		widget = {
 			BUTTON_VALIDATE_LEGEND = "LP: Confirmar",

@@ -6,6 +6,21 @@
 -- as written. Pre-existing behavior, not something introduced or fixed
 -- by this move -- preserved exactly rather than silently "fixed" here.
 
+local videoLayers = require 'scripts.trainers.vsav-video-layers'
+
 return function()
 	if recording then recording = false finalize(recinputstream) end
+
+	-- Put the picture back. The Video menu's toggles hide layers through the
+	-- EMULATOR's nBurnLayer, which is not emulated memory and therefore does
+	-- NOT come back on its own when the script goes away -- only a driver
+	-- reset clears it, and a script reload is not one. Without this, quitting
+	-- the trainer with "Hide Background" set would leave the game running
+	-- with no stage and no menu left to turn it back on.
+	--
+	-- It restores from the value emu.setlayers HANDED BACK on the write that
+	-- hid it, not from an assumed 0xFF, and it touches only the bits it
+	-- cleared. No-op when nothing is hidden, and on a build with no
+	-- emu.setlayers binding.
+	videoLayers.restore()
 end

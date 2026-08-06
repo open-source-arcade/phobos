@@ -177,7 +177,8 @@ Luaホットキー4でいつでもCSSに戻る",
 			MATCHUP = "Matchup",
 			PLAYER = "プレイヤー",
 			RECORDING = "録画",
-			TEST_MENU = "テストメニュー"
+			TEST_MENU = "テストメニュー",
+			VIDEO = "映像"
 		},
 		choices = {
 			ANAK_PROJECTILE = {
@@ -351,6 +352,10 @@ Luaホットキー4でいつでもCSSに戻る",
 				"Game Default",
 				"Off",
 				"On"
+			},
+			VIDEO_HIDE = {
+				"ゲーム標準",
+				"非表示"
 			}
 		},
 		descriptions = {
@@ -517,7 +522,15 @@ FBNeoのLUA実装の粒度不足のため、他のリバーサル\
 オフの場合はキャラ非依存のスロットを使用します",
 			USE_RECORDING_SAVESTATE_DESC = "ベータ! 実験的! (でも動きます!)\
 録画時にセーブステートを作成し、再生前にロードします。\
-タイミングが重要な練習に使用してください。とても便利!!!!"
+タイミングが重要な練習に使用してください。とても便利!!!!",
+			VIDEO_HIDE_BACKGROUND_DESC = "ステージの背景（スクロール3層すべて）を隠します。\
+キャラクターと体力ゲージは残ります（どちらもスプライトのため）。\
+表示のみの設定です。ゲームメモリは書き換えないので、セーブステートやリプレイには影響しません。\
+「ゲーム標準」で元の状態にそのまま戻ります。",
+			VIDEO_HIDE_SPRITES_DESC = "スプライト面全体を隠します。HUDだけでなくキャラクターも消えます。\
+HUDのみを隠す方法はありません（2026-08-06計測：VSAVのオブジェクトはすべて同じ優先度バンドにあり、分離できません）。\
+ステージだけを見たいときに使います。\
+「ゲーム標準」で元の状態にそのまま戻ります。"
 		},
 		labels = {
 			ANAK_PROJECTILE = "アナカリス 飛び道具",
@@ -604,7 +617,9 @@ FBNeoのLUA実装の粒度不足のため、他のリバーサル\
 			THROW_INVULN_TIMER = "投げ無敵タイマー表示",
 			TRUE_REVERSAL = "トゥルーリバーサル",
 			USE_CHARACTER_SPECIFIC_SLOTS = "キャラ別スロットを使用",
-			USE_RECORDING_SAVESTATE = "録画時にセーブステート使用"
+			USE_RECORDING_SAVESTATE = "録画時にセーブステート使用",
+			VIDEO_HIDE_BACKGROUND = "背景を隠す",
+			VIDEO_HIDE_SPRITES = "キャラ+HUDを隠す"
 		},
 		widget = {
 			BUTTON_VALIDATE_LEGEND = "LP: 決定",
