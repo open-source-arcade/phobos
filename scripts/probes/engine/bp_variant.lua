@@ -23,10 +23,16 @@
                                 even though Chaos Flare has L, M, H and ES
                                 versions. There is no _L_/_M_/_H_ or per-button
                                 _Attempt label anywhere in the 161.
-    AIR vs GROUND            -> INDEXED. GA_Beast-Diagonal_Air_Attempt is a
-                                separate entry from the ground one, which is
-                                the MO_SoulFist / MO_SPCL_SoulFist_Air pair
-                                this file was written about.
+    AIR vs GROUND            -> NOT A RULE, it follows the HANDLER. Gallon has
+                                a separate GA_Beast-Diagonal_Air_Attempt, but
+                                Demitri has ONE DE_ChaosFlare_Attempt covering
+                                both ground (move 0x00) and air (0x02) --
+                                because our own char-moves/demitri.lua records
+                                them as sharing a handler ("0x30026, same
+                                handler as Ground Chaos Flare"). So an air
+                                version gets its own entry only when it has its
+                                own handler. Stating this as "air is indexed"
+                                was wrong.
     ES (2 buttons, metered)  -> NOT indexed. An ES special uses the SAME
                                 motion as its L/M/H versions and differs only
                                 in pressing two buttons, so it shares the one
