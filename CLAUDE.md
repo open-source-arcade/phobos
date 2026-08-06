@@ -114,6 +114,7 @@ not a hard problem.
 | to render a recording | `tools/timeline.py` | a new renderer |
 | to check a doc's pointers | `tools/doc_links.py` | trusting them |
 | to check a probe's own run command | `tools/probe_headers.py --check` | trusting the header |
+| to know whether a log is still written | `tools/probe_headers.py --stale-logs` | trusting a file that is simply *there* |
 | a dependency, or a missing binary | `pyproject.toml` + `tools/deps.py --check` | discovering it three steps later |
 
 `lemalta` has 27 subcommands (`doctor`, `status`, `test`, `launch`,
@@ -487,12 +488,21 @@ be wrong · `verify_` = asserts a known answer · `record_` = produces an artifa
 ### Tests
 
 ```bash
-lua scripts/tests/run.lua        # must stay 100% passing (616 today)
+lua scripts/tests/run.lua        # must stay 100% passing (1017 on 2026-08-06)
 luac -p <file>                   # syntax-check any touched Lua
 python3 tools/doc_links.py       # every path a doc names must exist
 python3 tools/deps.py --check    # declared deps present, and no undeclared import
 python3 tools/probe_headers.py --check   # a probe's header must match its Dev.begin
+python3 tools/probe_headers.py --stale-logs   # logs no probe writes any more
 ```
+
+A falling spec count is not automatically a regression — deleting a mechanism
+should delete the specs that asserted on it, and 1034 became 1017 on 2026-08-06
+when the derived legend was retired. Say which it is when the number moves.
+
+**None of these compile C++.** A bad edit deleted 120 lines of
+`margin_publish.cpp` on 2026-08-06 and survived every line above, plus a 6/6
+live probe. Only `lemalta build` sees it.
 
 This file is mostly **pointers** now, and a stale pointer reads as a fact while
 sending the reader somewhere empty. `doc_links.py` is what stops that; run it
