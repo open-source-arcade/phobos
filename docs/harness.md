@@ -95,6 +95,46 @@ the emulator's own video teardown, not in the launcher waiting for a window.
 
 No sleep-polling. Poll the condition, not a guessed `sleep N`.
 
+### `test` is headless. `launch` is visible and leaves no evidence.
+
+`lemalta test` runs the harness **on display `:3`** — that is the whole reason a
+probe run that way is invisible, and it is not a bug to work around. To *watch* a
+probe, use `launch`:
+
+```bash
+lemalta launch vsavj --alongside --lua scripts/probes/<subject>/<probe>.lua
+```
+
+**`launch` has no `--log`, `--marker` or `--timeout` — those are `test`-only.**
+Measured 2026-08-05: a probe run under `launch` wrote **no log file anywhere in
+either repo**. Its output existed only in FBNeo's Lua console, and the console's
+**"Copy" button silently did nothing**, so it could not be retrieved at all.
+`lemalta screenshot --which {game,canvas,any}` cannot capture the console window
+either, and `launch` places the game on the **FBNeo** workspace *without
+switching to it*, so a root screenshot photographs whatever workspace you were
+already on.
+
+**Get it out with the console's "Save" button** →
+`fbneo-rr/lua_console.log`, beside the emulator; the console prints the absolute
+path it wrote. Added 2026-08-05 in `imgui_luaconsole.cpp` for exactly this dead
+end, because a file cannot fail silently the way a clipboard can. Copy now reads
+the clipboard back and says so in the console when the write did not take —
+`ImGui::SetClipboardText` returns `void` and the Win32 default gives up quietly
+when `OpenClipboard()` is refused, which is reachable under Wine and is what
+"the button does nothing" looked like from outside. **The root cause of the
+clipboard failure is still `[OPEN]`** — the read-back is what will name it on the
+next run.
+
+The consequence is a wrong inference waiting to happen, and it was made here: an
+absent log plus an empty `config/fbneo-active.lua-errors.log` reads exactly like
+*"the script never ran"*, while the run was on screen the whole time. **Never
+conclude "did not run" from a missing log under `launch`.** It means only that
+nothing told it where to write.
+
+So: **`launch` to see it, `test --alongside` to record it.** If you need both,
+run it twice. Either way `--alongside`, always — a bare `launch` tears down every
+instance of this checkout on any display.
+
 ---
 
 ## 2. Start every harness with `Dev.begin`
