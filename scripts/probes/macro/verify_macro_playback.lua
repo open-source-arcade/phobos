@@ -14,9 +14,34 @@
   weaker check (positions, health) could pass while some other part of the
   machine diverged; the hash covers the whole state.
 
-  Run:
-    lemalta test vsavj --lua scripts/probes/macro/verify_macro_playback.lua \
-      --log scripts/verify_macro_playback.log --marker MACRO_PLAYBACK_DONE
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance stalls
+  this probe after "# loading savestate" and times out looking like a hang):
+
+    lemalta test vsavj --alongside \
+      --lua scripts/probes/macro/verify_macro_playback.lua \
+      --log verify_macro_playback.log \
+      --marker MACRO_PLAYBACK_DONE --timeout 200
+
+  `--log` IS A BARE FILENAME ON PURPOSE. lemalta resolves it beside this script,
+  which is where FBNeo's chdir() puts the log. This header used to say
+  `--log scripts/verify_macro_playback.log`; lemalta then polled a path nothing
+  writes, timed out at 200s and reported a hang on a run that had completed --
+  while a stale log from six days earlier sat at the polled path reading as a
+  live failure. `python3 tools/probe_headers.py --check` now catches that.
+
+  Log lands at scripts/probes/macro/verify_macro_playback.log.
+
+  EXPECT, as of 2026-08-05: SUMMARY: 7 passed, 1 failed.
+    * x 554 -> 587 recorded, and x -> 587 on replay. Position round-trips.
+    * the one FAIL is the hash: 3733446152 vs 549808465. Replay puts P1 exactly
+      where the recording did and the machine state still differs.
+    * a lead, not a finding: the recording drove 24 frames and playback finished
+      in 23. One tick short would leave x identical (Demitri has stopped) while
+      the hash diverges.
+
+  A result of `6 passed, 2 failed` with `x -> 554` is the OLD defect -- recording
+  through joypad.set capturing 25 neutral rows -- fixed by fbneo-rr's input
+  reorder on 2026-07-31. If it comes back, that reorder regressed.
 ]]
 
 local Dev        = require 'scripts.dev.harness'

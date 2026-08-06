@@ -51,10 +51,23 @@ not a hard problem.
    game open kills it. Counted 2026-08-05:
 
    ```bash
-   for f in $(grep -rl "lemalta test" --include="*.lua" scripts/); do
-     grep -q -- "--alongside" "$f" || echo "$f"
-   done | wc -l
+   python3 tools/probe_headers.py --check   # audits every header, not just this
    ```
+
+   **A header that disagrees with its own `Dev.begin` reports a HANG on a run
+   that succeeded**, which is the most expensive shape of wrong here — the
+   failure looks like a different failure. `--log` is resolved by lemalta
+   *beside the script*, because FBNeo `chdir()`s to the script's own directory;
+   a `--log` carrying any other directory points the poller at a file nothing
+   writes. Measured 2026-08-05: `verify_macro_playback.lua`'s header said
+   `--log scripts/verify_macro_playback.log` while the probe wrote
+   `scripts/probes/macro/verify_macro_playback.log`, so lemalta timed out at
+   200s and reported a hang — and a **stale log from six days earlier sat at the
+   polled path, reading as a live failure**. Give `--log` a bare filename.
+
+   The audit is worse than the `--alongside` count alone: **46 of 105 harnesses
+   have a header that disagrees with their own script**, and 27 more carry no
+   runnable command at all.
 5. **Every check must be able to fail — make it fail once.**
    → `docs/measurement.md`
 6. **Write the finding down in the same change.** → gate 6 below
@@ -83,6 +96,7 @@ not a hard problem.
 | attack startup/active/recovery | `tools/box_tables_from_rom.py --phases` | a hand-summed block |
 | to render a recording | `tools/timeline.py` | a new renderer |
 | to check a doc's pointers | `tools/doc_links.py` | trusting them |
+| to check a probe's own run command | `tools/probe_headers.py --check` | trusting the header |
 | a dependency, or a missing binary | `pyproject.toml` + `tools/deps.py --check` | discovering it three steps later |
 
 `lemalta` has 27 subcommands (`doctor`, `status`, `test`, `launch`,
@@ -221,6 +235,13 @@ which is always more useful than the rule.
   disagreeing is the cheapest check there is.
 - **The rig must be empty first.** `lemalta status`. A second instance stalls
   inside `Dev.begin`'s settle and looks exactly like a hang in your probe.
+  `--alongside` protects the *other* instance from teardown; it does **not**
+  make your probe work alongside it. Paid again 2026-08-05: a `test --alongside`
+  fired while a `launch` instance was up stalled after `# loading savestate`
+  and timed out at 200s. lemalta says so in its own output — *"a stale one can
+  still hold the config and confuse this run"* — and the same probe on a
+  cleared rig ran to `SUMMARY` in under a minute. Clear it with
+  `lemalta nuke <pid>`, never a bare `nuke`.
 
 ### Anything drawn on screen
 
@@ -396,6 +417,7 @@ lua scripts/tests/run.lua        # must stay 100% passing (616 today)
 luac -p <file>                   # syntax-check any touched Lua
 python3 tools/doc_links.py       # every path a doc names must exist
 python3 tools/deps.py --check    # declared deps present, and no undeclared import
+python3 tools/probe_headers.py --check   # a probe's header must match its Dev.begin
 ```
 
 This file is mostly **pointers** now, and a stale pointer reads as a fact while
