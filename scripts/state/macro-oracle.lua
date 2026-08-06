@@ -103,6 +103,49 @@
   so a caller who MEANT to change something asserts on it and gets the
   non-vacuity gate too. Both readings are available; neither is the default
   behaviour of doing nothing.
+
+  ---------------------------------------------------------------------------
+  THE SEARCH HALF -- sweep / outcome / answer. ADDED 2026-08-06.
+
+  Everything above answers "does THIS change matter", one variant at a time,
+  and reports a DIVERGENCE. The question the feature was asked for is a
+  different one: *"which button on frame 34 would have made this reversal
+  land"*. Two things separate them, and both were missing:
+
+  1. WHICH -- a divergence tells you one edit mattered. Answering "which"
+     needs a CANDIDATE SET evaluated at one fixed step. MacroOracle.sweep
+     builds it; the caller runs one rollout per candidate.
+
+  2. LAND -- a divergence is not an outcome. A button that changes the future
+     and still whiffs reports `DIVERGE` in exactly the same words as one that
+     hits, so ranking candidates by divergence answers a question nobody
+     asked. MacroOracle.outcome evaluates a PREDICATE over a rollout's watched
+     values and reports the step it first held on, which is what "landed"
+     means. MacroOracle.answer reduces a set of those into the answer.
+
+  THE CAUSALITY GUARD IS THE LOAD-BEARING PART OF `outcome`, and it is the one
+  a plausible implementation leaves out. `from` is the step whose input the
+  variant changed. A predicate that ALREADY HELD before that step was not
+  caused by the candidate -- the take was already attacking, or the watch is
+  reading something that is nonzero at rest -- and every candidate then
+  "lands" at the same early step. That is not a sweep with a clear winner; it
+  is a sweep measuring nothing, and it reads identically. So a hit strictly
+  before `from` comes back `ok = false` with the step named, rather than being
+  reported as a landing.
+
+  WHY `answer` TAKES FLAT ENTRIES rather than rollout results. Reducing an
+  entry needs one rollout each, so the loop is inherently live; keeping the
+  reduction (outcome + diverge) at the call site and the RANKING pure is what
+  lets the ranking -- the part with the off-by-one and the vacuity trap in it
+  -- be specced offline with no emulator.
+
+  THE SWEEP'S OWN VACUITY CHECK, which is not the same as the plan's. `taken`
+  catches "no recording reached the plan". It does NOT catch "the plan reached
+  the machine and every candidate did the same thing", which is what a sweep
+  looks like when injection silently fails for the varied player (drives()),
+  or when the varied step is past the point the outcome is decided. So
+  `answer` counts DISTINCT candidate signatures and reports `vacuous = true`
+  when more than one candidate produced exactly one signature between them.
 ]]
 
 local MacroOracle = {}
@@ -424,6 +467,326 @@ function MacroOracle.diverge(a, b, opts)
     first = first, per_watch = per_watch,
     differing_steps = differing,
   }
+end
+
+-- ---------------------------------------------------------------- sweep ----
+
+-- The base row with ONE BUTTON ADDED for one player, everything else kept.
+--
+-- ADDED, not replaced: the direction the take was holding stays, because
+-- changing the stick as well would confound the answer -- "HP while walking
+-- forward" and "HP from neutral" are different moves in this game, and a sweep
+-- that silently neutralised the stick would be comparing the wrong six things.
+--
+-- `button` is a name from MacroOracle.BUTTONS. An unknown name raises: silently
+-- returning the row unchanged would put a candidate in the sweep that is the
+-- identity variant wearing a button's label, and it would report "LP changed
+-- nothing" about a press that was never made.
+function MacroOracle.with_button(row, player, button)
+  if player ~= "p1" and player ~= "p2" then
+    error("MacroOracle.with_button: player must be 'p1' or 'p2' (got "
+          .. tostring(player) .. ")", 2)
+  end
+  local idx = nil
+  for i, name in ipairs(MacroOracle.BUTTONS) do
+    if name == button then idx = i; break end
+  end
+  if not idx then
+    error(("MacroOracle.with_button: %s is not one of %s")
+          :format(tostring(button), table.concat(MacroOracle.BUTTONS, "/")), 2)
+  end
+  local out = MacroOracle.normalize(row)
+  out[player].buttons[idx] = true
+  return out
+end
+
+-- The row with NO buttons for one player, direction kept. The sweep's control
+-- arm: "what if they pressed nothing here". On a take that was not attacking it
+-- is the identity variant, which is exactly why it belongs in the sweep -- it
+-- must be the one candidate that does NOT land, and if it does, the outcome
+-- predicate is true of the baseline and the whole sweep is measuring the take.
+function MacroOracle.without_buttons(row, player)
+  if player ~= "p1" and player ~= "p2" then
+    error("MacroOracle.without_buttons: player must be 'p1' or 'p2' (got "
+          .. tostring(player) .. ")", 2)
+  end
+  local out = MacroOracle.normalize(row)
+  for i = 1, 6 do out[player].buttons[i] = false end
+  return out
+end
+
+-- Every button, plus the no-button control, as labelled candidate rows built
+-- from `row`.
+--
+--   MacroOracle.button_candidates(row, "p1")
+--     -> { {label="none", row=...}, {label="LP", row=...}, ... }   -- 7 entries
+--
+-- `opts.include_none = false` drops the control arm. Available, and not the
+-- default, because dropping it is how a sweep loses the ability to tell "every
+-- button works" from "the predicate was already true".
+function MacroOracle.button_candidates(row, player, opts)
+  opts = opts or {}
+  local out = {}
+  if opts.include_none ~= false then
+    out[#out + 1] = { label = "none", row = MacroOracle.without_buttons(row, player) }
+  end
+  for _, name in ipairs(MacroOracle.BUTTONS) do
+    out[#out + 1] = { label = name, row = MacroOracle.with_button(row, player, name) }
+  end
+  return out
+end
+
+-- Build one variant plan per candidate, all at the SAME step.
+--
+--   base       a plan from MacroOracle.plan
+--   step       1-based PLAN step (MacroOracle.step_of converts a macro row)
+--   candidates { { label = <string>, row = <row> }, ... }
+--
+-- Returns { { label, plan, changed }, ... } in candidate order.
+--
+-- Three refusals, each of which is a caller bug that produces a run that
+-- completes and reports numbers:
+--
+--   * an EMPTY candidate list. The loop finds no winner and "no button worked"
+--     is the most plausible-sounding wrong answer this module can emit.
+--   * a DUPLICATE label. Two rows reported under one name, and the second
+--     silently wins whatever the caller's reducer does with a table keyed by
+--     label.
+--   * a candidate with no `row`. normalize() would turn nil into full neutral,
+--     so a typo'd field name becomes a silent "they pressed nothing" arm.
+--
+-- A candidate that changes NOTHING is NOT refused -- same reasoning as
+-- DESIGN DECISION 2. `changed` reports it, so a sweep can carry its own
+-- control arm and a caller can still assert on it.
+function MacroOracle.sweep(base, step, candidates)
+  if type(base) ~= "table" or type(base.rows) ~= "table" then
+    error("MacroOracle.sweep: base must be a plan from MacroOracle.plan", 2)
+  end
+  if type(candidates) ~= "table" or #candidates == 0 then
+    error("MacroOracle.sweep: no candidates -- a sweep of nothing reports "
+          .. "'no candidate worked', which is a finding it never measured", 2)
+  end
+
+  local seen, out = {}, {}
+  for i, c in ipairs(candidates) do
+    if type(c) ~= "table" or type(c.label) ~= "string" or c.label == "" then
+      error(("MacroOracle.sweep: candidate %d needs a non-empty string label")
+            :format(i), 2)
+    end
+    if seen[c.label] then
+      error(("MacroOracle.sweep: duplicate candidate label %q (entries %d and "
+             .. "%d) -- two rows would be reported under one name")
+            :format(c.label, seen[c.label], i), 2)
+    end
+    if type(c.row) ~= "table" then
+      error(("MacroOracle.sweep: candidate %d (%q) has no `row` -- a nil row "
+             .. "normalizes to full neutral, so the arm would silently become "
+             .. "'they pressed nothing'"):format(i, c.label), 2)
+    end
+    seen[c.label] = i
+
+    local v = MacroOracle.variant(base, step, c.row)
+    out[#out + 1] = { label = c.label, plan = v, changed = v.variant.changed }
+  end
+  return out
+end
+
+-- -------------------------------------------------------------- outcome ----
+
+-- DID THE THING HAPPEN, and on which step?
+--
+--   result = a spec.rollout result (or a bare array of per-step watch arrays)
+--   opts   = { names = <from MacroOracle.watch>,   -- required to name `key`
+--              key   = <watch name>,               -- which column to test
+--              test  = function(value, step) -> truthy,
+--              from  = <1-based step, default 1> } -- the varied step
+--
+-- Returns { ok, reason, landed, step, value, before }.
+--
+-- `ok` IS THE GATE AND `landed` IS THE ANSWER, the same split `diverge` uses
+-- and for the same reason: "the predicate never held" and "the predicate could
+-- not be evaluated" are different answers, and only one of them is a finding.
+--
+-- THE CAUSALITY GUARD. A hit at a step STRICTLY BEFORE `from` cannot have been
+-- caused by input the variant placed at `from`, so it is refused rather than
+-- reported -- with the offending step named, because the fix is either a
+-- different predicate or a different anchor and the caller needs to know which.
+-- `before` carries that step so a caller can log it.
+function MacroOracle.outcome(result, opts)
+  opts = opts or {}
+  local function bad(reason, before)
+    return { ok = false, reason = reason, landed = nil, step = nil,
+             value = nil, before = before }
+  end
+
+  local rows = rows_of(result)
+  if not rows then return bad("the result has no rows") end
+  if #rows == 0 then
+    return bad("zero steps -- 'it never happened' would be an answer invented "
+               .. "by an empty loop")
+  end
+  if type(opts.test) ~= "function" then
+    return bad("no test function -- there is no predicate to evaluate")
+  end
+
+  local names = opts.names or {}
+  local col = nil
+  for i, n in ipairs(names) do
+    if n == opts.key then col = i; break end
+  end
+  if not col then
+    return bad(("no watched address is named %q -- the sweep would be reading "
+                .. "a column it did not ask for"):format(tostring(opts.key)))
+  end
+  if #(rows[1] or {}) < col then
+    return bad(("watch column %d (%s) is past the %d value(s) each step carries")
+               :format(col, tostring(opts.key), #(rows[1] or {})))
+  end
+
+  local from = opts.from or 1
+  if type(from) ~= "number" or from % 1 ~= 0 or from < 1 then
+    return bad("`from` must be a positive integer step")
+  end
+
+  for s = 1, math.min(from - 1, #rows) do
+    if opts.test(rows[s][col], s) then
+      return bad(("the predicate already held at step %d, before the varied "
+                  .. "input at step %d -- every candidate 'lands' there and the "
+                  .. "sweep distinguishes nothing"):format(s, from), s)
+    end
+  end
+
+  for s = from, #rows do
+    local v = rows[s][col]
+    if opts.test(v, s) then
+      return { ok = true, reason = nil, landed = true, step = s, value = v,
+               before = nil }
+    end
+  end
+  return { ok = true, reason = nil, landed = false, step = nil, value = nil,
+           before = nil }
+end
+
+-- A ready-made predicate: the watched value becomes non-zero. The most common
+-- "did it start" test (IS_ATTACKING, a hitstun flag), named so call sites stop
+-- writing `function(v) return v ~= 0 end` five times with one of them inverted.
+function MacroOracle.becomes_nonzero(v) return v ~= nil and v ~= 0 end
+
+-- --------------------------------------------------------------- answer ----
+
+-- WHICH CANDIDATE IS THE ANSWER?
+--
+--   entries = { { label   = <string>,
+--                 ok      = <bool>,            -- outcome.ok
+--                 landed  = <bool|nil>,        -- outcome.landed
+--                 step    = <n|nil>,           -- outcome.step
+--                 diverge_step = <n|nil>,      -- verdict.first.step, optional
+--                 reason  = <string|nil> }, ... }
+--
+-- Returns:
+--   { ok, reason,
+--     landed  = { labels, in candidate order },
+--     missed  = { labels },
+--     refused = { labels },          -- outcome.ok was false
+--     best    = { label =, step = } | nil,    -- earliest landing; ties -> first
+--     tied    = { labels } ,                  -- everything at best.step
+--     signatures = n,                         -- distinct (landed, step, div)
+--     vacuous = <bool> }
+--
+-- BEST IS THE EARLIEST LANDING, NOT THE LARGEST DIVERGENCE, and that choice is
+-- the whole point of separating outcome from divergence. "Most different
+-- future" ranks a candidate that whiffed spectacularly above one that hit on
+-- the first frame it could.
+--
+-- TIES ARE REPORTED, NOT BROKEN. Several buttons landing on the same step is
+-- the ordinary result for a sweep over normals with equal startup, and picking
+-- one of them as "the" answer would invent a distinction the measurement does
+-- not support.
+--
+-- `vacuous` IS THE SWEEP'S NON-VACUITY GATE. More than one candidate producing
+-- exactly ONE distinct signature between them means the sweep could not
+-- distinguish anything -- which is what injection failing for the varied player
+-- looks like, and it otherwise reads as a clean unanimous result.
+function MacroOracle.answer(entries)
+  local function bad(reason)
+    return { ok = false, reason = reason, landed = {}, missed = {},
+             refused = {}, best = nil, tied = {}, signatures = 0,
+             vacuous = nil }
+  end
+  if type(entries) ~= "table" then return bad("entries must be a table") end
+  if #entries == 0 then
+    return bad("no candidates were evaluated -- 'nothing worked' would be a "
+               .. "finding produced by an empty loop")
+  end
+
+  local landed, missed, refused, tied = {}, {}, {}, {}
+  local best, sigs, nsigs = nil, {}, 0
+  for i, e in ipairs(entries) do
+    if type(e) ~= "table" or type(e.label) ~= "string" or e.label == "" then
+      return bad(("entry %d needs a non-empty string label"):format(i))
+    end
+    if e.ok == false then
+      refused[#refused + 1] = e.label
+    elseif e.landed then
+      landed[#landed + 1] = e.label
+      if type(e.step) ~= "number" then
+        return bad(("%s landed but reports no step -- a landing without a step "
+                    .. "cannot be ranked"):format(e.label))
+      end
+      if best == nil or e.step < best.step then
+        best = { label = e.label, step = e.step }
+      end
+    else
+      missed[#missed + 1] = e.label
+    end
+    -- Signature over BOTH the outcome and where the futures split. Outcome
+    -- alone would call six buttons with identical startup one signature, which
+    -- is a real unanimous result and not a vacuous one.
+    local sig = ("%s|%s|%s"):format(tostring(e.ok == false),
+                                    tostring(e.landed and e.step or e.landed),
+                                    tostring(e.diverge_step))
+    if not sigs[sig] then sigs[sig] = true; nsigs = nsigs + 1 end
+  end
+
+  if best then
+    for _, e in ipairs(entries) do
+      if e.ok ~= false and e.landed and e.step == best.step then
+        tied[#tied + 1] = e.label
+      end
+    end
+  end
+
+  if #refused == #entries then
+    return bad("every candidate's outcome was refused -- " ..
+               tostring(entries[1].reason or "no reason given"))
+  end
+
+  return {
+    ok = true, reason = nil,
+    landed = landed, missed = missed, refused = refused,
+    best = best, tied = tied,
+    signatures = nsigs,
+    vacuous = (#entries > 1 and nsigs == 1) or false,
+  }
+end
+
+-- The answer as one line, for a log. Pure, for the same reason `describe` is.
+function MacroOracle.describe_answer(a)
+  if type(a) ~= "table" then return "NO ANSWER: not a verdict" end
+  if not a.ok then return "NO ANSWER: " .. tostring(a.reason) end
+  if a.vacuous then
+    return ("VACUOUS: %d candidate(s) produced 1 distinct outcome between them "
+            .. "-- the sweep distinguished nothing"):format(#a.landed + #a.missed
+                                                            + #a.refused)
+  end
+  if not a.best then
+    return ("NONE of %d candidate(s) landed"):format(#a.missed + #a.refused)
+  end
+  local who = (#a.tied > 1) and (table.concat(a.tied, "/") .. " (tied)")
+                             or a.best.label
+  return ("ANSWER: %s at step %d | landed %d, missed %d, refused %d | %d "
+          .. "distinct outcome(s)")
+         :format(who, a.best.step, #a.landed, #a.missed, #a.refused, a.signatures)
 end
 
 -- A verdict as one line, for a log. Pure and specced, for the same reason
