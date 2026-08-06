@@ -81,6 +81,42 @@
     * AU_EX_AquaSpread#1/#2 is NOT an artefact -- two entries with different
       motions, 632+K and 632+P.
 
+  RUN FOR THE FIRST TIME 2026-08-06, and the result is that THIS PROBE'S METRIC
+  CANNOT ANSWER ITS QUESTION EITHER. SUMMARY: 3 passed, 1 failed.
+
+    MO_SoulFist_Attempt          @ 0x03981A
+    MO_SPCL_SoulFist_Air_Attempt @ 0x039828   (14 bytes apart -- the stride)
+    input phase: specials=9 (474 frames)
+    hits       ground=3598 air=3589
+    coincident ground=948  air=948
+
+  The non-vacuity check passed -- nine specials really came out, so the numbers
+  are about something. And the two entries ARE distinct addresses, which the ROM
+  decode predicts: Morrigan's air Soul Fist has its own handler, so it has its
+  own entry, exactly as Gallon's air Beast Diagonal does and Demitri's air Chaos
+  Flare does not.
+
+  BUT THE COINCIDENCE COUNTS ARE IDENTICAL, 948 and 948, AND THAT IS THE
+  PROBLEM. This header already argued that raw hit counts cannot answer the
+  question because these addresses are the input CHECK, which runs every frame
+  regardless (~2.55/frame idle). Coincidence was the proposed fix. It is not
+  one: BOTH checks are still running during every frame a special comes out, so
+  coincidence measures "was this check running", not "did this check MATCH".
+  Two non-discriminating metrics, one level apart.
+
+  WHAT WOULD ACTUALLY DISCRIMINATE: whether the BRANCH WAS TAKEN. Each entry is
+  `lea 0xNNN(a6),a4 / jsr INPUT_<motion>_Check / bne <handler>` -- so watch the
+  HANDLER, the branch target, not the recogniser. A handler only executes when
+  its motion matched. `python3 tools/attempt_tables_from_rom.py --json` emits
+  every entry's handler address, which is what makes this cheap now and was not
+  available when this file was written.
+
+  The failing check's wording is also inverted against what is now known: it
+  asserts "ground and air differ in coincidence -- indexed per VARIANT", and the
+  ROM decode says the index is the HANDLER. Identical counts are consistent with
+  that, not evidence against it -- but neither are they evidence FOR it, because
+  the metric cannot tell.
+
   STILL OPEN, and it is this file's remaining question: where is button strength
   resolved? One entry serves L/M/H, and the ROM decode does not say where the
   button is read. The experiment below is unchanged and still the way to find
