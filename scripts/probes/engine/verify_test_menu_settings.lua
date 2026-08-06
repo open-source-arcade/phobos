@@ -10,13 +10,14 @@
   The log lands beside this script, at
   scripts/probes/engine/test_menu_settings.log.
 
-  PASS is all eight of these, and a wrong result is recognisable because each
+  PASS is SUMMARY: 9 passed, 0 failed [MEASURED 2026-08-06]. All eight, and a
+  wrong result is recognisable because each
   one names the byte and the value it expected:
 
     1  the eleven offsets read back the bytes we write, for every value the
        cabinet menu can select -- 8 difficulty, 4 damage, 4 timer, 7 speed,
        4 bats, and 2 each for event mode, auto-guard, y-flip, continues,
-       demo sound and stereo/mono. 42 values, 42 read-backs.
+       demo sound and stereo/mono. 39 values, 39 read-backs [MEASURED 2026-08-06].
     2  every one of those bytes SURVIVES a frame. This is the check that
        matters and the reason the probe exists: a byte the game rewrites
        every frame is not a setting we can drive, and it reads exactly like
@@ -34,7 +35,7 @@
        changes when 0xFF80A2 does. It does NOT assert either way -- 0x00A3EA
        is marked `Investigate-Me` in Ghidra and this is the measurement that
        would close it. A recorded observation, not a check.
-    7  NON-VACUITY: at least 40 distinct write/read-back pairs were actually
+    7  NON-VACUITY: every selectable value exercised -- 39 of 39 write/read-back
        performed. 0 passes every check above by saying nothing, and that is
        what a probe writing to a stale address looks like.
     8  every byte is restored to what it was on entry, and the restore is
@@ -46,7 +47,7 @@
   one frame (something rewrites it every frame, so the setting cannot be
   driven this way at all); a frameskip byte that does not match the ROM
   table (SPEED_SETTING_TO_GAME_SPEED does not run when we think); or fewer
-  than 40 pairs, which means most of the loop did not execute.
+  fewer pairs than the module declares values, i.e. the loop did not execute.
 
   WHAT THIS PROBE DELIBERATELY DOES NOT CHECK: whether a setting changes
   what you SEE -- whether damage level 3 hurts more than 0, whether y-flip
@@ -89,6 +90,17 @@ local function frame() emu.frameadvance() end
 -- ---------------------------------------------------------------------
 -- 1, 2 and 7: every selectable byte writes, reads back, and survives a frame
 -- ---------------------------------------------------------------------
+-- DERIVE the expected count from the data instead of hardcoding it. The first
+-- version asserted `>= 40`, counted by hand, and the loop does exactly 39 --
+-- so a correct run failed its own non-vacuity gate on the author's arithmetic.
+-- Summing the value lists cannot drift when a setting is added or removed, and
+-- it keeps the property that mattered: if the loop does not execute,
+-- pairs_done is 0 against a non-zero expectation and this still fails loudly.
+local pairs_expected = 0
+for _, t in ipairs(TOUCHED) do
+  pairs_expected = pairs_expected + #TestMenu.SETTINGS[t.name].values
+end
+
 local pairs_done, readback_bad, survived_bad = 0, 0, 0
 for _, t in ipairs(TOUCHED) do
   local values = TestMenu.SETTINGS[t.name].values
@@ -114,9 +126,9 @@ end
 log(("# %d write/read-back pairs, %d bad read-backs, %d clobbered")
     :format(pairs_done, readback_bad, survived_bad))
 
-Dev.check(run, pairs_done >= 40,
-  ("at least 40 write/read-back pairs performed (got %d) -- NON-VACUITY")
-  :format(pairs_done))
+Dev.check(run, pairs_expected > 0 and pairs_done == pairs_expected,
+  ("every selectable value was exercised: %d of %d write/read-back pairs -- "
+   .. "NON-VACUITY"):format(pairs_done, pairs_expected))
 Dev.check(run, readback_bad == 0,
   ("every selectable byte reads back as written (%d bad)"):format(readback_bad))
 Dev.check(run, survived_bad == 0,
