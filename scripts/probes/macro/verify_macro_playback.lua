@@ -31,13 +31,37 @@
 
   Log lands at scripts/probes/macro/verify_macro_playback.log.
 
-  EXPECT, as of 2026-08-05: SUMMARY: 7 passed, 1 failed.
-    * x 554 -> 587 recorded, and x -> 587 on replay. Position round-trips.
-    * the one FAIL is the hash: 3733446152 vs 549808465. Replay puts P1 exactly
-      where the recording did and the machine state still differs.
-    * a lead, not a finding: the recording drove 24 frames and playback finished
-      in 23. One tick short would leave x identical (Demitri has stopped) while
-      the hash diverges.
+  EXPECT, as of 2026-08-06: SUMMARY: 7 passed, 1 failed.
+    * x 554 -> 587 recorded, and x -> 587 on replay. Position round-trips, so
+      capture and injection both work.
+    * the one FAIL is the hash, and it is now LOCALISED TO THE ANCHOR.
+
+  TWO HYPOTHESES TESTED, both moved the numbers, neither closed it:
+
+    1. SAMPLING ASYMMETRY -- real, and fixed here. macro.stop() is not
+       deferred, so it landed at the frame boundary after the last recorded
+       frame and the probe then advanced THREE more frames before hashing,
+       while playback's end is observable only ONE frame past its last row.
+       Both sides now sample at last-row + 1. The hashes moved and still
+       differed, so this was not the cause.
+    2. THE ANCHOR -- this is where it is. The probe logs the machine at
+       record-arm against the machine after MacroPlayStart restores the anchor:
+         anchor at record-arm 2570987263 | after MacroPlayStart 1546656965
+       The replay starts from a DIFFERENT MACHINE than the recording did. The
+       injection is exonerated: the divergence exists before a single row plays.
+
+  ALSO REFUTED: "the recording drove 24 frames and playback finished in 23" was
+  recorded as a lead and is FALSE. The log says 25 rows; the 24 is this probe's
+  own TOTAL constant, a different quantity. Playback injects every row and 23 is
+  exactly 25 + 1 - 3.
+
+  [OPEN], and why this stopped here: macro.record() is DEFERRED -- 11 frames to
+  arm in this run -- so MacroRecordStart may capture its anchor on a different
+  frame than the one where is_recording() first reports true. That makes the
+  observation above either a lossy anchor round-trip (SpecSaveTo/SpecLoadFrom,
+  SPEC_PURPOSE_FULL) or a one-frame offset between capture and sample. From Lua
+  the two are indistinguishable; closing it needs the C++ side to report the
+  frame it took the anchor on.
 
   A result of `6 passed, 2 failed` with `x -> 554` is the OLD defect -- recording
   through joypad.set capturing 25 neutral rows -- fixed by fbneo-rr's input
@@ -103,13 +127,28 @@ Dev.check(run, macro.is_recording(),
             :format(waited))
 log(("# record() took %d frame(s) to take effect"):format(waited))
 
+-- The machine the anchor should restore to. Taken once recording is actually
+-- on and before any input is driven, which is where MacroRecordStart takes it.
+local anchor_hash = savestate.hash()
+
 local x_before = x_of()
 for i = 1, TOTAL do
   pcall(joypad.set, drive(i))
   emu.frameadvance()
 end
 pcall(joypad.set, {})
-apply(macro.stop)
+
+-- SAMPLE BOTH SIDES ONE FRAME PAST THEIR LAST ROW. `apply()` advances three
+-- frames, and that is what made the hashes differ while x round-tripped:
+-- macro.stop() is NOT deferred, so it lands at the frame boundary after the
+-- last recorded frame and the machine then ran three more frames before this
+-- hash. Playback's end is only observable ONE frame past its last row
+-- (MacroUpdate stops at pos >= rows.size(), before that frame's SpecStep), so
+-- the replay hash was taken two frames earlier in the character's evolution.
+-- Demitri has stopped by then, which is exactly why position matched and only
+-- the hash noticed.
+macro.stop()
+emu.frameadvance()
 
 local recorded_hash = savestate.hash()
 local recorded_x    = x_of()
@@ -132,6 +171,21 @@ Dev.check(run, macro.has_anchor(), "and an anchor was taken to replay from")
 local play_err = apply(macro.play, false)
 Dev.check(run, play_err == nil or play_err == "",
           "playback started: " .. tostring(play_err))
+
+-- LOCALISE THE HASH MISMATCH: is the divergence in the ANCHOR or in the REPLAY?
+-- MacroPlayStart reloads the anchor, so at this instant the machine should be
+-- whatever it was when record() armed, before any row has been injected. If
+-- this already differs from anchor_hash, the anchor round-trip
+-- (SpecSaveTo/SpecLoadFrom) is not bit-exact and the replay never had a chance;
+-- if it matches, the divergence is genuinely in the injection.
+-- Recorded, not asserted -- this is a measurement, and the [OPEN] question is
+-- which of the two it indicts.
+local anchor_restored_hash = savestate.hash()
+log(("# anchor at record-arm %s | after MacroPlayStart %s | %s")
+    :format(tostring(anchor_hash), tostring(anchor_restored_hash),
+            anchor_hash == anchor_restored_hash
+              and "ANCHOR ROUND-TRIPS -- divergence is in the replay"
+              or  "ANCHOR DIFFERS -- the replay starts from a different machine"))
 
 local guard = 0
 while macro.is_playing() and guard < TOTAL * 6 do
