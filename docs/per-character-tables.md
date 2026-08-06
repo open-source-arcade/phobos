@@ -281,3 +281,184 @@ PY
 Left as a correction note rather than an edit to the table above, because the
 table is cited from other documents by row position and a silent renumbering is
 how the next reader inherits this exact problem.
+
+## `Special_Attempt_Handlers` — the input recognisers, per character `[ROM]`
+
+`0x0BD57A`, 32 longwords indexed by `CHAR_ID*4`. The third table in the family
+that holds `Roll_Handlers` (`0x0BD47A`) and `Pursuit_Handlers` (`0x0BD4FA`),
+and the same shape: entries 16..31 duplicate 0..15 **except slot 24 (`0x18`)**,
+which is Oboro's own block rather than a copy of Bishamon's.
+
+**17 distinct blocks, 159 entries.** Regenerate, never transcribe:
+
+```bash
+python3 tools/attempt_tables_from_rom.py            # the whole cast
+python3 tools/attempt_tables_from_rom.py --char DE  # one character
+python3 tools/attempt_tables_from_rom.py --check    # the gates; exit 1 on fail
+```
+
+A pass is `OK 17 blocks, 159 entries; 48/50 EX handlers reached; 6 entries not
+'_Attempt'-labelled, 3 stray '_Attempt' labels; char-moves: 142 agree, 1 known
+disagreements`. Any other numbers mean the decode moved.
+
+### The entry shape
+
+A block is straight-line code, one entry per move, and every entry falls
+through to the next on a miss:
+
+```
+49 EE 03 28        lea.l   0x328(a6), a4       this move's motion-tracker slot
+4E B9 00 02 9D FA  jsr     INPUT_263+PP_Check  the MOTION recogniser
+66 00 01 74        bne.w   DE_EX_MidnightBliss the move fires
+```
+
+So the index is **the motion**, and the branch target is the move. The
+recognisers themselves are the shared run at `0x029DC2..0x029F42` — the 48
+`INPUT_*_Check` routines `fbneo-rr/TODO.md` lists as an unbuilt
+`input-checks.lua`. Tracker slots are player-struct `+0x300` upward, 8 bytes
+apart, allocated per move; Bishamon and Oboro reach `+0x348`, Victor `+0x358`.
+
+### Four things a label survey gets wrong
+
+Each cost a wrong conclusion before the decoder existed. Checked against the
+characters named, not against Demitri alone.
+
+1. **The stride is not fixed at 14.** A taunt entry has no `lea` — there is no
+   motion to track — so it is **10 bytes**. Demitri `0x02FFA6`, Victor
+   `0x0344DC`, Aulbath `0x044B62`. Reading the block as a 14-byte array walks
+   off the end of every character who has one.
+2. **The head label is not a dispatcher.** `<XX>_Handle_Special_Attempt` names
+   the *block* and sits on an ordinary recogniser whose move you can only get
+   from its branch target. Demitri's head entry is **Midnight Bliss**
+   (`0x0300C4`); Bulleta's is **Beautiful Memory**; Zabel's is **Hell Dunk**.
+   All three are supers — the blocks tend to order supers first, so reading the
+   head as a dispatcher loses a super per character. The real dispatcher is
+   `Special_Attempt_Handlers`.
+3. **Entries are missing from the survey.** Six carry a suffix other than
+   `_Attempt` — `ZA_DeathVoltage_Check` (`0x0368B8`), `ZA_HellGate_Check`
+   (`0x0368D4`), `FE_ToyTouch_Check`, `FE_Taunt_Check`, `OB_Bricks_Check`
+   (`0x053514`) and `BU_TellMeWhyAttempt` (no underscore). **Three of the six
+   fire supers.** Zabel reads as six moves instead of nine, and the `0x1C` gaps
+   the missing entries leave read as a *stride* rather than as absent data.
+4. **Not every block ends in `rts`.** Aulbath's ends `bra.w` at `0x044B6C` and
+   Felicia's at `0x03F240`, with the `rts` past code the `bra` skips. Running
+   to the first `rts` decodes handler bodies as recognisers.
+
+Three blocks open with a **guard** instead of a recogniser: Anakaris
+(`tst.b 0x110(a6)`), Bishamon and Oboro (both test the held attack button).
+That is why their head labels are the only legitimate `_Attempt` labels that
+are not entries.
+
+### Supers are systematically present, and `EX` is on the handler `[ROM]`
+
+Only **six** `_Attempt` labels in the whole annotation set carry an `EX`
+prefix, which reads as "most supers have no recogniser entry". They do. The
+`EX` naming lives on the **branch target**: **50** `<XX>_EX_*` / `<XX>_CommaEX_*`
+handler labels against 113 `<XX>_SPCL_*`, and **48 of the 50 are reached
+directly from a recogniser entry**. Every character's supers are present.
+
+| | supers | specials | entries |
+|---|---|---|---|
+| Bulleta | 3 | 9 | 12 |
+| Demitri | 3 | 5 | 8 |
+| Gallon | 2 | 8 | 10 |
+| Victor | 2 | 8 | 10 |
+| Zabel | 4 | 5 | 9 |
+| Morrigan | 4 | 6 | 10 |
+| Anakaris | 4 | 9 | 13 |
+| Felicia | 2 | 4 | 9 |
+| Bishamon | 3 | 5 | 10 |
+| Aulbath | 5 | 5 | 11 |
+| Sasquatch | 3 | 8 | 11 |
+| Hyper-Zabel | 0 | 0 | 1 |
+| Q-Bee | 2 | 5 | 8 |
+| Lei-Lei | 3 | 4 | 8 |
+| Lilith | 3 | 7 | 10 |
+| Jedah | 2 | 6 | 8 |
+| Oboro | 3 | 7 | 11 |
+
+Rows do not always sum: taunts and a handful of handlers whose labels carry
+neither prefix are counted in neither column. **Hyper-Zabel really is one
+entry** (`0x0481F0`, guard cancel, then `rts`) — decoded, not truncated, and
+gated as such, because a one-entry block is exactly what a truncated decode
+looks like.
+
+**`EX` is the metered SUPER. `ES` is the two-button version of an ordinary
+special and also costs meter**, so meter does not discriminate between them.
+ES does **not** get its own entry: it shares its special's motion, so it shares
+the one recogniser. ES appears in this ROM at the move-data level instead —
+`SAS_ES-BigTower` (`0x0B65A0`) sits in Sasquatch's hitbox tables next to
+`SAS_EX-BigFreezer`, not in any recogniser block.
+
+### Air gets an entry only when it has its own handler `[ROM]`
+
+Morrigan's ground and air Soul Fist (`0x03981A`, `0x039828`) both call
+`INPUT_236+P_Check` and branch to **different** handlers, so both get entries.
+Demitri's air Chaos Flare does not: it shares `0x030026` with the ground
+version. Lilith matches Morrigan (`0x04DD3C` / `0x04DD4A`). This is not an
+"air is indexed" rule — it follows the handler.
+
+### Supers with two versions `[ROM]`
+
+Real, and there are **two different mechanisms**:
+
+* **Two entries, two motions.** Aulbath's Aqua Spread: `0x044B1C`
+  (`INPUT_632+K_Check`, slot `+0x320`) → `AU_EX_AquaSpread` `0x044CA4`, and
+  `0x044B2A` (`INPUT_632+P_Check`, slot `+0x328`) → `AU_EX_AquaSpread#2`
+  `0x044CD8`. The `#1`/`#2` labels are not an annotation artefact.
+  **This settles an open note in `scripts/state/char-moves/aulbath.lua`**,
+  which records "Wiki has TWO Aqua Spread entries (0x44CA4 Punch, 0x44CD8
+  Kicks) … not confident which is which". The ROM says the wiki has it
+  **backwards**: `0x044CA4` is Kicks, `0x044CD8` is Punch.
+* **One entry, resolved inside the handler.** Anakaris' Pharaoh Decoration L3:
+  `AN_EX_P.Decoration-L3-Variant` (`0x03BB12`) is the only EX handler in the
+  cast that **no** recogniser branches to — it is selected from within
+  `0x03BAD6`.
+
+So "a super has exactly one recogniser" is false in both directions.
+
+### What the cross-reference found `[ROM]`
+
+`--check` joins the decode to `scripts/state/char-moves/*.lua` on the handler
+address written in each move's `notes` — an address join, not a name join.
+**142 moves agree.** Four disagreed; three are fixed, one is open:
+
+* `bishamon.lua 0x0C Oni Kubi` and `zabel.lua 0x0C Hell Gate` were **missing
+  `isEX`**. Both are metered supers (`BI_EX_OniKubi-HandGrab`,
+  `ZA_EX_HellGate`); flags added. `isEX` had **zero consumers anywhere in
+  `scripts/`**, so nothing in the running program could ever have noticed.
+* `BI_Bricks` (`0x04192A`) carried **no `_EX_` prefix**. It is a super —
+  `bishamon.lua` flags it, and Oboro's identical move is already
+  `OB_EX_EnmaIshi-Bricks`. Renamed in `annotations-overlay.json`.
+* **`[OPEN]` `SA_SPCL_BigSledge` (`0x046E32`).** Its motion is
+  `INPUT_720+K_Check`, used by exactly one other entry in the cast — Victor's
+  `0x034462`, whose handler is `VI_EX_720`. Sasquatch's own 360 entry
+  (`0x046CC0`) goes to `SA_SPCL_BigSwing`, so 360 = special throw and 720 =
+  super throw. `sasquatch.lua 0x0E` also flags `isEX`. Two independent sources
+  against one label — **not renamed on that alone.**
+
+### Corrections made to the annotations
+
+`annotations-overlay.json`, 41 entries, all verified byte-for-byte:
+
+| address | was | now |
+|---|---|---|
+| `0x029E7A` | `INPUT_LP-LP-Towards-LK-HP_Attempt` | `…_Check` — a shared motion check; all ~40 siblings are `_Check`, and this one character is why a raw `_Attempt` count reads 161 |
+| `0x044B6C` | `Au_JumpOnStingRay_Attempt` | `AU_SpecialAttempt_Exit` — a bare `bra.w`, and no Sting Ray move is reached from it |
+| `0x03F32C` | `FE_SPC_HellCat` | `FE_SPCL_HellCat` — typo |
+| `0x04192A` | `BI_Bricks` | `BI_EX_EnmaIshi-Bricks` |
+
+The other 37 are comments: the dispatcher itself, all 17 block heads (entry
+count, super count, terminator, and that the head is a recogniser), the six
+entries a `_Attempt` survey misses, and the handlers whose labels carry
+neither convention prefix.
+
+### Still open
+
+* **`SA_SPCL_BigSledge`** above.
+* **`anakaris.lua` uses move value `0x1C` twice** (Pit of Blame, P. Salvation)
+  and the name "Pharoah Magic" across `0x10`/`0x1E`. Both are documented in
+  that file's own header and were **not** touched here.
+* **Where button STRENGTH is resolved.** One entry serves L/M/H, so the
+  handler must read the button after the motion matches — or strength never
+  reaches this path. Not answered from ROM here.

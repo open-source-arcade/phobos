@@ -36,8 +36,13 @@ return {
     {value = 0x0A, name = "Command Throw",  conditions = {self_airborne = false}, isReversalMove = true,
      notes = "0x418D6 ('Kirisute Gomen'). Also 'crouching or in hit-stun' " ..
              "(disjunction, not representable) and command-throw internals." },
-    {value = 0x0C, name = "Oni Kubi",       conditions = {self_airborne = false}, isReversalMove = true,
-     notes = "0x4190E ('Onikubi - Hand Grab')." },
+    {value = 0x0C, name = "Oni Kubi",       conditions = {self_airborne = false}, isReversalMove = true  , isEX = true,
+     notes = "0x4190E ('Onikubi - Hand Grab'). isEX ADDED 2026-08-06: the " ..
+             "handler's own Ghidra label is BI_EX_OniKubi-HandGrab, and its " ..
+             "recogniser (0x041784, INPUT_6324+P_Check) is the same motion " ..
+             "that reaches Oboro's OB_EX_KimenKudaki-Hand-Grab from 0x053522. " ..
+             "Found by tools/attempt_tables_from_rom.py --check, which joins " ..
+             "this table to the ROM on the handler address in these notes." },
     {value = 0x0E, name = "Bricks",         conditions = {self_airborne = false}, isReversalMove = true  , isEX = true,
      notes = "0x4192A ('Enma Seki - Brick Super'). Wiki: 'projectile on-" ..
              "screen', explicitly flagged BROKEN, same as Air K.D. -- no " ..

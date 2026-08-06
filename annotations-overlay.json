@@ -1874,6 +1874,16 @@
    "view": "code"
   }
  },
+ "0x029E7A": {
+  "comment": "OVERRIDES `INPUT_LP-LP-Towards-LK-HP_Attempt`. This is a shared MOTION check in the run at 0x029DC2..0x029F42; all ~40 of its siblings are `_Check` and it is the only one suffixed `_Attempt`. That one character is why a raw `_Attempt` label count reads 161: it is not a per-character recogniser entry at all. Called by Morrigan 0x0397FE (Darkness Illusion) and Lilith 0x04DCF6 (Luminous Illusion).",
+  "label": "INPUT_LP-LP-Towards-LK-HP_Check",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "47fa08526000",
+   "view": "code"
+  }
+ },
  "0x02CFD2": {
   "comment": "ADDS 5 to REVERSAL (+0x174), then copies +0x120 into FACING (+0x0B). Ghidra called it 'Unknown Timer'; the field is REVERSAL and the sibling sites are 0x025FCA and 0x04A77C. See 0x022478 for why the ladder does not tell you what this field means.",
   "label": "Reversal_Window_Add5_Facing",
@@ -1893,6 +1903,36 @@
    "view": "code"
   }
  },
+ "0x02DF84": {
+  "comment": "Bulleta's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x00/0x10. 12 entries (3 super, 9 special), ends 0x02E028 rts. THIS LABEL IS NOT A DISPATCHER -- it names the block and sits on an ordinary recogniser, whose move is BU_EX_Obaa-Chan (INPUT_4123+K_Check -> 0x02E104). Reading the head as a dispatcher loses one move, and in most blocks that move is a SUPER.",
+  "label": "BU_Handle_Special_Attempt",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "49ee03304eb9",
+   "view": "code"
+  }
+ },
+ "0x02E010": {
+  "comment": "Bulleta's Tell Me Why. Label is `BU_TellMeWhyAttempt` with no underscore, so it is invisible to a `_Attempt`-suffix survey.",
+  "label": "BU_TellMeWhyAttempt",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "49ee03504eb9",
+   "view": "code"
+  }
+ },
+ "0x02FF44": {
+  "comment": "Demitri's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x01/0x11. 8 entries (3 super, 5 special), ends 0x02FFB0 rts. THIS LABEL IS NOT A DISPATCHER -- it names the block and sits on an ordinary recogniser, whose move is DE_EX_MidnightBliss (INPUT_263+PP_Check -> 0x0300C4). Reading the head as a dispatcher loses one move, and in most blocks that move is a SUPER.",
+  "label": "DE_Handle_Special_Attempt",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "49ee03284eb9",
+   "view": "code"
+  }
+ },
  "0x03103E": {
   "comment": "PHYSICS-kind roll handler (ballistic hop) with only THREE phases (LANDED_STATE 0/2/4). Same constants as Bulleta: Y velocity 0x40000, Y acceleration 0xFFFFAAAB. MEASURED slide 24 in phase 4. He has NO phase 6, which is why a probe watching phase 6 reported no slide at all.",
   "label": "Roll_Handler_Demitri",
@@ -1900,6 +1940,16 @@
   "source": "phobos docs/wakeup-decoded.md #17",
   "verify": {
    "bytes": "102e0007323b",
+   "view": "code"
+  }
+ },
+ "0x031CFA": {
+  "comment": "Gallon's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x02/0x12. 10 entries (2 super, 8 special), ends 0x031D82 rts. THIS LABEL IS NOT A DISPATCHER -- it names the block and sits on an ordinary recogniser, whose move is GA_SPCL_WildCircular (INPUT_6324+K_Check -> 0x031D84). Reading the head as a dispatcher loses one move, and in most blocks that move is a SUPER.",
+  "label": "GA_Handle_Special_Attempt",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "49ee03384eb9",
    "view": "code"
   }
  },
@@ -1913,6 +1963,16 @@
    "view": "code"
   }
  },
+ "0x034462": {
+  "comment": "Victor's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x03/0x13. 10 entries (2 super, 8 special), ends 0x0344E6 rts. THIS LABEL IS NOT A DISPATCHER -- it names the block and sits on an ordinary recogniser, whose move is VI_EX_720 (INPUT_720+K_Check -> 0x034612). Reading the head as a dispatcher loses one move, and in most blocks that move is a SUPER.",
+  "label": "VI_Handle_Special_Attempt",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "49ee03584eb9",
+   "view": "code"
+  }
+ },
  "0x035A0A": {
   "comment": "PHYSICS-kind roll handler (ballistic hop). Y velocity 0x55555 (+5.333), Y acceleration 0xFFFF8E39 (-0.4444). MEASURED slide 24 in PHASE 4; phase 6 is the 4-tick recovery. His no-roll branch sets LANDED_STATE 6 directly.",
   "label": "Roll_Handler_Victor",
@@ -1920,6 +1980,46 @@
   "source": "phobos docs/wakeup-decoded.md #17",
   "verify": {
    "bytes": "102e0007323b",
+   "view": "code"
+  }
+ },
+ "0x0368AA": {
+  "comment": "Zabel's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x04/0x14. 9 entries (4 super, 5 special), ends 0x036924 rts. THIS LABEL IS NOT A DISPATCHER -- it names the block and sits on an ordinary recogniser, whose move is ZA_EX_HellDunk (INPUT_623+P_Check -> 0x036A34). Reading the head as a dispatcher loses one move, and in most blocks that move is a SUPER.",
+  "label": "ZA_Handle_Special_Attempt",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "49ee03304eb9",
+   "view": "code"
+  }
+ },
+ "0x0368B8": {
+  "comment": "Zabel's Death Voltage. A RECOGNISER ENTRY, not a helper -- it is entry 1 of the block and it fires a SUPER (ZA_EX_DeathVoltage 0x03699E). Labelled `_Check`, so a `_Attempt` survey misses it and reads Zabel's block as six moves when it holds nine, and the 0x1C gap it leaves reads as a stride rather than as a missing entry.",
+  "label": "ZA_DeathVoltage_Check",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "49ee03104eb9",
+   "view": "code"
+  }
+ },
+ "0x0368D4": {
+  "comment": "Zabel's Hell Gate. Same shape as 0x0368B8 -- entry 3 of the block, fires the super ZA_EX_HellGate (0x036A50), labelled `_Check` and therefore missing from any `_Attempt` survey.",
+  "label": "ZA_HellGate_Check",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "49ee03284eb9",
+   "view": "code"
+  }
+ },
+ "0x036A50": {
+  "comment": "Reached from 0x0368D4 via INPUT_4123+K_Check. The `_EX_` label is right and char-moves/zabel.lua 0x0C Hell Gate is MISSING its isEX flag: this is a metered super. Its recogniser is one of the two Zabel entries suffixed `_Check` rather than `_Attempt`.",
+  "label": "ZA_EX_HellGate",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "4eb9000290b2",
    "view": "code"
   }
  },
@@ -1942,6 +2042,106 @@
    "view": "code"
   }
  },
+ "0x0397C6": {
+  "comment": "Morrigan's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x05/0x15. 10 entries (4 super, 5 special), ends 0x03984C rts. THIS LABEL IS NOT A DISPATCHER -- it names the block and sits on an ordinary recogniser, whose move is MO_SPCL_VectorDrain (INPUT_6324+P_Check -> 0x039A12). Reading the head as a dispatcher loses one move, and in most blocks that move is a SUPER.",
+  "label": "MO_Handle_Special_Attempt",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "49ee03204eb9",
+   "view": "code"
+  }
+ },
+ "0x039944": {
+  "comment": "A plain SPECIAL despite carrying no `_SPCL_` prefix: char-moves/morrigan.lua 0x06 Air Soul Fist has no isEX. Its own recogniser (0x039828) and the ground version's (0x03981A) both call INPUT_236+P_Check but branch to DIFFERENT handlers -- air gets its own entry here precisely because it has its own handler. Demitri's air Chaos Flare does NOT, because it shares 0x030026 with the ground version.",
+  "label": "MO_SoulFist_Air",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "4a2e014a6600",
+   "view": "code"
+  }
+ },
+ "0x03B854": {
+  "comment": "Anakaris's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x06/0x16. 13 entries (4 super, 9 special), ends 0x03B90E rts. Opens with a GUARD, so this label sits on the guard, not on a recogniser.",
+  "label": "AN_Handle_Special_Attempt",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "4a2e01106600",
+   "view": "code"
+  }
+ },
+ "0x03BB12": {
+  "comment": "The ONLY EX handler in the cast that no recogniser entry branches to. Anakaris' Pharaoh Decoration L3 has two versions and the second is selected INSIDE the first's handler (0x03BAD6), not by a second entry in the block -- the other shape of a doubled super, against Aulbath's Aqua Spread pair (0x044CA4 / 0x044CD8) which uses two entries and two motions. So 'a super has exactly one recogniser' is false in both directions.",
+  "label": "AN_EX_P.Decoration-L3-Variant",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "386e00324a2c",
+   "view": "code"
+  }
+ },
+ "0x03F1C6": {
+  "comment": "Felicia's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x07/0x17. 9 entries (2 super, 3 special), ends 0x03F240 bra.w 0x3f3c0. THIS LABEL IS NOT A DISPATCHER -- it names the block and sits on an ordinary recogniser, whose move is FE_SPCL_CatSpike (INPUT_623+P_Check -> 0x03F310). Reading the head as a dispatcher loses one move, and in most blocks that move is a SUPER.",
+  "label": "FE_Handle_Special_Attempt",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "49ee03184eb9",
+   "view": "code"
+  }
+ },
+ "0x03F228": {
+  "comment": "Felicia's Toy Touch. Entry 7 of her block; `_Check` suffix, so missing from a `_Attempt` survey.",
+  "label": "FE_ToyTouch_Check",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "49ee03384eb9",
+   "view": "code"
+  }
+ },
+ "0x03F236": {
+  "comment": "Felicia's taunt recogniser, entry 8 and the LAST entry of her block -- what follows (0x03F240 `bra.w`) is the block exit, not another entry.",
+  "label": "FE_Taunt_Check",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "4eb90002a606",
+   "view": "code"
+  }
+ },
+ "0x03F28E": {
+  "comment": "A plain SPECIAL despite carrying no `_SPCL_` prefix: char-moves/felicia.lua 0x02 (22+KK) has no isEX. Reached from 0x03F21A via INPUT_22+KK_Check.",
+  "label": "FE_Cookie-Charging",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "102e0126e808",
+   "view": "code"
+  }
+ },
+ "0x03F32C": {
+  "comment": "OVERRIDES `FE_SPC_HellCat` -- a typo for the `_SPCL_` prefix every other non-super handler in the cast carries. Confirmed a plain special, not a super: char-moves/felicia.lua 0x0A Hell Cat has no isEX. Reached from 0x03F1FE via INPUT_6324+K_Check.",
+  "label": "FE_SPCL_HellCat",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "102e0126802e",
+   "view": "code"
+  }
+ },
+ "0x03F43E": {
+  "comment": "A plain SPECIAL despite carrying no `_SPCL_` prefix: char-moves/felicia.lua 0x12 Toy Touch has no isEX. Reached from 0x03F228 via INPUT_22+P_Check.",
+  "label": "FE_ToyTouch",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "4a2e018a6600",
+   "view": "code"
+  }
+ },
  "0x04086C": {
   "comment": "PHYSICS-kind roll handler with SEVEN phases -- she rolls by hopping TWICE. Y velocity 0x49249, Y acceleration 0xFFFF58D1 (-0.6531), armed in phase 2 rather than phase 0. Her slide phase also DISCARDS the integrator's carry and re-tests the floor itself (move.w 0x3A(a6),d0 / cmp.w 0x14(a6),d0 / bcs): no Y-velocity condition and an INCLUSIVE floor, so her arc ends at 13 where the shared strict test would say 14. MEASURED 4x13, a 3-tick re-arm in 6, then 8x13.",
   "label": "Roll_Handler_Felicia",
@@ -1961,6 +2161,16 @@
    "view": "code"
   }
  },
+ "0x04173C": {
+  "comment": "Bishamon's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x08. 10 entries (2 super, 5 special), ends 0x0417E2 rts. Opens with a GUARD, so this label sits on the guard, not on a recogniser.",
+  "label": "BI_Handle_Special_Attempt",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "302e01220240",
+   "view": "code"
+  }
+ },
  "0x041800": {
   "comment": "LABEL UNCHANGED FROM GHIDRA -- override is set only to attach this comment. The clearest evidence in the image for what REVERSAL (+0x174) means: tst.b +0x174; if ZERO fall through to BI_KarameDama-Air_Attempt, if NON-ZERO call canPlayerDoGroundedSpecialMove and run the uppercut. A non-zero window is a PRECONDITION FOR ONE SPECIFIC SPECIAL COMING OUT, and at zero a different move is tried instead -- so +0x174 is a reversal-input window, NOT a general 'this player may act' flag. Agrees with community documentation the annotations do not derive from (Vampire_Savior_Esoterics, Reversals: a frame on which only a reversal comes out, walk/jump/throw unavailable until the frame after).",
   "label": "BI_SPCL_Kienzan-Uppercut",
@@ -1971,6 +2181,36 @@
    "view": "code"
   }
  },
+ "0x041878": {
+  "comment": "A plain SPECIAL despite carrying no `_SPCL_` prefix: char-moves/bishamon.lua 0x06 Air K.D. has no isEX. Reached from 0x0417A0 via INPUT_4123+P_Check.",
+  "label": "BI_KarameDama-Air",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "4a2e01496600",
+   "view": "code"
+  }
+ },
+ "0x04190E": {
+  "comment": "Reached from 0x041784 via INPUT_6324+P_Check. The `_EX_` label is right and char-moves/bishamon.lua 0x0C Oni Kubi is MISSING its isEX flag: this is a metered super. Oboro's twin OB_EX_KimenKudaki-Hand-Grab (0x0536B8) is reached by the same motion from 0x053522.",
+  "label": "BI_EX_OniKubi-HandGrab",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "72004eb90002",
+   "view": "code"
+  }
+ },
+ "0x04192A": {
+  "comment": "OVERRIDES `BI_Bricks`, which carried no `_EX_`/`_SPCL_` prefix and so read as unclassified. It is a SUPER, on two independent sources: char-moves/bishamon.lua 0x0E Bricks is flagged isEX, and Oboro's identical move is already labelled OB_EX_EnmaIshi-Bricks (0x0536D4). Reached from 0x041776 via INPUT_4123+K_Check -- the same motion Oboro's 0x053514 uses.",
+  "label": "BI_EX_EnmaIshi-Bricks",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "4a2d79be6700",
+   "view": "code"
+  }
+ },
  "0x042F2E": {
   "comment": "PHYSICS-kind roll handler: the roll is a ballistic HOP. Phase 0 loads Y velocity 0x49249 (+4.571) and Y acceleration 0xFFFFAC69 (-0.3265) and jumps to LANDED_STATE 4 via addq.b #4; phase 6 runs Physics_IntegrateAndGroundTest (0x0273E2) until it reports the floor. Simulating that integrator with these constants gives 28, and 28 is what a live per-tick capture measures -- the anchor for the physics kind.",
   "label": "Roll_Handler_Bishamon",
@@ -1978,6 +2218,96 @@
   "source": "phobos docs/wakeup-decoded.md #17",
   "verify": {
    "bytes": "102e0007323b",
+   "view": "code"
+  }
+ },
+ "0x044AD6": {
+  "comment": "Aulbath's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x09/0x19. 11 entries (5 super, 5 special), ends 0x044B6C bra.w 0x44b92. THIS LABEL IS NOT A DISPATCHER -- it names the block and sits on an ordinary recogniser, whose move is AU_EX_WaterJail (INPUT_623+P_Check -> 0x044D52). Reading the head as a dispatcher loses one move, and in most blocks that move is a SUPER.",
+  "label": "AU_Handle_Special_Attempt",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "49ee03404eb9",
+   "view": "code"
+  }
+ },
+ "0x044B6C": {
+  "comment": "OVERRIDES `Au_JumpOnStingRay_Attempt`, which is wrong twice over: this is a bare `bra.w 0x044B92`, not a recogniser, and no Sting Ray move is reached from it. It is the exit Aulbath's block falls into when the taunt at 0x044B62 does not match, and it TERMINATES the block -- his `rts` is at 0x044B90, past code the `bra` skips, so a decoder running to the first `rts` invents a twelfth entry out of the taunt handler body. AU_Taunt (0x044B70) branches back here on its own failure paths.",
+  "label": "AU_SpecialAttempt_Exit",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "600000244a2e",
+   "view": "code"
+  }
+ },
+ "0x044CA4": {
+  "comment": "Reached from 0x044B1C via INPUT_632+K_Check -- the KICKS version. This settles an open question recorded in char-moves/aulbath.lua 0x04: 'Wiki has TWO Aqua Spread entries (0x44CA4 Punch, 0x44CD8 Kicks) ... not confident which is which'. The ROM says the wiki's assignment is BACKWARDS -- 0x044CA4 is Kicks and 0x044CD8 is Punch. The `#1`/`#2` labels are therefore not an annotation artefact: they are two real supers with different motions, different tracker slots (0x320 / 0x328) and different handlers, collapsed onto one char-moves move id.",
+  "label": "AU_EX_AquaSpread",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "4a2d79be6700",
+   "view": "code"
+  }
+ },
+ "0x044CD8": {
+  "comment": "Reached from 0x044B2A via INPUT_632+P_Check -- the PUNCH version. See 0x044CA4: char-moves/aulbath.lua records the opposite assignment and is wrong. Distinct motion, distinct tracker slot (0x328) and distinct handler from AU_EX_AquaSpread, so these are two supers, not one duplicated.",
+  "label": "AU_EX_AquaSpread#2",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "4a2d79be6700",
+   "view": "code"
+  }
+ },
+ "0x046CB2": {
+  "comment": "Sasquatch's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x0A/0x1A. 11 entries (3 super, 8 special), ends 0x046D48 rts. THIS LABEL IS NOT A DISPATCHER -- it names the block and sits on an ordinary recogniser, whose move is SA_SPCL_BigSledge (INPUT_720+K_Check -> 0x046E32). Reading the head as a dispatcher loses one move, and in most blocks that move is a SUPER.",
+  "label": "SA_Handle_Special_Attempt",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "49ee03484eb9",
+   "view": "code"
+  }
+ },
+ "0x046E32": {
+  "comment": "[OPEN] -- the `_SPCL_` prefix is contradicted by two independent sources and this entry is NOT renamed on that basis alone. Reached from 0x046CB2 via INPUT_720+K_Check. A 720 is a super-throw motion, and exactly one other entry in the whole cast uses that check: Victor's 0x034462, whose handler is labelled VI_EX_720 (0x034612). char-moves/sasquatch.lua 0x0E Big Sledge is also flagged isEX. Sasquatch's 360 entry (0x046CC0) goes to SA_SPCL_BigSwing, so 360 = special throw and 720 = super throw here. If that holds this should be SA_EX_BigSledge.",
+  "label": "SA_SPCL_BigSledge",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "72014eb90002",
+   "view": "code"
+  }
+ },
+ "0x0481F0": {
+  "comment": "Hyper-Zabel's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x0B/0x1B. 1 entries (0 super, 0 special), ends 0x0481FE rts. THIS LABEL IS NOT A DISPATCHER -- it names the block and sits on an ordinary recogniser, whose move is H.ZA_Guarcan (INPUT_623+K_Check -> 0x048200). Reading the head as a dispatcher loses one move, and in most blocks that move is a SUPER.",
+  "label": "HZA_Handle_Special_Attempt",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "49ee03384eb9",
+   "view": "code"
+  }
+ },
+ "0x048200": {
+  "comment": "The ONLY move reachable from Hyper-Zabel's recogniser block. His block (0x0481F0) holds ONE entry and then `rts` -- decoded, not truncated. Every other character has 8..13. Hyper-Zabel (CHAR_ID 0x0B) has no specials and no supers on this path, only this guard cancel, reached via INPUT_623+K_Check. Note 0x0B is Hyper-Zabel mid-match and Random Select on the character-select screen.",
+  "label": "H.ZA_Guarcan",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "4a2e015867f8",
+   "view": "code"
+  }
+ },
+ "0x0491F8": {
+  "comment": "Q-Bee's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x0C/0x1C. 8 entries (2 super, 5 special), ends 0x049264 rts. THIS LABEL IS NOT A DISPATCHER -- it names the block and sits on an ordinary recogniser, whose move is QB_EX_QJ (INPUT_623+P_Check -> 0x049308). Reading the head as a dispatcher loses one move, and in most blocks that move is a SUPER.",
+  "label": "QB_Handle_Special_Attempt",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "49ee03204eb9",
    "view": "code"
   }
  },
@@ -1997,6 +2327,16 @@
   "source": "phobos docs/handoff-phases-and-reversal.md #3",
   "verify": {
    "bytes": "5a2e0174",
+   "view": "code"
+  }
+ },
+ "0x04B30E": {
+  "comment": "Lei-Lei's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x0D/0x1D. 8 entries (3 super, 4 special), ends 0x04B378 rts. THIS LABEL IS NOT A DISPATCHER -- it names the block and sits on an ordinary recogniser, whose move is LE_SPCL_Pendulum (INPUT_623+P_Check -> 0x04B3FA). Reading the head as a dispatcher loses one move, and in most blocks that move is a SUPER.",
+  "label": "LE_Handle_Special_Attempt",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "49ee03104eb9",
    "view": "code"
   }
  },
@@ -2020,6 +2360,26 @@
    "view": "code"
   }
  },
+ "0x04DCF6": {
+  "comment": "Lilith's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x0E/0x1E. 10 entries (3 super, 7 special), ends 0x04DD7E rts. THIS LABEL IS NOT A DISPATCHER -- it names the block and sits on an ordinary recogniser, whose move is LI_CommaEX_LuminousIllusion (INPUT_LP-LP-Towards-LK-HP_Attempt -> 0x04DD80). Reading the head as a dispatcher loses one move, and in most blocks that move is a SUPER.",
+  "label": "LI_Handle_Special_Attempt",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "49ee03484eb9",
+   "view": "code"
+  }
+ },
+ "0x050BD8": {
+  "comment": "Jedah's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x0F/0x1F. 8 entries (2 super, 6 special), ends 0x050C48 rts. THIS LABEL IS NOT A DISPATCHER -- it names the block and sits on an ordinary recogniser, whose move is JE_EX_Hand (INPUT_4123+K_Check -> 0x050CE8). Reading the head as a dispatcher loses one move, and in most blocks that move is a SUPER.",
+  "label": "JE_Handle_Special_Attempt",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "49ee03104eb9",
+   "view": "code"
+  }
+ },
  "0x05348E": {
   "comment": "jmp 0x041684 -- Oboro's pursuit handler is a one-instruction thunk into Bishamon's. Pairs with 0x053CC0, the same arrangement for the roll handler. This is why a table read that compares ADDRESSES concludes Oboro is independent while one that follows the jump concludes he aliases Bishamon: both are looking at something real.",
   "label": "Pursuit_Handler_Oboro_Thunk",
@@ -2027,6 +2387,46 @@
   "source": "phobos commit c9e5fab; disassembled 2026-08-02",
   "verify": {
    "bytes": "4ef900041684",
+   "view": "code"
+  }
+ },
+ "0x0534E8": {
+  "comment": "Oboro's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x18. 11 entries (3 super, 6 special), ends 0x05359C rts. Opens with a GUARD, so this label sits on the guard, not on a recogniser.",
+  "label": "OB_Handle_Special_Attempt",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "302e01220240",
+   "view": "code"
+  }
+ },
+ "0x053514": {
+  "comment": "Oboro's Enma Ishi (Bricks). Entry 1 of his block, fires the super OB_EX_EnmaIshi-Bricks (0x0536D4); `_Check` suffix, so missing from a `_Attempt` survey. Bishamon's twin move at 0x041776 IS labelled `_Attempt`.",
+  "label": "OB_Bricks_Check",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "49ee03404eb9",
+   "view": "code"
+  }
+ },
+ "0x0535D2": {
+  "comment": "A plain SPECIAL despite carrying no `_SPCL_` prefix. Reached from 0x05355A via INPUT_2369+P_Check -- the only entry in the cast that uses that check.",
+  "label": "OB_OniNaburi-TigerKnee",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "4eb9000290b2",
+   "view": "code"
+  }
+ },
+ "0x053680": {
+  "comment": "A plain SPECIAL despite carrying no `_SPCL_` prefix; also note `CommeNage` for `CommaNage`, the spelling Bishamon's twin (BI_SPCL_CommaNage 0x0418D6) uses. Reached from 0x053506 via INPUT_360+P_Check, the same motion as Bishamon's 0x041768.",
+  "label": "OB_CommeNage",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "102e0126802e",
    "view": "code"
   }
  },
@@ -2073,6 +2473,16 @@
   },
   "verify": {
    "bytes": "0002df040002",
+   "view": "data"
+  }
+ },
+ "0x0BD57A": {
+  "comment": "32 longword handler addresses indexed by CHAR_ID*4 -- the DISPATCHER for special-move input recognition, the counterpart of Roll_Handlers (0x0BD47A) and Pursuit_Handlers (0x0BD4FA). Entries 16..31 duplicate 0..15 except slot 24 (0x18), which is Oboro's own block at 0x0534E8 rather than a copy of Bishamon's. Each target is a per-character block of straight-line INPUT RECOGNISERS, one per move, ending in `rts` (or `bra` -- Aulbath 0x044B6C and Felicia 0x03F240). The canonical entry is 14 bytes: `lea.l 0xNNN(a6),a4` = that move's motion-tracker slot in the player struct, `jsr INPUT_<motion>_Check` (the run at 0x029DC2..0x029F42), `bne.w <handler>` = the move fires. A taunt entry has NO `lea` and is 10 bytes, so the stride is NOT fixed. 17 distinct blocks, 159 entries total. Slots are +0x300 upward, 8 bytes apart, allocated per move.",
+  "label": "Special_Attempt_Handlers",
+  "override": true,
+  "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
+  "verify": {
+   "bytes": "0002df840002ff44",
    "view": "data"
   }
  },

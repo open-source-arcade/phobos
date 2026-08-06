@@ -31,8 +31,12 @@ return {
      notes = "0x36A18." },
     {value = 0x0A, name = "Hell Dunk",              conditions = {self_airborne = false}, isReversalMove = true  , isEX = true,
      notes = "0x36A34." },
-    {value = 0x0C, name = "Hell Gate",              conditions = {self_airborne = false}, isReversalMove = true,
-     notes = "0x36A50." },
+    {value = 0x0C, name = "Hell Gate",              conditions = {self_airborne = false}, isReversalMove = true  , isEX = true,
+     notes = "0x36A50. isEX ADDED 2026-08-06: the handler's own Ghidra label " ..
+             "is ZA_EX_HellGate. Its recogniser is 0x0368D4, one of the two " ..
+             "Zabel entries suffixed `_Check` rather than `_Attempt` and so " ..
+             "missing from every label survey of that block. Found by " ..
+             "tools/attempt_tables_from_rom.py --check." },
     {value = 0x0E, name = "Pursuit",                conditions = {}, isReversalMove = false },
     {value = 0x10, name = "Guard Cancel",           conditions = {self_blocking = true}, isReversalMove = true,
      notes = "0x36A6E (wiki: 'Death Phrase - Guard Cancel'). Annotation at " ..
