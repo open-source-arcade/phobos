@@ -153,6 +153,18 @@ true_addr = _gr.true_addr
 # ---------------------------------------------------------------------------
 _TABLE_RE = re.compile(r"^MemoryMap\.(\w+)\s*=\s*\{", re.M)
 _ENTRY_RE = re.compile(r"^\s*(\w+)\s*=\s*(0x[0-9A-Fa-f]+)\s*,?\s*(?:--\s*(.*))?$")
+# A comment-only line. Group 1 is everything before `--`, so its LENGTH is the
+# column the `--` sits in -- which is what separates a continuation of the
+# previous entry's trailing comment (same column) from a new block comment
+# introducing the next entry (shallower column).
+_COMMENT_RE = re.compile(r"^([^\S\n]*)--(?:[^\S\n](.*))?$")
+# `NAME = { key = {0x..., ...}, key = {...} },` -- an entry whose value is a
+# table of tables rather than a hex literal. ProximityDispatch is the only one
+# in memory-map.lua today, and it was invisible to every consumer until this
+# existed: the near/far dispatch for 13 characters parsed to nothing at all.
+_GROUP_ENTRY_RE = re.compile(r"^\s*(\w+)\s*=\s*\{(.*)\}\s*,?\s*(?:--\s*(.*))?$")
+_GROUP_LIST_RE = re.compile(r"(\w+)\s*=\s*\{([^}]*)\}")
+_HEX_RE = re.compile(r"0x[0-9A-Fa-f]+")
 
 
 @dataclass
@@ -168,6 +180,45 @@ class Field:
     # lost the original width/leading zeros, and reformatting it can silently
     # change what a byte-for-byte mirror is supposed to preserve.
     raw: str = ""
+    # The BLOCK comment sitting immediately above this entry, joined into one
+    # paragraph. Most of memory-map.lua's decoded content is here rather than
+    # in `comment`: the trailing `-- ...` is a label, the block above it is the
+    # state machine. Dropping it is how 33 of 245 fields reached the published
+    # site with an empty meaning column while their source had paragraphs.
+    note: str = ""
+
+
+@dataclass
+class Group:
+    """One entry of a table-of-tables section (see _GROUP_ENTRY_RE)."""
+    name: str
+    lists: dict[str, list[str]]   # key -> the hex literals AS WRITTEN
+    comment: str = ""
+    note: str = ""
+    table: str = ""
+
+
+def _join_comment_block(lines: list[str]) -> str:
+    """A run of comment bodies -> one paragraph.
+
+    Blank comment lines (a bare `--`) are paragraph breaks and become a blank
+    line; everything else is soft-wrapped source text and is rejoined with a
+    space so the consumer can wrap it itself.
+    """
+    out: list[str] = []
+    para: list[str] = []
+    for ln in lines:
+        # `-- ------------------` rules are section dividers, not prose.
+        if ln.strip() and not ln.strip().strip("-=~"):
+            continue
+        if ln.strip():
+            para.append(ln.strip())
+        elif para:
+            out.append(" ".join(para))
+            para = []
+    if para:
+        out.append(" ".join(para))
+    return "\n\n".join(out).strip()
 
 
 class MemoryMap:
@@ -199,6 +250,11 @@ class MemoryMap:
         self.path = path
         text = path.read_text()
         self.tables: dict[str, dict[str, Field]] = {}
+        # Section-level prose: the comment block above `MemoryMap.X = {`.
+        self.table_notes: dict[str, str] = {}
+        # Table-of-tables sections (ProximityDispatch), which have no hex value
+        # of their own and so are not representable as Fields.
+        self.groups: dict[str, dict[str, Group]] = {}
         self.P1_BASE = self._scalar(text, "P1_BASE", 0xFF8400)
         self.P2_BASE = self._scalar(text, "P2_BASE", 0xFF8800)
         self.SYSTEM_BASE = self._scalar(text, "SYSTEM_BASE", 0xFF8000)
@@ -219,22 +275,88 @@ class MemoryMap:
         for m in _TABLE_RE.finditer(text):
             starts[text[: m.start()].count("\n")] = m.group(1)
         current = None
+        pending: list[str] = []      # comment block accumulating for the NEXT entry
+        last: Field | Group | None = None   # entry a continuation line belongs to
+        cont_col: int | None = None  # column of that entry's trailing `--`
+        buf: list[str] = []          # partial multi-line group entry
+        depth = 0
+        # A block comment introduces the whole CONTIGUOUS RUN of entries under
+        # it, not only the first -- `-- Written together (both 0x01 ...)` above
+        # INPUT_LOCK_1 documents INPUT_LOCK_2 just as much. The run ends at the
+        # next comment block, a blank line, or the end of the table.
+        run_note = ""
+
         for i, line in enumerate(lines):
             if i in starts:
                 current = starts[i]
                 self.tables.setdefault(current, {})
+                if pending:
+                    self.table_notes[current] = _join_comment_block(pending)
+                pending, last, cont_col, buf, depth = [], None, None, [], 0
+                run_note = ""
+                continue
+            if line.strip().startswith("}") and not buf:
+                current, last, cont_col = None, None, None
+                pending, run_note = [], ""
+                continue
+
+            cm = _COMMENT_RE.match(line)
+            if cm and not buf:
+                body = cm.group(2) or ""
+                # Same column as the previous entry's own `--` => this is that
+                # comment wrapping onto a second line, not a new block.
+                if last is not None and cont_col is not None and len(cm.group(1)) == cont_col:
+                    last.comment = (last.comment + " " + body.strip()).strip()
+                else:
+                    pending.append(body)
+                continue
+            if not line.strip() and not buf:
+                # A blank line ends continuation mode but does NOT discard a
+                # block comment: `-- prose\n\n  FIELD = 0x..` still documents
+                # the field. This is also how a section's own block comment
+                # survives the gap before `MemoryMap.X = {`.
+                last, cont_col, run_note = None, None, ""
                 continue
             if current is None:
+                pending, last, cont_col, run_note = [], None, None, ""
                 continue
-            if line.strip().startswith("}"):
-                current = None
-                continue
-            em = _ENTRY_RE.match(line)
+
+            em = _ENTRY_RE.match(line) if not buf else None
             if em:
                 name, val, comment = em.group(1), em.group(2), (em.group(3) or "")
-                self.tables[current][name] = Field(
-                    name=name, value=int(val, 16), comment=comment.strip(),
-                    table=current, raw=val)
+                if pending:
+                    run_note = _join_comment_block(pending)
+                f = Field(name=name, value=int(val, 16), comment=comment.strip(),
+                          table=current, raw=val, note=run_note)
+                self.tables[current][name] = f
+                pending, last = [], f
+                cont_col = line.index("--") if "--" in line else None
+                continue
+
+            # Table-of-tables entry, possibly spanning several lines.
+            if buf or re.match(r"^\s*\w+\s*=\s*\{", line):
+                buf.append(line)
+                depth += line.count("{") - line.count("}")
+                if depth > 0:
+                    continue
+                joined = " ".join(s.strip() for s in buf)
+                buf, depth = [], 0
+                gm = _GROUP_ENTRY_RE.match(joined)
+                if gm:
+                    lists = {k: _HEX_RE.findall(v)
+                             for k, v in _GROUP_LIST_RE.findall(gm.group(2))}
+                    if pending:
+                        run_note = _join_comment_block(pending)
+                    g = Group(name=gm.group(1), lists=lists,
+                              comment=(gm.group(3) or "").strip(),
+                              note=run_note, table=current)
+                    self.groups.setdefault(current, {})[g.name] = g
+                    pending, last = [], g
+                    cont_col = None
+                continue
+
+            # Anything else (a non-entry line) ends every accumulator.
+            pending, last, cont_col, run_note = [], None, None, ""
 
     def table_evidence(self, table: str) -> int:
         return self.TABLE_EVIDENCE.get(table, self.DEFAULT_TABLE_EVIDENCE)

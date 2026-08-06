@@ -91,6 +91,109 @@ python3 tools/check_all.py          # must be 5/5
   directory named like a mirror") and nothing acted on it. Recovering this
   content is real, unscheduled work — it is not a "remember not to do that
   again" item.
+
+  **Re-derived 2026-08-06, and three of the four framing claims above are
+  wrong.** Keeping the original text because the correction is only legible
+  against it. Run the command as written and count:
+
+  1. **It is twelve commits of original RE, not nine.** The `-le 1` command
+     returns thirteen; twelve are original work and one (`6b0c8ce`) is a
+     regeneration of the scraped mirror. The three the list above misses are
+     the oldest and are *not* the least substantial: `e5ff764` (the animation
+     table named, and the whole sprite pipeline — 184 lines), `3d7620c` (`0x164`
+     corrected from a countdown to an ascending index, `0x0182D8` named, the
+     `attacker_base+0x8C` record layout) and `b5c8e14` (the `+0x1C`
+     recovery-constant **retraction**). A list assembled by eye stopped at the
+     newest nine.
+  2. **The content is not lost. It was never absent from phobos.** Every claim
+     in those twelve commits was checked against this repo: the move record and
+     its `[DISPROVED]` `+0x1C` are `memory-map.lua`'s `MoveRecord`, near/far is
+     `ProximityDispatch`, the jump table and the Y-position sign convention are
+     block comments on `Player`, prejump is `scripts/state/prejump.lua` plus
+     `docs/character-move-data.md`, the animation tables are
+     `docs/animation-pipeline-decoded.md`. **The strandedness was a publication
+     defect, not a knowledge loss** — see the next section.
+  3. **No wrong claim was ever reachable.** The retracted originals were
+     published into `vsav-wiki-clean/` too, and grep for them across
+     `index.html`, `data/*.json` and `site/out/*.html` returns zero — the same
+     zero the retraction returns. A correction sitting in a dead end beside its
+     own original is much less dangerous than a correction sitting in a dead end
+     beside a live original, and that is what this actually is. The severity was
+     overstated; the debt is real.
+
+  The one thing in those twelve with no counterpart anywhere in phobos is
+  `d6274c3`'s **`Vampire_Savior_Hitboxes_Explained.md`** — 436 lines of
+  plain-language explanation of the same facts, written for a player rather
+  than for someone auditing an address. Its numbers were spot-checked from the
+  ROM 2026-08-06 and hold (near `5MP` 11 / far 10, near `5HP` 14 / far 13;
+  Demitri 83 slots, Bishamon 104). It is the only genuine content recovery left
+  here, and it is a *page*, not a field: it lands as a 7th generated page in
+  `vsav-knowledge/site/pages.toml` + `site/templates/pages/`, not in
+  `memory-map.lua`.
+
+### The generator threw away ~70% of the map, and the renderers threw away the rest
+
+Fixed 2026-08-06. Two independent losses sat between `memory-map.lua` and a
+reader, and each one alone is enough to explain "grep the built page finds
+nothing":
+
+- **`gen_memory_map.py` carried only the trailing `-- comment`.** In
+  `memory-map.lua` the trailing comment is a label (`-- word`, `-- byte, the
+  0x0247FA dispatch`) and the **block comment above the entry** is the decoded
+  content. Measured 2026-08-06: 251 entries, **88 with an empty trailing
+  comment** and **167 carrying a block comment that reached no reader**.
+  `tools/m68k_symbols.py` now captures the block above each entry
+  (`Field.note`), the block above each `MemoryMap.X = {` (`table_notes`), and
+  comment lines that wrap onto a second line at the same column as the entry's
+  own `--`, which were also being dropped mid-sentence.
+- **Both renderers hardcoded a seven-name section whitelist** — `Player`,
+  `System`, `Match`, `PlayerAbsolute`, `CharSelect`, `Unconfirmed`,
+  `ExecHooks`. `MoveRecord`, `AnimLoaders`, `AnimTableDirectories`,
+  `CharDirectories`, `Projectile`, `TestMenu` and the rest were exported by the
+  generator into `data/memory-map.json` and then discarded by
+  `index.html`'s `genMemoryMap()` and `site/templates/pages/memory-map.html.j2`.
+  **This is the whole reason a grep of the built page for the `+0x1C`
+  retraction returned nothing while the JSON beside it contained it.** Both now
+  iterate the JSON's own section order.
+- **`ProximityDispatch` matched no parser at all.** Its entries are tables
+  (`DE = { sites = {...}, tables = {...} }`), not `NAME = 0xHEX`, so the near/far
+  dispatch for 13 characters exported as nothing. `MemoryMap.groups` parses that
+  shape now and the JSON carries a `groups` key. `VideoHardware.SPRITE_OFFSET`
+  is nested for the opposite reason — its values are sprite shifts, not
+  addresses — so only entries holding nested lists of hex literals are emitted,
+  and that invariant survives.
+
+The standing check, which is now the 6th line of `check_all.py`:
+
+```bash
+cd ~/dev/anita/vsav-knowledge
+python3 tools/gen_memory_map.py --audit
+```
+
+It reports every piece of comment text `memory-map.lua` attaches to an entry
+that does **not** appear in `data/memory-map.json`, and exits nonzero if there
+is one. Made to fail once, as gate 5 requires: blanking the `note` key in
+`build()` makes it report 121 losses instead of passing.
+
+Before / after on the published JSON. The "before" column is the committed
+`data/memory-map.json` as of 2026-08-05; the "after" column also picks up
+sections phobos had gained since that regeneration (`TestMenu`, `Hud`,
+`HudPlayer`, `VideoStaged`), which is why the field total rises by more than
+the fix alone accounts for. Zero fields were removed — the deletion-heavy diff
+the generator's docstring warns about did not occur.
+
+| | before | after |
+|---|---|---|
+| fields published | 198 | 251 |
+| fields carrying any text | 146 | 213 |
+| fields carrying **no** text | 52 | 38 |
+| previously-empty fields that gained text | — | **33 of 52** |
+| pre-existing fields that gained block-comment text | — | **144** |
+| table-valued entries (`ProximityDispatch`) | 0 | 14 |
+| section-level notes | 0 | 20 |
+
+The 38 that still carry none are entries whose only context in the source is
+their section's own block comment, which now publishes above the table.
 - **2026-08-02 — named the TiddlyWiki as the source of truth.** It is not, for
   engine work. Measured before correcting it: a full-text search of all 74
   tiddlers for `Ground-Roll`, `Throw-Tech`, `0xFF84`, `Get-Hit`, `Hitbox`,
