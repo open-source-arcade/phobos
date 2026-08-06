@@ -65,6 +65,77 @@
     VSAV_ROLL_CHAR=morrigan VSAV_WAKEUP_MODE=roll lemalta test --alongside \
       --lua scripts/probes/wakeup/verify_actionable_total.lua \
       --log actionable_total-morrigan-roll.log --marker TOTAL_DONE --timeout 300
+
+  `--log` MUST CARRY BOTH THE CHARACTER AND THE MODE, because `Dev.begin` builds
+  it as `("actionable_total-%s-%s.log"):format(slug, mode)`. Until 2026-08-06
+  `tools/probe_headers.py` could not compare a `("..."):format(...)` log against
+  the header at all, so this line was never audited; it does agree, but change
+  both env vars and the `--log` together or lemalta polls a file nothing writes.
+
+  EXPECT: `SUMMARY: 11 passed, 0 failed` on a ROLL run, `10 passed, 0 failed` on
+  a get-up run -- the get-up has one fewer because C is nil at t0 and the two
+  projection checks are replaced by one "may withhold" check.
+
+  The verdict lines to read, not the count:
+
+    A end-to-end (tick clock) == B sum of phases == C model projection at t0
+
+  All three equal, and the per-tick sweep reporting `0 wrong`, is the pass. The
+  down-time branch must reach the same moment: `+0 tick(s)` convention gap.
+
+  [MEASURED 2026-08-03] four runs, logs beside this file:
+
+    char      mode    phases (LANDED_STATE x ticks)             A=B=C  per-tick
+    morrigan  roll    0x1 -> 4x1 -> 6x24 -> 2x21 -> 0x1            48   45, 0 wrong
+    zabel     roll    0x1 -> 4x1 -> 6x20 -> 2x16 -> 0x1            39   36, 0 wrong
+    bulleta   roll    0x1 -> 2x1 -> 4x24 -> 6x5  -> 0x1            32   29, 0 wrong
+    morrigan  getup   0x1 -> 2x26 -> 0x1                           28   26, 0 wrong
+                                                    (getup: C = nil at t0)
+
+  and the down-time branch, landing -> end of the downed machine, agreeing to
+  the tick with `finish - landing` in every one: morrigan roll 54, zabel roll 45,
+  bulleta roll 38, morrigan getup 35.
+
+  FAIL LOOKS LIKE: `A != B`, which means a tick inside the machine belongs to no
+  LANDED_STATE run and the recording has a hole -- that is a defect in the
+  instrument, not a finding about the game. `C < A` is the projection short
+  again, and the log prints by how much; `C > A` has never happened and would be
+  the dangerous direction, because a projection that over-states tells a player
+  they are free when they are not. A nonzero `down-time vs in-machine
+  convention` means the panel's countdown jumps a tick as the player crosses out
+  of the down time, for no reason they can see.
+
+  THE PHASE TABLE ABOVE IS THE SAME DECOMPOSITION THE PROSE ABOVE STATES
+  (`wait 1 + wait 1 + slide 24 + recovery 21 + trailing 1 = 48`), measured, not
+  fitted. Note also that `landing -> end of downed machine = 54` for morrigan
+  roll is NOT 55: verify_roll_timeline's 36/55/56 are frame-clock figures and
+  its own header now retracts them. Quote the tick-clock numbers.
+
+  FOUR STALE LOGS SIT BESIDE THIS FILE AND READ AS FAILURES. `actionable_total-
+  morriganroll-.log`, `-morrigangetup-.log`, `-zabelroll-.log` and
+  `-zabelgetup-.log` all carry a MALFORMED slug -- the character and mode ran
+  together with a trailing hyphen -- from an older naming scheme that fed the
+  whole string to the savestate resolver, which then looked for
+  `vsavj_p1_morrigan roll.fs`. Every one of them reads
+  `SUMMARY: 0 passed, 2 failed / PRECONDITIONS FAILED`, and they are dated the
+  same day as the correct runs above. They are records of an ABORT at frame 0,
+  not of a result. Judge only the four well-formed `<char>-<mode>` names.
+
+  ITS EARLY-ABORT BRANCHES ARE BROKEN, AND THAT IS A CODE DEFECT, NOT A HEADER
+  ONE. `[MEASURED 2026-08-06]` Four of this file's `if not X then ... end`
+  guards -- the observable-rollout check, the ROM-decode check, the `t0` check
+  and the `finish` check -- each contain a verbatim copy of the "EVERY TICK"
+  block that belongs only at the end of the file. Those copies read `t0`,
+  `finish` and `landing`, which at that point are undefined globals, so any run
+  that trips a precondition raises `'for' initial value must be a number`
+  instead of logging the named failure and exiting. `luac -p` passes; the file
+  is syntactically fine and semantically wrong. It came in with commit 9d59e7a
+  as a replace-all that matched five sites and should have matched one. Only the
+  copy at the END of the file (after `local A/B/C`) is reachable in a healthy
+  run, which is why every committed log looks clean. Fix by deleting the four
+  duplicated blocks and restoring each guard to
+  `Dev.check(...); Dev.finish(run); return`. Left alone here deliberately: this
+  pass changes headers only.
 ]]
 local Dev         = require 'scripts.dev.harness'
 local MemoryMap   = require 'scripts.state.memory-map'

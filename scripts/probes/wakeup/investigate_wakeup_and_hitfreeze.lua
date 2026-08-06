@@ -33,6 +33,51 @@
       --lua scripts/probes/wakeup/investigate_wakeup_and_hitfreeze.lua \
       --log investigate_wakeup_and_hitfreeze.log \
       --marker WAKEUP_HITFREEZE_DONE --timeout 200
+
+  EXPECT: `SUMMARY: 2 passed, 0 failed`, and BOTH ASSERTIONS ARE ABOUT THE RIG,
+  not about either question:
+
+    * `both scenarios ran` -- the block scenario and the knockdown scenario
+    * `hitfreeze was actually observed (Q2 is answerable)` -- the non-vacuity
+      gate. With zero frozen ticks the Q2 verdict is computed over an empty
+      sample and reads exactly like a clean answer
+
+  THE ANSWERS ARE LOG LINES, AND THEY ARE THE ONLY PLACE THEY EXIST. Neither
+  question is asserted, because either result is legitimate and this is an
+  `investigate_` probe. Judge these:
+
+    Q1  #   +0x140 during '<scenario>': <values seen>
+        A GUARDING FLAG predicts non-zero during the BLOCK scenario and 0 in
+        the knockdown one. A WAKEUP TIMER predicts 0x30 (48) counting DOWN in
+        the knockdown scenario and 0 while blocking. Anything else kills both
+        committed names -- and the probe already prints the sentence for the
+        third outcome: "A byte that holds a small CONSTANT and never counts
+        down is neither a 48-tick wakeup timer nor a plain guarding boolean."
+        One of those two names is steering dummy behaviour, so whichever dies
+        has to be corrected in memory-map.lua in the same change.
+
+    Q2  #   blockstun DID tick during hitfreeze (N of M frozen ticks)
+        or
+        #   blockstun did NOT tick during hitfreeze (0 of M frozen ticks)
+        DID is what the ROM ladder reading predicts (0x158 decremented at
+        0x022492, BEFORE the hitfreeze gate at 0x0224C4), and it means the
+        moves panel overstates time-to-actionable by roughly the hitfreeze
+        duration on every hit. NOT means the panel's consecutive segments are
+        right and the ladder reading does not tell the whole story.
+
+  Whether the knockdown landed is reported and deliberately not asserted, so a
+  run that failed to knock down is visible rather than silent -- read that line
+  before believing a Q1 answer drawn from the knockdown scenario.
+
+  FAIL LOOKS LIKE: `hitfreeze was actually observed` failing -- P2's attack
+  never connected, and the Q2 verdict is being computed over nothing. `both
+  scenarios ran` failing means one scenario aborted and the two situations Q1
+  needs to compare are not both present, so Q1 cannot be answered at all.
+
+  `[OPEN]` -- NO LOG SITS BESIDE THIS PROBE
+  (`investigate_wakeup_and_hitfreeze.log` does not exist here). The ROM reading
+  behind Q2 is `[ROM]` (tools/m68k_english.py 0x02246E); the live answer to
+  either question has never been recorded.
 ]]
 
 local Dev = require 'scripts.dev.harness'

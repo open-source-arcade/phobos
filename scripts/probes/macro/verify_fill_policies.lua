@@ -23,6 +23,44 @@
 
     lemalta test --alongside --lua scripts/probes/macro/verify_fill_policies.lua \
       --log fill_policies.log --marker FILL_DONE --timeout 250
+
+  EXPECT: `SUMMARY: 12 passed, 0 failed`. The one line that is the argument:
+
+    # ok   refilling an open region from the take's OWN rows reproduces the
+    #      closed replay exactly (0 frame(s) differ)
+
+  Zero differing frames THERE is the pass. Everywhere else zero is a failure --
+  the empty, other-policy, live-human and live-vs-neutral comparisons must all
+  report a nonzero difference, or the region never opened and "0 differ" is
+  measuring nothing. This probe is the clearest case in the tree of a number
+  meaning opposite things on adjacent lines; read the sentence, not the digit.
+
+  [MEASURED 2026-08-03] `scripts/probes/macro/fill_policies.log`, Zabel on P1
+  against Morrigan, one take of 41 rows, region rows 10..24 opened for P1:
+
+    rows with P1 LP held                                    15
+    open + refill from the take's own rows                   0 differing   PASS
+    ISOLATION: raw joypad.set, same shape as the recording    0 differing
+    open + nobody pressing                                  30 differing
+    open + a policy pressing HP instead of LP               30 differing
+    open + a human holding HP, policy = live                30 differing
+    open + a human holding HP, policy = neutral             30 differing
+      neutral vs nobody-pressing-at-all                      0 differing
+    live vs neutral, head to head                           30 differing
+    after re-closing                                         0 differing
+
+  The re-close at 0 is the determinism control and it is what makes the 30s
+  attributable to the policies rather than to replay drift. `neutral vs
+  nobody-pressing-at-all == 0` is what proves NEUTRAL actually suppresses the
+  human rather than merely changing the outcome.
+
+  FAIL LOOKS LIKE: the refill comparison nonzero -- Lua input is not reaching
+  the game through the open seam, and the log's ISOLATION line then says whether
+  the fault is in the input path or in the policy module (a raw `joypad.set`
+  that reproduces the baseline localises it to the policy). `the range opened
+  something (0)` makes every line under it vacuous. And `after re-closing`
+  nonzero invalidates the entire run, because then two replays of the same
+  closed take differ and no comparison in the file means anything.
 ]]
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

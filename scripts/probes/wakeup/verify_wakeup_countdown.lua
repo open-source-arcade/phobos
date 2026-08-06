@@ -29,6 +29,48 @@
     VSAV_ROLL_CHAR=bulleta lemalta test --alongside \
       --lua scripts/probes/wakeup/verify_wakeup_countdown.lua \
       --log wakeup_countdown-bulleta-roll.log --marker COUNTDOWN_DONE --timeout 300
+
+  `--log` CARRIES THE MODE AS WELL AS THE CHARACTER, for the reason stated in
+  the Dev.begin comment below. Set VSAV_WAKEUP_MODE=getup and it becomes
+  `wakeup_countdown-bulleta-getup.log`. Until 2026-08-06 `probe_headers.py`
+  skipped the `("..."):format(...)` log form entirely and could not have caught
+  a mismatch here.
+
+  EXPECT: `SUMMARY: 9 passed, 0 failed` for a ROLL run (two derivable phases,
+  slide and recovery, each contributing an exactness check and a monotonicity
+  check), and `7 passed, 0 failed` for a GET-UP run (one phase, so two fewer).
+
+  The two lines that carry the verdict, and neither is the count:
+
+    # state 6 (slide, derivable): N tick(s), 0 wrong
+    # TOTAL: N tick(s) across P phase(s), 0 wrong
+
+  `0 wrong` is the claim. Anything else is the model disagreeing with
+  `last_tick_of_phase - i + 1`, which is arithmetic on the recording rather than
+  a second model, so a disagreement is the model's.
+
+  [MEASURED 2026-08-02/03] logs beside this file:
+
+    bulleta roll    2 phases   29 ticks   0 wrong     9 passed, 0 failed
+    zabel   roll    2 phases   36 ticks   0 wrong     9 passed, 0 failed
+      (slide  LANDED_STATE 6, rows 111..130, 20 ticks
+       recov  LANDED_STATE 2, rows 131..146, 16 ticks)
+    jedah   roll    2 phases   37 ticks   0 wrong     9 passed, 0 failed
+    qbee    roll    2 phases   40 ticks   0 wrong     9 passed, 0 failed
+    qbee    getup   1 phase    15 ticks   0 wrong     7 passed, 0 failed
+    felicia getup   1 phase    10 ticks   0 wrong     7 passed, 0 failed
+
+  343 ticks across fifteen characters at 0 wrong is the figure
+  `verify_actionable_total.lua` opens by citing; these six logs are part of it.
+
+  FAIL LOOKS LIKE: a nonzero `wrong` count with a `first disagreement` line
+  naming the row -- read that row's LANDED_STATE, because a constant offset
+  across a whole phase is a boundary convention while a single bad tick at the
+  phase edge is an exit-tick problem. `N phase(s) checked, expected at least M`
+  failing means the run never entered the phase the ROM predicts, so nothing was
+  measured; and `mode '<x>' and ROLL_DIRECTION agree` failing means the run
+  measured the other branch entirely -- a get-up recorded under a roll's
+  filename looks perfectly consistent and is the wrong machine.
 ]]
 local Dev         = require 'scripts.dev.harness'
 local MemoryMap   = require 'scripts.state.memory-map'

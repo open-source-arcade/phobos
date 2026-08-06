@@ -28,11 +28,54 @@
 
     VSAV_ROLL_CHAR=morrigan lemalta test --alongside \
       --lua scripts/probes/wakeup/record_wakeup_detail.lua \
-      --log wakeup_detail-morrigan.log --marker DETAIL_DONE --timeout 250
+      --log wakeup_detail-morrigan-roll-p1.log --marker DETAIL_DONE --timeout 250
 
   Then render it:
 
-    python3 tools/timeline.py scripts/probes/wakeup/wakeup_detail-morrigan.ndjson
+    python3 tools/timeline.py \
+      scripts/probes/wakeup/wakeup_detail-morrigan-roll-p1.ndjson
+
+  THE LOG NAME CARRIES THREE FIELDS, NOT ONE. `Dev.begin` builds it as
+  `("wakeup_detail-%s-%s-%s.log"):format(slug, mode, VSAV_DOWNED or "p1")`, so
+  the default run writes `wakeup_detail-morrigan-roll-p1.log`. This header said
+  `--log wakeup_detail-morrigan.log` until 2026-08-06, which is a file nothing
+  writes: lemalta would have polled it, timed out, and reported a HANG on a run
+  that finished. `tools/probe_headers.py` could not see the disagreement -- its
+  `log =` parser handles a literal and a `..` concatenation but not the
+  `("..."):format(...)` form -- so change `--log` by hand whenever you change
+  VSAV_ROLL_CHAR, VSAV_WAKEUP_MODE or VSAV_DOWNED.
+
+  EXPECT: `SUMMARY: 7 passed, 0 failed`. The checks, in order:
+
+    * the downed player is the one named (P1 unless VSAV_DOWNED says otherwise)
+    * the rollout restored the machine
+    * `the recording covers the exchange (N ticks)`, N > 100 -- the non-vacuity
+      gate. A short recording is what a knockdown that never happened looks
+      like, and every column check below it would pass on 3 rows
+    * `the unwrapped clock advances by exactly one every tick (0 bad)` -- this
+      is what tick_abs exists for; the raw counter is a BYTE and wraps every 256
+    * `every column that describes the knockdown MOVES ... (frozen: none)` --
+      the zero check. A newly added column read at a wrong offset reads as a
+      column of zeros, which looks exactly like a quiet byte
+    * `+0x020..0x023 is one longword and 3 of its four bytes move`
+    * `the model produced lanes to draw`
+
+  [MEASURED 2026-08-03] `scripts/probes/wakeup/wakeup_detail-morrigan-roll-p1.log`
+  -- Morrigan rolling, P1 downed, 190 ticks recorded, 380 stream records:
+
+    status2 4 distinct   cue 2   x_vel 37   x_acc 2   red 2   white 2
+    in_held 3   in_pressed 3   in_released 2
+    anim_b2, invuln, pushback  held constant (named and excluded, not frozen)
+    anim_t 33 / anim_new 5 / anim_b2 1 / cue 2 distinct across the longword
+    model: 117 tick(s) with a claim, 117 with lanes
+    ticks the game computed but never drew: 0 of 190   (speed is pinned to 0)
+
+  FAIL LOOKS LIKE: a name in the `frozen:` list -- that column is being read at
+  the wrong offset, and it is the whole reason this check exists. `x_vel` with 1
+  distinct value means the roll SLIDE was not captured and the take is a get-up
+  under a roll's filename. A nonzero `ticks the game computed but never drew`
+  means `game_speed` was not pinned to 0 and every duration in the stream is on
+  the frame clock, not the tick clock.
 ]]
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

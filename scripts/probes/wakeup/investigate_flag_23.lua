@@ -25,7 +25,50 @@
 
     VSAV_ROLL_CHAR=victor lemalta test --alongside \
       --lua scripts/probes/wakeup/investigate_flag_23.lua \
-      --log flag23-victor.log --marker FLAG23_DONE --timeout 300
+      --log flag23-victor-getup.log --marker FLAG23_DONE --timeout 300
+
+  THE LOG NAME CARRIES THE MODE AS WELL AS THE CHARACTER. `Dev.begin` builds it
+  as `("flag23-%s-%s.log"):format(slug, mode)`, and `mode` defaults to `getup`,
+  so the file is `flag23-victor-getup.log` -- NOT `flag23-victor.log`, which is
+  what this header said until 2026-08-06. lemalta polls whatever `--log` names,
+  so the old line watched a file nothing writes, and would have timed out and
+  reported a HANG on a run that finished. `tools/probe_headers.py` did not catch
+  it: its `log =` parser handles a literal and a `..` concatenation but not the
+  `("..."):format(...)` form this probe uses, so the whole comparison was
+  skipped. Set VSAV_WAKEUP_MODE=roll and the log becomes `flag23-victor-roll.log`
+  -- change `--log` to match or the run "hangs".
+
+  EXPECT: `SUMMARY: 3 passed, 0 failed`.
+
+    * the rollout restored the machine
+    * `+0x23 was written during the run (N)` -- the non-vacuity check. 0 means
+      registerwrite never fired and every table below it is empty, which is
+      indistinguishable from "the byte is not written" if you only read the
+      counts.
+    * `+0x23 is written while downed (N)` -- writes inside MOVE_SUBSTATE 10, the
+      ones the waiting phase could be waiting on. This is the one that answers
+      the question; a run with writes but none while downed would mean +0x23 is
+      touched by something else entirely and the get-up wait is on a different
+      cue.
+
+  [MEASURED 2026-08-02] `scripts/probes/wakeup/flag23-victor-getup.log`, Victor
+  on P1 against Morrigan, mode=getup, get-up in LANDED_STATE 6, anim-driven:
+
+    31 writes in the run, ALL from ONE PC: 0x027EF0
+    9 of them inside MOVE_SUBSTATE 10, at ticks 205,206,211,214,220,225,229,
+      230,232 -- values 0x1000000, 0x5000000, 0x3000000, 0x6000000, 0x5000000,
+      0x4000000, 0x1000000, 0x2000000, 0x1400000, every one with landed=6 and
+      a fresh anim pointer stepping 0x158FAC -> 0x159054 in 0x18 strides
+    31 downed tick(s) recorded
+
+  So it is written once per ANIMATION FRAME by a single writer, not counted down
+  -- which is why the five characters that wait on it cannot be given a timer
+  countdown. FAIL LOOKS LIKE: more than one PC in the `writers, by PC` block
+  (the byte is shared and the get-up's cue is only some of those writes); or the
+  values forming a descending run, which would make it a counter after all and
+  contradict the reading above. A different character will report a different
+  writer PC -- the static scan found the writers in per-character move code, so
+  0x027EF0 is Victor's, not a shared engine address.
 ]]
 local Dev         = require 'scripts.dev.harness'
 local MemoryMap   = require 'scripts.state.memory-map'

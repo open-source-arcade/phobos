@@ -65,6 +65,50 @@
   60 steps at speed 0 and 80 over 60 at turbo (1.333), counter span matching in
   both. The turbo leg is the one that can fail -- speed 0 cannot, since one
   frame is one tick there -- and it passes.
+
+  EXPECT: `SUMMARY: 3 passed, 0 failed` -- every rep attempted, every rep
+  completed without a timeout or abort, every rep started from a freshly loaded
+  savestate. Those three are the RIG, not the result. The result is the verdict
+  line, and it must be read:
+
+    # VERDICT: residual is CONSTANT at N
+
+  A constant residual across lp/mp/hp is the finding; a residual that VARIES
+  with strength would mean the animation block does not account for the same
+  share of each move and neither explanation (a) nor (b) is right as stated.
+
+  [MEASURED 2026-08-04] `scripts/probes/wakeup/attacker_actionable.log`, Demitri
+  on P1 against Morrigan, four reps from one savestate, speed pinned to 0:
+
+    rep    started  block_end  atk_end  commit  delta  actionable
+    none         -          -        -       -      -           5   (control)
+    lp           2         12       14      12      0          18
+    mp           2         28       30      28      0          34
+    hp           2         36       38      36      0          42
+
+    residual: 3 sample(s) scored, 0 skipped as CHAINED, range 4..4
+    control (UP only, no attack): 5 ticks
+    DIRECT (no jump, no prejump): 3 move(s), 0 where IS_ATTACKING's own run
+      != block_end
+    VERDICT: residual is CONSTANT at 4
+
+  SO THE ANSWER IS (a), AND THE HEADLINE PREDICTION ABOVE IS THE WRONG FRAME.
+  The `11 vs 14` fork was written when the only instrument was input-to-
+  actionable; what the run actually measures is `actionable - block_end`, and
+  that is 4 for all three strengths with `delta 0` between IS_ATTACKING's own
+  run and the animation block. The block IS the whole move, measured against one
+  observable with nothing subtracted, and the published +1/+0/+2 offset is a
+  counting convention. Do not quote the 11/14 pair as the expected output -- it
+  is the reasoning that produced the probe, not what the probe prints.
+
+  FAIL LOOKS LIKE: a residual RANGE wider than one value (`range 4..7`), which
+  is explanation (b) and a real finding; a nonzero `where IS_ATTACKING's own run
+  != block_end` count, which means the animation block and the game's own attack
+  flag disagree about the move's extent and the whole comparison rests on the
+  wrong boundary; or the control rep reporting anything other than a small
+  handful of ticks, since it is the jump's own input delivery and the attack
+  reps have already paid it. `every rep completed` failing usually means the
+  attack was thrown out of range and the run is a clean recording of nothing.
 ]]
 
 local Dev = require 'scripts.dev.harness'

@@ -37,6 +37,42 @@
       --lua scripts/probes/wakeup/investigate_substate_battery.lua \
       --log investigate_substate_battery.log --marker SUBSTATE_BATTERY_DONE \
       --timeout 200
+
+  EXPECT: `SUMMARY: 0 passed, 6 failed`, WITH `NO CONTACT after N ticks (gap G)`
+  ON EVERY SCENARIO. That is not a wish, it is the recorded state of this file:
+  the banner at the top of it is the diagnosis, and a re-run reproducing 0/6 is
+  this probe working exactly as badly as it did on 2026-07-31. Six failures =
+  one `produced a usable recording` per scenario, plus `at least 3 scenarios
+  were usable (0)`.
+
+  THE FAILURE IS IN THE CONTACT DETECTOR, NOT THE SCENARIOS. It required 8
+  consecutive non-decreasing ticks and ±1 walk jitter reset the counter, so a
+  gap of 32 -- which WAS contact -- was reported as none. Do not read a 0/6 here
+  as "these scenarios do not work"; they were ported unchanged onto spec.rollout
+  and the port passes 5/5.
+
+  A RUN REPORTING ANYTHING OTHER THAN 0/6 IS THE SURPRISING RESULT and needs
+  explaining before it is believed -- most likely a different savestate distance
+  that happens to satisfy the 8-tick rule, not a fixed detector.
+
+  RUN THE PORT INSTEAD. Its command is in its own header --
+  scripts/probes/wakeup/scenario_substate_battery.lua, log
+  `scenario_substate_battery.log`, marker `SCENARIO_BATTERY_DONE` -- and it is
+  deliberately NOT repeated here as a pasteable line: a second command in this
+  header naming a different file is the ambiguity `tools/probe_headers.py`
+  exists to catch, and it does catch it.
+
+  THE PREDICTION THIS FILE WAS WRITTEN TO FALSIFY IS STILL OPEN and belongs to
+  the port now: `+0x140 == 10` has exactly one writer in the ROM,
+  `Air_Hit+0x8` (0x027D5A), so an `airhit` scenario should reach 10 EARLY, and
+  reaching it without passing through 4 at all would settle that 10 is the
+  airborne-hit state rather than the "rising/wakeup" phase it was mislabelled as
+  for a week. `[OPEN]`
+
+  `[OPEN]` -- NO LOG SITS BESIDE THIS PROBE
+  (`investigate_substate_battery.log` does not exist here). The 0/6 and the
+  `gap 32` figure come from the supersession banner above, recorded 2026-07-31
+  when the run was made; there is no file on disk to re-read them from.
 ]]
 
 local Dev = require 'scripts.dev.harness'

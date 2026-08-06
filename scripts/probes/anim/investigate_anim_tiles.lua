@@ -35,6 +35,52 @@
   RUN:
     lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/anim/investigate_anim_tiles.lua \
       --log investigate_anim_tiles.log --marker INVESTIGATE_ANIM_TILES_DONE --timeout 300
+
+  EXPECT: `SUMMARY: 2 passed, 0 failed`. Both come from `Investigate.run` and
+  neither scores the question: `observed N ticks`, and `watched values actually
+  varied (N distinct states)`. The second is the rig check -- 1 distinct state
+  means the midjump savestate did not load or the watches are reading dead
+  addresses, and it produces a perfectly formatted wrong answer otherwise.
+
+  THE ANSWER IS THE PER-PALETTE TABLE, AND IT IS NEVER ASSERTED:
+
+    # palettes on screen: P
+    #   palette  NNN : A anim_ptrs, M with >1 tile set   <- tile set is a
+    #                                       FUNCTION of P1's animation
+    # OBSERVED: K palette(s) whose tiles are determined by P1's animation ...
+
+  A palette earns the FUNCTION marker only at `A >= 5 and M == 0` -- five or
+  more distinct animation pointers with no pointer taking two tile sets. The
+  `>= 5` is the guard that stops a palette that barely moved from qualifying,
+  and it is the reason the marker means something.
+
+  A PASS IS `K >= 1`. That is the self-identifying result the header argues for:
+  the palette tracking P1's animation IS P1's sprite, and an animation -> tiles
+  table can be swept from it. `K == 0` prints the alternative reading and is a
+  legitimate outcome -- either +0x1C is not the animation identity, or one
+  palette covers several objects at once.
+
+  READ `palettes on screen` FIRST, AND DO NOT SKIP IT. `palettes on screen: 0`
+  means objtap captured NOTHING, and every line below it is empty in exactly the
+  same shape as a real negative result. That is not a finding about animation;
+  it is the render question -- see investigate_named_anims.lua's header, which
+  records the same trap `[OPEN]`: objtap harnesses may need
+  `lemalta test --needs-render` AND a live Xvfb or Cps2ObjDraw never runs, while
+  `lemalta doctor` still reports "fully provisioned". A healthy capture sees on
+  the order of 18 palettes. The command above carries no `--needs-render`.
+
+  `# objtap unavailable -- CPS2 driver with the tap built in?` is the third
+  outcome and short-circuits the whole analysis: the build has no tap at all.
+
+  FAIL LOOKS LIKE: `watched values actually varied` failing (static scene). The
+  more dangerous non-failure is `palettes on screen: 0` reported alongside
+  `2 passed, 0 failed` -- a green summary over an empty capture. Check that line
+  before believing a `K == 0`.
+
+  `[OPEN]` -- NO LOG SITS BESIDE THIS PROBE (`investigate_anim_tiles.log` does
+  not exist here). The `18 palettes` figure above is `[MEASURED]` from this
+  probe per docs/animation-mapping-handoff.md, cited there by
+  investigate_named_anims.lua; it is not reproduced by any file on disk here.
 ]]
 
 local Investigate = require 'scripts.dev.investigate'

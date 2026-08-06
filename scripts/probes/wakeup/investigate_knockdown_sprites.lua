@@ -29,6 +29,50 @@
 
     lemalta test --alongside --lua scripts/probes/wakeup/investigate_knockdown_sprites.lua \
       --log investigate_knockdown_sprites.log --marker KD_SPRITES_DONE --timeout 150
+
+  EXPECT: `SUMMARY: 7 passed, 0 failed`, and each one is a separate claim rather
+  than a step in a pipeline:
+
+    1  a knockdown sub-state (4 or 10) was actually entered
+       -- the non-vacuity gate. Without it every per-sub-state table below is
+       empty and every comparison passes by saying nothing.
+    2  a knockdown sub-state has ticks with NO hurtbox (the down window)
+       -- this is the independent witness the header argues for. If the boxes
+       never go away, "you cannot be hit while down" is not what the bytes say.
+    3  the attacker really did leave the ground
+       -- or the pursuer half of the run is untested and checks 5-6 mean nothing.
+    4  the flag alone over-reports vs the real gate
+       -- the reported bug, asserted as `flagYes > gateYes`. Equality here means
+       the panel's pink band and the real gate agree and there was nothing to fix.
+    5  the defender IS pursuable during the knockdown (anim +0x0B negative)
+    6  and is NOT pursuable while neutral
+       -- 5 and 6 are a matched pair on purpose: 5 alone is satisfied by a flag
+       that is always on, and 6 alone by one that is always off.
+    7  boxes ARE read as present at some point
+       -- the converse of 2. Without it, "no hurtbox while down" is satisfied by
+       a probe that never successfully reads a box id at all, which is the exact
+       failure this file's own history records.
+
+  READ THE SEQUENCE, NOT THE COUNT. The point of the run is the per-tick table
+  of `+0x140 / LANDED_STATE / anim ptr / box ids / +0x070`, printed in ORDER, so
+  the drop-roll-wake structure is visible as phases. Two lines are logged and
+  deliberately NOT asserted -- `boxless-and-pursuable ticks: flag N, real gate M`
+  and the disarmed-tick counts -- because whether the capture contained any
+  boxless ticks depends on the capture, and a check that silently passes on a
+  capture with none is worse than no check.
+
+  FAIL LOOKS LIKE: check 4 failing (`flagYes <= gateYes`) while checks 5 and 6
+  pass -- that says the over-reporting bug is not present in this build and the
+  pink band needs no correction, which is a finding and should be written down
+  rather than re-run until it passes. Check 2 failing means box ids stay
+  populated through the whole knockdown; before concluding the state model is
+  wrong, check `+0x070` -- ids are NOT drawn boxes, and the game disarms the
+  boxes while leaving the ids in place. That distinction already cost this probe
+  one wrong conclusion.
+
+  `[OPEN]` -- NO LOG SITS BESIDE THIS PROBE
+  (`investigate_knockdown_sprites.log` does not exist here). The pass condition
+  above is structural, derived from the assertions; none of it has been observed.
 ]]
 
 local Dev = require 'scripts.dev.harness'

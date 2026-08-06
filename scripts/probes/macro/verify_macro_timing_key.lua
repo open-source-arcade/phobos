@@ -29,6 +29,44 @@
 
     lemalta test --alongside --lua scripts/probes/macro/verify_macro_timing_key.lua \
       --log macro_timing_key.log --marker MACRO_TIMING_DONE --timeout 200
+
+  EXPECT: `SUMMARY: 10 passed, 0 failed`. The four that carry the argument:
+
+    # ok   recording latched the key it was made under (K)
+    # ok   a machine at another speed is reported as a mismatch
+    # ok   returning to the recorded speed clears it -- the flag is not stuck on
+    # ok   an unknown machine does not disagree with a keyed take
+
+  The last two ARE the control. A mismatch flag that never clears, or one that
+  fires against an unkeyed take, is a warning that is always on -- and the whole
+  point is a warning someone will read.
+
+  [MEASURED 2026-08-03] `scripts/probes/macro/macro_timing_key.log`, Zabel on P1
+  against Morrigan, harness speed pinned to 0:
+
+    the live key survives the trip (1)
+    with no take recorded there is nothing to disagree with
+    recorded key 1 (game_speed 0), rows 9
+    recording latched the key it was made under (1)
+    a machine at another speed is reported as a mismatch, and the message names
+      both: "recorded at game_speed 0 and the machine is at 3"
+    returning to the recorded speed clears it
+    an unknown machine does not disagree with a keyed take
+    SUMMARY: 10 passed, 0 failed
+
+  The key is `1` here because the harness pins `game_speed` to 0; on a rig at
+  another speed the recorded key differs and so does the number in that line.
+  Judge the RELATIONS -- latched == live-at-record-time, mismatch at a different
+  speed, clear on return -- not the literal 1.
+
+  FAIL LOOKS LIKE: `the live key survives the trip` failing, which means the
+  Lua/C++ seam is broken and nothing below it is testing the encoding; `a
+  machine at another speed is reported as a mismatch` failing, which is the
+  feature simply not working; and, the subtler one, `returning to the recorded
+  speed clears it` failing -- a latched flag that never clears passes the
+  mismatch check and is useless. `an unknown machine does not disagree` failing
+  means every macro made before this existed now warns, which would train
+  everyone to ignore the warning.
 ]]
 local Dev        = require 'scripts.dev.harness'
 local MacroTiming = require 'scripts.state.macro-timing'

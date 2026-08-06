@@ -36,9 +36,12 @@ different defect (a test nobody can run), not a disagreement.
 
 What this does NOT check: whether a header states an EXPECTATION. CLAUDE.md
 requires both halves ("a test you can run but cannot judge is worse, because it
-will be run and its output believed"), and as of 2026-08-06 roughly 30 probes
-still carry a command with no stated pass condition. That is a separate,
-larger backlog -- see docs/probe-inventory.md.
+will be run and its output believed"). That backlog was swept on 2026-08-06 --
+20 probes gained one, and every probe outside scripts/probes/engine/ and
+scripts/probes/video/ now carries a pass condition. It is still not MACHINE
+checkable, because a real expectation is prose ("`0 -> 4x1 -> 6x24 -> 2x21`")
+and any keyword this file could grep for would be trivially satisfiable by
+writing the keyword. Judge it by reading. See docs/probe-inventory.md.
 """
 
 import argparse
@@ -82,6 +85,28 @@ RE_LOG_EXPR = re.compile(
 )
 RE_LOG_TERM = re.compile(r"""["']([^"']*)["']|([A-Za-z_][\w.]*)""")
 
+# THE THIRD FORM, AND IT WAS INVISIBLE UNTIL 2026-08-06. Four probes build the
+# log name with string.format instead of `..`:
+#
+#     log = ("flag23-%s-%s.log"):format(slug, mode)
+#
+# RE_LOG_EXPR cannot match that -- after `log =` it wants a quote or an
+# identifier and finds `(` -- so `want_log` came back None and the --log
+# comparison was SKIPPED ENTIRELY for those files. Two of the four were wrong:
+# investigate_flag_23's header said `--log flag23-victor.log` while the probe
+# writes `flag23-victor-getup.log`, and record_wakeup_detail's said
+# `--log wakeup_detail-morrigan.log` against `wakeup_detail-morrigan-roll-p1.log`.
+# Both are the hang-on-a-successful-run defect this checker exists to catch, and
+# both sat inside a green `0 disagreeing` report. A checker that silently skips
+# is the shape it exists to catch -- the same lesson Timeline.run taught it.
+#
+# Each conversion becomes a wildcard, exactly as an interpolated name does, so
+# `--log flag23-victor-getup.log` passes and `--log flag23-victor.log` does not.
+RE_LOG_FORMAT = re.compile(
+    r"""\blog\s*=\s*\(\s*["']([^"']*)["']\s*\)\s*:\s*format\b"""
+)
+RE_FMT_SPEC = re.compile(r"%[-+ #0-9.]*[diouxXeEfgGqsc]")
+
 
 def parse_log_expr(body):
     """Return (display, matcher) for Dev.begin's `log =`, or (None, None).
@@ -89,6 +114,17 @@ def parse_log_expr(body):
     display  what to print, with interpolated parts shown as <...>
     matcher  a compiled regex the header's --log basename must fullmatch
     """
+    formatted = RE_LOG_FORMAT.search(body)
+    if formatted:
+        spec = formatted.group(1)
+        pattern, cursor = [], 0
+        for conv in RE_FMT_SPEC.finditer(spec):
+            pattern.append(re.escape(spec[cursor:conv.start()]))
+            pattern.append(".+")
+            cursor = conv.end()
+        pattern.append(re.escape(spec[cursor:]))
+        return spec, re.compile("".join(pattern))
+
     found = RE_LOG_EXPR.search(body)
     if not found:
         return None, None

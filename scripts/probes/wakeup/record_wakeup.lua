@@ -20,7 +20,52 @@
     lemalta test --alongside --lua scripts/probes/wakeup/record_wakeup.lua \
       --log record_wakeup.log --marker RECORD_DONE --timeout 300
 
-  Then render it:  tools/timeline.py dev-scripts/record_wakeup.ndjson
+  Then render it:
+
+    python3 tools/timeline.py scripts/probes/wakeup/record_wakeup.ndjson
+
+  (The streams land BESIDE THIS SCRIPT, because FBNeo chdir()s to the script's
+  own directory. The old `dev-scripts/record_wakeup.ndjson` in this line was
+  where they went before the probes moved into `scripts/probes/<subject>/`.)
+
+  EXPECT: `SUMMARY: 6 passed, 0 failed` -- two per take plus the pair check:
+
+    no_roll: the rollout restored the machine
+    no_roll: N samples for a N-tick counter span -- every tick captured
+    roll:    the rollout restored the machine
+    roll:    N samples for a N-tick counter span -- every tick captured
+    the second take actually rolled (ROLL_DIRECTION went non-zero)
+    the first take did NOT roll -- so the pair is a real comparison
+
+  THE LAST TWO ARE THE ONES THAT MATTER, and they are a matched pair for the
+  same reason a control always is: without them two IDENTICAL strips get
+  rendered and read as a result. `roll` failing means the mash never landed;
+  `no_roll` failing means the dummy rolled on its own, and then the difference
+  between the takes is not the roll.
+
+  `N samples for a N-tick counter span` is the recorder's own coverage check --
+  the sample count against the game's tick counter over the same span. Unequal
+  means ticks were computed and not sampled, and every duration read off the
+  tape afterwards is short. It is the check that makes this a TICK-clock
+  recording rather than a frame-clock one.
+
+  ALSO WORTH READING, though not asserted:
+
+    # launch observed at row N                  -- the mash offset is DERIVED
+                                                   from this, not guessed
+    # <take>: N ticks, M with a claim, first exact claim at row R
+
+  A `first exact claim at row nil` means the model never committed to a number
+  anywhere in the take, which is legitimate for characters that wait on +0x23
+  but not for Morrigan.
+
+  `[OPEN]` -- NO LOG SITS BESIDE THIS PROBE (`record_wakeup.log` does not exist
+  here), so the pass condition above is structural and has never been observed
+  in this form. Note the probe IS cited as `[MEASURED]` evidence elsewhere:
+  `verify_knockdown_prediction.lua`'s retraction quotes its per-tick separation
+  of the two air arcs (tick 144..188 = 45 ticks, 196..206 = 11 ticks, 7 ticks of
+  ground contact between them, real airborne total 56). Those figures come from
+  docs/wakeup-decoded.md §12, not from a log on disk here.
 ]]
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

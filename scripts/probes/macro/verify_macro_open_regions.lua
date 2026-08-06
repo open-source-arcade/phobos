@@ -43,6 +43,43 @@
 
     lemalta test --alongside --lua scripts/probes/macro/verify_macro_open_regions.lua \
       --log macro_open_regions.log --marker MACRO_OPEN_DONE --timeout 250
+
+  EXPECT: `SUMMARY: 10 passed, 0 failed`, and these four lines are the argument
+  -- the other six are the rig proving it is not measuring nothing:
+
+    # ok   before the open region the two replays are IDENTICAL (0 frame(s) differ)
+    # ok   ...and there were frames before it to compare (N)
+    # ok   from the open region on, the recorded input is NOT applied
+    # ok   closing the region again reproduces the original replay exactly (N/N)
+
+  The second is there because "0 differ" is also what comparing an empty range
+  looks like, and the fourth is the determinism control that stops "the two
+  replays differed" being explained by replay nondeterminism.
+
+  [MEASURED 2026-08-03] `scripts/probes/macro/macro_open_regions.log`, Zabel on
+  P1 against Morrigan, speed pinned to 0:
+
+    recorded 41 row(s); the take covers the window
+    rows with P1 LP held: 15          -- the press exists to be opened
+    opened rows 10..24 for P1: 15 row(s) changed
+    both replays produced a full trace (40 / 40)
+    before the region:   9 identical, 0 differing
+    from the region on:  30 differing
+      first difference at frame 11: closed 0/1471588/2 | open 0/1459486/3
+    after re-closing:    40 of 40 frames match the original replay
+
+  Frame 11 is INSIDE the opened rows 10..24, which is the fourth check: a
+  divergence starting before 10 would be the open flag leaking backwards
+  (an off-by-one range, or a stale input left by the lookahead), and one
+  starting after 24 would mean the region did not open where it was asked to.
+
+  FAIL LOOKS LIKE: `the range opened something (0 rows)`, which makes every
+  comparison below it vacuous -- 0 changed rows and 0 differing frames read as a
+  clean pass if you only count. `before the open region ... IDENTICAL` failing
+  with a nonzero count is the leak-backwards bug and is the one worth catching.
+  `closing the region again reproduces the original replay` failing means replay
+  is not deterministic, and NONE of the rest of the run means anything -- read
+  that line first when something looks odd.
 ]]
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

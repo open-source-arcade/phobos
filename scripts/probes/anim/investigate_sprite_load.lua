@@ -24,6 +24,50 @@
   RUN:
     lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/anim/investigate_sprite_load.lua \
       --log investigate_sprite_load.log --marker INVESTIGATE_SPRITE_LOAD_DONE --timeout 300
+
+  EXPECT: `SUMMARY: 2 passed, 0 failed` -- `observed N ticks` and `watched
+  values actually varied`, both from `Investigate.run`. Neither says anything
+  about the sprite loader; they say the midjump savestate loaded and the scene
+  moved. THE QUESTION IS ANSWERED BY THE LOG AND NOTHING SCORES IT.
+
+  THE NON-VACUITY QUANTITY IS THE FIRST LINE OF THE ANALYSIS, and it is not one
+  of the two checks:
+
+    # rows with a sprite-loader hit: H of N
+
+  `H == 0` short-circuits everything and the probe says so in three lines:
+  either 0x01AF9E is not on the path this savestate exercises, or the label
+  `?_LoadSpriteData` is wrong -- which is entirely possible, since it is one of
+  the six speculative `?_` names this probe exists because of. A run reporting
+  `2 passed, 0 failed` with `H == 0` has proved nothing and looks identical to
+  one that worked. Read that line first, every time.
+
+  A USEFUL RUN LOOKS LIKE, per captured register d0/d1/d2/a0/a1/a2:
+
+    #   sl_aN: S samples, D distinct offsets from anim_ptr  <- EQUALS anim_ptr
+    #   sl_aN: S samples, 1 distinct offsets from anim_ptr  <- constant offset
+    #   sl_aN falls in the sprite_data?_pointer_table region (0x267536) on S samples
+
+  Any register carrying `EQUALS anim_ptr` or a single constant offset over a
+  useful sample count IS the link -- that is the finding, and it is the argument
+  for the whole probe: a value the game computes and passes in a register,
+  which no amount of RAM watching would find. A register landing in
+  0x260000..0x280000 names the table being indexed.
+
+  A NULL RESULT IS A RESULT: every register showing many distinct offsets and
+  none in the table region means the arguments are not the animation pointer,
+  and the link is somewhere else. State it that way rather than re-running.
+
+  FAIL LOOKS LIKE: `watched values actually varied` failing -- the savestate did
+  not load, or P1 is not animating, and `H` would be 0 for a rig reason rather
+  than a code one. Note also that a single distinct offset over 2 samples is not
+  a constant offset; the log prints the sample count next to it for exactly that
+  reason.
+
+  `[OPEN]` -- NO LOG SITS BESIDE THIS PROBE (`investigate_sprite_load.log` does
+  not exist here). The hook has never been observed firing, so even `H > 0` is
+  unestablished, and the target address is a `?_`-prefixed Ghidra guess rather
+  than a verified entry point.
 ]]
 
 local Investigate = require 'scripts.dev.investigate'

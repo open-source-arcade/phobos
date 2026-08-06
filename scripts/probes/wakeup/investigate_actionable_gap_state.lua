@@ -41,6 +41,45 @@
       --lua scripts/probes/wakeup/investigate_actionable_gap_state.lua \
       --log investigate_actionable_gap_state.log \
       --marker GAP_STATE_DONE --timeout 200
+
+  EXPECT: `SUMMARY: 2 passed, 0 failed`, and the roster table under
+
+    # --- roster summary: does index == curve length at actionable? ---
+
+  is where the answer is. One row per character-and-strength rep:
+
+    #   <char>  <lp|mp|hp>  strength=S  index=I  curve=C  EXACT|DISAGREES
+    #   N/N reps exact
+
+  The claim under test is `index == curve length at actionable` on EVERY rep --
+  i.e. the gap is PUSHBACK_TIMER walking the per-strength curve at 0x0285DE to
+  exhaustion, and the caller at 0x024A3A then advancing LANDED_STATE. A single
+  `DISAGREES` row refutes it, which is why the check is `agree == total` and not
+  a majority.
+
+  The first check is the non-vacuity gate: `reps produced a comparison at all`.
+  Zero reps passes every downstream comparison by having nothing to compare, and
+  is what a run where nothing connected looks like.
+
+  NOTE THE HYPOTHESIS IN THE PROSE ABOVE IS NOT THE ONE THE CODE TESTS. The
+  header proposes that the gap is the block-recovery ANIMATION playing out
+  (ANIM_FRAME_PTR changing at block-stun zero, distinct frames scaling 8/13/16
+  with strength). The assertions actually score the PUSHBACK CURVE explanation
+  instead. Both are recorded per tick, so the animation reading is available in
+  the dump -- but it is logged and never asserted, so do not report it as a
+  checked result.
+
+  FAIL LOOKS LIKE: a mixture of EXACT and DISAGREES rows, which is the useful
+  outcome -- read which characters and which strengths, because a curve
+  explanation that holds for one strength and not another is a different finding
+  from one that holds for one character and not another. `index=0` on every row
+  means PUSHBACK_TIMER was never read as an index and the offset is wrong.
+
+  `[OPEN]` -- NO LOG SITS BESIDE THIS PROBE
+  (`investigate_actionable_gap_state.log` does not exist here), so the pass
+  condition above is structural and has never been observed. The 8/13/16
+  block-stun figures it opens by citing are `[MEASURED]` elsewhere (Phase 26,
+  docs/game-loop.md) and are an INPUT to this run, not its output.
 ]]
 
 local Dev = require 'scripts.dev.harness'

@@ -40,6 +40,56 @@
   RUN:
     lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/hitbox/investigate_anim_hitbox.lua \
       --log investigate_anim_hitbox.log --marker INVESTIGATE_ANIM_HITBOX_DONE --timeout 300
+
+  EXPECT: `SUMMARY: 2 passed, 0 failed`. BOTH ASSERTIONS BELONG TO
+  `Investigate.run`, NOT TO THIS FILE, and neither is the answer:
+
+    * `observed N ticks`
+    * `watched values actually varied (N distinct states; 1 means the scene was
+      static or the watches are wrong)`
+
+  The second is the one that matters and it is the only thing standing between a
+  broken rig and a confident-looking report -- a wrong savestate, a frozen
+  scene, or a watch reading a dead address all produce ONE distinct state and an
+  otherwise perfectly formatted answer. This probe watches from
+  `vsavj_p1_morrigan_midjump.fs` for 900 ticks on the TICK cadence.
+
+  THE FOUR QUESTIONS ARE ANSWERED BY LOG LINES, and no assertion scores them --
+  which is correct for an `investigate_`, and is also why the count cannot be
+  the pass condition. Read:
+
+    # distinct animation pointers : A
+    #   ...with >1 attack box id  : M
+    # distinct attack tables      : T1
+    # distinct vulnerability tbls : T2
+    # distinct pushbox tables     : T3
+    # animation pointers whose attack-box dims varied: V
+
+  Q1/Q2 lockstep: `M == 0` means every animation pointer mapped to exactly one
+  attack box id, which is what a frame-data table needs, and the probe prints
+  `# OBSERVED: ...consistent with the id being a function of the animation`.
+  `M > 0` means it is not, and the probe says so instead. Q3: `T1/T2/T3 == 1`
+  is fixed tables with only the ids moving -- a compact per-character table;
+  more than one means the tables move per animation and the data is per-move.
+  Q4: `V == 0` is dimensions stable across the frames of one animation.
+
+  A > 1 IS THE NON-VACUITY QUANTITY FOR THE FINDING, and it is not the same as
+  the harness's `distinct states` check -- the watch set includes box dimensions
+  and ids, so states can vary while the animation pointer does not. `A == 1`
+  with 2 passed is a run that measured one animation frame, and `M == 0` over
+  one pointer is not evidence of anything.
+
+  FAIL LOOKS LIKE: `watched values actually varied` failing -- the midjump
+  savestate did not load, or P1 is not who this assumes. And the trap worth
+  naming: a clean `M == 0` over a small `A` reads exactly like a strong result.
+  This is one character in one situation; the header says so and the log's own
+  OBSERVED line says so. Do not generalise it without a second character.
+
+  `[OPEN]` -- NO LOG SITS BESIDE THIS PROBE (`investigate_anim_hitbox.log` does
+  not exist here), so every figure above is a shape, not a measurement. The
+  navigation it rests on is `[MEASURED]` in the sense that cps2-hitboxes.lua
+  walks those offsets every frame in the live trainer; the correlation this run
+  is for has never been recorded.
 ]]
 
 local Investigate = require 'scripts.dev.investigate'

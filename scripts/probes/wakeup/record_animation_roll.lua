@@ -57,6 +57,57 @@
   short readings actually run -- had to be re-measured because of a filename.
   `--log` names the file lemalta POLLS and `Dev.begin{log=}` names the file this
   writes: they must agree, or the run times out on a zero-byte log.
+
+  EXPECT: `SUMMARY: 11 passed, 0 failed`, and the line that carries the answer:
+
+    # ok   <what> matches the ROM prediction (N predicted, N measured)
+
+  EXACT, not a tolerance -- see the comment at the check itself. The timer and
+  physics kinds compare against `dec.slide`; the animation kind compares phase 0
+  to the end of the slide against `dec.slide + 1`, because a `0x40` terminator
+  is spent for duration +1.
+
+  [MEASURED 2026-08-02] all fifteen characters, one log each beside this file,
+  every one `11 passed, 0 failed`:
+
+    char       ROM kind        predicted  LANDED_STATE  measured
+    anakaris   animation          24          6            24
+    aulbath    animation          24          6            24
+    bishamon   physics            28          6            28
+    bulleta    physics            24          4            24
+    demitri    physics            24          4            24
+    felicia    physics            13          4            13
+    gallon     animation          20          4            21   (20+1)
+    jedah      animation          24          6            24
+    leilei     anim-or-timer      20          2            21   (20+1)
+    lilith     timer              24          6            24
+    morrigan   timer              24          6            24
+    qbee       timer              24          4            24
+    sasquatch  animation          24          6            24
+    victor     physics            24          4            24
+    zabel      animation          20          6            20
+
+  Read the LANDED_STATE column, not just the duration: it is the evidence for
+  the paragraph above -- three different phases host the slide, and Demitri has
+  no phase 6 at all. Gallon and Lei-Lei measure 21 against a 20-tick block
+  because their check is the `+1` animation form, and their log says so
+  (`animation kind: 21 ticks from LANDED_STATE N to the end of the slide`).
+
+  FAIL LOOKS LIKE: `the LOADED character is the one requested` failing, which
+  means VSAV_ROLL_CHAR did not survive the trip through Wine and the run is
+  answering for the default character under your character's filename -- the
+  exact failure this probe was rewritten to make loud. `P1 rolled
+  (ROLL_DIRECTION went non-zero)` failing means the mash never landed and the
+  recording is a get-up. A duration off by 2 or more from the ROM figure is a
+  real finding about the decode; off by exactly 1 on a timer or physics
+  character means the terminator convention is being applied to the wrong kind.
+
+  A STALE LOG SITS BESIDE THIS FILE UNDER THE OLD NAME. `record_animation_roll.log`
+  and `.ndjson` (no character suffix) are the survivor of the overwrite disaster
+  described above -- fifteen runs into one filename, all tagged "zabel". It reads
+  `SUMMARY: 8 passed, 0 failed` against the per-character logs' 11, so it also
+  predates three of the current checks. Nothing writes that name any more. Do not
+  read it as a result for any character.
 ]]
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

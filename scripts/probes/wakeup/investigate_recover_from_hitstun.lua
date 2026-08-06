@@ -38,6 +38,44 @@
       --lua scripts/probes/wakeup/investigate_recover_from_hitstun.lua \
       --log investigate_recover_from_hitstun.log \
       --marker RFH_DONE --timeout 200
+
+  EXPECT: `SUMMARY: 1 passed, 0 failed`. THE ONE ASSERTION IS ABOUT THE
+  INSTRUMENT, NOT THE ANSWER -- `the breakpoint was actually installed` -- and
+  that is deliberate, because BOTH answers are legitimate results here:
+
+    # --- N fires of 0x025FBA over T ticks ---
+
+    N == 0  ->  "RecoverFromHitstun did NOT run during a blocked sequence.
+                 So it is not what ends blockstun" -- a real finding, and the
+                 one Phase 26 needs. It must not be scored as a failure.
+    N  > 0  ->  "it DOES run; blockstun was non-zero at some fire: true|false"
+                plus a return-address table naming the caller, which is the
+                whole point of going live: the static scan found NO callers by
+                any addressing form, with a working control (all six callers of
+                0x026058 found), so a fire here means it is entered dynamically
+                -- through an address register, or as a TCB scheduler task.
+
+  BECAUSE ZERO IS A VALID ANSWER, THE COUNT CANNOT BE THE PASS CONDITION, and
+  that is exactly the shape gate 5 warns about. What makes the run judgeable is
+  the SEPARATE evidence that a block happened at all: the log's
+  `blockstun was non-zero at some fire` line, and the drive phases reaching
+  `engage` (P2 throwing HP into a P1 holding away). A run reporting 0 fires
+  where blockstun was never observed says nothing -- it is the probe pressing
+  nothing, not the routine not running. Read the tick count and the phase
+  progression before believing a zero.
+
+  FAIL LOOKS LIKE: `the breakpoint was actually installed` failing, which means
+  `cpu.setbreak` returned nil and the entire run is a 600-tick recording of an
+  unhooked address -- indistinguishable in the count from "the routine never
+  runs". Note also both `cpu.setbreak` and `memory.registerexec` fire twice per
+  frame under run-ahead; this counts EVENTS and dedupes by return address, so
+  the doubling does not matter here, but do not read `N fires` as a rate.
+
+  `[OPEN]` -- NO LOG SITS BESIDE THIS PROBE
+  (`investigate_recover_from_hitstun.log` does not exist here). The pass
+  condition above is structural and the question has never been answered live;
+  the static half is `[MEASURED]` (see the exhausted-form list above), the live
+  half is not.
 ]]
 
 local Dev = require 'scripts.dev.harness'

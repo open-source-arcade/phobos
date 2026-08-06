@@ -118,6 +118,43 @@ Each header now says so and states the pass condition against the LOG BODY
 instead. `investigate_0182b4_ever_fires` is the defensible one — zero firings is
 its *result*, so it must not be an error — but the other five are defects.
 
+**Eleven files contain a constant `Dev.check(run, true, …)`, and only six of them
+are the defect above.** (Twelve by the end of that day — `engine/verify_margin_geometry`
+landed from a concurrent session at 1/4, in the pattern the table below calls
+fine. Re-run the count rather than trusting the number.) Counted 2026-08-06 with
+
+```bash
+python3 - <<'EOF'
+import os, re
+for dp, _, fns in os.walk("scripts/probes"):
+    for fn in sorted(fns):
+        if not fn.endswith(".lua"): continue
+        p = os.path.join(dp, fn)
+        t = open(p, errors="replace").read()
+        m = re.match(r'\s*--\[\[(.*?)\]\]', t, re.S)          # drop the header
+        b = "\n".join(l for l in (t[m.end():] if m else t).split("\n")
+                      if not l.strip().startswith("--"))       # and the comments
+        c = re.findall(r'Dev\.check\s*\(\s*run\s*,\s*([^\n]*)', b)
+        k = sum(1 for x in c if re.match(r'true\b', x.strip()))
+        if k: print("%-64s %d/%d constant" % (p, k, len(c)))
+EOF
+```
+
+The five that are **not** defects, and why, so nobody "fixes" them:
+
+| file | constant / total | why it is fine |
+|---|---|---|
+| `anim/verify_defender_lanes` | 1/10 | eight real assertions; the constant is the *hold* status line, printed last so a screenshot has a live moment to land on |
+| `engine/playground_hold_attack` | 1/4 | same shape — a `playground_` hold rig, not a check |
+| `engine/playground_hold_knockdown` | 1/6 | same |
+| `engine/side_switch_repro` | 1/5 | its header expects a **crash, not a SUMMARY**; the constant reports what was reached |
+| `wakeup/investigate_wakeup_entry` | 1/2 | the real check is `control_hits > 100`; the constant reports the firing count, and the header already says so |
+
+The distinction that matters: a constant `Dev.check` is a **log line wearing a
+check's clothes**. It is a defect when it is the *only* thing standing behind a
+result, and merely noisy when a real assertion sits beside it. Read the ratio,
+not the presence.
+
 **`make_pointblank_savestate.lua` cannot write its artefact.** *(Fixed
 2026-08-06 — see "The six broken probes" below. Kept for the diagnosis.)* `DEST` is
 `devtools.script_path() .. "../dev-scripts/savestates/…"`, which since the move
@@ -166,6 +203,115 @@ wakeup/actionable_total-morriganroll-.log  and three siblings with the same
 
 They are gitignored evidence, so nothing removes them. Check a log's mtime and
 its slug against the probe's current `Dev.begin{log=}` before believing it.
+
+## The expectation sweep, 2026-08-06
+
+The header sweep above closed "can this be run". This one closes "can the result
+be judged" — the other half of CLAUDE.md's rule, and the half no checker can
+see. **20 probes gained a pass condition**; every probe outside
+`scripts/probes/engine/` and `scripts/probes/video/` now has one. Those two
+directories were another session's lane that day and are the remaining backlog:
+**21 files** (20 engine, 1 video), listed by
+
+```bash
+python3 - <<'EOF'
+import os, re
+# The header is the leading --[[ ]] block, but SOME files put line comments
+# above it (investigate_substate_battery's supersession banner), so strip those
+# first or the block is missed entirely and the file reads as having no header.
+WORDS = r'\b(EXPECT|PASS looks|PASS means|PASS IS|FAIL LOOKS|A WRONG result|Judge the LOG BODY)'
+for dp, _, fns in os.walk("scripts/probes"):
+    for fn in sorted(fns):
+        if not fn.endswith(".lua"): continue
+        p = os.path.join(dp, fn)
+        t = re.sub(r'\A(?:[ \t]*--(?!\[\[)[^\n]*\n|[ \t]*\n)+', '', open(p, errors="replace").read())
+        m = re.match(r'\s*--\[\[(.*?)\]\]', t, re.S)
+        if not re.search(WORDS, m.group(1) if m else ""):
+            print(p)
+EOF
+```
+
+**This cannot become a `--check`, and that is the point.** A real expectation is
+prose — `0 -> 4x1 -> 6x24 -> 2x21` — so any keyword a tool could grep for is
+satisfiable by typing the keyword; the `WORDS` list above already had to grow
+twice to stop accusing headers that were fine. The scan finds files with no
+attempt. It cannot tell a specific expectation from a vague one, and a green run
+of it is not evidence that anything is judgeable.
+
+**Nine of the twenty cited a real committed log**, marked `[MEASURED]` with its
+date; the other eleven state the pass condition structurally and say plainly
+`[OPEN] -- no log sits beside this probe`. Nothing was back-filled from memory.
+
+### Two headers named a log nothing writes, and the checker could not see them
+
+`probe_headers.py` parses `log = "x.log"` and `log = "x-" .. slug .. ".log"`.
+It did **not** parse the third form, which four probes use:
+
+```lua
+log = ("flag23-%s-%s.log"):format(slug, mode)
+```
+
+After `log =` the expression regex wants a quote or an identifier, finds `(`,
+and returns "no log" — so the `--log` comparison was **skipped entirely** for
+those four files, inside a green `0 disagreeing` report. Two were wrong:
+
+| probe | header said | probe writes |
+|---|---|---|
+| `wakeup/investigate_flag_23` | `flag23-victor.log` | `flag23-victor-getup.log` |
+| `wakeup/record_wakeup_detail` | `wakeup_detail-morrigan.log` | `wakeup_detail-morrigan-roll-p1.log` |
+
+Both are the hang-on-a-successful-run defect the checker exists to catch. Both
+headers are fixed, and `parse_log_expr` now converts each `%s`/`%d` to a
+wildcard — verified discriminating: `flag23-victor-getup.log` matches,
+`flag23-victor.log` and `flag23-victor-getup.txt` do not.
+
+`record_wakeup_detail`'s render line named `wakeup_detail-morrigan.ndjson` too,
+so the artifact it points `tools/timeline.py` at did not exist either.
+
+### `verify_actionable_total.lua`'s early-abort branches are broken
+
+`[MEASURED 2026-08-06]` Commit `9d59e7a` inserted the "EVERY TICK" block at
+**five** sites when it should have matched one. Four of them are inside
+`if not X then … end` precondition guards — the observable-rollout check, the
+ROM-decode check, the `t0` check and the `finish` check — where `t0`, `finish`
+and `landing` are undefined globals. Any run that trips a precondition raises
+`'for' initial value must be a number` instead of logging its named failure and
+exiting. `luac -p` passes; the file is syntactically fine and semantically
+wrong. Only the copy after `local A/B/C` is reachable in a healthy run, which is
+why all four committed logs look clean. The fix is to delete the four duplicated
+blocks and restore each guard to `Dev.check(...); Dev.finish(run); return`.
+
+```bash
+grep -c "EVERY TICK, not only the first" scripts/probes/wakeup/verify_actionable_total.lua   # 5; should be 1
+```
+
+### The seven known "runs but cannot be judged" probes were already handled
+
+`verify_roll_timeline`, `verify_knockdown_prediction`, `side_switch_repro`,
+`verify_tick_stream_rate`, `css_transient`, `investigate_named_anims` and
+`investigate_blockstun_recovery_sweep` all already carry the disagreement in
+their headers, with the log winning over the prose. Nothing was needed. Re-check
+before re-opening that thread.
+
+### More stale logs, at names no probe writes
+
+Added to the list further down:
+
+```
+wakeup/record_animation_roll.log              the survivor of the fifteen-runs-
+wakeup/record_animation_roll.ndjson           into-one-filename overwrite. Reads
+                                              8 passed against the per-character
+                                              logs' 11, so it also predates three
+                                              of the current checks
+wakeup/actionable_total-{morrigan,zabel}{roll,getup}-.log
+                                              four malformed slugs; all read
+                                              "0 passed, 2 failed / PRECONDITIONS
+                                              FAILED" because the whole string
+                                              went to the savestate resolver
+                                              ("vsavj_p1_morrigan roll.fs")
+```
+
+Each is now named in the header of the probe it looks like it belongs to.
 
 ## The six broken probes, fixed 2026-08-06
 

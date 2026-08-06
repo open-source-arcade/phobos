@@ -33,6 +33,45 @@
       --lua scripts/probes/wakeup/verify_timeline_predicts_actionable.lua \
       --log verify_timeline_predicts_actionable.log \
       --marker TIMELINE_ORACLE_DONE --timeout 120
+
+  EXPECT: `SUMMARY: 2 passed, 0 failed`, and the verdict block that carries it:
+
+    # --- verdict ---
+    #   lp  AGREES (worst exact +0 over N exact claims, T ticks)
+    #   mp  AGREES (worst exact +0 over N exact claims, T ticks)
+    #   hp  AGREES (worst exact +0 over N exact claims, T ticks)
+
+  Three AGREES, one per strength. The two assertions are:
+
+    * `every strength produced a window` (== #STRENGTHS) -- the non-vacuity
+      gate. A rep that never entered stun contributes no window, and would
+      otherwise be scored as agreement by having nothing to disagree with;
+    * `the timeline predicts the actionable tick for all strengths (3/3)`.
+
+  ALL THREE, NOT A MAJORITY. The claim is `prediction(T) == A - T` at EVERY tick
+  of the window, where A is the tick Status 1 stops being 2 -- an oracle taken
+  from the recording, not a second model. `worst exact` is the largest signed
+  error over the ticks where the panel committed to an exact number; anything
+  other than +0 there means the panel is off by a constant and the count in the
+  headline is the only thing that looks fine.
+
+  FAIL LOOKS LIKE: a `DISAGREES` row with `worst exact +1` or `-1` on every
+  strength, which is a boundary convention rather than a broken model -- decide
+  which side is inclusive and fix one of them, not both. A row reading
+  `DISAGREES -- <why>` with no worst/over figures means the window never closed:
+  Status 1 did not leave 0x02 inside MAX ticks, so there is no A to compare
+  against, and the rep measured nothing. `every strength produced a window`
+  failing means fewer than three reps ever entered blockstun -- the attack was
+  thrown out of range, and the run is a clean recording of nothing connecting.
+
+  SCOPE, restated because it bounds what a pass means: BLOCKED hits only. A
+  green run here says the panel is true on the block side; it says nothing about
+  the hit side, whose discriminators are known broken (Phase 28).
+
+  `[OPEN]` -- NO LOG SITS BESIDE THIS PROBE
+  (`verify_timeline_predicts_actionable.log` does not exist here). The pass
+  condition above is structural: this is the panel's first end-to-end test and
+  it has never been observed passing OR failing.
 ]]
 
 local Dev = require 'scripts.dev.harness'
