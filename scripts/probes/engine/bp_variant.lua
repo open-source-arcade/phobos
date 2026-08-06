@@ -27,9 +27,25 @@
                                 separate entry from the ground one, which is
                                 the MO_SoulFist / MO_SPCL_SoulFist_Air pair
                                 this file was written about.
-    ES / EX                  -> SOMETIMES. GA_EX_DragonCannon_Attempt and
-                                DE_CommaEX_MidnightPleasure_Attempt exist as
-                                their own entries; most moves have none.
+    ES (2 buttons, metered)  -> NOT indexed. An ES special uses the SAME
+                                motion as its L/M/H versions and differs only
+                                in pressing two buttons, so it shares the one
+                                entry with them. ES Chaos Flare is inside
+                                DE_ChaosFlare_Attempt.
+    EX (metered SUPER)       -> INDEXED, its own entry.
+                                DE_CommaEX_MidnightPleasure_Attempt,
+                                GA_EX_DragonCannon_Attempt. A super has its own
+                                motion (often a doubled one), so it needs its
+                                own recogniser.
+
+  EX AND ES ARE DIFFERENT THINGS AND THE LABELS ARE CONSISTENT ABOUT IT. BOTH
+  COST METER; what differs is what they enhance -- EX is the super, ES is the
+  two-button version of an ordinary special. So meter is not the discriminator
+  and must not be used as one. An
+  earlier note in this repo called the naming inconsistent and was wrong. It
+  also flagged GA_EX_DragonCannon_Attempt having no plain GA_DragonCannon_Attempt
+  beside it as an anomaly; it is not. Dragon Cannon is a super, so no non-EX
+  version exists.
 
   That is coherent if these are INPUT-MOTION RECOGNISERS rather than move
   entries: L/M/H share one motion (qcf+P) and differ only in the button, so one
@@ -37,6 +53,16 @@
   move is a genuinely different check. The tables are fixed-stride -- Demitri's
   eight run 0x02FF44, 0x02FF52, 0x02FF60 ... 14 bytes apart -- and the head
   entry is <XX>_Handle_Special_Attempt, i.e. a dispatcher.
+
+  [OPEN], and it is a counting problem worth someone's attention: there are only
+  SIX EX-labelled _Attempt entries in the whole cast -- AU_EX_AquaSpread#1 and
+  #2, DE_CommaEX_MidnightPleasure, GA_EX_DragonCannon, LE_EX_Bomb,
+  LE_EX_Swords. Fifteen characters with two or three supers each should be
+  thirty-odd. So either most supers are not EX-labelled in the annotations, or
+  most supers do NOT get their own entry and only these six do. Until that is
+  settled, "EX is indexed" is true of six moves and unproven of the rest.
+  Aulbath having TWO entries for one move (#1 and #2) is a second thread from
+  the same knot.
 
   WHAT IS STILL WORTH RUNNING, and it is now a sharper question than the one
   below: if one entry serves L/M/H, WHERE is the strength resolved? Either the
