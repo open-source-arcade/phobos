@@ -307,6 +307,145 @@ function Harness.load_state(name)
   return path
 end
 
+--[[ THE WRITE SIDE, which had no equivalent of state_path until 2026-08-06 --
+  and three savestate-PRODUCING probes were broken by exactly that gap.
+
+  state_path/load_state solve reading: probe a generated root list at CALL time,
+  cover both cwds and every depth. Nothing solved WRITING, so the three probes
+  that produce savestates each hand-built a relative path and handed it straight
+  to savestate.save:
+
+    make_pointblank_savestate  devtools.script_path() .. "../dev-scripts/savestates/"
+    css_make_savestate         "savestates/" .. file
+    capture_motion_savestate   "savestates/" .. OUT_FILE
+
+  All three resolved to a directory that does not exist once the probes moved
+  into scripts/probes/<subject>/ (the first names scripts/probes/dev-scripts/;
+  the other two name savestates/ at the checkout root, and there is none).
+
+  AND THE FAILURE IS SILENT, WHICH IS WHY IT SURVIVED. savestate.save's Lua
+  binding calls BurnStateSave and returns 0 unconditionally, discarding the
+  error BurnStateSave returns when fopen() fails because the parent directory is
+  absent (fbneo-rr/src/burner/lua/lua_savestate.cpp; docs/savestate-api-handoff.md
+  "Mystery 1"). savestate.save never raises either, so `pcall(savestate.save, p)`
+  reports success for a save that never touched the disk. Every one of those
+  three probes then wrote `Dev.check(run, ok, "saved …")` -- a check that cannot
+  fail, reading as evidence, on a write that did not happen. [MEASURED 2026-08-06]
+  `find . -name '*pointblank*'` returns only the script; the state it exists to
+  produce has never existed.
+
+  So: resolve through here, and JUDGE THE FILE, never the pcall.
+
+  library_dir() finds the dev-scripts directory -- the one that owns BOTH
+  savestates/ and savestate-library.json -- by probing for the manifest, the
+  same shape capture_root() uses. The manifest is the right marker because it is
+  committed and it is the file that defines the directory, so it cannot drift
+  away from what it marks. The app's own savestates/vsavj/ store is deliberately
+  NOT a candidate: it is a separate system with a separate owner, and a probe
+  that started writing baselines into it would be corrupting someone else's
+  library rather than failing.
+
+  RE-RESOLVED AT CALL TIME, never cached, for the reason spelled out above
+  state_path: at LOAD time cwd is the script's own directory (depth 3 for a
+  probe), and inside a CALLBACK it is the checkout root. A savestate producer
+  straddles both -- it opens the manifest at load time and writes it from a
+  callback -- so a dir captured once is wrong for half the run. That is why
+  Library.open also accepts this function itself rather than its result.
+]]
+Harness.LIBRARY_MARKER = "savestate-library.json"
+
+function Harness.library_dir()
+  -- Deliberately NOT VSAV_SAVESTATE_DIR: that one names the directory holding
+  -- the .fs blobs, and the manifest lives one level ABOVE it. A checkout that
+  -- sets one has said nothing about the other, so guessing a parent from it
+  -- would invent a path rather than resolve one.
+  local dir = os.getenv("VSAV_LIBRARY_DIR")
+  if dir and dir ~= "" then
+    return (dir:gsub("/+$", ""))
+  end
+  for up = 0, Harness.STATE_DEPTH do
+    local dots = string.rep("../", up)
+    for _, cand in ipairs{ dots .. "dev-scripts", dots .. "../phobos/dev-scripts" } do
+      if readable(cand .. "/" .. Harness.LIBRARY_MARKER) then return cand end
+    end
+  end
+  return nil
+end
+
+-- Where a savestate this run WRITES belongs. `file` must be a plain filename:
+-- a save that lands somewhere other than the canonical store is worse than one
+-- that did not happen, because it is found later and trusted.
+-- Returns (path, nil) or (nil, err).
+function Harness.save_path(file)
+  if type(file) ~= "string" or file == "" then
+    return nil, "save_path: expected a filename, got " .. tostring(file)
+  end
+  if file:find("[/\\]") or file:find("%.%.") then
+    return nil, "save_path: expected a plain filename, got " .. file
+  end
+  local dir = Harness.library_dir()
+  if not dir then
+    return nil, "save_path: could not locate dev-scripts/" .. Harness.LIBRARY_MARKER
+             .. "; set VSAV_LIBRARY_DIR"
+  end
+  return dir .. "/savestates/" .. file
+end
+
+-- Re-open a written savestate and confirm it is one. "FB1 " is BurnStateSave's
+-- real header (fbneo-rr/src/burner/state.cpp). Returns (true, detail) or
+-- (false, why) -- this, not pcall, is what a producer must check.
+function Harness.verify_state_file(path)
+  local fh = io.open(path, "rb")
+  if not fh then return false, "no file at " .. tostring(path) end
+  local head = fh:read(4)
+  local size = fh:seek("end")
+  fh:close()
+  if not head or #head < 4 then return false, "empty or truncated: " .. tostring(path) end
+  if head ~= "FB1 " then
+    return false, ("bad header %q (want \"FB1 \") at %s"):format(head, path)
+  end
+  if not size or size < 64 then
+    return false, ("suspiciously small: %s bytes at %s"):format(tostring(size), path)
+  end
+  return true, ("ok: %d bytes, FB1 header, at %s"):format(size, path)
+end
+
+--[[ Save a savestate and PROVE it landed. The single call site every producer
+  should use, and the only one that can fail honestly.
+
+  Three steps, and the first is the one that is easy to leave out:
+
+    1. os.remove the destination FIRST. Without it a stale blob from an earlier
+       run reads exactly like a successful capture -- and there is no mtime in
+       stock Lua 5.1 to tell them apart, so freshness has to be arranged rather
+       than measured. capture_motion_savestate's header asked the reader to
+       check the mtime by hand for precisely this reason; now the probe cannot
+       pass on a file it did not write.
+    2. savestate.save, whose return tells us nothing (see above).
+    3. re-open and verify. This is the whole check.
+
+  The cost of step 1 is that a run whose writer is broken DELETES the file it
+  failed to replace. That is deliberate: the blobs are regenerable and
+  gitignored, and a loud absence is worth more than a stale file being measured
+  for another six days. A caller sweeping many files should abort on the first
+  failure rather than delete the rest -- css_make_savestate does.
+
+  Returns (true, detail) or (false, why).
+]]
+function Harness.save_state_file(path)
+  if type(path) ~= "string" or path == "" then
+    return false, "save_state_file: expected a path, got " .. tostring(path)
+  end
+  pcall(os.remove, path)
+  local existed = Harness.verify_state_file(path)
+  if existed then
+    return false, "could not clear the previous state at " .. path
+             .. " -- a pass here would be indistinguishable from a stale file"
+  end
+  pcall(savestate.save, path)   -- return value is 0 either way; never read it
+  return Harness.verify_state_file(path)
+end
+
 -- Savestate filename slug -> the character the state actually contains.
 -- Spelled out rather than derived from CODE_FOR because the slugs are not
 -- lowercased names: "qbee" is Q-Bee and "leilei" is Lei-Lei.

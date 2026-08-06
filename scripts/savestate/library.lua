@@ -14,10 +14,25 @@
   capabilities.has_fs); everything here works with stock io/os only, so
   the library ships and runs before that patch lands.
 
-  Two call sites open it, and only two, because the emulator chdir()s to
-  the running script's directory:
-    - dev harnesses (cwd = dev-scripts/):        Library.open{ dir = "." }
-    - production    (cwd = scripts/):            Library.open{ dir = "../dev-scripts" }
+  WHERE `dir` COMES FROM, and the note this used to carry was wrong by
+  2026-08-06. It said:
+
+    - dev harnesses (cwd = dev-scripts/):     Library.open{ dir = "." }
+    - production    (cwd = scripts/):         Library.open{ dir = "../dev-scripts" }
+
+  The first line stopped being true when the probes moved out of dev-scripts/
+  into scripts/probes/<subject>/, three levels deeper. `dir = "."` then named
+  scripts/probes/css/, which holds no manifest -- and Lib:load() answers a
+  missing manifest with a fresh EMPTY one by design (first run has no file yet),
+  so both css probes read an empty library and neither said anything. One
+  reported "the library was never built"; the other quietly catalogued into a
+  manifest nobody would ever read. [MEASURED 2026-08-06]
+
+  Probes must pass the RESOLVER -- `Library.open{ dir = Dev.library_dir }`, the
+  function itself, not its result -- which finds this directory by its manifest
+  at every depth and re-resolves per call. See Library.open below for why the
+  function form and not a string. Production (cwd = scripts/) may still pass
+  the literal "../dev-scripts".
 
   Every mutator autosaves: the manifest is single-writer by construction
   (one emulator, one script), so write-through is simpler and safer than
@@ -70,20 +85,52 @@ end
 local Lib = {}
 Lib.__index = Lib
 
+--[[ `dir` may be a STRING or a FUNCTION returning one, and the function form is
+  not a convenience -- it is the fix for a bug the string form cannot avoid.
+
+  A savestate producer straddles the two working directories FBNeo gives it: it
+  opens the manifest at LOAD time, where cwd is the script's own directory, and
+  writes the manifest back from inside a CALLBACK, where cwd is the checkout
+  root (scripts/dev/harness.lua, "THE PROCESS HAS TWO WORKING DIRECTORIES").
+  A relative dir resolved once is therefore correct for exactly one half of the
+  run: `Library.open{dir = Dev.library_dir()}` at load time yields
+  "../../../dev-scripts", and touch_verified() then writes that from the
+  checkout root, where it names nothing.
+
+  Passing the RESOLVER (`Library.open{dir = Dev.library_dir}`, no call) makes
+  every path re-resolve at use time, which is the same rule state_path already
+  follows and for the same reason. The string form is unchanged and is still
+  right for a caller that lives in one cwd.
+]]
 function Library.open(opts)
-  assert(type(opts) == "table" and type(opts.dir) == "string" and opts.dir ~= "",
-    "Library.open{dir=...} requires a directory")
-  local self = setmetatable({ dir = opts.dir }, Lib)
+  local d = type(opts) == "table" and opts.dir
+  assert((type(d) == "string" and d ~= "") or type(d) == "function",
+    "Library.open{dir=...} requires a directory, or a function returning one")
+  local self = setmetatable({ dir = d }, Lib)
   self:load()
   return self
 end
 
+-- Resolve `dir` NOW. A function that returns nothing is a resolver that could
+-- not find the library, and must not silently become the string "nil" -- that
+-- spelling would create a directory-shaped path that every io.open then
+-- reports as a missing file rather than as an unresolved root.
+function Lib:base()
+  if type(self.dir) == "function" then
+    local ok, d = pcall(self.dir)
+    assert(ok and type(d) == "string" and d ~= "",
+      "Library: the dir resolver returned no directory")
+    return d
+  end
+  return self.dir
+end
+
 function Lib:manifest_path()
-  return self.dir .. "/" .. Library.MANIFEST_NAME
+  return self:base() .. "/" .. Library.MANIFEST_NAME
 end
 
 function Lib:state_path(file)
-  return self.dir .. "/savestates/" .. file
+  return self:base() .. "/savestates/" .. file
 end
 
 function Lib:sidecar_path(file)

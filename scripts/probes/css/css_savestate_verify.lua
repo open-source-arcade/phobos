@@ -18,26 +18,35 @@
 
   Log lands at scripts/probes/css/css_savestate_verify.log.
 
-  READ THIS BEFORE RUNNING IT -- THE MANIFEST PATH IS STALE. [OPEN, found
-  2026-08-06 by inspection, not by a run] The comment above says cwd is
-  dev-scripts/, and it was, when this probe lived there. It now lives at
-  scripts/probes/css/, three levels deeper, and scripts/dev/harness.lua's own
-  cwd note (search it for "AND THERE IS A THIRD VARIABLE") records both
-  candidate cwds: the SCRIPT'S OWN directory at load time, and the CHECKOUT
-  ROOT from inside a callback. `Library.open{ dir = "." }` reaches
-  dev-scripts/ from neither, and there is no savestate-library.json at the
-  checkout root or at scripts/probes/css/. The manifest lives at
-  dev-scripts/savestate-library.json. So a run today most likely stops on the
-  empty-manifest check below rather than verifying anything -- and that
-  failure reads exactly like "the library was never built". Same breakage as
-  css_make_savestate.lua; the fix is a depth-resolved dir, not a new literal.
+  THE MANIFEST PATH WAS STALE UNTIL 2026-08-06. [MEASURED 2026-08-06 by
+  inspection and by `ls`; not by a run]
+
+  `Library.open{ dir = "." }` was written when this probe lived in dev-scripts/.
+  It now lives at scripts/probes/css/, three levels deeper, and "." is the
+  SCRIPT'S OWN directory at load time and the CHECKOUT ROOT inside a callback
+  (scripts/dev/harness.lua, "AND THERE IS A THIRD VARIABLE") -- neither of which
+  is dev-scripts/. There is no savestate-library.json at scripts/probes/css/ or
+  at the checkout root; the manifest lives at dev-scripts/savestate-library.json,
+  16 entries, on disk today.
+
+  Lib:load() answers a missing manifest with a fresh EMPTY one by design (first
+  run has no file yet), so a run in that state would have stopped on the
+  empty-queue check below and reported "manifest has at least one entry -- run
+  css_make_savestate.lua first". THAT IS THE EXPENSIVE PART: the failure reads
+  exactly like "the library was never built", when the library was built, is
+  intact, and was simply being looked for in the wrong place. Anyone acting on
+  it would have re-run the 8,600-frame sweep to fix nothing.
+
+  Fixed by passing the RESOLVER, `Dev.library_dir`, rather than a literal --
+  the same fix as css_make_savestate.lua, and a function rather than a string
+  because this probe reads the manifest at LOAD time and stamps last_verified
+  into it from a CALLBACK, so a dir resolved once is wrong for half the run.
 
   THE NON-VACUITY CHECK IS THE EMPTY-QUEUE ONE: "manifest has at least one
   entry -- run css_make_savestate.lua first". Without it, a missing manifest
   would produce SUMMARY: 0 passed, 0 failed, and "verified every savestate"
-  would be indistinguishable from "verified none". Given the path problem
-  above, that is currently the check most likely to fire, and it is doing its
-  job when it does.
+  would be indistinguishable from "verified none". It did its job -- it is the
+  reason the breakage above was visible at all rather than silent.
 
   FOUR Dev.checks per entry: blob exists on disk, savestate.load succeeded,
   live match 60 frames after load, P1 matches the manifest's char_p1 (through
@@ -46,20 +55,30 @@
   Each entry has its own 600-frame guard so one bad blob cannot cost the rest
   of the queue.
 
-  EXPECT once the path above is sorted: 4 checks x every entry in
-  dev-scripts/savestate-library.json, 0 failed. THAT FILE HAS 16 ENTRIES TODAY
-  (checked 2026-08-06), so the current expected total is SUMMARY: 64 passed,
-  0 failed -- the 15 baseline states from the css_make_savestate sweep plus
-  vsavj_p1_morrigan_midjump.fs (source capture_motion_savestate, char_p1
-  Morrigan). Read the count, not the word "passed": it must be 4x the entry
-  count, and a smaller multiple of 4 means entries were dropped from the
-  queue.
+  EXPECT: 4 checks x every entry in dev-scripts/savestate-library.json, 0
+  failed. THAT FILE HAS 16 ENTRIES TODAY (checked 2026-08-06), so the current
+  expected total is SUMMARY: 64 passed, 0 failed -- the 15 baseline states from
+  the css_make_savestate sweep plus vsavj_p1_morrigan_midjump.fs (source
+  capture_motion_savestate, char_p1 Morrigan). Read the count, not the word
+  "passed": it must be 4x the entry count, and a smaller multiple of 4 means
+  entries were dropped from the queue.
 
   [MEASURED] dev-scripts/css_savestate_verify.log, 2026-07-27: SUMMARY: 60
   passed, 0 failed over 15 catalogued states -- every blob present, every load
   successful, every one live 60 frames later, every P1 matching its manifest
-  name. That log predates both the move and the 16th entry, and it is
-  gitignored, so it may not be on your disk.
+  name.
+
+  THAT LOG IS STILL GOOD, and it is the one committed number here that survives.
+  It predates the move, so it was produced when "." genuinely WAS dev-scripts/ --
+  it read the real manifest and the real blobs, both of which are on disk today
+  with that date. It is not evidence about the broken path, because the broken
+  path had not been created yet, and nothing in between could have got past the
+  empty-queue check. It also predates the 16th entry, so 60 and not 64 is
+  correct FOR THAT DATE and is not a dropped entry. The log is gitignored, so it
+  may not be on your disk.
+
+  UNRUN SINCE THE FIX. 64 is arithmetic (4 checks x 16 manifest entries), not a
+  measurement -- this session could not launch the emulator. `[OPEN]`
 
   NOTE dev-scripts/savestates/ also holds _not_a_savestate.fs, which is NOT
   catalogued. This probe walks the MANIFEST, not the directory, so that file
@@ -92,8 +111,21 @@ local run = Dev.begin{
 if not run then return end
 local log = run.log
 
--- cwd is dev-scripts/ (the emulator chdir()s to the script's directory).
-local lib = Library.open{ dir = "." }
+-- Resolve ONCE here just to fail cleanly -- Lib:base() raises when the resolver
+-- finds nothing, and a raise inside emu.registerafter leaves no SUMMARY and no
+-- marker, which lemalta reports as a hang after the full timeout.
+if not Dev.library_dir() then
+  Dev.check(run, false, "found dev-scripts/savestate-library.json (else set VSAV_LIBRARY_DIR)")
+  Dev.finish(run)
+  return
+end
+
+-- THE RESOLVER, NOT ITS RESULT. Dev.library_dir probes for
+-- savestate-library.json at every depth; passing the function means the
+-- manifest read here (cwd = this script's directory) and the touch_verified
+-- writes from the callback (cwd = the checkout root) each resolve for their own
+-- cwd. This used to be `dir = "."`, which was neither. See header.
+local lib = Library.open{ dir = Dev.library_dir }
 local queue = lib:entries()
 
 if #queue == 0 then

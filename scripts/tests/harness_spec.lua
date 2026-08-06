@@ -512,6 +512,151 @@ H.test("dev-harness: an explicit require.character still wins over the filename"
   ok(run ~= nil, "the explicit precondition holds, so the run proceeds")
 end)
 
+--[[ THE WRITE SIDE.
+
+  state_path solved reading; nothing solved writing, and all three savestate-
+  PRODUCING probes were broken by that gap -- each hand-built a relative path,
+  each resolved to a directory that stopped existing when the probes moved into
+  scripts/probes/<subject>/, and each then wrote
+  `Dev.check(run, pcall(savestate.save, path), "saved ...")`.
+
+  That check cannot fail twice over: pcall's first return is "did it raise" and
+  savestate.save never raises, and its binding discards BurnStateSave's return
+  value, so a save into a directory that does not exist reports success. The
+  fixture make_pointblank_savestate.lua exists to produce has never existed.
+
+  These pin the three pieces of the replacement: find the directory, refuse a
+  path that would leave it, and JUDGE THE FILE rather than the call.
+]]
+
+-- A real sandbox, not a stub: verify_state_file's whole job is reading bytes
+-- back off the disk, and a stubbed io.open would be testing the stub.
+local FSROOT = "/tmp/harness_spec_" .. tostring(os.time()) .. "_" .. tostring(math.random(1e6))
+local fs_n = 0
+local function fs_sandbox()
+  fs_n = fs_n + 1
+  local dir = FSROOT .. "/t" .. fs_n
+  os.execute("rm -rf '" .. dir .. "'")
+  os.execute("mkdir -p '" .. dir .. "/savestates'")
+  return dir
+end
+local function write_bytes(path, content)
+  local f = assert(io.open(path, "wb")); f:write(content); f:close()
+end
+
+H.test("dev-harness: library_dir finds dev-scripts by its manifest, at depth", function()
+  -- cwd = scripts/probes/css/, three levels down. The marker is the committed
+  -- manifest, so it cannot drift away from the directory it marks.
+  local _, restore = stub_io{["../../../dev-scripts/savestate-library.json"] = true}
+  local got = Dev.library_dir()
+  restore()
+  eq(got, "../../../dev-scripts")
+end)
+
+H.test("dev-harness: library_dir returns nil rather than a guess when there is no manifest", function()
+  local _, restore = stub_io{}
+  local got = Dev.library_dir()
+  restore()
+  eq(got, nil, "an unresolved root must not become a path that io.open then "
+              .. "reports as a merely-missing file")
+end)
+
+H.test("dev-harness: VSAV_LIBRARY_DIR overrides the probe", function()
+  local realget = os.getenv
+  os.getenv = function(n)
+    if n == "VSAV_LIBRARY_DIR" then return "/elsewhere/dev-scripts/" end
+    return realget(n)
+  end
+  local _, restore = stub_io{["dev-scripts/savestate-library.json"] = true}
+  local got = Dev.library_dir()
+  restore()
+  os.getenv = realget
+  eq(got, "/elsewhere/dev-scripts", "and the trailing slash is normalised away")
+end)
+
+H.test("dev-harness: save_path composes the canonical store, and only that", function()
+  local _, restore = stub_io{["dev-scripts/savestate-library.json"] = true}
+  local got = Dev.save_path("vsavj_p1_demitri_pointblank.fs")
+  restore()
+  eq(got, "dev-scripts/savestates/vsavj_p1_demitri_pointblank.fs")
+end)
+
+H.test("dev-harness: save_path refuses a name that would leave the store", function()
+  -- A save that lands somewhere other than the canonical store is worse than
+  -- one that did not happen: it is found later and trusted.
+  local _, restore = stub_io{["dev-scripts/savestate-library.json"] = true}
+  local a = Dev.save_path("../x.fs")
+  local b = Dev.save_path("sub/x.fs")
+  restore()
+  eq(a, nil, "a climbing name is refused")
+  eq(b, nil, "so is a nested one")
+end)
+
+H.test("dev-harness: save_path says the root is missing rather than building one", function()
+  local _, restore = stub_io{}
+  local path, err = Dev.save_path("x.fs")
+  restore()
+  eq(path, nil)
+  ok(tostring(err):find("savestate-library.json", 1, true) ~= nil,
+     "and names the marker it could not find, so the fix is obvious")
+end)
+
+H.test("dev-harness: verify_state_file accepts only a real BurnStateSave file", function()
+  local dir = fs_sandbox()
+  write_bytes(dir .. "/good.fs", "FB1 " .. string.rep("\0", 200))
+  write_bytes(dir .. "/wrong.fs", "ZZZZ" .. string.rep("\0", 200))
+  write_bytes(dir .. "/tiny.fs", "FB1 " .. "xy")
+
+  ok(Dev.verify_state_file(dir .. "/good.fs"), "FB1 header and a real size")
+  eq(Dev.verify_state_file(dir .. "/wrong.fs"), false,
+     "a file that is not a savestate must not pass for one")
+  eq(Dev.verify_state_file(dir .. "/tiny.fs"), false,
+     "a truncated write has the right first four bytes and nothing else")
+  eq(Dev.verify_state_file(dir .. "/absent.fs"), false)
+end)
+
+H.test("dev-harness: save_state_file FAILS on the save that reports success and writes nothing", function()
+  -- THE ACTUAL BUG, as an assertion. savestate.save's binding returns 0
+  -- whatever happened and never raises, so this stub -- which does nothing at
+  -- all -- is a faithful model of a save into a directory that is not there.
+  -- The old probes read pcall's status and called this a pass.
+  local dir = fs_sandbox()
+  local real = rawget(_G, "savestate")
+  savestate = { save = function() return 0 end }
+  local okSave, why = Dev.save_state_file(dir .. "/savestates/never.fs")
+  savestate = real
+  eq(okSave, false, "a write that did not happen must not report success")
+  ok(tostring(why):find("no file at", 1, true) ~= nil)
+end)
+
+H.test("dev-harness: save_state_file passes when a real file lands", function()
+  local dir = fs_sandbox()
+  local real = rawget(_G, "savestate")
+  savestate = { save = function(p) write_bytes(p, "FB1 " .. string.rep("\0", 300)) end }
+  local okSave, detail = Dev.save_state_file(dir .. "/savestates/real.fs")
+  savestate = real
+  eq(okSave, true)
+  ok(tostring(detail):find("FB1 header", 1, true) ~= nil)
+end)
+
+H.test("dev-harness: save_state_file clears the destination first, so a stale file cannot pass", function()
+  -- There is no mtime in stock Lua 5.1, so freshness has to be ARRANGED. A
+  -- stale blob from an earlier run reads exactly like a successful capture --
+  -- capture_motion_savestate's header used to ask the reader to check the
+  -- mtime by hand for precisely this reason.
+  local dir = fs_sandbox()
+  local path = dir .. "/savestates/stale.fs"
+  write_bytes(path, "FB1 " .. string.rep("\0", 999))   -- last week's capture
+  local real = rawget(_G, "savestate")
+  savestate = { save = function() return 0 end }       -- and today's write fails
+  local okSave = Dev.save_state_file(path)
+  savestate = real
+  eq(okSave, false, "the pre-existing file must not be mistaken for this run's work")
+  local f = io.open(path, "rb")
+  if f then f:close() end
+  eq(f, nil, "and it is gone, so the absence is loud rather than silently stale")
+end)
+
 H.test("dev-harness: character_in_state reads the slugs that are actually on disk", function()
   eq(Dev.character_in_state("../dev-scripts/savestates/vsavj_p1_qbee.fs"), "Q-Bee")
   eq(Dev.character_in_state("vsavj_p1_leilei.fs"), "Lei-Lei")

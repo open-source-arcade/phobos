@@ -258,3 +258,51 @@ H.test("library: probe_exists and state_path agree", function()
   H.assert.ok(lib:state_path("s1.fs"):find("/savestates/s1.fs", 1, true))
   H.assert.eq(lib:sidecar_path("s1.fs"), lib:state_path("s1.fs") .. ".luasav")
 end)
+
+--[[ A DIRECTORY THAT MOVES UNDER YOU.
+
+  FBNeo gives a script two working directories: its own directory at load time,
+  and the CHECKOUT ROOT inside every callback (scripts/dev/harness.lua, "THE
+  PROCESS HAS TWO WORKING DIRECTORIES"). A savestate producer straddles both --
+  it opens the manifest at load time and writes it back from a callback -- so a
+  relative `dir` resolved once is correct for exactly one half of the run.
+
+  That is not hypothetical. css_savestate_verify.lua reads the manifest at load
+  time and stamps last_verified into it from a callback; with a fixed relative
+  dir the read and the write name different places, and the stamp lands in a
+  file nobody reads. So `dir` may be a RESOLVER, re-run per path.
+]]
+H.test("library: a function dir is re-resolved on every path, not captured once", function()
+  local a, b = sandbox(), sandbox()
+  local where = a
+  local lib = Library.open{ dir = function() return where end }
+
+  write_file(lib:state_path("s1.fs"))
+  lib:add("s1.fs", { source = "import" })
+  H.assert.ok(file_exists(a .. "/savestate-library.json"), "written under the first dir")
+
+  -- The cwd changes under the running script; the same library object must
+  -- follow it rather than keep pointing at where it was opened.
+  where = b
+  H.assert.eq(lib:state_path("s1.fs"), b .. "/savestates/s1.fs")
+  lib:add("s2.fs", { source = "import" })
+  H.assert.ok(file_exists(b .. "/savestate-library.json"), "and the next one under the second")
+end)
+
+H.test("library: a resolver that finds nothing raises instead of writing to \"nil/\"", function()
+  -- Dev.library_dir returns nil when it cannot find dev-scripts. Concatenating
+  -- that would build "nil/savestates/x.fs" -- a real-looking path that every
+  -- io.open then reports as a merely-missing file, which is the unresolved
+  -- root disguised as a missing blob.
+  local lib = Library.open{ dir = function() return sandbox() end }
+  lib.dir = function() return nil end
+  H.assert.eq(pcall(function() return lib:state_path("s1.fs") end), false,
+    "an unresolved root must be loud")
+end)
+
+H.test("library: a string dir still works exactly as before", function()
+  local dir = sandbox()
+  local lib = Library.open{ dir = dir }
+  H.assert.eq(lib:state_path("s1.fs"), dir .. "/savestates/s1.fs")
+  H.assert.eq(lib:manifest_path(), dir .. "/" .. Library.MANIFEST_NAME)
+end)

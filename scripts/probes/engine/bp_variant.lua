@@ -44,8 +44,8 @@
        result, reported as a FAIL. Read the verdict off the
        "# coincident ground=N air=M" line, not off pass/fail.
 
-  AS COMMITTED, THE COMMAND ABOVE ABORTS AT FRAME 0 ON THE DEFAULT RIG, and
-  the committed log says so -- dev-scripts/bp_variant.log, 2026-07-26 (the
+  THE QUESTION HAD NEVER BEEN ASKED UNTIL 2026-08-06, and the only log this
+  probe has ever written says so -- dev-scripts/bp_variant.log, 2026-07-26 (the
   pre-move location; a fresh run writes beside this file now):
 
       # PRECONDITIONS FAILED:
@@ -53,12 +53,30 @@
       SUMMARY: 0 passed, 1 failed
       BP_VARIANT_DONE
 
-  That is the precondition working, not a flake, and the command cannot fix
-  it: this file declares no `savestate =`, and nothing else here puts
-  Morrigan on P1. Either add
-  `savestate = "../dev-scripts/savestates/vsavj_p1_morrigan.fs"` to Dev.begin
-  (it exists) or bring the rig up on Morrigan first. Until then the header's
-  question has never actually been asked. `[MEASURED 2026-07-26]` + `[OPEN]`
+  THAT LOG IS A RECORD OF AN ABORT, NOT A RESULT. It contains no hit counts, no
+  coincidence counts and no verdict, because the run stopped at frame 0. It is
+  the precondition working exactly as designed -- and it is worth keeping
+  precisely because it is unmistakable: nothing in it could be mistaken for an
+  answer to the _Attempt question. Compare that with what the three earlier
+  attempts produced, which is why this file was rewritten. `[MEASURED 2026-07-26]`
+
+  The defect was that the precondition could never be SATISFIED. This file
+  declared `require.character = {[1] = "MO"}` and no `savestate =`, and nothing
+  else in it put Morrigan on P1 -- so on the default rig (Demitri) it aborted
+  every time, and the header told the reader to fix it by hand rather than
+  fixing the file. A precondition nothing can meet is a probe that cannot run.
+
+  FIXED by adding `savestate = "morrigan"` to Dev.begin. A BARE SLUG, not the
+  `"../dev-scripts/savestates/vsavj_p1_morrigan.fs"` this header used to
+  suggest: Harness.state_path expands a slug to vsavj_p1_morrigan.fs and probes
+  every depth and both cwds, so it resolves from wherever the probe is run,
+  while the "../" spelling is correct only for a script two levels shallower
+  than this one. The explicit `require.character` stays -- Dev.begin would
+  derive it from the filename anyway, but a stated intent should not depend on
+  a naming convention.
+
+  So the first run after this change is the FIRST TIME the header's question
+  gets asked at all. Treat its answer as new, not as a confirmation. `[OPEN]`
 
   FAIL LOOKS LIKE: `SUMMARY: 2 passed, 1 failed` with the rig genuinely on
   Morrigan and "# input phase:" reporting 0 entries -- the addresses
@@ -81,6 +99,11 @@ local run = Dev.begin{
   title = "Soul Fist ground vs air: per-move or per-variant?",
   log = "bp_variant.log",
   marker = "BP_VARIANT_DONE",
+  -- WITHOUT THIS THE PROBE ABORTED AT FRAME 0 ON EVERY RIG. The precondition
+  -- below demands Morrigan and nothing here loaded her, so the question this
+  -- file exists to ask was never asked once. A bare slug, so Harness.state_path
+  -- resolves it at any depth and from either cwd -- see header.
+  savestate = "morrigan",
   require = {
     character = {[1] = "MO"},   -- must actually BE Morrigan this time
     in_match  = true,

@@ -23,8 +23,7 @@
     lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/savestate/capture_motion_savestate.lua \
       --log capture_motion.log --marker CAPTURE_MOTION_DONE --timeout 200
 
-  EXPECT: SUMMARY: 3 passed, 0 failed -- but THE SUMMARY IS NOT THE RESULT.
-  The deliverable is a FILE, and one of the three checks cannot fail.
+  EXPECT: SUMMARY: 3 passed, 0 failed.
 
   Three Dev.check calls, plus one early-exit failure branch:
 
@@ -34,44 +33,52 @@
                   line at all is the run failing.
     1. "P1 was genuinely moving before capture (N distinct Y values)"  -- N > 3
     2. "P1 is airborne at the capture point"
-    3. "saved savestates/<file>"
+    3. "a fresh in-motion savestate landed at <path>"
 
   CHECK 1 IS THE NON-VACUITY CHECK and is the entire reason this fixture
   exists. A savestate captured from a still character passes checks 2 and 3
   and is useless to the hitbox delay-buffer test, which can only detect an
   off-by-one against a scene that is actually moving.
 
-  CHECK 3 CANNOT FAIL, so it carries no information. pcall's first return is
-  "did it raise", and savestate.save never raises. Worse: its Lua binding
-  calls BurnStateSave(...) and returns 0 unconditionally, discarding the
-  error BurnStateSave returns when fopen fails because the parent directory
-  does not exist relative to the emulator's actual cwd. That is
-  docs/savestate-api-handoff.md "Mystery 1", root-caused by reading
-  fbneo-rr/src/burner/lua/lua_savestate.cpp. So "ok   saved
-  savestates/vsavj_p1_morrigan_midjump.fs" is exactly what a run that wrote
-  nothing at all prints.
+  CHECK 3 USED TO BE UNABLE TO FAIL, AND THE WRITE UNDER IT WAS GOING NOWHERE.
+  [MEASURED 2026-08-06 by inspection and by `ls`; not by a run]
 
-  JUDGE THIS PROBE ON THE FILE, NOT ON THE LOG:
+  It read `Dev.check(run, pcall(savestate.save, path), "saved " .. path)`. Two
+  independent reasons that could not fail: pcall's first return is "did it
+  raise", and savestate.save never raises; and its Lua binding calls
+  BurnStateSave(...) then returns 0 unconditionally, discarding the error
+  BurnStateSave returns when fopen fails because the parent directory does not
+  exist (docs/savestate-api-handoff.md "Mystery 1", root-caused by reading
+  fbneo-rr/src/burner/lua/lua_savestate.cpp).
+
+  And the parent directory did not exist. `path` was the bare relative
+  "savestates/" .. OUT_FILE with no resolver, while Dev.begin's INPUT savestate
+  goes through Harness.state_path and resolves from anywhere. This probe moved
+  from dev-scripts/ to scripts/probes/savestate/, where there is no savestates/
+  subdirectory -- and there is none at the checkout root either. So the write
+  landed nowhere and check 3 said "ok" anyway: a silent no-op wearing a green
+  check, next to two checks that were genuinely passing.
+
+  `Library.open{ dir = "." }` was stale in the same way, so the manifest entry
+  went to scripts/probes/savestate/savestate-library.json rather than the real
+  catalog. Both are now resolved through the shared helpers the load side
+  already had -- Dev.library_dir (as a FUNCTION, re-resolving across the cwd
+  boundary) and Dev.save_state_file.
+
+  FRESHNESS IS NOW ARRANGED, NOT INSPECTED. This header used to end with
+  "judge this probe on the file, not on the log", and ask the reader to run
 
     ls -l <dir>/savestates/vsavj_p1_morrigan_midjump.fs   # mtime from THIS run
     head -c 4 <that file>                                 # must read "FB1 "
 
-  "FB1 " is BurnStateSave's real header. A stale file from an earlier run
-  reads exactly like a successful capture, which is why the mtime is half the
-  check.
-
-  WHERE IT LANDS IS NOT SETTLED, AND THAT IS A LIVE HAZARD. OUT_FILE is saved
-  to the bare relative path "savestates/..." with no resolver, while
-  Dev.begin's INPUT savestate goes through Harness.state_path, which probes
-  dev-scripts/savestates/ at every depth and so resolves from anywhere. The
-  output does not. FBNeo chdir()s to the script's own directory, and this
-  probe has since MOVED from dev-scripts/ to scripts/probes/savestate/, where
-  no savestates/ subdirectory exists -- nor does one exist at the checkout
-  root. Combined with the swallowed error above, that is a silent no-op
-  wearing a green check. [OPEN] -- reported here, not fixed. If the file does
-  not appear, that is why; make_pointblank_savestate.lua already shows the
-  answer (resolve through devtools.script_path(), then reopen the file and
-  verify its header).
+  by hand, because a stale file from an earlier run reads exactly like a
+  successful capture and stock Lua 5.1 has no mtime. Dev.save_state_file
+  DELETES the destination before saving, then re-opens it and reads the "FB1 "
+  header back, so check 3 now fails on a run that wrote nothing. The manual
+  steps are no longer the check -- but note the consequence: a failed run leaves
+  NO file, having removed the previous one. That is deliberate. The fixture is
+  regenerable by this probe and gitignored, and a loud absence is worth more
+  than a stale blob being measured for another six days.
 
   The last known-good run, from when this probe still lived in dev-scripts/
   -- dev-scripts/capture_motion.log, 2026-07-27 [MEASURED]:
@@ -88,13 +95,27 @@
   captured frames, air=1, and around 10 distinct Y values -- comfortably
   above the 4 the check demands, not scraping it.
 
+  THAT LOG AND THAT FILE ARE STILL GOOD. The run predates the move, so its
+  "savestates/" and its `dir = "."` both genuinely named dev-scripts/ -- which
+  is why the 22620-byte blob and its manifest entry are on disk today with that
+  date. It is not evidence about the broken paths, because they did not exist
+  yet, and no run between the move and 2026-08-06 could have written anything.
+  If that file is still 22620 bytes dated 2026-07-27 after you run this, THE
+  RUN DID NOT WRITE IT -- but you will not be guessing, because check 3 will
+  have failed.
+
   FAIL LOOKS LIKE: "P1 left the ground within 2s" appearing at all, meaning
   the pad never reached the game (discover the key names through run.keys --
   never invent them); "(4 distinct Y values)" or fewer, i.e. barely over the
   threshold, which means the capture landed at the top of the arc where Y is
   nearly stationary and the fixture is not much better than a still one;
-  air=0 in the capturing line; or three green checks with no new .fs file on
-  disk, which is check 3 lying.
+  air=0 in the capturing line; or "a fresh in-motion savestate landed at ..."
+  failing, whose "# on-disk verification:" line names the path it could not
+  read back.
+
+  UNRUN SINCE THE FIX. The 3/0 above is structural (three Dev.check calls) and
+  the 2026-07-27 figures are from the pre-move run; this session could not
+  launch the emulator. `[OPEN]`
 ]]
 
 local Dev       = require 'scripts.dev.harness'
@@ -119,7 +140,19 @@ local AIR   = MemoryMap.addr(1, MemoryMap.Player.AIR_STATE)
 local Y_POS = MemoryMap.addr(1, MemoryMap.Player.Y_POS)
 local X_POS = MemoryMap.addr(1, MemoryMap.Player.X_POS)
 
-local lib = Library.open{ dir = "." }
+-- Resolve ONCE here just to fail cleanly -- Lib:base() raises when the resolver
+-- finds nothing, and a raise inside emu.registerafter leaves no SUMMARY and no
+-- marker, which lemalta reports as a hang after the full timeout.
+if not Dev.library_dir() then
+  Dev.check(run, false, "found dev-scripts/savestate-library.json (else set VSAV_LIBRARY_DIR)")
+  Dev.finish(run)
+  return
+end
+
+-- THE RESOLVER, NOT ITS RESULT -- see header. Was `dir = "."`, which named
+-- scripts/probes/savestate/ at load time and the checkout root inside the
+-- callback, neither of which holds the manifest.
+local lib = Library.open{ dir = Dev.library_dir }
 
 local phase, pframe = "settle", 0
 local airborne_at = nil
@@ -178,9 +211,15 @@ emu.registerafter(function()
         ("P1 was genuinely moving before capture (%d distinct Y values)"):format(n))
       Dev.check(run, memory.readbyte(AIR) ~= 0, "P1 is airborne at the capture point")
 
-      local path = "savestates/" .. OUT_FILE
-      local ok = pcall(savestate.save, path)
-      Dev.check(run, ok, "saved " .. path)
+      -- Through the library, so the blob lands beside the manifest that is
+      -- about to catalogue it, and through save_state_file, which deletes,
+      -- saves, then re-opens and reads the FB1 header back. Was
+      -- `pcall(savestate.save, "savestates/" .. OUT_FILE)` -- an unresolved
+      -- path whose failure the binding swallowed. See header.
+      local path = lib:state_path(OUT_FILE)
+      local ok, detail = Dev.save_state_file(path)
+      log("# on-disk verification: " .. tostring(detail))
+      Dev.check(run, ok, "a fresh in-motion savestate landed at " .. path)
       if ok then
         lib:add(OUT_FILE, {
           char_p1 = { id = 0x05, name = "Morrigan" },

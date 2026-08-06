@@ -180,6 +180,29 @@ function Timeline.plan(spec, emit)
   return phases
 end
 
+--[[ The timeout line, as a PURE function -- extracted 2026-08-06 because a
+  probe's entire pass condition was a `grep` for text that this format string
+  had drifted away from.
+
+  verify_impossible_gate.lua exists to make this message fail on purpose, and
+  its pass condition is two `grep -q` in the header. One of them searched for
+  "no distance is negative" while the gate emits "no distance is ever negative"
+  -- one word, never matched, so the documented pass condition could not be met
+  by a correct run OR an incorrect one, which is a check carrying no
+  information. The header's own quoted "expected failure" block contained the
+  right text and disagreed with the grep three lines above it.
+
+  Nothing could catch that while the string was built inline in the tick driver,
+  because a comment cannot be tested. As a pure function it is pinned offline by
+  timeline_spec ("the impossible-gate line contains what its header greps for"),
+  which fails if either side drifts again.
+]]
+function Timeline.timeout_line(phase_name, timeout, gate_desc, gate_value)
+  return ("# phase '%s' timed out after %d ticks; gate was `%s`%s")
+           :format(tostring(phase_name), timeout or 0, tostring(gate_desc),
+                   gate_value and (", " .. tostring(gate_value)) or "")
+end
+
 -- ---------------------------------------------------------------------
 -- Result table rendering
 -- ---------------------------------------------------------------------
@@ -499,9 +522,7 @@ function Timeline.run(spec)
           local okv, v = pcall(p.gate_value, ctx)
           gv = okv and tostring(v) or nil
         end
-        log(("# phase '%s' timed out after %d ticks; gate was `%s`%s")
-              :format(p.name, p.timeout, p.gate.desc,
-                      gv and (", " .. gv) or ""))
+        log(Timeline.timeout_line(p.name, p.timeout, p.gate.desc, gv))
         local row = ctx.result
         row.timed_out = true
         row.phase = p.name

@@ -42,35 +42,72 @@
   Log lands at scripts/probes/css/css_make_savestate.log, the stream beside it
   as css_make_savestate.ndjson.
 
-  READ THIS BEFORE RUNNING IT -- THE OUTPUT PATHS ARE STALE. [OPEN, found
-  2026-08-06 by inspection, not by a run] The comment above says cwd is
-  dev-scripts/, and it was, when this probe lived there. It now lives at
-  scripts/probes/css/, three levels deeper, and scripts/dev/harness.lua's
-  own cwd note (search it for "AND THERE IS A THIRD VARIABLE") records both
-  candidate cwds: the SCRIPT'S OWN directory at load time, and the CHECKOUT
-  ROOT from inside a callback. `Library.open{ dir = "." }` resolves against
-  neither of those to dev-scripts/, and there is no savestate-library.json or
-  savestates/ at the checkout root or at scripts/probes/css/. So a run today
-  will not write into the catalogued library at dev-scripts/; it will try to
-  create a second one somewhere else, or fail on the save. This is the same
-  shape as the depth bug harness.lua fixed for savestate LOADS -- Library.open
-  never got the same treatment. Fixing it means a depth-resolved dir, not a
-  new literal.
+  THE OUTPUT PATHS WERE STALE UNTIL 2026-08-06, AND THE STALENESS WAS SILENT.
+  [MEASURED 2026-08-06 by inspection and by `ls`; not by a run]
 
-  EXPECT once the path above is sorted: SUMMARY: 45 passed, 0 failed -- and
-  the count is load-bearing, because it is exactly THREE checks per character
-  (P1 is X / saved savestates/vsavj_p1_x.fs / catalogued in the manifest)
-  times 15. Any other total means a round was skipped or aborted, so read the
-  number, not the word "passed". Characters run in char_id order with Random
-  Select missing from the middle: 0x00..0x0A, then 0x0C..0x0F.
+  Two separate wrong paths, both dating from the move out of dev-scripts/ into
+  scripts/probes/css/, three levels deeper:
+
+    * `Library.open{ dir = "." }` -- "." is the SCRIPT'S OWN directory at load
+      time and the CHECKOUT ROOT inside a callback (scripts/dev/harness.lua,
+      "AND THERE IS A THIRD VARIABLE"); neither is dev-scripts/. There is no
+      savestate-library.json at scripts/probes/css/ or at the checkout root, and
+      Lib:load() answers a missing manifest with a fresh EMPTY one by design.
+      So the sweep would have catalogued 15 characters into a manifest at
+      scripts/probes/css/savestate-library.json that nothing else ever reads,
+      while the real catalog at dev-scripts/savestate-library.json stayed on its
+      2026-07-27 contents. No error, no warning.
+
+    * `savestate.save("savestates/" .. file)` -- a bare relative path with no
+      resolver at all. From the callback cwd that names savestates/ at the
+      CHECKOUT ROOT, and `ls` says there is no such directory. savestate.save's
+      binding discards BurnStateSave's return value and never raises, so
+      `pcall` reports success on a write that never touched the disk, and the
+      old `Dev.check(run, okSave, ...)` was reading that pcall status -- a check
+      that could not fail, on the write it was named after.
+
+  Fixed by the shared resolver the LOAD side already had: `Dev.library_dir`
+  (passed as the FUNCTION, so it re-resolves per call across the cwd boundary)
+  and `Dev.save_state_file`, which deletes, saves, then re-opens and reads the
+  "FB1 " header back. Same fix as make_pointblank_savestate.lua and
+  capture_motion_savestate.lua, which were broken the same way.
+
+  EXPECT: SUMMARY: 45 passed, 0 failed -- and the count is load-bearing, because
+  it is exactly THREE checks per character (P1 is X / a fresh blob landed /
+  catalogued in the manifest) times 15. Any other total means a round was
+  skipped or aborted, so read the number, not the word "passed". Characters run
+  in char_id order with Random Select missing from the middle: 0x00..0x0A, then
+  0x0C..0x0F.
+
+  THE SWEEP DELETES EACH BLOB BEFORE RE-SAVING IT, which is what makes "a fresh
+  blob landed" able to fail -- there is no mtime in stock Lua 5.1, so freshness
+  has to be arranged rather than measured, and without it a stale July blob
+  reads exactly like a successful save. The cost is that a broken writer
+  destroys what it fails to replace, so THE SWEEP ABORTS ON THE FIRST SAVE
+  FAILURE: one lost blob, not fifteen. If you see "aborting the sweep" in the
+  log, the remaining characters were not attempted and the SUMMARY is a partial
+  count by design.
 
   [MEASURED] dev-scripts/css_make_savestate.log, 2026-07-27: SUMMARY: 45
   passed, 0 failed, all 15 characters, 15 records emitted to
-  dev-scripts/css_make_savestate.ndjson. That log predates the move and is
-  gitignored, so it may not be on your disk. From the ndjson, a round costs
-  roughly 560-590 emulator frames end to end (Bulleta saved at f573, Jedah at
-  f8635), so a full sweep is about 8,600 frames -- budget the timeout for the
-  whole queue, not for one character.
+  dev-scripts/css_make_savestate.ndjson.
+
+  THAT LOG IS STILL GOOD, and it is the one committed number here that survives.
+  It predates the move, so it was produced when "." genuinely WAS dev-scripts/ --
+  the run wrote real blobs to dev-scripts/savestates/ and real entries to
+  dev-scripts/savestate-library.json, both of which are on disk today with that
+  date. It is not evidence about the broken path, because the broken path had
+  not been created yet. Nothing in between could have run correctly, and there
+  is no log from in between. (The log is gitignored, so it may not be on your
+  disk; the 15 .fs blobs and the manifest are the durable evidence.)
+
+  From the ndjson, a round costs roughly 560-590 emulator frames end to end
+  (Bulleta saved at f573, Jedah at f8635), so a full sweep is about 8,600
+  frames -- budget the timeout for the whole queue, not for one character.
+
+  UNRUN SINCE THE FIX. The expectations above are structural (three Dev.check
+  calls per character, times the roster), not measured by this session, which
+  could not launch the emulator. `[OPEN]`
 
   THE NON-VACUITY CHECK IS "%s: P1 is %s", and it gates the save: nothing is
   written unless the fighter that actually loaded matches the name the file is
@@ -85,8 +122,11 @@
   driver accepted the request" failing, which means the driver was still busy
   from the previous round; "X: driver finished within a minute", which aborts
   the WHOLE sweep on purpose rather than letting fourteen more rounds time out
-  one by one; or a SUMMARY that is a multiple of 3 but smaller than 45, which
-  means CSS_SAVESTATE_CHARS was set and you are looking at a partial sweep.
+  one by one; "X: a fresh blob landed at <path>", which is the write itself
+  failing and also aborts the sweep -- read the "# on-disk verification:" line
+  for the path it could not verify; or a SUMMARY that is a multiple of 3 but
+  smaller than 45, which means CSS_SAVESTATE_CHARS was set and you are looking
+  at a partial sweep.
 ]]
 
 local MemoryMap  = require 'scripts.state.memory-map'
@@ -132,9 +172,23 @@ local run = Dev.begin{
 if not run then return end
 local log = run.log
 
--- The emulator chdir()s to this script's directory, so "." is
--- dev-scripts/ -- the directory that owns savestates/ and the manifest.
-local lib = Library.open{ dir = "." }
+-- Resolve ONCE here just to fail cleanly. Lib:base() raises when the resolver
+-- finds nothing, and a raise inside emu.registerafter is a dead script with no
+-- SUMMARY and no marker -- lemalta would sit out the whole timeout and report a
+-- hang. Checking at load time turns that into a one-line failure instead.
+if not Dev.library_dir() then
+  Dev.check(run, false, "found dev-scripts/savestate-library.json (else set VSAV_LIBRARY_DIR)")
+  Dev.finish(run)
+  return
+end
+
+-- THE RESOLVER, NOT ITS RESULT. Dev.library_dir finds the directory that owns
+-- savestates/ and the manifest by probing for savestate-library.json at every
+-- depth; passing the function means every manifest read and write re-resolves
+-- at CALL time, which is required because this file opens the library at load
+-- time (cwd = scripts/probes/css/) and writes it from a callback (cwd = the
+-- checkout root). This used to be `dir = "."`, which was neither. See header.
+local lib = Library.open{ dir = Dev.library_dir }
 
 if #roster == 0 then
   Dev.check(run, false, "CSS_SAVESTATE_CHARS matched at least one character")
@@ -196,10 +250,28 @@ emu.registerafter(function()
     if Dev.check(run, who == c.name,
         ("%s: P1 is %s"):format(c.name, tostring(who))) then
       local file = ("vsavj_p1_%s.fs"):format(c.file)
-      local path = "savestates/" .. file
-      local okSave = pcall(savestate.save, path)
-      Dev.check(run, okSave, ("%s: saved %s"):format(c.name, path))
-      if okSave then
+      -- Through the library, so the blob lands beside the manifest that is
+      -- about to catalogue it. Was `"savestates/" .. file` -- a bare relative
+      -- path naming a directory that does not exist. See header.
+      local path = lib:state_path(file)
+      -- Deletes, saves, re-opens, checks the FB1 header. pcall's status is
+      -- never read: savestate.save does not raise and its binding discards
+      -- BurnStateSave's return, so `pcall` said "saved" for writes that went
+      -- nowhere -- which is the defect this probe carried.
+      local okSave, detail = Dev.save_state_file(path)
+      log("# on-disk verification: " .. tostring(detail))
+      Dev.check(run, okSave, ("%s: a fresh blob landed at %s"):format(c.name, path))
+      if not okSave then
+        -- ABORT THE WHOLE SWEEP. save_state_file removes the destination
+        -- before writing, so a broken writer destroys every blob it touches.
+        -- Stopping at the first failure costs one; carrying on costs fifteen.
+        log("# aborting the sweep -- the writer is broken, and continuing would "
+            .. "delete the remaining baselines without replacing them")
+        Dev.finish(run)
+        emu.registerafter(nil)
+        return
+      end
+      do
         -- Catalog what was just saved. overwrite=true: re-running the
         -- baseline sweep legitimately replaces its own earlier entries
         -- (fresh blob, fresh `created`), but user tags/notes added later

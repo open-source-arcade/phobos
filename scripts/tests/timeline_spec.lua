@@ -167,3 +167,89 @@ H.test("timeline: an aborted rep renders its reason", function()
     function(s) out[#out + 1] = s end)
   ok(table.concat(out, "\n"):find("WHIFFED", 1, true) ~= nil)
 end)
+
+H.test("timeline: the timeout line names the phase, the budget and the gate", function()
+  local line = Timeline.timeout_line("close_distance", 300, "|dx| <= 36",
+                                     "|dx| was 84, needed <= 36")
+  ok(line:find("phase 'close_distance' timed out after 300 ticks", 1, true) ~= nil,
+     "the phase name and its budget, so the reader knows WHICH gate stalled")
+  ok(line:find("|dx| <= 36", 1, true) ~= nil, "what the gate was waiting for")
+  ok(line:find("|dx| was 84", 1, true) ~= nil, "and what it actually saw")
+end)
+
+H.test("timeline: a gate with no readable value still names the phase", function()
+  -- gate_value is optional, and a nil one must not append a dangling ", nil".
+  local line = Timeline.timeout_line("impossible", 20, "some gate", nil)
+  ok(line:find("phase 'impossible' timed out after 20 ticks", 1, true) ~= nil)
+  eq(line:find("nil", 1, true), nil, "an absent gate value appends nothing")
+end)
+
+--[[ THE PROBE WHOSE ENTIRE PASS CONDITION IS TWO GREPS.
+
+  scripts/probes/engine/verify_impossible_gate.lua is supposed to FAIL, and what
+  it asserts is the CONTENT of the failure -- via two `grep -q` in its header,
+  run in the shell after lemalta. Nothing checked that those greps matched what
+  the code emits, and one of them did not: it searched for "no distance is
+  negative" while the gate emits "no distance is EVER negative". One word. The
+  documented pass condition could therefore never be met, by a correct run or an
+  incorrect one, which makes it exactly as uninformative as a check that cannot
+  fail.
+
+  This is that coupling, made testable, and NOTHING HERE IS RESTATED. Both
+  sides are read out of the probe: the grep strings out of its header, and the
+  phase's name/desc/timeout/gate_value out of its Lua. A copy in this file would
+  be one more thing that can drift, and drift is the entire defect -- an earlier
+  version of this test did restate the gate_value, and it passed happily when
+  that text was changed in the probe, which is exactly the hole it exists to
+  plug.
+
+  The extraction is pattern-matched, so a big reformatting of the probe can
+  break it. That FAILS LOUDLY with the field it could not find, which is the
+  right outcome: it means someone should look at whether the greps still hold.
+]]
+local PROBE = "scripts/probes/engine/verify_impossible_gate.lua"
+
+H.test("timeline: the impossible-gate line contains what its header greps for", function()
+  -- Read from the checkout root, which is where run.lua's package.path says the
+  -- suite runs from. A missing file FAILS rather than skipping: a check that
+  -- quietly does nothing is the exact shape this test exists to catch.
+  local fh = io.open(PROBE, "rb")
+  ok(fh ~= nil, "cannot read " .. PROBE .. " -- run the suite from the checkout root")
+  if not fh then return end
+  local src = fh:read("*a"); fh:close()
+
+  -- The header's pass condition, as written.
+  local greps = {}
+  for s in src:gmatch('grep %-q "([^"]+)"') do greps[#greps + 1] = s end
+  eq(#greps, 2, "the header must still carry exactly its two grep assertions")
+
+  -- The phase, as written. Scoped to the `phases` table so the outer
+  -- `name = "impossible_gate"` cannot be picked up instead of the phase's own.
+  local phases_src = src:match("phases%s*=%s*(%b{})")
+  ok(phases_src ~= nil, "could not find the phases table in " .. PROBE)
+  if not phases_src then return end
+
+  local pname = phases_src:match('name%s*=%s*"([^"]+)"')
+  local pdesc = phases_src:match('desc%s*=%s*"([^"]+)"')
+  local ptimeout = tonumber(phases_src:match("timeout%s*=%s*(%d+)"))
+  local gvfmt = phases_src:match('gate_value%s*=%s*function.-%("([^"]+)"%)')
+  ok(pname and pdesc and ptimeout and gvfmt,
+     "could not read the phase's name/desc/timeout/gate_value out of " .. PROBE
+     .. " -- if it was reformatted, re-check the header's greps by hand")
+  if not (pname and pdesc and ptimeout and gvfmt) then return end
+
+  -- The line that phase actually produces on timeout. 174 is arbitrary: the
+  -- greps deliberately assert the message SHAPE, not a distance.
+  local line = Timeline.timeout_line(pname, ptimeout, pdesc, gvfmt:format(174))
+
+  for i, g in ipairs(greps) do
+    ok(line:find(g, 1, true) ~= nil,
+       ("grep %d in %s's header does not match the line the probe emits: %q")
+         :format(i, PROBE, g))
+  end
+
+  -- AND THE OLD SPELLING MUST STAY BROKEN, so a "helpful" revert to the short
+  -- phrase is caught rather than quietly reinstated.
+  eq(line:find("no distance is negative", 1, true), nil,
+     "the phrase the header used to grep for is genuinely absent from the line")
+end)

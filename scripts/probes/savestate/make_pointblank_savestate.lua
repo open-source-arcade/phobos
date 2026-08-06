@@ -10,16 +10,17 @@
   neutral (no input) for a settle window once close, and saves the result
   to vsavj_p1_demitri_pointblank.fs alongside the source savestate.
 
-  Paths are resolved from this script's OWN location (devtools.script_path),
-  not from the process cwd. FBNeo's cwd at the time a script runs isn't
-  guaranteed to be this script's directory, and savestate.save's Lua binding
-  discards BurnStateSave's return value entirely -- if fopen() fails because
-  a relative path landed in a directory that doesn't exist from whatever the
-  real cwd was, pcall(savestate.save, ...) still reports success. That
-  silent failure is exactly what happened the first time this script was
-  run: "saved" with no file ever appearing on disk. So this also verifies
-  the write independently afterward (file exists, non-trivial size, real
-  "FB1 " BurnStateSave header) instead of trusting the pcall result.
+  BOTH PATHS ARE RESOLVED BY THE HARNESS, at call time, and that is the fix
+  applied 2026-08-06 -- see "THE DEFECT" below for what they were.
+
+  savestate.save's Lua binding discards BurnStateSave's return value entirely,
+  so if fopen() fails because the parent directory does not exist from whatever
+  the real cwd is, pcall(savestate.save, ...) still reports success. That silent
+  failure is exactly what happened the first time this script was run: "saved"
+  with no file ever appearing on disk. So the write is verified independently
+  afterwards -- the file is REMOVED first, then re-opened and checked for a
+  non-trivial size and a real "FB1 " BurnStateSave header -- instead of trusting
+  the pcall. Dev.save_state_file does all three; nothing here reads pcall.
 
   Run (the rig must be EMPTY first -- `lemalta status`; a second instance
   stalls inside Dev.begin's settle and looks exactly like a hang here):
@@ -37,42 +38,90 @@
 
   Log lands at scripts/probes/savestate/make_pointblank_savestate.log.
 
-  EXPECT: SUMMARY: 2 passed, 0 failed -- "savestate.save call did not error"
-  and "savestate.save actually wrote a valid file to <DEST>". The second is the
-  one worth having: it re-opens the file and checks for a real "FB1 "
-  BurnStateSave header, because the Lua binding discards BurnStateSave's return
-  value and pcall reports success on a save that never touched the disk.
+  EXPECT: SUMMARY: 2 passed, 0 failed --
 
-  ITS ARTEFACT IS NOT WHERE THE PROSE ABOVE SAYS, AND DOES NOT CURRENTLY
-  EXIST. `[MEASURED] 2026-08-06`: DEST is built as
-  `devtools.script_path() .. "../dev-scripts/savestates/..."`, and since the
-  probes moved to scripts/probes/<subject>/ that resolves to
-  scripts/probes/dev-scripts/savestates/ -- a directory that does not exist.
-  The canonical store is dev-scripts/savestates/ at the CHECKOUT ROOT, three
-  levels up, and `ls dev-scripts/savestates/ | grep pointblank` returns
-  nothing, so vsavj_p1_demitri_pointblank.fs has never landed there.
+    1. "point-blank distance reached and held (dx=N, wanted <= 36)" -- the
+       NON-VACUITY CHECK, and dx is RE-READ after the 30-tick settle rather than
+       inherited from the phase transition. That re-read is the point: the
+       drift/oscillation this fixture exists to kill happens inside the settle
+       window, so a check that trusted the transition could not see it.
+    2. "a fresh point-blank savestate landed at <DEST>" -- the file was DELETED,
+       re-saved, re-opened, and read back with an "FB1 " header and >= 64 bytes.
 
-  The SOURCE side survives the move only because Dev.begin routes it through
-  Harness.state_path, which falls back to the basename across every depth
-  (scripts/dev/harness.lua, build_state_roots). DEST goes straight to
-  savestate.save and gets no such help.
+  CHECK 1 GATES CHECK 2: nothing is written unless the distance held, so a
+  fixture whose name lies about its distance cannot reach the disk. Therefore
 
-  So the expected result today is the second check FAILING and naming the path
-  it could not verify. That is a CODE defect, not a header one, and it is
-  recorded rather than fixed here -- the fix is to resolve DEST through the
-  harness's savestate roots rather than a hand-built relative path.
+    2 passed, 0 failed  the artefact exists and is at point-blank range
+    1 passed, 1 failed  good distance, the WRITE failed -- read the
+                        "# on-disk verification:" line for the path it could
+                        not verify; that is the resolver or a permissions
+                        problem, and DEST has been deleted, not left stale
+    0 passed, 1 failed  either the walk never closed within 600 ticks, or it
+                        closed and then drifted back out during the settle.
+                        The "# settled at dx=" line says which. NOTHING WAS
+                        WRITTEN in this case, by design.
 
+  Compare the reported byte count against `ls -l dev-scripts/savestates/`.
+
+  A REFERENCE FIGURE: the sibling fixture vsavj_p1_morrigan_midjump.fs is 22620
+  bytes, so expect roughly that. A few hundred bytes would be a truncated write
+  passing the header check.
+
+  THE DEFECT, and why NO earlier result from this probe exists to be doubted.
+  [MEASURED 2026-08-06, by inspection and by `find`; not by a run]
+
+  DEST was built as `devtools.script_path() .. "../dev-scripts/savestates/..."`.
+  Once the probes moved to scripts/probes/<subject>/ that resolves to
+  scripts/probes/dev-scripts/savestates/ -- a directory that does not exist --
+  and the canonical store is three levels up at the CHECKOUT ROOT.
+  `find . -name '*pointblank*'` returns this script and nothing else, so
+  vsavj_p1_demitri_pointblank.fs HAS NEVER EXISTED. There is no committed log
+  and no artefact from this probe; there is nothing here to re-judge, only work
+  that never happened.
+
+  Two things made that survive: savestate.save reports success on a write that
+  never touched the disk (above), and the old first check was
+  `Dev.check(run, ok, "savestate.save call did not error")` -- pcall's first
+  return, on a function that never raises. A check that cannot fail. It is gone;
+  the on-disk verification is the only thing that speaks now.
+
+  THE SOURCE side survived the move only because Dev.begin routes it through
+  Harness.state_path, which falls back to the basename across every depth.
+  DEST went straight to savestate.save and got no such help -- so the fix is
+  the missing other half of that resolver, Dev.save_path + Dev.save_state_file
+  (scripts/dev/harness.lua), and it is now shared with css_make_savestate.lua
+  and capture_motion_savestate.lua, which had the same defect in a different
+  spelling.
+
+  RESOLVED AT SAVE TIME, INSIDE THE CALLBACK, not at load time: cwd is the
+  script's own directory when this file loads and the CHECKOUT ROOT inside the
+  frameskip callback, so a path computed once is wrong for half the run.
+
+  ANYTHING THAT CLAIMS TO USE THIS FIXTURE HAS NEVER HAD IT. Nothing in the
+  checkout references vsavj_p1_demitri_pointblank.fs today (`grep -rn` finds
+  only this file), so no probe is silently running on a substitute -- but a
+  successful run should also be catalogued in dev-scripts/savestate-library.json
+  before anything depends on it. This probe does not add it; that is deliberate
+  and it is the next step, not an oversight. [OPEN]
+
+  UNRUN. Every expectation above is structural -- read off the two Dev.check
+  calls and the resolver -- because this session could not launch the emulator.
+  `[OPEN]` until someone runs the command above and reports the byte count.
 ]]
 
 local Dev = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'
 local joypadKeys = require 'scripts.utilities.joypad-keys'
-local devtools = require 'scripts.utilities.devtools'
 
 local P = MemoryMap.Player
-local SCRIPT_DIR = devtools.script_path()
-local SOURCE = SCRIPT_DIR .. "../dev-scripts/savestates/vsavj_p1_demitri.fs"
-local DEST = SCRIPT_DIR .. "../dev-scripts/savestates/vsavj_p1_demitri_pointblank.fs"
+
+-- Bare names, both sides. Dev.begin resolves SOURCE through Harness.state_path
+-- and the save below resolves DEST through Harness.save_path -- both probe
+-- every depth and both cwds at CALL time. The old spellings were built from
+-- devtools.script_path() and pointed at scripts/probes/dev-scripts/, which does
+-- not exist; see the header.
+local SOURCE = "vsavj_p1_demitri.fs"
+local DEST_FILE = "vsavj_p1_demitri_pointblank.fs"
 
 local run = Dev.begin{
   title = "create a point-blank-range savestate from vsavj_p1_demitri.fs",
@@ -83,27 +132,8 @@ local run = Dev.begin{
 }
 if not run then return end
 local log = run.log
-log("# script_path() resolved to: " .. tostring(SCRIPT_DIR))
-log("# SOURCE = " .. SOURCE)
-log("# DEST   = " .. DEST)
-
--- Independent verification that a savestate.save() call actually landed a
--- real file on disk. Never trust pcall's return alone -- see header comment.
-local function verify_savestate_file(path)
-  local f = io.open(path, "rb")
-  if not f then return false, "file does not exist / not readable" end
-  local bytes = f:read(4)
-  local size = f:seek("end")
-  f:close()
-  if not bytes or #bytes < 4 then return false, "empty or truncated file" end
-  if bytes ~= "FB1 " then
-    return false, ("bad header (got %q, want \"FB1 \")"):format(bytes)
-  end
-  if not size or size < 64 then
-    return false, ("suspiciously small: %s bytes"):format(tostring(size))
-  end
-  return true, ("ok: %d bytes, header FB1"):format(size)
-end
+log("# SOURCE (resolved by Dev.begin) = " .. SOURCE)
+log("# DEST filename                  = " .. DEST_FILE)
 
 local keys1 = joypadKeys.discover(log, 1)
 local keys2 = joypadKeys.discover(log, 2)
@@ -124,7 +154,9 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
   if run.frame > TICKS_MAX then
     done = true
     log("# TIMEOUT -- distance never closed")
-    Dev.check(run, false, "point-blank distance reached")
+    Dev.check(run, false,
+      ("point-blank distance reached and held (never closed within %d ticks)")
+        :format(TICKS_MAX))
     Dev.finish(run)
     return
   end
@@ -148,17 +180,43 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
     settle_ticks = settle_ticks + 1
     if settle_ticks >= 30 then
       done = true
-      local final_dx = dx
-      local ok, err = pcall(savestate.save, DEST)
-      log(("# savestate.save(%s) (dx=%d): pcall %s (this alone proves NOTHING -- "
-            .. "the C binding discards BurnStateSave's return value)")
-            :format(DEST, final_dx, tostring(ok and "ok" or err)))
-      Dev.check(run, ok, "savestate.save call did not error")
+      -- The distance is the fixture's whole point, so assert it BEFORE saving:
+      -- a state written from the wrong distance is worse than none, since
+      -- everything downstream trusts the name "pointblank".
+      --
+      -- MEASURED AGAIN HERE, not inherited from the phase transition, and that
+      -- is the entire reason the settle window exists. The transition only
+      -- proved dx <= 36 THIRTY TICKS AGO; the drift/oscillation this fixture
+      -- was built to kill (investigate_contact_jitter.lua -- holding no input
+      -- once "close enough" let the characters wander apart again) happens
+      -- inside exactly this window. Re-reading dx is what makes the check able
+      -- to fail on the thing it is named after.
+      log(("# settled at dx=%d after %d ticks"):format(dx, run.frame))
 
-      -- The real check: did a valid state file actually land on disk?
-      local verified, detail = verify_savestate_file(DEST)
-      log("# on-disk verification: " .. detail)
-      Dev.check(run, verified, "savestate.save actually wrote a valid file to " .. DEST)
+      -- THE DISTANCE CHECK GATES THE SAVE. A partial artefact plus a
+      -- passing-looking SUMMARY is impossible by construction: if the fixture
+      -- is not at point-blank range it is not written at all, so nothing
+      -- downstream can pick up a state whose name lies about its distance.
+      if Dev.check(run, dx <= 36,
+           ("point-blank distance reached and held (dx=%d, wanted <= 36)"):format(dx)) then
+
+        -- RESOLVED HERE, inside the callback, where cwd is the checkout root --
+        -- not at load time, where it is this script's own directory.
+        local dest, perr = Dev.save_path(DEST_FILE)
+        if dest then
+          -- Deletes first, saves, then RE-OPENS and reads the header back.
+          -- pcall's status is never consulted: savestate.save does not raise,
+          -- and its binding discards BurnStateSave's return value, so it
+          -- reports success for a write that never touched the disk.
+          local verified, detail = Dev.save_state_file(dest)
+          log("# on-disk verification: " .. detail)
+          Dev.check(run, verified, "a fresh point-blank savestate landed at " .. dest)
+        else
+          log("# DEST could not be resolved: " .. tostring(perr))
+          Dev.check(run, false,
+            "a fresh point-blank savestate landed at <dev-scripts not found>")
+        end
+      end
 
       Dev.finish(run)
     end
