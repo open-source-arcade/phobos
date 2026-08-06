@@ -86,7 +86,20 @@ Prejump.BY_CHAR_ID = {
   [0x03] = 4,   -- Victor
   [0x04] = 4,   -- Zabel
   [0x05] = 4,   -- Morrigan
-  [0x06] = 3,   -- Anakaris  -- THE ONLY EXCEPTION, and it is FASTER
+  -- [0x06] Anakaris is DELIBERATELY ABSENT, and nil here is a finding rather
+  -- than a gap. He was committed at 3 as "the only exception, and it is
+  -- FASTER". He is not a faster version of this rule: he does not run this
+  -- rule. `0x022A0E` opens `cmpi.b #6,CHAR_ID / beq.w 0x02678C`, so he never
+  -- enters the shared prejump machine at all, and his phase 0 (`0x0267C4`)
+  -- sets AIR_STATE = 1 UNCONDITIONALLY with no animation gate while arming his
+  -- own Float-State Timer. The sweep's boundary -- AIR_STATE going non-zero --
+  -- therefore measures "Float entered" for him and "left the ground after a
+  -- prejump" for everyone else. Two different events under one column heading,
+  -- which is worse than a missing row: it reads as comparable and is not.
+  -- Decode: docs/qbee-float-decoded.md. [ROM]
+  --
+  -- He also loads three different anims (0x10/0x11/0x12) by ROLL_DIRECTION, so
+  -- a per-direction prejump for him is now expected rather than speculative.
   [0x07] = 4,   -- Felicia
   [0x08] = 4,   -- Bishamon
   [0x09] = 4,   -- Aulbath

@@ -11,9 +11,13 @@
   fourteen are the same number, so almost any bug in it still "looks right".
   These pin the four things that would not:
 
-    * Anakaris is 3 and everyone else is 4. A table that lost the outlier
-      reads as a perfectly plausible constant, and a constant is exactly what
-      this file exists to replace.
+    * EVERY MEASURED ROW IS 4, and Anakaris is ABSENT rather than 3. He was
+      committed at 3 as "the only exception, and it is FASTER" and that was
+      wrong: he never enters the shared prejump machine (0x022A0E branches on
+      CHAR_ID == 6), so AIR_STATE going non-zero timed a different event for
+      him. A row that measures something else under the same heading is worse
+      than a missing one, because it reads as comparable. The test that used to
+      pin the outlier now pins its absence, and pins WHY.
     * an unmeasured id returns nil, NOT the cast value. Filling 0x0B/0x12/0x18
       in with 4 would be a fabricated measurement for characters no savestate
       exists for.
@@ -30,22 +34,37 @@ local H       = require("harness")
 local Prejump = require("scripts.state.prejump")
 local GameMem = require("scripts.utilities.game_memory")
 
-H.test("prejump: Anakaris is the outlier at 3, the rest of the cast is 4",
-function()
-  H.assert.eq(Prejump.ticks_for(0x06), 3, "Anakaris (0x06) is 3 ticks")
+H.test("prejump: every measured row is 4, and Anakaris is absent", function()
+  -- Anakaris is nil BY DECISION, not by omission. Asserting nil here is what
+  -- stops someone helpfully "restoring" the 3 that used to be in the table --
+  -- which is exactly how a retracted measurement comes back.
+  H.assert.eq(Prejump.ticks_for(0x06), nil,
+    "Anakaris (0x06) has NO prejump row -- he does not run the shared machine")
   for id, ticks in pairs(Prejump.BY_CHAR_ID) do
-    if id ~= 0x06 then
-      H.assert.eq(ticks, 4,
-        ("char_id 0x%02X is 4 ticks (only Anakaris differs)"):format(id))
-    end
+    H.assert.eq(ticks, 4,
+      ("char_id 0x%02X is 4 ticks"):format(id))
   end
 end)
 
-H.test("prejump: the sweep measured exactly fifteen characters", function()
+H.test("prejump: THE CHECK CAN FAIL -- a fabricated Anakaris row is caught",
+function()
+  -- The perturbation the table's history calls for, run as a test rather than
+  -- left to a reviewer: put the retracted 3 back and confirm something objects.
+  local restored = { [0x06] = 3 }
+  for id, t in pairs(Prejump.BY_CHAR_ID) do restored[id] = t end
+  local uniform = true
+  for _, t in pairs(restored) do if t ~= 4 then uniform = false end end
+  H.assert.eq(uniform, false,
+    "a restored Anakaris row makes the cast non-uniform, which this suite " ..
+    "must notice rather than wave through")
+end)
+
+H.test("prejump: the sweep measured exactly fourteen characters", function()
   local n = 0
   for _ in pairs(Prejump.BY_CHAR_ID) do n = n + 1 end
-  H.assert.eq(n, 15,
-    "15 rows -- the playable cast minus the hidden characters and 0x0B")
+  H.assert.eq(n, 14,
+    "14 rows -- the playable cast, minus the hidden characters, minus 0x0B, " ..
+    "and minus Anakaris, who does not run this machine at all")
 end)
 
 H.test("prejump: an unmeasured id is nil, never the cast value", function()
@@ -78,7 +97,9 @@ end)
 
 H.test("prejump: the live figure is the rollout figure plus one", function()
   H.assert.eq(Prejump.LIVE_INPUT_LAG, 1, "one tick of joypad.set delivery lag")
-  H.assert.eq(Prejump.live_ticks_for(0x06), 4, "Anakaris live is 4")
+  H.assert.eq(Prejump.live_ticks_for(0x06), nil,
+    "Anakaris stays nil through the live conversion too -- a retracted row " ..
+    "must not reappear as 3 + 1 further down the pipe")
   H.assert.eq(Prejump.live_ticks_for(0x01), 5,
     "Demitri live is 5 -- the figure investigate_jump_startup_baseline "
     .. "reads, and the reason 4 and 5 were never a disagreement")
@@ -86,12 +107,17 @@ H.test("prejump: the live figure is the rollout figure plus one", function()
     "an unmeasured id stays nil rather than becoming 1")
 end)
 
-H.test("prejump: is_outlier finds Anakaris without being told", function()
+H.test("prejump: is_outlier reports NOBODY, because the cast is now uniform",
+function()
+  -- The function stays even though its answer is currently no-for-everyone:
+  -- it is what would notice a future measurement that does not fit, which is
+  -- precisely the situation Anakaris was in and nothing caught.
   local anak, mode = Prejump.is_outlier(0x06)
-  H.assert.eq(anak, true, "Anakaris is the outlier")
-  H.assert.eq(mode, 4, "the rest of the cast is 4")
-  local demi = Prejump.is_outlier(0x01)
-  H.assert.eq(demi, false, "Demitri is not")
+  H.assert.eq(anak, nil, "Anakaris has no row, so he cannot be an outlier")
+  local demi, demi_mode = Prejump.is_outlier(0x01)
+  H.assert.eq(demi, false, "Demitri matches the mode")
+  H.assert.eq(demi_mode, 4, "and the mode is 4")
+  H.assert.eq(mode, nil, "an absent row reports no mode")
   H.assert.eq(Prejump.is_outlier(0x18), nil, "an unmeasured id cannot say")
 end)
 

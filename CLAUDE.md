@@ -204,9 +204,15 @@ Two ways a search still fails, both cheap to avoid:
   character, so he is the one everything gets measured on, and that is exactly
   how a per-character rule gets published as a global one. Prejump is the cheap
   example — 14 characters at 4 ticks and **Anakaris at 3**, which a single
-  capture would have missed entirely. Whole *movement systems* differ: **Q-Bee
-  hovers when up is held**, which no other character does, so any model of
-  "holding up means prejump then airborne" is wrong for her by construction.
+  capture would have missed entirely. Whole *movement systems* differ, and the
+  cheapest illustration is that **this paragraph was itself wrong for a few
+  hours**: it said Q-Bee hovers when up is held. **That is Anakaris.** Q-Bee
+  jumps normally and her Float is an *air* state entered on the single tick a
+  jump crosses its apex with up held; **Anakaris** is the one who never enters
+  the shared prejump machine at all (`0x022A0E` opens `cmpi.b #6,CHAR_ID`). So
+  the prejump table's own outlier — Anakaris at 3 — is measuring a different
+  event from the other fourteen rows. A per-character exception was recorded as
+  a *faster* version of the shared rule when he is not running that rule.
   When you state a rule, say which characters it was measured on.
 
 Deep reference: `docs/dasm/WORKFLOW.md` (ROM images, address conventions,
@@ -423,7 +429,19 @@ python3 tools/rewrite_annotations_hw.py --check  # runs inside check_all
 
 Replacing a name Ghidra already has needs `"override": true` — deliberate
 friction, so upstream RE is never clobbered as a side effect. Every entry cites
-its source. Bare hex in a comment is expanded to friendly names on the way out
+its source.
+
+**`annotations-overlay.json` is the most contended file in the repo, and losing
+entries in it is SILENT.** Every agent that decodes something writes here, so
+several write concurrently — and **nothing detects a lost entry**: the file
+still parses, `rewrite_annotations_hw.py --check` still passes, the specs still
+pass, and the only symptom is a name that quietly isn't there any more. Measured
+2026-08-06: one agent rewrote the file from an in-memory copy taken before
+another's write, and **11 verified entries vanished** with every check still
+green. **Re-read the file immediately before writing it, merge additively, and
+never write it wholesale from a copy you have been holding.** If you find
+entries missing, do not reconstruct them from a summary — a half-remembered
+annotation misleads for years; get them from whoever verified the bytes. Bare hex in a comment is expanded to friendly names on the way out
 (`+0x26` → `+0x26 (CHARSELECT_TIMER / DOWN_TIMER)`), and **every** claimant of a
 phase-dependent address is listed rather than one being picked.
 
