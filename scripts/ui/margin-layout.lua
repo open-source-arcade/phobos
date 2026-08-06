@@ -1,0 +1,808 @@
+--[[
+  Where the margin panels go, and what fits in them. Pure arithmetic -- no
+  drawing, no emulator, no globals.
+
+  WHAT THIS IS FOR. The training HUD used to be painted ON the game: the input
+  history over the corners, the phase legend across the bottom. Everything had
+  to be small, because everything was covering the thing you were looking at.
+  The shell composites the game as a texture inside a dock node, which means
+  there is room AROUND it, and this module decides how that room is divided:
+
+      +-----------------------------------------+
+      |                  TOP                    |   legend, info
+      +------+---------------------------+------+
+      | LEFT |                           |RIGHT |   P1 inputs | P2 inputs
+      |      |          GAME             |      |
+      +------+---------------------------+------+
+      |                 BOTTOM                  |
+      +-----------------------------------------+
+
+  THE GAME SHRINKS. Say it plainly, because it is the decision in here that a
+  reader is entitled to disagree with: a margin is not free space that happened
+  to be lying around, it is space TAKEN FROM the game image. There is a free
+  allowance first -- the game is aspect-fit, so a window that is not the game's
+  aspect ratio already has letterbox/pillarbox bars that cost nothing -- and the
+  layout spends that before it spends anything real. Past it, reserving a margin
+  makes the game smaller. That is the trade, and it is the right one for a
+  training HUD (you are reading the numbers, and a 4% smaller game is not the
+  thing that loses you the round), but it IS a trade.
+
+  AND IT DEGRADES BY DISAPPEARING, NEVER BY OVERLAPPING. The game rect is
+  computed from what is LEFT after the margins are reserved, so a margin cannot
+  end up on top of the play area by arithmetic. When the window is too small to
+  give a side its minimum without pushing the game under `min_game_w`/
+  `min_game_h`, that side is dropped entirely and says why (`reason`). A
+  half-width margin drawing a clipped half-row is the failure mode this avoids:
+  it looks like a rendering bug, and it lies about the input.
+
+  METRICS ARE MEASURED, NOT GUESSED -- see MarginLayout.METRICS below.
+
+  Consumers:
+    - fbneo-rr's margin_panels.cpp mirrors compute() to place the real regions.
+      It publishes what it actually used, so the two can be compared live
+      rather than assumed equal -- see the module header note at the bottom.
+    - scripts/ui/margin.lua publishes content into the regions.
+]]
+
+local MarginLayout = {}
+
+--[[
+  PINNED METRICS. Every number here is measured from the artefact that decides
+  it, and `tools/font_metrics.py --check` re-measures and audits them:
+
+      python3 tools/font_metrics.py --check
+
+  This exists because of a specific defect. The phase legend overlapped itself
+  for months and no spec caught it, because `LINE_H` was secretly the character
+  ADVANCE and every rectangle in the layout was derived from that one constant
+  -- so the layout agreed with itself perfectly while being wrong. A spec cannot
+  catch that. A second, independent source for the number can, and for a font
+  the independent source is the font binary.
+
+  - digit_advance_px / minus_advance_px / text_line_h_px
+      M+ 1p Regular at 18px, read out of src/dep/fonts/MPLUS1p-Regular.ttf.
+      The shell's main ImGui context loads exactly that font at exactly that
+      size (FbneoImGuiLoadJapaneseFont(18.0f), vid_imguioverlay.cpp), and the
+      margin panels are drawn in that context, so this is their font. M+ 1p's
+      digits are tabular -- all ten advance 8.000px -- which is why one number
+      covers them.
+  - count_reserve_px
+      The column the hold-frame count is right-aligned into. Must hold the
+      widest string it ever prints, which the layout caps at three digits, so
+      3 x 8.0 = 24.0 is the floor; 26 leaves a 2px hair. font_metrics.py
+      --check recomputes that floor FROM THE FONT and fails if this is under
+      it -- the two sides of that comparison never touch each other.
+  - icon_src_px
+      resources/macro-editor/icons/*.png are all 64x64 (their PNG IHDR says
+      so). dir_px/btn_px are DRAW sizes; the audit's job is to catch either of
+      them being raised past the source art, which would upscale a sprite and
+      look like a blurry bug rather than a metrics bug.
+]]
+MarginLayout.METRICS = {
+  digit_advance_px = 8.0,
+  minus_advance_px = 5.897,
+  text_line_h_px   = 18.0,
+  count_reserve_px = 26.0,
+  icon_src_px      = 64.0,
+  dir_px           = 26.0,
+  btn_px           = 22.0,
+  icon_gap_px      = 2.0,
+  row_gap_px       = 3.0,
+}
+
+-- VSAV's native resolution. Only the ratio is used; passing the pair rather
+-- than a pre-divided float so a caller reading this can recognise it.
+MarginLayout.GAME_W, MarginLayout.GAME_H = 384, 224
+
+-- Defaults a caller can override per side. `want` is what a side asks for;
+-- `min` is the width below which drawing it is worse than not drawing it.
+--
+-- The left/right defaults are derived, not chosen: an input row at its widest
+-- is a direction icon, six buttons and the count column, and `MarginLayout.
+-- widest_row_px()` computes that from METRICS. Writing a literal here would be
+-- the LINE_H mistake again, one indirection further out.
+MarginLayout.DEFAULT_MIN = { left = 40, right = 40, top = 20, bottom = 20 }
+MarginLayout.DEFAULT_MIN_GAME_W = 320
+MarginLayout.DEFAULT_MIN_GAME_H = 200
+
+local M = MarginLayout.METRICS
+
+local function num(v, dflt)
+  if type(v) == "number" then return v end
+  return dflt
+end
+
+local function max(a, b) if a > b then return a end return b end
+local function min2(a, b) if a < b then return a end return b end
+
+-- The width of the widest input row that can be laid out on ONE line: the
+-- direction icon, all six buttons, and the count column, with a gap between
+-- each. Derived from METRICS so raising an icon size moves the default margin
+-- with it instead of silently overflowing.
+function MarginLayout.widest_row_px()
+  return M.dir_px
+       + 6 * (M.btn_px + M.icon_gap_px)
+       + M.icon_gap_px + M.count_reserve_px
+end
+
+-- A comfortable ask for a player's input column: the widest single-line row,
+-- plus a little breathing room on both sides.
+function MarginLayout.default_input_margin_px()
+  return MarginLayout.widest_row_px() + 8
+end
+
+-- Aspect-preserving fit of `aspect` into a box. Returns 0,0 for a degenerate box.
+local function fit(box_w, box_h, aspect)
+  if box_w <= 0 or box_h <= 0 or aspect <= 0 then return 0, 0 end
+  local w = box_w
+  local h = w / aspect
+  if h > box_h then
+    h = box_h
+    w = h * aspect
+  end
+  return w, h
+end
+
+-- Shrink a pair of reserves proportionally so their sum fits `budget`.
+-- Proportional rather than first-come so a lopsided request (a wide legend at
+-- the bottom, nothing at the top) degrades in proportion to what was asked for
+-- instead of starving whichever side happens to be resolved second.
+local function squeeze(a, b, budget)
+  local total = a + b
+  if budget < 0 then budget = 0 end
+  if total <= budget or total <= 0 then return a, b end
+  local k = budget / total
+  return a * k, b * k
+end
+
+--[[
+  compute(opts) -> layout
+
+  opts:
+    avail_w, avail_h   REQUIRED. The content region the shell is laying out in
+                       (for the shell that is ##game_view's GetContentRegionAvail,
+                       i.e. padding and scrollbar already subtracted).
+    aspect             game width/height. Defaults to VSAV's 384/224.
+    want               {left=,right=,top=,bottom=} px asked for. Absent/0 = the
+                       side is not wanted and is reported as such.
+    min                {left=,right=,top=,bottom=} px floor per side.
+    min_game_w/h       floors for the game image.
+
+  returns:
+    {
+      game    = {x=,y=,w=,h=},
+      regions = { left=R, right=R, top=R, bottom=R },
+      order   = {"top","bottom","left","right"},
+    }
+    where R = {x=,y=,w=,h=, shown=bool, reason=string|nil, want=number}
+
+  `w`/`h` on a region is the space that EXISTS on that side; `shown` says
+  whether anything is drawn in it. They differ because the aspect-fit slack is
+  handed to the side regions (a margin gets the free pillarbox for nothing),
+  but a side that was never asked for still reports the space it could have had.
+]]
+function MarginLayout.compute(opts)
+  opts = opts or {}
+  local avail_w = num(opts.avail_w, 0)
+  local avail_h = num(opts.avail_h, 0)
+  local aspect  = num(opts.aspect, MarginLayout.GAME_W / MarginLayout.GAME_H)
+
+  local want = opts.want or {}
+  local mins = opts.min or {}
+  local function want_of(k) return max(0, num(want[k], 0)) end
+  local function min_of(k) return max(0, num(mins[k], MarginLayout.DEFAULT_MIN[k])) end
+
+  local min_gw = num(opts.min_game_w, MarginLayout.DEFAULT_MIN_GAME_W)
+  local min_gh = num(opts.min_game_h, MarginLayout.DEFAULT_MIN_GAME_H)
+
+  local wt, wb = want_of("top"), want_of("bottom")
+  local wl, wr = want_of("left"), want_of("right")
+
+  -- MAY THE GAME SHRINK? A preference, not a fact, so it is configurable --
+  -- and it changes the budget rather than the arithmetic after it.
+  --
+  -- When it may not, the margins get only the space the aspect-fit was
+  -- already wasting: the game is fit into the FULL region first and the
+  -- letterbox/pillarbox bars are the entire budget. That the game then really
+  -- does keep its size is not obvious -- reserving width also lowers the box
+  -- the game is fit into -- so it is proved in the spec ("never shrinks the
+  -- game by a single pixel") rather than asserted here.
+  local allow_shrink = opts.allow_shrink
+  if allow_shrink == nil then allow_shrink = true end
+
+  -- Reserve.
+  --
+  -- THE TWO FLOORS ARE COUPLED THROUGH THE ASPECT, which is the part that is
+  -- easy to get wrong and was, first time through. The game is aspect-fit, so
+  -- taking width away also takes height away: a horizontal reserve budgeted
+  -- only against `min_game_w` happily squeezed a 384x224 game down to
+  -- 320x186 and sailed past a 200px height floor. Each budget therefore has
+  -- to respect BOTH floors, expressed in its own axis:
+  --
+  --   need_w = max(min_game_w, min_game_h * aspect)
+  --   need_h = max(min_game_h, min_game_w / aspect)
+  --
+  -- (When the game is limited by the other axis instead, the extra term is
+  -- the smaller of the two and changes nothing -- so this is a tightening,
+  -- never a loosening.)
+  local need_w = max(min_gw, min_gh * aspect)
+  local need_h = max(min_gh, min_gw / aspect)
+  local h_budget, v_budget
+  if allow_shrink then
+    h_budget = avail_w - need_w
+    v_budget = avail_h - need_h
+  else
+    local fw, fh = fit(avail_w, avail_h, aspect)
+    h_budget = avail_w - fw
+    v_budget = avail_h - fh
+  end
+  local gt, gb = squeeze(wt, wb, v_budget)
+  local gl, gr = squeeze(wl, wr, h_budget)
+  -- What each side asked for versus what the budget allowed, kept so a fixed
+  -- thickness that could not be honoured is REPORTED rather than silently
+  -- becoming a different number. A margin quietly 40px thinner than the one
+  -- you configured reads as the config not working.
+  local clamped = {
+    top = gt + 1e-9 < wt, bottom = gb + 1e-9 < wb,
+    left = gl + 1e-9 < wl, right = gr + 1e-9 < wr,
+  }
+
+  -- Drop a side that ended up under its floor. Dropping only ever gives the
+  -- game MORE room, so this cannot cascade into another side being squeezed.
+  local reason = {}
+  local function settle(granted, wanted, key)
+    if wanted <= 0 then
+      reason[key] = "not requested"
+      return 0, false
+    end
+    if granted + 1e-9 < min_of(key) then
+      -- Two different facts, and a user who set "never shrink the game" is
+      -- entitled to be told that is why their margin vanished rather than
+      -- being told the window is small.
+      reason[key] = allow_shrink and "no room" or "no room (game locked)"
+      return 0, false
+    end
+    return granted, true
+  end
+  local shown = {}
+  gt, shown.top    = settle(gt, wt, "top")
+  gb, shown.bottom = settle(gb, wb, "bottom")
+  gl, shown.left   = settle(gl, wl, "left")
+  gr, shown.right  = settle(gr, wr, "right")
+
+  -- The game gets what is left, aspect-fit and centred in it.
+  local inner_x, inner_y = gl, gt
+  local inner_w = max(0, avail_w - gl - gr)
+  local inner_h = max(0, avail_h - gt - gb)
+  local gw, gh = fit(inner_w, inner_h, aspect)
+  local gx = inner_x + (inner_w - gw) / 2
+  local gy = inner_y + (inner_h - gh) / 2
+
+  -- Regions. Top/bottom are full-width bands and own the corners: the legend
+  -- is wide and the input columns are narrow, so the corners are worth more to
+  -- the bands. The side columns occupy the vertical strip between them, and
+  -- run all the way to the game's edge -- which is how they collect the
+  -- pillarbox slack for free.
+  local band_y = gt
+  local band_h = max(0, avail_h - gt - gb)
+
+  local function region(x, y, w, h, key, wanted)
+    return {
+      x = x, y = y, w = max(0, w), h = max(0, h),
+      shown = shown[key] or false,
+      reason = reason[key],
+      want = wanted,
+      clamped = (shown[key] and clamped[key]) or false,
+    }
+  end
+
+  return {
+    allow_shrink = allow_shrink,
+    game = { x = gx, y = gy, w = gw, h = gh },
+    regions = {
+      top    = region(0, 0, avail_w, gt, "top", wt),
+      bottom = region(0, avail_h - gb, avail_w, gb, "bottom", wb),
+      left   = region(0, band_y, gx, band_h, "left", wl),
+      right  = region(gx + gw, band_y, avail_w - (gx + gw), band_h, "right", wr),
+    },
+    order = { "top", "bottom", "left", "right" },
+  }
+end
+
+--[[
+  ===========================================================================
+  THE CONFIG, AND WHAT IS DELIBERATELY NOT IN IT
+  ===========================================================================
+
+  CONFIGURABLE, because they are preferences and nobody should be guessing
+  them for the user: which panel sits on which side, how thick each margin is,
+  whether a panel is on at all, and whether the game is allowed to shrink to
+  make room.
+
+  NOT CONFIGURABLE, on purpose: font size, line height, glyph advance,
+  padding. Those are MEASUREMENTS (see METRICS above), and a settings field
+  turns a measured fact into a number the user has to get right. That is the
+  exact shape of the defect this module was written after: `LINE_H = 11` was
+  hand-set, disagreed with the font's real line box for months, and no spec
+  could catch it because every rectangle derived from that one constant. A
+  config field would make that easier to reach, not harder. They are measured,
+  pinned, and audited by tools/font_metrics.py --check, and the layout adapts
+  around them.
+
+  THE DEFAULTS ARE THE PATH THAT HAS TO BE GOOD. Every choice list starts at
+  "Default" and an entirely absent options table resolves to inputs left and
+  right and the legend along the bottom -- which is the feature working. This
+  repo has a drawer full of configurable-but-never-configured features
+  (move-conditions.lua sat with 100 populated conditions and zero callers), so
+  nothing here waits to be switched on.
+]]
+
+-- The panels that can be placed. "inputs_p1"/"inputs_p2" are drawn natively
+-- from the emulator's own input ring buffer; "legend" is a published band
+-- (whatever a script puts in it -- today, the phase legend).
+MarginLayout.PANELS = { "inputs_p1", "inputs_p2", "legend" }
+
+-- Menu choices. 1 is always "Default" and means the built-in placement, the
+-- same contract as scripts/trainers/vsav-video-layers.lua's lists.
+MarginLayout.PLACE_DEFAULT = 1
+MarginLayout.PLACE_CHOICES = { "default", "left", "right", "top", "bottom", "off" }
+MarginLayout.PLACE_COUNT   = #MarginLayout.PLACE_CHOICES
+
+-- Where each panel goes when its choice is "Default". P1 on the left and P2
+-- on the right is the request; the legend goes in a band because a band is
+-- wide and a legend is a wrapping row of chips.
+MarginLayout.DEFAULT_PLACEMENT = {
+  inputs_p1 = "left",
+  inputs_p2 = "right",
+  legend    = "bottom",
+}
+
+-- Thickness choices. 1 = "Auto", which is the panel's own derived size (the
+-- widest input row for a column; the published band's own request, or a
+-- readable two-line band, for a band). The rest are fixed pixel steps -- a
+-- menu cannot offer a slider, and these span "just the numbers" to "a wide
+-- reference panel".
+MarginLayout.THICK_AUTO    = 1
+MarginLayout.THICK_PX      = { 0, 60, 90, 120, 160, 200, 240, 300 }
+MarginLayout.THICK_COUNT   = #MarginLayout.THICK_PX
+
+-- A band with nothing published yet still needs a height, or the legend would
+-- have nowhere to appear the first time a script publishes into it.
+MarginLayout.DEFAULT_BAND_PX = 52
+
+MarginLayout.SHRINK_DEFAULT = 1   -- allowed
+MarginLayout.SHRINK_ALLOW   = 2
+MarginLayout.SHRINK_NEVER   = 3
+MarginLayout.SHRINK_COUNT   = 3
+
+-- The settings the training menu exposes and the config key each reads. Here
+-- rather than in the menu tree so the menu cannot drift from the module that
+-- knows what a choice means.
+MarginLayout.MENU_ITEMS = {
+  { kind = "place",  panel = "inputs_p1", option = "margin_inputs_p1" },
+  { kind = "place",  panel = "inputs_p2", option = "margin_inputs_p2" },
+  { kind = "place",  panel = "legend",    option = "margin_legend" },
+  { kind = "thick",  region = "left",     option = "margin_thick_left" },
+  { kind = "thick",  region = "right",    option = "margin_thick_right" },
+  { kind = "thick",  region = "top",      option = "margin_thick_top" },
+  { kind = "thick",  region = "bottom",   option = "margin_thick_bottom" },
+  { kind = "shrink",                      option = "margin_shrink_game" },
+}
+
+local REGIONS = { "top", "bottom", "left", "right" }
+
+local function choice_of(options, key, count, dflt)
+  if type(options) ~= "table" then return dflt end
+  local v = options[key]
+  -- Anything not a legal choice comes back as the default, so a stale or
+  -- hand-edited training_settings.json cannot arm a layout the menu could
+  -- not produce.
+  if type(v) == "number" and v == math.floor(v) and v >= 1 and v <= count then
+    return v
+  end
+  return dflt
+end
+
+--[[
+  resolve(options, [band_wants]) -> plan
+
+  The pure config -> layout mapping. No emulator, no drawing, no globals; the
+  sweep in the spec is only possible because of that.
+
+  `band_wants` is optional: { top = px, bottom = px, ... }, what a publisher
+  says its content needs (chips_height_for()). Used only where the thickness
+  choice is Auto.
+
+  returns:
+    {
+      content = { left = panel|nil, right = ..., top = ..., bottom = ... },
+      want    = { left = px, ... },
+      allow_shrink = bool,
+      ok      = bool,
+      errors  = { {region =, message =}, ... },
+      conflicts = { [region] = {panel, panel, ...} },
+    }
+
+  AN UNSATISFIABLE CONFIG FAILS LOUDLY. Two panels assigned to the same side
+  is the case that would otherwise draw one on top of the other: it is
+  reported here, `ok` is false, the region's content is set to nil and an
+  `errors` entry names both panels. The renderer draws that message IN the
+  region, in red. It never resolves the tie by picking one, because a HUD that
+  silently shows P2's inputs where P1's were configured is the single failure
+  an input display must not have.
+]]
+function MarginLayout.resolve(options, band_wants)
+  band_wants = band_wants or {}
+
+  local placed = {}      -- region -> array of panels wanting it
+  for _, r in ipairs(REGIONS) do placed[r] = {} end
+
+  for _, item in ipairs(MarginLayout.MENU_ITEMS) do
+    if item.kind == "place" then
+      local c = choice_of(options, item.option, MarginLayout.PLACE_COUNT,
+                          MarginLayout.PLACE_DEFAULT)
+      local where = MarginLayout.PLACE_CHOICES[c]
+      if where == "default" then where = MarginLayout.DEFAULT_PLACEMENT[item.panel] end
+      if where and where ~= "off" and placed[where] then
+        local list = placed[where]
+        list[#list + 1] = item.panel
+      end
+    end
+  end
+
+  local shrink_choice = choice_of(options, "margin_shrink_game",
+                                  MarginLayout.SHRINK_COUNT, MarginLayout.SHRINK_DEFAULT)
+
+  local out = {
+    content = {}, want = {}, errors = {}, conflicts = {},
+    allow_shrink = (shrink_choice ~= MarginLayout.SHRINK_NEVER),
+    ok = true,
+  }
+
+  for _, r in ipairs(REGIONS) do
+    local list = placed[r]
+    if #list > 1 then
+      out.ok = false
+      out.conflicts[r] = list
+      out.content[r] = nil
+      out.errors[#out.errors + 1] = {
+        region = r,
+        message = "config conflict: " .. table.concat(list, " and ")
+                  .. " are both set to " .. r,
+      }
+      -- The region still reserves space, so the message has somewhere to be
+      -- drawn. Reserving nothing would make a broken config indistinguishable
+      -- from a working one with the panel switched off.
+      out.want[r] = MarginLayout.DEFAULT_BAND_PX
+    elseif #list == 1 then
+      out.content[r] = list[1]
+      local tc = choice_of(options, "margin_thick_" .. r,
+                           MarginLayout.THICK_COUNT, MarginLayout.THICK_AUTO)
+      if tc == MarginLayout.THICK_AUTO then
+        if list[1] == "inputs_p1" or list[1] == "inputs_p2" then
+          out.want[r] = MarginLayout.default_input_margin_px()
+        else
+          out.want[r] = max(num(band_wants[r], 0), MarginLayout.DEFAULT_BAND_PX)
+        end
+      else
+        out.want[r] = MarginLayout.THICK_PX[tc]
+      end
+    else
+      out.content[r] = nil
+      out.want[r] = 0
+    end
+  end
+
+  return out
+end
+
+--[[
+  plan(opts) -> { config = <resolve()>, layout = <compute()> }
+
+  One entry point, so the shell and a spec go through the same two steps in
+  the same order. opts carries avail_w/avail_h/aspect plus `options` and
+  `band_wants`.
+]]
+function MarginLayout.plan(opts)
+  opts = opts or {}
+  local cfg = MarginLayout.resolve(opts.options, opts.band_wants)
+  local layout = MarginLayout.compute{
+    avail_w = opts.avail_w, avail_h = opts.avail_h, aspect = opts.aspect,
+    want = cfg.want, min = opts.min,
+    min_game_w = opts.min_game_w, min_game_h = opts.min_game_h,
+    allow_shrink = cfg.allow_shrink,
+  }
+  return { config = cfg, layout = layout }
+end
+
+-- Sub-pixel slack for the overlap test. A margin and the game are MEANT to
+-- share an edge -- the band starts exactly where the game ends -- and in
+-- floating point "exactly" is not exact: the config sweep found a bottom band
+-- whose top edge sat 5.7e-14 px inside the game, purely because
+-- `avail_h - granted` and `game.y + game.h` reach the same number by different
+-- routes. That is not an overlap, it is arithmetic.
+--
+-- A MILLIONTH OF A PIXEL, deliberately: large enough to absorb any rounding
+-- this arithmetic can produce, and seven orders of magnitude smaller than the
+-- smallest defect worth catching. The spec perturbs the layout by 10px and
+-- still fails, which is the check that this tolerance did not quietly turn the
+-- assertion off.
+MarginLayout.EPS = 1e-6
+
+-- Do two rects overlap by more than EPS? Touching edges do not count. Exposed
+-- because the spec asserts with it and the shell can assert with the SAME
+-- predicate rather than a second one that rounds differently.
+function MarginLayout.overlaps(a, b)
+  local e = MarginLayout.EPS
+  return a.x + e < b.x + b.w and b.x + e < a.x + a.w
+     and a.y + e < b.y + b.h and b.y + e < a.y + a.h
+end
+
+--[[
+  input_rows(opts) -> { rows = {...}, capacity = n, too_narrow = bool,
+                        widest_px = n, used_h = n }
+
+  Lays out input-history entries down a side column. One row per entry, newest
+  first (the caller passes them in draw order).
+
+  opts:
+    region_w, region_h  REQUIRED, from a region returned by compute().
+    entries             array of { direction = 1..9, buttons = {6 booleans},
+                                   hold = frames } -- the shape
+                        input_history_data.h's InputHistoryEntry carries.
+    align               "left" (default) or "right". A right column is mirrored
+                        so the count sits against the game and the icons run
+                        outward, which reads as a pair rather than two copies.
+    metrics             optional METRICS override (the shell passes the values
+                        it actually measured at runtime).
+
+  Each row is { y=, h=, items = { {kind, x, w, ...}, ... } } where every item
+  carries the width it will actually OCCUPY, not the width of its slot. That
+  distinction is the whole point: the count's slot is `count_reserve_px` and
+  its occupied width is `#text * digit_advance_px`, and those two numbers come
+  from different places, so a spec comparing them can fail.
+]]
+function MarginLayout.input_rows(opts)
+  opts = opts or {}
+  local m = opts.metrics or M
+  local region_w = num(opts.region_w, 0)
+  local region_h = num(opts.region_h, 0)
+  local entries = opts.entries or {}
+  local mirror = (opts.align == "right")
+
+  local dir_px  = num(m.dir_px, M.dir_px)
+  local btn_px  = num(m.btn_px, M.btn_px)
+  local gap     = num(m.icon_gap_px, M.icon_gap_px)
+  local row_gap = num(m.row_gap_px, M.row_gap_px)
+  local reserve = num(m.count_reserve_px, M.count_reserve_px)
+  local digit_w = num(m.digit_advance_px, M.digit_advance_px)
+  local minus_w = num(m.minus_advance_px, M.minus_advance_px)
+  local line_h  = num(m.text_line_h_px, M.text_line_h_px)
+
+  -- The narrowest useful row: a direction icon and the count column. Below
+  -- this the column cannot say anything true, so it says nothing at all.
+  local floor_w = dir_px + gap + reserve
+  local out = { rows = {}, capacity = 0, too_narrow = false, widest_px = 0, used_h = 0 }
+  if region_w + 1e-9 < floor_w or region_h <= 0 then
+    out.too_narrow = true
+    return out
+  end
+
+  -- How many buttons fit on the first line beside the direction icon and the
+  -- count, and how many fit on a continuation line that has the full width.
+  local inline_budget = region_w - dir_px - gap - reserve - gap
+  local function n_fit(budget)
+    if budget + 1e-9 < btn_px then return 0 end
+    return math.floor((budget + gap) / (btn_px + gap))
+  end
+  local inline_cap = n_fit(inline_budget)
+  local wrap_cap   = n_fit(region_w)
+
+  local first_line_h = max(dir_px, line_h)
+
+  -- The count string, capped at three digits so the reserve is a bounded
+  -- promise rather than a hope. "-" is what "longer than we will print" looks
+  -- like, matching inputHistory.lua's own convention.
+  local function count_text(hold)
+    if type(hold) ~= "number" or hold < 0 then return "-" end
+    if hold > 999 then return "-" end
+    return string.format("%d", math.floor(hold))
+  end
+  local function text_w(s)
+    if s == "-" then return minus_w end
+    return #s * digit_w
+  end
+
+  local y = 0
+  for i = 1, #entries do
+    local e = entries[i] or {}
+    local pressed = {}
+    local btns = e.buttons or {}
+    for b = 1, 6 do
+      if btns[b] then pressed[#pressed + 1] = b end
+    end
+
+    -- Height first, so a row that does not fit is not half-emitted.
+    local n_wrapped = max(0, #pressed - inline_cap)
+    local wrap_lines = 0
+    if n_wrapped > 0 then
+      if wrap_cap <= 0 then
+        -- Cannot wrap either: the buttons that do not fit are dropped, and
+        -- the row says so rather than drawing outside the region.
+        n_wrapped = 0
+      else
+        wrap_lines = math.ceil(n_wrapped / wrap_cap)
+      end
+    end
+    local row_h = first_line_h + wrap_lines * (btn_px + row_gap)
+    if y + row_h > region_h + 1e-9 then break end
+
+    local items = {}
+    local x = 0
+    items[#items + 1] = { kind = "dir", direction = e.direction or 5,
+                          x = x, w = dir_px, h = dir_px, line = 0 }
+    x = x + dir_px + gap
+
+    local shown_inline = min2(#pressed, inline_cap)
+    for k = 1, shown_inline do
+      items[#items + 1] = { kind = "btn", button = pressed[k],
+                            x = x, w = btn_px, h = btn_px, line = 0 }
+      x = x + btn_px + gap
+    end
+
+    -- The count is right-aligned inside its reserved slot at the region's
+    -- right edge. Its slot is what the layout PROMISED it; `w` is what the
+    -- glyphs actually take.
+    local txt = count_text(e.hold)
+    local tw = text_w(txt)
+    local slot_x = region_w - reserve
+    items[#items + 1] = { kind = "count", text = txt,
+                          x = slot_x + (reserve - tw), w = tw,
+                          h = line_h, slot_x = slot_x, slot_w = reserve, line = 0 }
+
+    -- Continuation lines for the buttons that did not fit inline.
+    local dropped = 0
+    if wrap_lines > 0 then
+      local k = shown_inline + 1
+      for ln = 1, wrap_lines do
+        local cx = 0
+        for _ = 1, wrap_cap do
+          if k > #pressed then break end
+          items[#items + 1] = { kind = "btn", button = pressed[k],
+                                x = cx, w = btn_px, h = btn_px, line = ln }
+          cx = cx + btn_px + gap
+          k = k + 1
+        end
+      end
+    else
+      dropped = #pressed - shown_inline
+    end
+
+    -- Mirror for a right-hand column. A reflection of an interval is
+    -- [w - (x + width), w - x], applied to every item -- so if the unmirrored
+    -- row does not overlap, neither does this one, and a spec that asserts
+    -- both is asserting the reflection is a reflection.
+    if mirror then
+      for _, it in ipairs(items) do
+        it.x = region_w - (it.x + it.w)
+        if it.slot_x then it.slot_x = region_w - (it.slot_x + it.slot_w) end
+      end
+    end
+
+    local widest = 0
+    for _, it in ipairs(items) do
+      if it.x + it.w > widest then widest = it.x + it.w end
+    end
+    if widest > out.widest_px then out.widest_px = widest end
+
+    out.rows[#out.rows + 1] = {
+      y = y, h = row_h, items = items, dropped = dropped,
+      wrap_lines = wrap_lines, index = i,
+    }
+    y = y + row_h + row_gap
+  end
+
+  out.capacity = #out.rows
+  out.used_h = max(0, y - row_gap)
+  return out
+end
+
+--[[
+  chips(opts) -> { lines = {{ {text=,x=,w=}, ... }, ...}, height = n,
+                   overflow = n }
+
+  The other half: a top/bottom band holds a wrapping row of labelled chips --
+  what the phase legend is. Same discipline as input_rows, one dimension
+  simpler.
+
+  opts:
+    band_w      REQUIRED. Usually a full-width band from compute().
+    band_h      REQUIRED. Rows past it are counted in `overflow`, not drawn.
+    items       array of { text = string } (extra fields are carried through).
+    metrics     optional METRICS override.
+    pad_x       inner padding per chip (default 6 each side).
+    gap_x/gap_y spacing between chips / lines (default 6 / 3).
+
+  A chip's width is measured, not assumed: `#text` glyph advances plus padding.
+  For the digits-and-latin labels the legend uses, M+ 1p is tabular in the
+  digits and close to uniform elsewhere, so `avg_advance_px` is a deliberate
+  over-estimate -- a chip reserved slightly too WIDE wraps a line early, which
+  is visible and harmless; one reserved too narrow overlaps its neighbour,
+  which is the defect this module exists to prevent.
+]]
+function MarginLayout.chips(opts)
+  opts = opts or {}
+  local m = opts.metrics or M
+  local band_w = num(opts.band_w, 0)
+  local band_h = num(opts.band_h, 0)
+  local items  = opts.items or {}
+  local pad_x  = num(opts.pad_x, 6)
+  local gap_x  = num(opts.gap_x, 6)
+  local gap_y  = num(opts.gap_y, 3)
+  local line_h = num(m.text_line_h_px, M.text_line_h_px)
+  -- Widest advance among the characters a chip label uses. Digits are the
+  -- widest thing M+ 1p puts in these labels at 8.0px; using the digit advance
+  -- for every character is the over-estimate described above.
+  local adv = num(m.digit_advance_px, M.digit_advance_px)
+
+  local chip_h = line_h + 4
+  local out = { lines = {}, height = 0, overflow = 0 }
+  if band_w <= 0 or band_h <= 0 then
+    out.overflow = #items
+    return out
+  end
+
+  local line, x, y = {}, 0, 0
+  local function flush()
+    if #line > 0 then out.lines[#out.lines + 1] = line end
+    line, x = {}, 0
+  end
+
+  for i = 1, #items do
+    local it = items[i] or {}
+    local text = tostring(it.text or "")
+    local w = #text * adv + pad_x * 2
+    if w > band_w then w = band_w end          -- a single chip wider than the band
+    if #line > 0 and x + gap_x + w > band_w + 1e-9 then
+      flush()
+      y = y + chip_h + gap_y
+    end
+    if y + chip_h > band_h + 1e-9 then
+      out.overflow = #items - i + 1
+      break
+    end
+    if #line > 0 then x = x + gap_x end
+    line[#line + 1] = { text = text, x = x, y = y, w = w, h = chip_h,
+                        kind = it.kind, index = i }
+    x = x + w
+  end
+  flush()
+
+  local nlines = #out.lines
+  out.height = nlines > 0 and (nlines * chip_h + (nlines - 1) * gap_y) or 0
+  return out
+end
+
+-- The band height a set of chips needs in order to show all of them at this
+-- width. What a publisher asks `want.bottom` for, instead of a literal.
+function MarginLayout.chips_height_for(band_w, items, metrics)
+  local probe = MarginLayout.chips{
+    band_w = band_w, band_h = math.huge, items = items, metrics = metrics,
+  }
+  return probe.height
+end
+
+--[[
+  CROSS-LANGUAGE DRIFT, stated rather than assumed. compute() is mirrored in
+  C++ (fbneo-rr/src/intf/video/win32/margin_panels.cpp, MarginLayoutCompute)
+  because the shell has to place the regions at render time and cannot call
+  into Lua there. Two implementations of one rule is exactly the shape that
+  drifts, so the shell publishes the geometry it ACTUALLY used and
+  `margin.layout()` reads it back; scripts/probes/engine/verify_margin_geometry.lua
+  computes the same inputs through this module and asserts they agree.
+
+  That probe has NOT been run -- see its header. Until it has, "the C++ agrees
+  with this module" is [OPEN], not measured.
+]]
+
+return MarginLayout

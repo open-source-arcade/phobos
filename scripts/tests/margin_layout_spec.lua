@@ -1,0 +1,607 @@
+--[[
+  Spec for scripts/ui/margin-layout.lua.
+
+  The margin panels are drawn by C++ in a window this suite cannot open, so
+  every DECISION they make has been pushed into the pure module and is checked
+  here. What is left on the other side is placement of rectangles this file
+  computed.
+
+  Two assertions carry most of the weight, and both are written so they can
+  fail:
+
+    no_overlap()  -- no shown margin region touches the game, and no two
+                     regions touch each other. Swept over window sizes rather
+                     than asserted at one, because a layout is usually correct
+                     at the size its author was looking at.
+    violations()  -- inside an input row, no two items occupy the same x range
+                     on the same line. This is the one that catches a wrong
+                     FONT metric: the count's slot width comes from METRICS
+                     and its occupied width comes from the glyph advance, so
+                     the two sides of the comparison are independent. The last
+                     test in this file shrinks the reserve and asserts the
+                     check bites -- gate 5, made to fail once, on purpose.
+]]
+
+local H = require("harness")
+local ML = require("scripts.ui.margin-layout")
+
+local A = H.assert
+
+-- Every pair of shown regions, and every shown region against the game.
+local function no_overlap(L, label)
+  local shown = {}
+  for _, key in ipairs(L.order) do
+    local r = L.regions[key]
+    if r.shown then shown[#shown + 1] = { key = key, r = r } end
+  end
+  for i = 1, #shown do
+    if ML.overlaps(shown[i].r, L.game) then
+      error((label or "no_overlap") .. ": region '" .. shown[i].key
+        .. "' overlaps the game "
+        .. string.format("(region %.2f,%.2f %.2fx%.2f vs game %.2f,%.2f %.2fx%.2f)",
+             shown[i].r.x, shown[i].r.y, shown[i].r.w, shown[i].r.h,
+             L.game.x, L.game.y, L.game.w, L.game.h), 2)
+    end
+    for j = i + 1, #shown do
+      if ML.overlaps(shown[i].r, shown[j].r) then
+        error((label or "no_overlap") .. ": regions '" .. shown[i].key
+          .. "' and '" .. shown[j].key .. "' overlap", 2)
+      end
+    end
+  end
+end
+
+-- Items on the same line of the same row must not share x, and nothing may
+-- leave the column.
+local function violations(rowset, region_w)
+  local bad = {}
+  for _, row in ipairs(rowset.rows) do
+    for i = 1, #row.items do
+      local a = row.items[i]
+      if a.x < -1e-9 or a.x + a.w > region_w + 1e-9 then
+        bad[#bad + 1] = string.format("%s leaves the column (x=%.2f w=%.2f, region %.2f)",
+          a.kind, a.x, a.w, region_w)
+      end
+      for j = i + 1, #row.items do
+        local b = row.items[j]
+        if a.line == b.line and a.x < b.x + b.w - 1e-9 and b.x < a.x + a.w - 1e-9 then
+          bad[#bad + 1] = string.format("%s(x=%.2f w=%.2f) overlaps %s(x=%.2f w=%.2f)",
+            a.kind, a.x, a.w, b.kind, b.x, b.w)
+        end
+      end
+    end
+  end
+  return bad
+end
+
+local function entry(dir, buttons, hold)
+  local b = { false, false, false, false, false, false }
+  for _, i in ipairs(buttons or {}) do b[i] = true end
+  return { direction = dir, buttons = b, hold = hold }
+end
+
+-- Every button pressed and a three-digit hold: the widest row that exists.
+local function widest_entry() return entry(3, { 1, 2, 3, 4, 5, 6 }, 999) end
+
+local INPUT_W = ML.default_input_margin_px()
+
+-- ---------------------------------------------------------------- geometry
+
+H.test("margins: the game never sits under a shown margin, at any window size", function()
+  -- The assertion the whole design rests on. Swept, because the interesting
+  -- failures are at sizes nobody looked at: a very wide window (margins are
+  -- free), a square one (the game is height-limited and the pillarbox is
+  -- huge), and one barely above the floors.
+  local sizes = {
+    { 1136, 662 }, { 1920, 1080 }, { 1280, 720 }, { 800, 600 },
+    { 700, 700 }, { 640, 480 }, { 520, 420 }, { 460, 380 },
+    { 2560, 1080 }, { 900, 1400 },
+  }
+  for _, s in ipairs(sizes) do
+    local L = ML.compute{
+      avail_w = s[1], avail_h = s[2],
+      want = { left = INPUT_W, right = INPUT_W, top = 0, bottom = 60 },
+    }
+    no_overlap(L, string.format("%dx%d", s[1], s[2]))
+    -- and the game is inside the content region at all
+    A.ok(L.game.x >= -1e-9 and L.game.y >= -1e-9,
+      string.format("%dx%d: game starts off-region", s[1], s[2]))
+    A.ok(L.game.x + L.game.w <= s[1] + 1e-9 and L.game.y + L.game.h <= s[2] + 1e-9,
+      string.format("%dx%d: game runs off-region", s[1], s[2]))
+  end
+end)
+
+H.test("margins: a wide window pays NOTHING for its side columns", function()
+  -- The free allowance. 2560x1080 against a 384:224 game is pillarboxed by
+  -- hundreds of pixels before anyone asks for a margin, so asking for one
+  -- must not shrink the game by a single pixel.
+  local bare = ML.compute{ avail_w = 2560, avail_h = 1080 }
+  local with = ML.compute{ avail_w = 2560, avail_h = 1080,
+                           want = { left = INPUT_W, right = INPUT_W } }
+  A.ok(math.abs(bare.game.w - with.game.w) < 1e-6,
+    string.format("game width changed: %.3f -> %.3f", bare.game.w, with.game.w))
+  A.ok(with.regions.left.shown and with.regions.right.shown, "side columns hidden")
+  A.ok(with.regions.left.w >= INPUT_W,
+    string.format("left column %.2f < asked %.2f", with.regions.left.w, INPUT_W))
+end)
+
+H.test("margins: past the free allowance the GAME SHRINKS -- and that is the trade", function()
+  -- 700x700 is taller than the game's aspect, so the game is width-limited and
+  -- there is no free pillarbox to spend. Asking for side columns here must
+  -- come out of the game, and the test says so explicitly rather than letting
+  -- a future reader assume margins are free.
+  local bare = ML.compute{ avail_w = 700, avail_h = 700 }
+  local with = ML.compute{ avail_w = 700, avail_h = 700,
+                           want = { left = INPUT_W, right = INPUT_W } }
+  A.ok(with.game.w < bare.game.w - 1.0,
+    string.format("expected the game to shrink, %.2f -> %.2f", bare.game.w, with.game.w))
+  A.ok(math.abs((with.game.w + with.regions.left.w + with.regions.right.w) - 700) < 1e-6,
+    "the columns plus the game should account for the whole width")
+  no_overlap(with, "700x700")
+end)
+
+H.test("margins: shrinking the game sideways cannot smuggle it under the HEIGHT floor", function()
+  -- The coupling the first draft of compute() missed. The game is aspect-fit,
+  -- so a horizontal reserve budgeted only against min_game_w took a 384x224
+  -- game to 320x186 -- past a 200px height floor that nothing was checking,
+  -- because nothing horizontal appeared to be about height.
+  for _, s in ipairs({ { 700, 700 }, { 640, 900 }, { 560, 1200 }, { 900, 1400 } }) do
+    local L = ML.compute{ avail_w = s[1], avail_h = s[2],
+                          want = { left = INPUT_W, right = INPUT_W, bottom = 60 },
+                          min_game_w = 320, min_game_h = 200 }
+    local label = string.format("%dx%d", s[1], s[2])
+    A.ok(L.game.w + 1e-6 >= 320, label .. ": game width " .. L.game.w .. " under the floor")
+    A.ok(L.game.h + 1e-6 >= 200, label .. ": game height " .. L.game.h .. " under the floor")
+    no_overlap(L, label)
+  end
+end)
+
+H.test("margins: a side with no room is DROPPED and says why", function()
+  -- 380 wide cannot hold a 320px game and two ~100px columns. The failure must
+  -- be "the column is not there", never "the column is half-drawn over the
+  -- play area".
+  local L = ML.compute{ avail_w = 380, avail_h = 300,
+                        want = { left = INPUT_W, right = INPUT_W } }
+  A.eq(L.regions.left.shown, false, "left should be dropped")
+  A.eq(L.regions.right.shown, false, "right should be dropped")
+  A.eq(L.regions.left.reason, "no room")
+  no_overlap(L, "380x300")
+  -- and the game got everything back
+  local bare = ML.compute{ avail_w = 380, avail_h = 300 }
+  A.ok(math.abs(bare.game.w - L.game.w) < 1e-6, "dropping a side must return its space")
+end)
+
+H.test("margins: 'not requested' and 'no room' are different facts", function()
+  local L = ML.compute{ avail_w = 1280, avail_h = 720, want = { bottom = 60 } }
+  A.eq(L.regions.top.shown, false)
+  A.eq(L.regions.top.reason, "not requested", "an unasked-for side is not a squeezed one")
+  A.eq(L.regions.bottom.shown, true)
+  A.eq(L.regions.left.reason, "not requested")
+end)
+
+H.test("margins: top and bottom bands own the corners, side columns run between them", function()
+  local L = ML.compute{ avail_w = 1280, avail_h = 720,
+                        want = { left = INPUT_W, right = INPUT_W, top = 30, bottom = 60 } }
+  A.eq(L.regions.top.x, 0);            A.eq(L.regions.top.w, 1280)
+  A.eq(L.regions.bottom.w, 1280)
+  A.eq(L.regions.left.y, 30, "the left column starts below the top band")
+  A.eq(L.regions.left.h, 720 - 30 - 60, "and ends above the bottom one")
+  no_overlap(L, "corners")
+end)
+
+H.test("margins: a squeezed pair degrades in proportion, not first-come", function()
+  -- 500 wide, 320 floor for the game: 180px of reserve to share between a 200
+  -- and a 100 request. Proportional means 120/60, not 180/0.
+  local L = ML.compute{ avail_w = 500, avail_h = 400,
+                        want = { left = 200, right = 100 },
+                        min = { left = 10, right = 10 } }
+  A.ok(L.regions.left.shown and L.regions.right.shown, "neither should be starved out")
+  A.ok(L.regions.right.w > 40, string.format("right starved to %.2f", L.regions.right.w))
+  A.ok(L.regions.left.w > L.regions.right.w, "the larger request should still be larger")
+  no_overlap(L, "squeeze")
+end)
+
+H.test("margins: the default side width is DERIVED from the metrics, not a literal", function()
+  -- The LINE_H lesson pointed the other way: if this were a magic number, an
+  -- icon size change would silently make the widest row overflow the column
+  -- it was sized for.
+  A.ok(ML.default_input_margin_px() >= ML.widest_row_px(),
+    "the default margin must hold the widest row")
+  local M = ML.METRICS
+  local by_hand = M.dir_px + 6 * (M.btn_px + M.icon_gap_px) + M.icon_gap_px + M.count_reserve_px
+  A.ok(math.abs(ML.widest_row_px() - by_hand) < 1e-9, "widest_row_px drifted from its parts")
+end)
+
+-- ------------------------------------------------------------- input rows
+
+H.test("rows: nothing in a row overlaps anything else, at the pinned metrics", function()
+  local rs = ML.input_rows{
+    region_w = INPUT_W, region_h = 600,
+    entries = { widest_entry(), entry(5, {}, 7), entry(2, { 3 }, 12),
+                entry(6, { 1, 4 }, 120), entry(8, { 1, 2, 3 }, 1200) },
+  }
+  A.ok(rs.capacity == 5, "expected all five rows to fit, got " .. rs.capacity)
+  A.same(violations(rs, INPUT_W), {}, "row items overlap at the pinned metrics")
+end)
+
+H.test("rows: a right-hand column is a true reflection", function()
+  local ents = { widest_entry(), entry(4, { 2, 5 }, 33) }
+  local l = ML.input_rows{ region_w = INPUT_W, region_h = 600, entries = ents, align = "left" }
+  local r = ML.input_rows{ region_w = INPUT_W, region_h = 600, entries = ents, align = "right" }
+  A.same(violations(r, INPUT_W), {}, "mirrored rows overlap")
+  A.eq(#l.rows, #r.rows)
+  -- A reflection preserves widths and reverses order along x.
+  for i = 1, #l.rows do
+    A.eq(#l.rows[i].items, #r.rows[i].items, "row " .. i .. " item count")
+    for k = 1, #l.rows[i].items do
+      local a, b = l.rows[i].items[k], r.rows[i].items[k]
+      A.eq(a.w, b.w, "item width changed under mirroring")
+      A.ok(math.abs((a.x + a.w) - (INPUT_W - b.x)) < 1e-9,
+        "item " .. k .. " is not the reflection of its twin")
+    end
+  end
+end)
+
+H.test("rows: a column too narrow for a direction and a count draws NOTHING", function()
+  local rs = ML.input_rows{ region_w = 20, region_h = 400, entries = { widest_entry() } }
+  A.eq(rs.too_narrow, true)
+  A.eq(#rs.rows, 0, "a too-narrow column must emit no rows, not clipped ones")
+end)
+
+H.test("rows: buttons that do not fit inline WRAP, and the row grows to hold them", function()
+  -- A column just wide enough for the direction icon, the count and two
+  -- buttons. Six pressed buttons must not run off the edge.
+  local narrow = ML.METRICS.dir_px + ML.METRICS.icon_gap_px
+    + ML.METRICS.count_reserve_px + 2 * (ML.METRICS.btn_px + ML.METRICS.icon_gap_px)
+  local rs = ML.input_rows{ region_w = narrow, region_h = 600, entries = { widest_entry() } }
+  A.eq(#rs.rows, 1)
+  A.ok(rs.rows[1].wrap_lines > 0, "expected the extra buttons to wrap")
+  A.ok(rs.rows[1].h > math.max(ML.METRICS.dir_px, ML.METRICS.text_line_h_px),
+    "a wrapped row must be taller than an unwrapped one")
+  A.same(violations(rs, narrow), {}, "wrapped buttons left the column")
+  A.eq(rs.rows[1].dropped, 0, "nothing should be dropped when wrapping is possible")
+end)
+
+H.test("rows: the column stops at its height instead of drawing past it", function()
+  local ents = {}
+  for i = 1, 40 do ents[i] = entry(5, {}, i) end
+  local rs = ML.input_rows{ region_w = INPUT_W, region_h = 100, entries = ents }
+  A.ok(rs.capacity < 40, "expected the column to run out of height")
+  A.ok(rs.used_h <= 100 + 1e-9,
+    string.format("rows used %.2f of a %.2f column", rs.used_h, 100))
+end)
+
+H.test("rows: the count column holds three digits AT THE PINNED FONT METRIC", function()
+  -- The independent-source check, in the spec rather than only in the tool:
+  -- the slot is METRICS.count_reserve_px, the glyphs are digit_advance_px, and
+  -- the layout is only correct because the first is at least three of the
+  -- second. tools/font_metrics.py --check re-derives the same floor from the
+  -- TTF, so a font change is caught even if this constant is never touched.
+  local M = ML.METRICS
+  A.ok(M.count_reserve_px >= 3 * M.digit_advance_px,
+    string.format("reserve %.2f cannot hold three %.2fpx digits",
+      M.count_reserve_px, M.digit_advance_px))
+  local rs = ML.input_rows{ region_w = INPUT_W, region_h = 200,
+                            entries = { entry(5, {}, 999) } }
+  local count
+  for _, it in ipairs(rs.rows[1].items) do if it.kind == "count" then count = it end end
+  A.eq(count.text, "999")
+  A.ok(count.x >= count.slot_x - 1e-9, "the count spilled out of its slot to the left")
+  A.ok(count.x + count.w <= count.slot_x + count.slot_w + 1e-9,
+    "the count spilled out of its slot to the right")
+end)
+
+-- Every column width from "too narrow to draw" up to a generous one. A layout
+-- is usually correct at the width its author was looking at; the bug lives at
+-- the packing boundaries, where one more button fits inline.
+local function sweep_widths(metrics)
+  local worst = {}
+  local w = 40
+  while w <= 260 do
+    local rs = ML.input_rows{
+      region_w = w, region_h = 400, metrics = metrics,
+      entries = { entry(5, { 1, 2, 3, 4, 5, 6 }, 999),
+                  entry(3, { 1, 2, 3, 4, 5 }, 120),
+                  entry(7, { 6 }, 4) },
+    }
+    local v = violations(rs, w)
+    if #v > 0 then worst[#worst + 1] = string.format("w=%.0f: %s", w, v[1]) end
+    w = w + 1
+  end
+  return worst
+end
+
+H.test("rows: no overlap at ANY column width, at the pinned metrics", function()
+  A.same(sweep_widths(nil), {}, "the pinned metrics overlap at some column width")
+end)
+
+H.test("rows: A WRONG FONT METRIC IS CAUGHT -- the overlap check bites", function()
+  -- Gate 5. A check that cannot fail reads exactly like a passing one, so make
+  -- this one fail on purpose. The count reserve is the number the layout uses
+  -- to decide how many buttons fit beside the count; understate it and the
+  -- packing puts a button where the glyphs are going to land. Swept, because
+  -- at a comfortable width an understated reserve is invisible -- which is
+  -- exactly how a wrong font metric survives review.
+  local bad = {}
+  for k, v in pairs(ML.METRICS) do bad[k] = v end
+  bad.count_reserve_px = 12.0            -- 1.5 digits' worth of a 3-digit promise
+  local found = sweep_widths(bad)
+  A.ok(#found > 0,
+    "a count column too narrow for its own text was NOT detected at any width")
+end)
+
+H.test("rows: an understated GLYPH ADVANCE is caught too", function()
+  -- The other direction of the same defect, and the one the legend actually
+  -- shipped: the reserve is fine, the per-character advance is wrong, so the
+  -- text is wider than anything computed from that advance believes. Here the
+  -- reserve stays at its pinned 26 while the advance claims 16px digits.
+  local bad = {}
+  for k, v in pairs(ML.METRICS) do bad[k] = v end
+  bad.digit_advance_px = 16.0
+  local found = sweep_widths(bad)
+  A.ok(#found > 0, "a 3x16=48px count in a 26px slot was NOT detected at any width")
+end)
+
+-- ------------------------------------------------------------------ chips
+
+H.test("chips: a band wraps its chips and none of them overlap", function()
+  local items = {}
+  for i = 1, 14 do items[i] = { text = "chip " .. i } end
+  local band_w, band_h = 640, 60
+  local c = ML.chips{ band_w = band_w, band_h = band_h, items = items }
+  A.ok(#c.lines > 1, "expected wrapping")
+  local seen = {}
+  for _, line in ipairs(c.lines) do
+    for _, ch in ipairs(line) do
+      A.ok(ch.x >= -1e-9 and ch.x + ch.w <= band_w + 1e-9,
+        string.format("chip '%s' leaves the band (x=%.2f w=%.2f)", ch.text, ch.x, ch.w))
+      A.ok(ch.y + ch.h <= band_h + 1e-9, "chip below the band")
+      for _, o in ipairs(seen) do
+        if ML.overlaps(ch, o) then
+          error("chips '" .. ch.text .. "' and '" .. o.text .. "' overlap", 2)
+        end
+      end
+      seen[#seen + 1] = ch
+    end
+  end
+end)
+
+H.test("chips: a band too short reports the overflow instead of drawing over the game", function()
+  local items = {}
+  for i = 1, 30 do items[i] = { text = "legend item " .. i } end
+  local c = ML.chips{ band_w = 300, band_h = 26, items = items }
+  A.ok(c.overflow > 0, "expected chips to be reported as not shown")
+  A.eq(#c.lines, 1, "only one line fits in a 26px band")
+end)
+
+H.test("chips: chips_height_for tells a publisher what band to ask for", function()
+  local items = {}
+  for i = 1, 14 do items[i] = { text = "chip " .. i } end
+  local need = ML.chips_height_for(640, items)
+  local c = ML.chips{ band_w = 640, band_h = need, items = items }
+  A.eq(c.overflow, 0, "the height it asked for should fit everything")
+end)
+
+-- ----------------------------------------------------------------- config
+
+--[[
+  THE CONFIG SWEEP. The no-overlap guarantee used to have to hold for one
+  layout; configurable, it has to hold across the config space. These build
+  every placement combination the menu can produce, cross it with every
+  thickness choice and a range of window sizes including degenerate ones, and
+  assert the same invariant on all of them.
+
+  It is a big cross product on purpose. The cases that break a layout are not
+  the ones anyone sets on purpose -- they are all four margins on at 480x360,
+  a 300px band on a 320px-tall window, and both input columns pointed at the
+  same side.
+]]
+
+local function opts_from(place, thick, shrink)
+  local o = {}
+  o.margin_inputs_p1 = place[1]
+  o.margin_inputs_p2 = place[2]
+  o.margin_legend    = place[3]
+  o.margin_thick_left, o.margin_thick_right = thick[1], thick[2]
+  o.margin_thick_top,  o.margin_thick_bottom = thick[3], thick[4]
+  o.margin_shrink_game = shrink
+  return o
+end
+
+local SIZES = {
+  { 1136, 662 }, { 1920, 1080 }, { 1280, 720 }, { 800, 600 }, { 700, 700 },
+  { 640, 480 }, { 480, 360 }, { 400, 320 }, { 340, 260 }, { 200, 150 },
+  { 2560, 1080 }, { 900, 1400 }, { 60, 40 }, { 1, 1 },
+}
+
+H.test("config: no shown margin overlaps the game or another margin, ANYWHERE in the config space", function()
+  local combos, checked = 0, 0
+  for p1 = 1, ML.PLACE_COUNT do
+    for p2 = 1, ML.PLACE_COUNT do
+      for lg = 1, ML.PLACE_COUNT do
+        for _, thick in ipairs({ { 1, 1, 1, 1 }, { 8, 8, 8, 8 }, { 2, 2, 2, 2 }, { 1, 8, 2, 5 } }) do
+          for _, shrink in ipairs({ ML.SHRINK_DEFAULT, ML.SHRINK_NEVER }) do
+            combos = combos + 1
+            local options = opts_from({ p1, p2, lg }, thick, shrink)
+            for _, s in ipairs(SIZES) do
+              local P = ML.plan{ avail_w = s[1], avail_h = s[2], options = options }
+              checked = checked + 1
+              no_overlap(P.layout, string.format(
+                "place(%d,%d,%d) thick(%d,%d,%d,%d) shrink=%d @ %dx%d",
+                p1, p2, lg, thick[1], thick[2], thick[3], thick[4], shrink, s[1], s[2]))
+              -- and the game never leaves the region it was given
+              local g = P.layout.game
+              A.ok(g.x >= -1e-9 and g.y >= -1e-9
+                   and g.x + g.w <= s[1] + 1e-9 and g.y + g.h <= s[2] + 1e-9,
+                "the game left the content region")
+              A.ok(g.w >= -1e-9 and g.h >= -1e-9, "negative game size")
+            end
+          end
+        end
+      end
+    end
+  end
+  -- Non-vacuity: a sweep that silently checked nothing passes every assertion
+  -- in it. 6 placements cubed x 4 thickness sets x 2 shrink modes x 14 sizes.
+  A.eq(combos, 6 * 6 * 6 * 4 * 2, "the placement cross product did not build")
+  A.eq(checked, combos * #SIZES, "sizes were not swept for every combination")
+end)
+
+H.test("config: two panels on the same side is a LOUD failure, not a quiet stack", function()
+  -- Both input columns pointed at the left. The one thing that must not
+  -- happen is one drawing over the other with nobody told.
+  local cfg = ML.resolve{ margin_inputs_p1 = 2, margin_inputs_p2 = 2 }  -- both "left"
+  A.eq(cfg.ok, false, "a double booking must not resolve as ok")
+  A.eq(cfg.content.left, nil, "neither panel may win the tie")
+  A.eq(#cfg.errors, 1)
+  A.eq(cfg.errors[1].region, "left")
+  A.ok(cfg.errors[1].message:find("inputs_p1") ~= nil
+       and cfg.errors[1].message:find("inputs_p2") ~= nil,
+    "the message must name both panels, got: " .. cfg.errors[1].message)
+  -- and the region still gets space, so the message has somewhere to appear
+  A.ok(cfg.want.left > 0, "a conflicted region must still reserve room for its message")
+end)
+
+H.test("config: the defaults, with NO options at all, are the feature working", function()
+  -- The path that has to be good. Someone who never opens the menu gets P1's
+  -- inputs on the left, P2's on the right and the legend along the bottom.
+  local cfg = ML.resolve(nil)
+  A.eq(cfg.ok, true)
+  A.eq(cfg.content.left, "inputs_p1")
+  A.eq(cfg.content.right, "inputs_p2")
+  A.eq(cfg.content.bottom, "legend")
+  A.eq(cfg.content.top, nil)
+  A.eq(cfg.allow_shrink, true)
+  local P = ML.plan{ avail_w = 1136, avail_h = 662 }
+  A.ok(P.layout.regions.left.shown and P.layout.regions.right.shown
+       and P.layout.regions.bottom.shown, "the default layout must actually show them")
+  no_overlap(P.layout, "defaults")
+end)
+
+H.test("config: junk in the settings file cannot arm a layout the menu could not produce", function()
+  local cfg = ML.resolve{
+    margin_inputs_p1 = 99, margin_inputs_p2 = -3, margin_legend = "left",
+    margin_thick_left = 0, margin_shrink_game = 4.5,
+  }
+  A.eq(cfg.ok, true, "junk should fall back, not conflict")
+  A.eq(cfg.content.left, "inputs_p1", "an illegal choice must resolve to the default")
+  A.eq(cfg.content.right, "inputs_p2")
+  A.eq(cfg.allow_shrink, true)
+end)
+
+H.test("config: 'never shrink the game' NEVER shrinks the game, by a single pixel", function()
+  -- The promise the option makes, checked against the same window sizes the
+  -- sweep uses. Margins may only spend the letterbox/pillarbox the aspect-fit
+  -- was already wasting.
+  for _, s in ipairs(SIZES) do
+    local bare = ML.compute{ avail_w = s[1], avail_h = s[2] }
+    local P = ML.plan{ avail_w = s[1], avail_h = s[2],
+                       options = opts_from({ 1, 1, 1 }, { 8, 8, 8, 8 }, ML.SHRINK_NEVER) }
+    local label = string.format("%dx%d locked", s[1], s[2])
+    A.ok(math.abs(bare.game.w - P.layout.game.w) < 1e-6,
+      label .. ": game width moved " .. bare.game.w .. " -> " .. P.layout.game.w)
+    A.ok(math.abs(bare.game.h - P.layout.game.h) < 1e-6,
+      label .. ": game height moved " .. bare.game.h .. " -> " .. P.layout.game.h)
+    no_overlap(P.layout, label)
+  end
+end)
+
+H.test("config: a locked game says WHY a margin vanished, not just that it did", function()
+  -- 800x600 fits the game with pillarbox to spare horizontally but almost
+  -- nothing vertically, so a locked bottom band has nowhere to go -- and the
+  -- reason must point at the lock, not at the window.
+  local P = ML.plan{ avail_w = 800, avail_h = 470,
+                     options = opts_from({ 6, 6, 5 }, { 1, 1, 1, 6 }, ML.SHRINK_NEVER) }
+  A.eq(P.layout.regions.bottom.shown, false)
+  A.eq(P.layout.regions.bottom.reason, "no room (game locked)")
+  local free = ML.plan{ avail_w = 800, avail_h = 470,
+                        options = opts_from({ 6, 6, 5 }, { 1, 1, 1, 6 }, ML.SHRINK_ALLOW) }
+  A.eq(free.layout.regions.bottom.shown, true,
+    "the same band must fit once the game is allowed to shrink")
+end)
+
+H.test("config: a thickness that could not be honoured is REPORTED, not silently changed", function()
+  -- A 300px column on a 700px window cannot have all it asked for. Getting a
+  -- thinner margin is fine; not being told is not.
+  local P = ML.plan{ avail_w = 700, avail_h = 500,
+                     options = opts_from({ 8, 8, 6 }, { 8, 8, 1, 1 }, ML.SHRINK_ALLOW) }
+  A.ok(P.layout.regions.left.shown, "expected the column to survive, thinner")
+  A.eq(P.layout.regions.left.clamped, true, "a squeezed side must say it was squeezed")
+  A.ok(P.layout.regions.left.w < 300, "and it must actually be thinner")
+  local roomy = ML.plan{ avail_w = 1920, avail_h = 1080,
+                         options = opts_from({ 8, 8, 6 }, { 8, 8, 1, 1 }, ML.SHRINK_ALLOW) }
+  A.eq(roomy.layout.regions.left.clamped, false,
+    "a side that got what it asked for must NOT be flagged")
+end)
+
+H.test("config: every panel switched off leaves the game exactly as it was", function()
+  local off = ML.plan{ avail_w = 1136, avail_h = 662,
+                       options = opts_from({ 6, 6, 6 }, { 1, 1, 1, 1 }, ML.SHRINK_DEFAULT) }
+  local bare = ML.compute{ avail_w = 1136, avail_h = 662 }
+  A.ok(math.abs(bare.game.w - off.layout.game.w) < 1e-6, "game width changed with all panels off")
+  for _, key in ipairs(off.layout.order) do
+    A.eq(off.layout.regions[key].shown, false, key .. " drawn with everything off")
+    A.eq(off.layout.regions[key].reason, "not requested")
+  end
+end)
+
+H.test("config: an Auto band asks for what its chips actually need", function()
+  local items = {}
+  for i = 1, 20 do items[i] = { text = "legend chip " .. i } end
+  local need = ML.chips_height_for(1000, items)
+  local cfg = ML.resolve({}, { bottom = need })
+  A.ok(cfg.want.bottom >= need,
+    string.format("Auto asked for %.1f but the chips need %.1f", cfg.want.bottom, need))
+  local bare = ML.resolve({}, nil)
+  A.eq(bare.want.bottom, ML.DEFAULT_BAND_PX,
+    "with nothing published the band still needs a readable default height")
+end)
+
+H.test("config: the overlap tolerance does not switch the assertion off", function()
+  -- MarginLayout.EPS exists because a margin and the game share an edge and
+  -- floating point disagrees with itself about where that edge is by ~1e-14px.
+  -- A tolerance that swallowed a real overlap would make every no-overlap test
+  -- above vacuous, so: a rect pushed one pixel into the game must still be
+  -- caught, and one pushed a hundredth of EPS must not.
+  local game = { x = 100, y = 100, w = 200, h = 200 }
+  A.eq(ML.overlaps({ x = 0, y = 100, w = 100, h = 200 }, game), false,
+    "sharing an edge is not overlapping")
+  A.eq(ML.overlaps({ x = 0, y = 100, w = 101, h = 200 }, game), true,
+    "a one-pixel intrusion must be caught")
+  A.eq(ML.overlaps({ x = 0, y = 100, w = 100 + ML.EPS / 100, h = 200 }, game), false,
+    "a rounding-scale intrusion is not a defect")
+  A.ok(ML.EPS < 1e-3, "the tolerance must stay far below anything visible")
+end)
+
+-- ------------------------------------------------- the publisher's pure half
+
+local MG = require("scripts.ui.margin")
+
+H.test("publisher: legend rows become chips in order, with a kind per phase", function()
+  local chips = MG.legend_chips({
+    { key = "startup" }, { key = "active" }, { key = "recovery" },
+    { key = "free" }, { key = "committed" }, { key = "skipped" },
+  })
+  A.eq(#chips, 6)
+  A.eq(chips[1].text, "startup")
+  A.eq(chips[1].kind, "warn")
+  A.eq(chips[2].kind, "bad")
+  A.eq(chips[4].kind, "good")
+  A.eq(chips[6].kind, "accent")
+end)
+
+H.test("publisher: an unclassified phase is 'info', not a raised error", function()
+  -- A kind STRING typo is a script bug and the binding raises on it. A phase
+  -- key this table has not met yet is not: the phase model gains labels, and
+  -- a new one should show up uncoloured rather than take the HUD down.
+  local chips = MG.legend_chips({ { key = "some_new_phase" } })
+  A.eq(chips[1].kind, "info")
+  A.eq(chips[1].text, "some_new_phase")
+end)
+
+H.test("publisher: no legend rows is an empty chip list, not nil", function()
+  -- "Running and showing nothing" has to be expressible, or the band cannot
+  -- tell it apart from "no publisher".
+  A.eq(#MG.legend_chips(nil), 0)
+  A.eq(#MG.legend_chips({}), 0)
+end)

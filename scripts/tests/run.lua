@@ -93,6 +93,7 @@ local specs = {
   "prejump_spec",
   "qbee_float_spec",
   "video_layers_spec",
+  "margin_layout_spec",
 }
 
 for _, s in ipairs(specs) do
