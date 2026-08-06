@@ -8,6 +8,23 @@ The product is *claims you can trust*. A confident wrong answer is worse than no
 answer here — it gets committed, published under our name, and costs someone
 else a debugging session. Everything below exists to prevent one.
 
+## Start a session by reading the backlog
+
+**Before picking anything up, read `fbneo-rr/TODO.md`.** It is the cross-repo
+running list — every thread with a `Status:`, a `Next:` you can act on cold, and
+a `Verified:` date. Check it is not lying to you first:
+
+```bash
+cd ~/dev/anita/fbneo-rr && python3 tools/todo-check.py
+```
+
+This is not ceremony. Work here resumes out of order, across sessions and
+alongside other agents, and the alternative is re-deriving a finished result:
+two threads once pointed at "fix `rawStateService`'s frame clock" for a day
+*after* that fix had landed. Read the backlog, and if what you are about to do
+is already a checked box, do the next thing instead. Gate 6 is the other half —
+you leave it in the state you would want to find it.
+
 ## The six gates
 
 Run these in order. Most of this repo's expensive mistakes are a skipped gate,
@@ -345,6 +362,25 @@ handoff.
 **If you learned something that was not already written down, write it down
 before the task is "done"** — a new address, a corrected layout, a disproved
 assumption, a tool that silently no-ops, a lead you did not have time to chase.
+
+**`fbneo-rr/TODO.md` is the running list, and it is part of the change, not a
+chore afterwards.** It is cross-repo and it is *checkable*:
+
+```bash
+cd ~/dev/anita/fbneo-rr && python3 tools/todo-check.py   # exit 1 on any FAIL
+```
+
+Every thread carries `Status:` / `Next:` / `Verified:`. When you finish a piece
+of work: **update the thread you touched, move its `Next` to what actually comes
+next, bump `Verified` to the date you last checked the claims** (not the date
+you last typed), and run the checker. If it fails, the record is wrong — fix the
+record, not the checker.
+
+A stale `Next:` is worse than an empty one, because it is *read and acted on*.
+Two threads spent a day pointing at "fix `rawStateService`'s frame clock" after
+that fix had already landed, so the next session's first move was to redo
+finished work. Update it **when you finish the piece**, not at the end of the
+session — context runs out mid-thread and there may be no later turn.
 
 It is not a changelog: record what a successor needs to **act**. Say where the
 finding came from — a bare fact is much less useful than a fact plus the command
