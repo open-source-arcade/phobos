@@ -232,7 +232,7 @@ end
 Harness.CAPTURE_SUBJECTS = {
   anim = true, blockstun = true, css = true, engine = true, hitbox = true,
   macro = true, manual = true, moves = true, physics = true,
-  savestate = true, wakeup = true,
+  savestate = true, video = true, wakeup = true,
 }
 
 -- FOUND BY PROBING FOR A MARKER, not computed -- the same shape state_path
