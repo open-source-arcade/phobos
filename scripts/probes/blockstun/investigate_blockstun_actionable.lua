@@ -35,11 +35,62 @@
     6. Compare: the tick the timer FIRST reads 0 vs the tick AIR_STATE
        FIRST goes nonzero. Equal means "no lag"; a gap means recovery lags
        the timer by that many ticks.
+
+  THE GAP IS NOT THE LAG, AND IT USED TO BE REPORTED AS THOUGH IT WERE.
+  `[CORRECTED 2026-08-06]`
+
+  Step 6's ground truth is a JUMP, and a jump is not instantaneous: it spends
+  PREJUMP ticks on the ground between the input being accepted and AIR_STATE
+  flipping. So the measured gap is at least
+
+      gap  =  (recovery lag past timer==0)  +  prejump
+
+  and the old log line called the whole gap "actionable LAGS the timer",
+  which inflates the answer by 3 or 4 ticks depending on the character.
+  docs/game-loop.md did this subtraction BY HAND in prose, against a
+  one-character baseline; scripts/state/prejump.lua now holds the figure for
+  the whole cast, so the probe does it itself and reports both terms.
+
+  THE RESIDUAL IS REPORTED, NOT ASSERTED. Only two of the three terms are
+  bound to an observable here: `gap` is measured and `prejump` is a committed
+  per-character measurement, so the residual is arithmetic, not an observation.
+  It is labelled `[OPEN]` in the log for the reason wakeup-decoded.md #12
+  gives -- a matching total is not a confirmed decomposition. What would close
+  it is a second observable for the recovery boundary that does not involve a
+  jump at all.
+
+  WHICH PREJUMP FIGURE APPLIES IS ITSELF `[OPEN]`. The committed rows are
+  rollout figures, measured with the input STAGED into the frame's own input
+  record. Here UP is HELD continuously from impact+1, so by the time the
+  player is actionable the stick is already down and there is no edge to
+  buffer -- which argues for the rollout figure and not the +1 live one. That
+  reasoning has not been measured in THIS rig, so the log prints both.
+
+  RUN IT
+
+    lemalta test --alongside \
+      --lua scripts/probes/blockstun/investigate_blockstun_actionable.lua \
+      --log investigate_blockstun_actionable.log \
+      --marker BLOCKSTUN_ACTIONABLE_DONE --timeout 300
+
+  Output lands beside the script:
+  scripts/probes/blockstun/investigate_blockstun_actionable.log
+
+  PASS looks like: a per-tick table from impact, then `block-stun timer first
+  reads 0`, `AIR_STATE first goes nonzero`, and a `GAP:` line that now
+  decomposes into `prejump N` plus a residual. The two Dev.checks that must
+  hold are "a real block-stun impact was observed" and "P1 became actionable
+  within the capture window"; a run reporting either as failed measured
+  nothing and its numbers mean nothing. The check added with this correction
+  -- `the gap is at least the prejump` -- failing would mean AIR_STATE flipped
+  sooner than a jump can physically leave the ground, i.e. the ground truth is
+  not measuring what it claims.
 ]]
 
 local Dev = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'
 local joypadKeys = require 'scripts.utilities.joypad-keys'
+local Prejump = require 'scripts.state.prejump'
 
 local P = MemoryMap.Player
 local PA = MemoryMap.PlayerAbsolute
@@ -175,16 +226,58 @@ frameskip.get_current_frame_frameskip_data():subscribe(function()
             :format(tostring(zero_tick), zero_tick and tostring(zero_tick - impact_tick) or "?"))
       log(("# AIR_STATE first goes nonzero at tick %s (impact+%s)")
             :format(tostring(first_air_tick), first_air_tick and tostring(first_air_tick - impact_tick) or "?"))
+      -- THE CHARACTER IS READ, NOT ASSUMED. The savestate is P1 Demitri, but a
+      -- probe that hardcodes that reports Demitri's prejump for whoever is
+      -- actually loaded -- and the whole point of the table is that the value
+      -- is per-character.
+      local char_id = memory.readbyte(MemoryMap.P1_BASE + P.CHAR_ID)
+      local prejump = Prejump.ticks_for(char_id)
+
+      local residual = nil
       if zero_tick and first_air_tick then
         local gap = first_air_tick - zero_tick
-        log(("# GAP: %d tick(s) -- %s"):format(gap,
-              gap == 0 and "timer==0 and actionable are the SAME tick, no lag"
-              or (gap > 0 and "actionable LAGS the timer reaching 0 by " .. gap .. " tick(s)"
-                  or "actionable came BEFORE the timer read 0 by " .. (-gap) .. " tick(s) -- unexpected, check the read timing")))
+        log(("# GAP: %d tick(s) from timer==0 to AIR_STATE going nonzero"):format(gap))
+
+        if prejump then
+          residual = gap - prejump
+          log(("#   of which PREJUMP (char 0x%02X, committed table, measured %s)"
+               .. " = %d"):format(char_id, Prejump.MEASURED_ON, prejump))
+          log(("#   residual = %d tick(s)  <- the recovery lag past timer==0")
+                :format(residual))
+          log(("#   [OPEN] arithmetic, not an observation: only `gap` and"))
+          log(("#     `prejump` are bound to observables. If the held-input"))
+          log(("#     reasoning is wrong and the live figure (%d) applies"
+               .. " instead, the residual is %d.")
+                :format(Prejump.live_ticks_for(char_id), gap - Prejump.live_ticks_for(char_id)))
+          if residual == 0 then
+            log("#   residual 0: timer==0 IS the actionable tick, and the whole")
+            log("#     gap was the jump's own prejump.")
+          elseif residual < 0 then
+            log("#   residual NEGATIVE: AIR_STATE flipped sooner than a jump can")
+            log("#     leave the ground. The ground truth is not measuring what")
+            log("#     it claims -- do not read the numbers above as recovery.")
+          end
+        else
+          log(("#   char 0x%02X has NO committed prejump row, so the gap cannot"
+               .. " be decomposed. It is an UPPER BOUND on the recovery lag,"
+               .. " not the lag."):format(char_id))
+        end
+      end
+
+      -- A check that can fail, and says something different from the two below:
+      -- they establish that the run measured anything at all, this one
+      -- establishes that what it measured is consistent with a jump being the
+      -- ground truth. A gap shorter than prejump means it is not.
+      if zero_tick and first_air_tick and prejump then
+        Dev.check(run, (first_air_tick - zero_tick) >= prejump,
+          ("the gap (%d) is at least the prejump (%d) -- a jump cannot reach"
+           .. " AIR_STATE sooner than that")
+            :format(first_air_tick - zero_tick, prejump))
       end
 
       run.streams:emit("blockstun_actionable.result", {
         impact_tick = impact_tick, zero_tick = zero_tick, first_air_tick = first_air_tick,
+        char_id = char_id, prejump = prejump, residual = residual,
         capture = capture,
       })
 

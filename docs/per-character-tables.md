@@ -212,3 +212,72 @@ suggest the meaning before any code is read.
 - The scan covered `0x000000-0x060000` only. Higher code was not searched.
 - Absolute-form lookups (`MOVEA.L #addr`) were spotted but not enumerated;
   `0x0BE1FA` is the one that recurs.
+
+### Prejump length `[MEASURED 2026-08-01]` -- committed, not ROM-derived
+
+`scripts/state/prejump.lua`, accessor `Prejump.ticks_for(char_id)`. Ticks from
+the jump input to `AIR_STATE` going non-zero: **4 for fourteen characters, 3 for
+Anakaris**, who is the only exception and is *faster* despite having the
+slowest jump physics in the game.
+
+The rows, the refuted ROM route and the re-run commands are in
+`docs/character-move-data.md`. Recorded here because this file is the running
+index for per-character tables, and because prejump is the one on this list
+that is **not** `[ROM]`: the natural derivation — prejump as an animation-block
+sum, since the jump state machine advances on the animation mark `+0x23` rather
+than a countdown — was tested across all 48 shared `AnimIndex.BY_CHAR` indices
+under three rules and refuted. Eleven of fifteen characters have *zero*
+main-table blocks totalling their own prejump value, so it is not a main-table
+block sum at all. The block pointer the prejump phase actually loads is the
+open lead.
+
+Measured by `scripts/probes/physics/investigate_prejump_sweep.lua`; audited
+against the game by `scripts/probes/physics/verify_prejump_table.lua`; checked
+off-emulator by `scripts/tests/prejump_spec.lua`.
+
+### `[CORRECTED 2026-08-06]` The id column above is mislabelled from `0x0b` on
+
+**The bank and tile-page VALUES are right; the NAMES beside them are shifted by
+one past `0x0a`.** The table omits the Random Select slot, so every name from
+`0x0b` down belongs to the id above it. Copying a row out of it into anything
+keyed by `char_id` arms the wrong character — the failure `CLAUDE.md` records
+for a hand-written char_id table that had Demitri and Morrigan inverted.
+
+`scripts/state/gfx-banks.lua` is generated from ROM and is the authority;
+`scripts/utilities/game_memory.lua` owns the id -> name map. Against those:
+
+| id | this table says | actually |
+|---|---|---|
+| `0x0b` | Q-Bee | Random Select |
+| `0x0c` | Lei-Lei | Q-Bee |
+| `0x0d` | Lilith | Lei-Lei |
+| `0x0e` | Jedah | Lilith |
+| `0x0f` | Dark Gallon | Jedah |
+| `0x12` | Phobos | Dark Gallon |
+| `0x18` | (absent) | Oboro |
+
+The bank/page columns are untouched by this: all 20 rows agree with
+`gfx-banks.lua` on `bank` and `page`, which is what makes "the names slipped a
+row" the reading rather than "the data is wrong". Shown by:
+
+```bash
+python3 - <<'PY'
+import re
+doc = open('docs/per-character-tables.md').read()
+rows = re.findall(r'^\| (0x[0-9a-f]{2}) \| ([^|]+?) \| (`0x[0-9A-F]{4}`)', doc, re.M)
+gfx = open('scripts/state/gfx-banks.lua').read()
+g = {int(m.group(1), 16): (m.group(2), m.group(3))
+     for m in re.finditer(r'\[(0x[0-9A-F]{2})\] = \{ bank = (0x[0-9A-F]{4}), '
+                          r'page = 0x[0-9A-F]{5}, name = "([^"]*)"', gfx)}
+for idh, name, bank in rows:
+    i = int(idh, 16)
+    if i in g:
+        print(f"{idh} {name.strip():16} bank {bank.strip('`')} "
+              f"{'ok' if bank.strip('`') == g[i][0] else 'BANK DIFFERS':13} "
+              f"| gfx-banks: {g[i][1]}")
+PY
+```
+
+Left as a correction note rather than an edit to the table above, because the
+table is cited from other documents by row position and a silent renumbering is
+how the next reader inherits this exact problem.

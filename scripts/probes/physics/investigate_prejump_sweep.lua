@@ -33,8 +33,21 @@
   PREJUMP is a separate question, because prejump is animation and the table is
   physics. Finding they are unrelated would be as useful as finding they agree.
 
-    lemalta test --lua scripts/probes/physics/investigate_prejump_sweep.lua \
+    lemalta test --alongside \
+      --lua scripts/probes/physics/investigate_prejump_sweep.lua \
       --log prejump_sweep.log --marker PREJUMP_SWEEP_DONE --timeout 400
+
+  `--alongside` was MISSING from this header until 2026-08-06. Without it a
+  `lemalta test` tears down every instance of this checkout on any display,
+  so pasting the old line while the game was open killed it. Found by
+  `python3 tools/probe_headers.py --check`.
+
+  RESULT, and where it now lives. This probe's 2026-08-01 run (log:
+  scripts/prejump_sweep.log) is the source of scripts/state/prejump.lua --
+  4 ticks for fourteen characters, 3 for Anakaris. That table is asserted
+  against the game by verify_prejump_table.lua in this directory, and by
+  scripts/tests/prejump_spec.lua off-emulator. Re-run THIS probe to discover
+  the numbers again; run the verify probe to check the committed ones.
 ]]
 local Dev = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

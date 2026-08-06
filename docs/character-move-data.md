@@ -394,3 +394,132 @@ reading — but it is a guess, and slot 11 has not been observed in a match.
 
 Re-derive with `python3 tools/ghidra_rom.py --data 0xBDB7A 0xBDE7A`, or read it
 straight out of `investigate_jump_table_verify.lua`'s header.
+
+## Prejump: the per-character table `[MEASURED 2026-08-01]` + `[OPEN]` in ROM
+
+**Committed as `scripts/state/prejump.lua`**, with `Prejump.ticks_for(char_id)`.
+It sits next to the jump-kinematics table above because the two answer the
+halves of one question — kinematics say *where the jump goes*, prejump says
+*when it leaves the ground* — and because the same sweep confirmed both.
+
+Prejump is the ground phase between the jump input registering and
+`Player.AIR_STATE` (`+0x038`) going non-zero. That boundary was chosen because
+a jump cannot half-satisfy it.
+
+| id | character | prejump (ticks) |
+|---:|---|---:|
+| 0 | Bulleta | 4 |
+| 1 | Demitri | 4 |
+| 2 | Gallon | 4 |
+| 3 | Victor | 4 |
+| 4 | Zabel | 4 |
+| 5 | Morrigan | 4 |
+| **6** | **Anakaris** | **3** |
+| 7 | Felicia | 4 |
+| 8 | Bishamon | 4 |
+| 9 | Aulbath | 4 |
+| 10 | Sasquatch | 4 |
+| 12 | Q-Bee | 4 |
+| 13 | Lei-Lei | 4 |
+| 14 | Lilith | 4 |
+| 15 | Jedah | 4 |
+
+**Anakaris is the only exception, and he is *faster*** — despite having the
+slowest jump physics in the game (his `0x0BDB7A` row: rise 2.69 px/tick against
+a 6.6–13.0 cast range, a fifth of everyone else's gravity, and alone in the
+cast, zero air drift). Prejump is animation and that table is physics; this is
+the measurement showing they do not travel together.
+
+Ids `0x0B` (Random Select), `0x12` (Dark Gallon) and `0x18` (Oboro) have no
+row. No savestate exists for the hidden characters, so they were never
+measured; `ticks_for` returns `nil` rather than the cast value.
+
+**These are rollout figures, which are the game's numbers.** Input is staged
+into the frame's own input record and applies at the start of the step. A probe
+driving `joypad.set` from inside the tick hook reads one more tick on every
+character — that is `Prejump.LIVE_INPUT_LAG`, an artifact of the apparatus, and
+it is why the live Demitri baseline of 5 and the rollout 4 were never a
+disagreement.
+
+Re-measure with `scripts/probes/physics/investigate_prejump_sweep.lua`; audit
+the committed rows against the game with
+`scripts/probes/physics/verify_prejump_table.lua`; check them off-emulator with
+`lua scripts/tests/run.lua` (`prejump_spec`).
+
+### Why this is `[MEASURED]` and not `[ROM]` — the route is refuted, not unsearched
+
+Our own published RE says where prejump is encoded is unidentified. The obvious
+hypothesis is that it is an animation block: the jump state machine advances its
+phase index on the per-frame animation mark (`+0x23`, `Consume_AnimFrameMark` at
+`0x026A3A`), not on a countdown, so the length ought to be a block sum — exactly
+the shape `tools/box_tables_from_rom.py --phases` already reads for attacks.
+
+It was tested across all 48 shared indices of `AnimIndex.BY_CHAR`, under three
+rules — whole-block total, ticks to the first marked frame, and first-frame
+duration. **No index reproduces the table under any of them.**
+
+The control is what turns that into a refutation rather than a failed search:
+
+```
+CONTROL -- how many anim indices per character total exactly the measured value?
+  BU (id  0):  1 of 64      ZA (id  4):  0 of 57      SA (id 10):  0 of 50
+  DE (id  1):  2 of 49      MO (id  5):  0 of 56      QB (id 12):  0 of 49
+  GA (id  2):  2 of 56      AN (id  6):  0 of 56      LE (id 13):  0 of 48
+  VI (id  3):  2 of 49      FE (id  7):  0 of 57      LI (id 14):  0 of 64
+                            BI (id  8):  0 of 62      JE (id 15):  0 of 49
+                            AU (id  9):  0 of 51
+```
+
+**Eleven of the fifteen characters have ZERO blocks in their main animation
+table totalling their own prejump value at all** — so the number cannot be a
+main-table block sum for most of the cast, whichever index it is. Four
+characters have one or two candidate blocks, which is far too few to be a
+coincidence worth chasing and far too many to identify one.
+
+What would settle it is the block pointer the prejump phase actually loads. It
+is not one the main `<XX>_anim_table` index reaches — the attacks table and the
+per-character handler regions are where to look next.
+
+Re-run the scan and its control against the cached ROM dump:
+
+```bash
+python3 - <<'PY'
+import json, re
+d = json.load(open('.ghidra-cache/08002F-30306A.json'))
+b, base, end = bytes(d['bytes']), d['start'], d['end']
+rb = lambda a: b[a - base] if base <= a < end else None
+src = open('scripts/state/anim-index.lua').read()
+BY = {m.group(1): [int(x, 16) for x in re.findall(r'0x[0-9A-Fa-f]+', m.group(4))]
+      for m in re.finditer(
+          r'\["(\w\w)"\] = \{ table_addr = (0x[0-9A-Fa-f]+), count = (\d+),'
+          r'\s*addrs = \{([^}]*)\}', src)}
+def total(ptr):                       # scripts/state/anim-block.lua's rule
+    t = 0
+    for i in range(64):
+        at = ptr + i * 0x18
+        dur, fl = rb(at), rb(at + 1)
+        if dur is None: return None
+        if not fl & 0x80: t += dur    # a 0x80 terminator's duration does NOT count
+        if fl & 0xC0: return t        # 0x80 stop or 0x40 loop
+    return None
+MAP = {"BU":0,"DE":1,"GA":2,"VI":3,"ZA":4,"MO":5,"AN":6,"FE":7,
+       "BI":8,"AU":9,"SA":10,"QB":12,"LE":13,"LI":14,"JE":15}
+MEAS = {c: (3 if c == 6 else 4) for c in MAP.values()}
+hits = [i for i in range(48)
+        if all(i < len(BY[c]) for c in MAP)
+        and {cid: total(BY[c][i]) for c, cid in MAP.items()} == MEAS]
+print("indices reproducing the table:", hits)          # expect []
+for c, cid in MAP.items():
+    n = sum(1 for p in BY[c] if total(p) == MEAS[cid])
+    print(f"  {c} (id {cid:2d}): {n:2d} of {len(BY[c])} blocks total {MEAS[cid]}")
+PY
+```
+
+### `[OPEN]` — every row is a NEUTRAL jump
+
+The sweep held `dir = 8` for all fifteen characters. The community wiki's
+Anakaris page records a *different* prejump for his diagonal jumps than his up
+jump, so prejump is plausibly per-**direction** as well as per-character. Nothing
+here measures 7 or 9, and a row must not be read as "this character's prejump".
+Extending the sweep to three directions is the obvious next run and needs no new
+tooling — `hold_up` in the sweep probe is the only thing that changes.
