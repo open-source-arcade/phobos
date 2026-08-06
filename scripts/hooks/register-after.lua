@@ -8,6 +8,7 @@ local Safe           = require 'scripts.core.safe'
 local charSelect     = require 'scripts.state.char-select'
 local vsavTestMenu   = require 'scripts.trainers.vsav-test-menu'
 local allocProfiler  = require 'scripts.dev.alloc-profiler'
+local videoPublish   = require 'scripts.state.video.publish'
 local P = allocProfiler.measure
 
 local function frame()
@@ -36,6 +37,13 @@ local function frame()
 	-- It gates itself on GamePhase, so it is silent outside a match/CSS --
 	-- including inside the cabinet's own test menu, which it must not fight.
 	P("after.vsavTestMenu", vsavTestMenu.registerAfter, globals.config.options)
+
+	-- Same placement reasoning as the three above: the readout covers the
+	-- character-select screen as well as a match, so it must tick on both
+	-- sides of the gate below. Without this call the "VSAV Readout" tab
+	-- correctly reports that nothing has published to it, which is a true
+	-- statement and a useless panel.
+	P("after.videoReadout", videoPublish.tick)
 
 	if globals.state.game_state.match_begun == false then
 		return
