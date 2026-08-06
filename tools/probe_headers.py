@@ -30,9 +30,28 @@ neither flag. `--alongside` is checked on every form.
 Run:
     python3 tools/probe_headers.py            # report
     python3 tools/probe_headers.py --check    # exit 1 on any disagreement
+    python3 tools/probe_headers.py --stale-logs          # orphaned evidence
+    python3 tools/probe_headers.py --stale-logs --check  # and exit 1 on any
 
 A probe with no header command at all is reported separately: that is a
 different defect (a test nobody can run), not a disagreement.
+
+STALE LOGS ARE THE SAME HAZARD POINTED THE OTHER WAY, and they are what cost
+the six days above. The header trap makes lemalta poll a path nothing writes;
+a stale log makes something already BE at that path -- an old result, read as
+this run's. `--stale-logs` walks every .log and .ndjson beside the probes and
+reports the ones no probe's `Dev.begin{log=}` can produce, because the probe
+was renamed, deleted, or its log name gained a slug.
+
+It is deliberately NOT part of `--check`'s default exit code. Logs are
+gitignored evidence, orphans accumulate honestly, and failing the repo's gate
+on leftover files would train people to delete evidence to get green. Ask for
+it explicitly. Each orphan is printed with its SUMMARY line and age, because
+"stale" is not the point -- "stale AND reads as a failure" is. Measured
+2026-08-06: four `actionable_total-*` logs whose slug was malformed
+(`morriganroll-` rather than `morrigan-roll`) read `0 passed, 2 failed` beside
+a well-formed sibling reading 11/0. They are records of an ABORT at frame 0,
+not of a result, and they sort adjacent to the real ones.
 
 What this does NOT check: whether a header states an EXPECTATION. CLAUDE.md
 requires both halves ("a test you can run but cannot judge is worse, because it
@@ -269,10 +288,82 @@ def audit(path):
     return sorted(set(problems)), True
 
 
+# Every log name any probe can WRITE, as matchers. Reuses parse_log_expr, so a
+# format-string name (`("total-%s-%s.log"):format(...)`) becomes the same
+# wildcard the header comparison uses -- which is what makes a MALFORMED slug
+# detectable: `total-%s-%s.log` compiles to `total\-.+\-.+\.log`, and
+# `total-morriganroll-.log` fails it because `.+` needs a character where the
+# empty second slug is. That is not a nicety; those are the four logs that read
+# "0 passed, 2 failed" next to a correct run.
+def log_matchers():
+    matchers = []
+    for path in probe_files():
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+        begin = RE_BEGIN.search(text)
+        if not begin:
+            continue
+        _display, matcher = parse_log_expr(begin.group(1))
+        # Timeline.run DERIVES its log from `name`, exactly as audit() allows
+        # for. Missing that here would report every Timeline probe's live log
+        # as an orphan -- a checker that misreads, which is the thing this file
+        # exists to stop.
+        if matcher is None:
+            name_m = RE_NAME_FIELD.search(begin.group(1))
+            if name_m and "Timeline.run" in begin.group(0):
+                matcher = re.compile(re.escape(name_m.group(1) + ".log"))
+        if matcher is not None:
+            matchers.append(matcher)
+    return matchers
+
+
+def summary_of(path):
+    """The probe's own verdict line, so an orphan can be judged not just dated."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            tail = handle.read()[-4000:]
+    except OSError:
+        return None
+    for line in reversed(tail.split("\n")):
+        if line.startswith("SUMMARY:") or "PRECONDITIONS FAILED" in line:
+            return line.strip()
+    return None
+
+
+def stale_logs():
+    """Evidence files beside the probes that no probe can produce any more."""
+    import time
+
+    matchers = log_matchers()
+    orphans = []
+    for dirpath, _dirnames, filenames in os.walk(PROBE_DIR):
+        for name in sorted(filenames):
+            if not (name.endswith(".log") or name.endswith(".ndjson")):
+                continue
+            # A stream is named for its log, so judge both by the .log form.
+            as_log = re.sub(r"\.ndjson$", ".log", name)
+            if any(m.fullmatch(as_log) for m in matchers):
+                continue
+            full = os.path.join(dirpath, name)
+            try:
+                age_days = (time.time() - os.path.getmtime(full)) / 86400.0
+            except OSError:
+                age_days = float("nan")
+            orphans.append(
+                (os.path.relpath(full, ROOT), age_days, summary_of(full))
+            )
+    return orphans
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--check", action="store_true", help="exit 1 on any disagreement"
+    )
+    parser.add_argument(
+        "--stale-logs",
+        action="store_true",
+        help="also report .log/.ndjson files no probe can write any more",
     )
     args = parser.parse_args()
 
@@ -309,7 +400,29 @@ def main():
         % (checked, len(bad), len(missing))
     )
 
-    if args.check and (bad or missing):
+    orphans = []
+    if args.stale_logs:
+        orphans = stale_logs()
+        print()
+        if not orphans:
+            print("no stale logs: every .log/.ndjson beside a probe can still be "
+                  "written by one")
+        else:
+            print("stale evidence (%d) -- no probe's Dev.begin{log=} produces "
+                  "these names any more, so a run that polls one is reading an "
+                  "old result:" % len(orphans))
+            # Worst first: the ones that READ AS A FAILURE mislead hardest.
+            def rank(row):
+                verdict = row[2] or ""
+                looks_failed = ("failed" in verdict and "0 failed" not in verdict) \
+                    or "PRECONDITIONS FAILED" in verdict
+                return (not looks_failed, -(row[1] if row[1] == row[1] else 0))
+            for rel, age_days, verdict in sorted(orphans, key=rank):
+                age = "%.0fd" % age_days if age_days == age_days else "?"
+                print("    %-64s %5s  %s"
+                      % (rel, age, verdict or "(no SUMMARY line)"))
+
+    if args.check and (bad or missing or orphans):
         return 1
     return 0
 
