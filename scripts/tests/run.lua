@@ -78,6 +78,7 @@ local specs = {
   "phase_strip_spec",
   "fill_policy_spec",
   "macro_oracle_spec",
+  "macro_oracle_sweep_spec",
   "key_owner_spec",
   "wakeup_scenario_spec",
   "wakeup_coach_spec",
@@ -97,6 +98,7 @@ local specs = {
   "qbee_float_spec",
   "video_layers_spec",
   "margin_layout_spec",
+  "provenance_row_spec",
 }
 
 for _, s in ipairs(specs) do
