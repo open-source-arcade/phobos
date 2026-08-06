@@ -459,6 +459,118 @@ neither convention prefix.
 * **`anakaris.lua` uses move value `0x1C` twice** (Pit of Blame, P. Salvation)
   and the name "Pharoah Magic" across `0x10`/`0x1E`. Both are documented in
   that file's own header and were **not** touched here.
-* **Where button STRENGTH is resolved.** One entry serves L/M/H, so the
-  handler must read the button after the motion matches — or strength never
-  reaches this path. Not answered from ROM here.
+(Button strength was the third item here. It is answered — see below.)
+
+### Where button STRENGTH is resolved `[ROM]`
+
+One entry serves L/M/H, and the answer is the first of the two possibilities
+this section used to offer: **the handler reads the button after the motion
+matches.** It does so through one routine shared by the whole cast.
+
+**The recogniser cannot see strength.** Every `INPUT_*_Check` is a two-
+instruction shim — `lea <descriptor>(pc), a3 / bra CheckArcInput` (`0x029F4A`)
+— and the descriptor is direction words, a **button-group mask**, then `0x00`.
+The P and K descriptors of one motion differ in exactly that one byte:
+
+```bash
+python3 tools/ghidra_rom.py --data 0x02A616 0x02A690
+```
+
+| | descriptor | mask |
+|---|---|---|
+| `0x02A616` 236+P | `00 04 00 06 00 12` | `0F` |
+| `0x02A61E` 236+K | `00 04 00 06 00 12` | `F0` |
+| `0x02A626` 214+P | `00 04 00 05 00 11` | `0F` |
+| `0x02A62E` 214+K | `00 04 00 05 00 11` | `F0` |
+
+`0x0F` is all three punches, `0xF0` all three kicks. One descriptor serves LP,
+MP and HP. `263+PP` (`0x02A646`) also carries `0x0F`, so even the two-button
+motions do not check the button **count** at the recogniser.
+
+**Read these with `--data`, not `--code`.** They are reached through `a3`, so
+they are a data-view read; the opcode view is a different image below
+`0x100000` and returns plausible-looking garbage (`81 D4 AA A8 …`). The
+PC-relative tables below are the opposite case and need `--code`. Getting it
+backwards yields bytes that look like data and are not.
+
+**The handler resolves it.** `DE_SPCL_ChaosFlare` (`0x030026`), after its
+guards: `move.b #0x00, 0x106(a6)` (INCOMING_MOVE_VALUE — *which move*),
+`jsr 0x02904A` (*which strength*), `jmp 0x02984C` (`CHAR_ES-SPCL_ReduceMeter`).
+
+**`CHAR_SPCL_StrengthAllocation-P_Check` (`0x02904A`)**, and its `-K_Check`
+sibling (`0x029062`) which falls into the same tail, is where the button is
+read:
+
+```
+tst.b   0x3b4(a6)          INPUT_LOCK_2 -- bail unless human-driven
+move.b  0x126(a6), d0      INPUT_PRESSED
+or.b    0x128(a6), d0      OR INPUT_RELEASED
+andi.w  #0x07, d0          punch bits   (K path: andi #0x70 / lsr #3)
+beq     rts
+add.w   d0, d0
+move.b  0x2909e(pc,d0.w), d1     strength
+move.b  0x2909f(pc,d0.w), d2     ES pair-code
+bmi     store                    d2 < 0 -> single button, no ES
+tst.b   0x109(a6)                METER_STOCKS
+bne     store
+lsr.b   #1, d2 / andi #3, d2     no meter: downgrade
+move.b  0x290ae(pc,d2.w), d1
+moveq   #0xFE, d2
+store:
+move.b  d1, 0x102(a6)      INCOMING_MOVE_STRENGTH
+move.b  d2, 0x107(a6)      ES pair-code / 0xFF / 0xFE
+```
+
+The table is `python3 tools/ghidra_rom.py --code 0x02909E 0x0290B2` →
+`00 FF 00 FF 02 FF 06 00 04 FF 06 02 06 04 06 06` then `00 00 02 00`:
+
+| buttons | bits | `d0` | `+0x102` strength | `+0x107` |
+|---|---|---|---|---|
+| LP | `0x01` | 2 | `0x00` | `0xFF` |
+| MP | `0x02` | 4 | `0x02` | `0xFF` |
+| HP | `0x04` | 8 | `0x04` | `0xFF` |
+| LP+MP | `0x03` | 6 | `0x06` (ES) | `0x00` |
+| LP+HP | `0x05` | 10 | `0x06` (ES) | `0x02` |
+| MP+HP | `0x06` | 12 | `0x06` (ES) | `0x04` |
+| LP+MP+HP | `0x07` | 14 | `0x06` (ES) | `0x06` |
+
+So **L/M/H = 0/2/4 and ES = 6**. With `METER_STOCKS == 0` an ES request is
+downgraded through `00 00 02 00` to the **weakest button pressed**
+(LP+MP→L, LP+HP→L, MP+HP→M, LP+MP+HP→L) and `+0x107` becomes `0xFE`. The kick
+path shares the table: `andi #0x70 / lsr #3` lands kicks on the same indices
+punches reach via `andi #0x07 / add.w`.
+
+Two details that are easy to get wrong:
+
+* **`or.b 0x128(a6)` is not a typo.** The RELEASED edge is folded in beside
+  PRESSED, so a button let go on the tick the motion completes still counts
+  toward the strength. Anything sampling only `INPUT_PRESSED` will disagree
+  with the game on release frames.
+* **`+0x107` is not "a K-check flag".** That is the Ghidra comment, and the
+  bytes contradict it — the P path writes it from the same table. It is the ES
+  pair-code: `0xFF` single button, `0xFE` ES denied for lack of meter, else the
+  pair that was pressed. Not added to `memory-map.lua` as a name on that
+  evidence alone.
+
+**Supers do not use this.** `DE_EX_MidnightBliss` (`0x0300C4`) and
+`DE_EX_DemonBillion` (`0x0300A8`) set `ACTION_STATE` and `INCOMING_MOVE_VALUE`
+directly and never call `0x02904A`. This is the **special** path, including the
+ES upgrade of a special — not "how VSAV picks attack strength" in general.
+
+**It is cast-wide, not Demitri's rule.** 128 call sites reach the two
+resolvers — 78 `jsr`/`jmp` to `0x02904A`, 50 to `0x029062` — and every one of
+the 17 blocks holds at least one, Hyper-Zabel's single guard-cancel entry
+included: Bulleta 8, Demitri 6, Gallon 10, Victor 8, Zabel 7, Morrigan 9,
+Anakaris 9, Felicia 7, Bishamon 11, Aulbath 7, Sasquatch 8, Hyper-Zabel 1,
+Q-Bee 9, Lei-Lei 5, Lilith 7, Jedah 8, Oboro 8. `MO_SPCL_SoulFist`
+(`0x039920`) has the identical shape to Demitri's. Counted by scanning the
+decrypted image for `4EB9`/`4EF9` + the target address and binning by block.
+
+Live confirmation, both characters:
+`scripts/probes/engine/verify_strength_allocation.lua` (`[OPEN]` until run).
+
+**Still to do:** `0x02909E` and `0x0290AE` have no annotation names — they read
+as untyped bytes in the debugger. They want naming in
+`annotations-overlay.json` (e.g. `SPCL_StrengthTable_ByButtonBits` and
+`SPCL_StrengthTable_ESDowngrade`), which was out of scope for the change that
+decoded them.

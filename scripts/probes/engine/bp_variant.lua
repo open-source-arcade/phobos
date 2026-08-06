@@ -117,10 +117,31 @@
   that, not evidence against it -- but neither are they evidence FOR it, because
   the metric cannot tell.
 
-  STILL OPEN, and it is this file's remaining question: where is button strength
-  resolved? One entry serves L/M/H, and the ROM decode does not say where the
-  button is read. The experiment below is unchanged and still the way to find
-  out.
+  BUTTON STRENGTH: ANSWERED 2026-08-06, AND NOT BY THIS FILE. [ROM] It is
+  resolved DOWNSTREAM of the recogniser, inside the move's HANDLER, by one
+  routine shared by all 17 blocks -- CHAR_SPCL_StrengthAllocation-P_Check
+  (0x02904A) / -K_Check (0x029062). It ORs INPUT_PRESSED (+0x126) with
+  INPUT_RELEASED (+0x128), masks to the punch bits (0x07; kicks 0x70 >> 3),
+  and indexes a table at 0x02909E to write INCOMING_MOVE_STRENGTH (+0x102):
+  L/M/H = 0/2/4, any two buttons = 6 (ES), downgraded to the weakest button
+  pressed when METER_STOCKS is 0. The recogniser never sees strength at all --
+  its descriptor carries one button-GROUP mask (0x0F punch / 0xF0 kick), so
+  one descriptor serves LP, MP and HP. Full decode in
+  docs/per-character-tables.md; live check in verify_strength_allocation.lua.
+
+  ONE CONCRETE REASON THE METRIC COULD NOT WORK, worth recording next to the
+  948/948: Morrigan's ground and air Soul Fist entries (0x03981A, 0x039828)
+  call the SAME recogniser address, 0x029DCA. The two hooks were watching two
+  addresses whose checks are literally the same routine invoked twice per
+  frame, so identical counts were the only possible outcome. `[ROM]`
+
+  THE HANDLER ADDRESSES TO RE-ASK WITH, so the next session does not re-derive
+  them: 0x039920 MO_SPCL_SoulFist (ground) and 0x039944 MO_SoulFist_Air. Count
+  those instead of the entries. verify_strength_allocation.lua is built that
+  way and carries the control that proves the difference is real -- the ENTRY
+  fires during an idle phase with nothing pressed, the HANDLER does not. So the
+  original per-MOVE-or-per-VARIANT question is STILL OPEN, and this file cannot
+  close it.
 
   The superseded counting problem, for the record: there are only
   SIX EX-labelled _Attempt entries in the whole cast -- AU_EX_AquaSpread#1 and

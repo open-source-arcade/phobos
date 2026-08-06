@@ -405,6 +405,25 @@ MemoryMap.Player = {
   -- to force a fake attack onto a player's struct (counter-hit / guard
   -- cancel training). Comment in guardCancel.lua calls these "strength" and
   -- "move" respectively.
+  --
+  -- WHO WRITES 0x102 IN THE GAME, and the values it takes. [ROM] The special
+  -- path resolves button strength AFTER the motion recogniser matches, in
+  -- CHAR_SPCL_StrengthAllocation-P_Check (0x02904A) / -K_Check (0x029062) --
+  -- one routine, called from all 17 Special_Attempt_Handlers blocks (128 call
+  -- sites). It ORs INPUT_PRESSED (+0x126) with INPUT_RELEASED (+0x128), masks
+  -- to the punch bits (0x07; kicks 0x70 >> 3) and indexes a table at 0x02909E:
+  --
+  --     LP 0x00   MP 0x02   HP 0x04   any two/three buttons 0x06 (ES)
+  --
+  -- An ES with METER_STOCKS == 0 is downgraded to the WEAKEST button pressed.
+  -- The sibling byte +0x107 takes the ES pair-code (0xFF single button, 0xFE
+  -- ES denied for lack of meter, else the pair) -- deliberately NOT named here:
+  -- Ghidra calls it "flag for a K-check special or super move" and the bytes
+  -- contradict that, so it wants a second source before it earns a name.
+  -- SUPERS DO NOT USE THIS PATH -- they set ACTION_STATE and INCOMING_MOVE_VALUE
+  -- directly (e.g. DE_EX_MidnightBliss 0x0300C4). Full decode and the byte
+  -- tables in docs/per-character-tables.md; live check in
+  -- scripts/probes/engine/verify_strength_allocation.lua.
   INCOMING_MOVE_STRENGTH = 0x102,
   IS_ATTACKING           = 0x105, -- byte ~= 0. NOTE: also read as a bare literal
                                    -- (0xFF8505 / 0xFF8905) under the field

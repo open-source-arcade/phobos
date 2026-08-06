@@ -803,13 +803,47 @@ function Harness.discover_keys(log, player)
 end
 
 -- An input program is a list of {frames, {roles...}} steps, looped.
+
+--[[ A quarter-circle-forward finished with ONE NAMED BUTTON.
+
+  The motion is the same for every strength -- that is the whole point, and it
+  is a fact about the ROM rather than a convenience here. `Special_Attempt_Handlers`
+  (0x0BD57A) indexes ONE entry per motion, so Demitri's single
+  DE_ChaosFlare_Attempt (0x02FF7C) serves L, M, H and ES alike; the descriptor
+  its recogniser carries masks the whole button GROUP (0x0F punch / 0xF0 kick,
+  0x02A616ff), never a single strength. Strength is resolved downstream by
+  CHAR_SPCL_StrengthAllocation-P_Check (0x02904A). [ROM]
+
+  So a probe that wants to vary strength must vary only the final button, and
+  keep the four motion steps byte-identical between runs -- otherwise a
+  difference in the result is attributable to the motion rather than the
+  button, which is the comparison being made. Parameterising it here rather
+  than copying the literal into each probe is what keeps that guarantee.
+
+  `button` is a role name from scripts/utilities/joypad-keys.lua (lp/mp/hp,
+  lk/mk/hk). Roles the discovered key table lacks are dropped by Harness.drive,
+  so a typo presses NOTHING and looks exactly like "the move never came out" --
+  hence the assert.
+]]
+local PUNCH_KICK_ROLES = {
+  lp = true, mp = true, hp = true, lk = true, mk = true, hk = true,
+}
+function Harness.qcf_program(button)
+  assert(PUNCH_KICK_ROLES[button],
+    "qcf_program needs an attack role (lp/mp/hp/lk/mk/hk), got " ..
+    tostring(button))
+  return {
+    {4, {"down"}}, {4, {"down", "right"}}, {4, {"right"}},
+    {4, {"right", button}},
+    {30, {}},
+  }
+end
+
 Harness.PROGRAMS = {
   -- quarter-circle-forward + punch, with a gap so each repetition is a fresh
-  -- motion rather than one long held input.
-  qcf_punch = {
-    {4, {"down"}}, {4, {"down", "right"}}, {4, {"right"}}, {4, {"right", "lp"}},
-    {30, {}},
-  },
+  -- motion rather than one long held input. Expressed through qcf_program so
+  -- there is exactly one definition of the motion.
+  qcf_punch = Harness.qcf_program("lp"),
   idle = { {60, {}} },
 }
 

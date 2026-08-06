@@ -144,6 +144,43 @@ H.test("dev-harness: driver advances through its program and loops", function()
   ok(pressed_something, "a qcf program must actually press keys")
 end)
 
+--[[ qcf_program is the input side of the button-strength question.
+
+  verify_strength_allocation.lua compares qcf+LP against qcf+HP and attributes
+  any difference in INCOMING_MOVE_STRENGTH to the BUTTON. That attribution only
+  holds if the four motion steps are byte-identical between the two programs
+  and only the final button differs -- so pin exactly that here, offline, where
+  it is cheap. A drift that varied the motion too would still produce a
+  plausible-looking probe log.
+]]
+H.test("dev-harness: qcf_program varies only the button, never the motion", function()
+  local lp, hp = Dev.qcf_program("lp"), Dev.qcf_program("hp")
+  eq(#lp, #hp)
+  for i = 1, #lp do
+    eq(lp[i][1], hp[i][1])                     -- same step lengths
+    eq(#lp[i][2], #hp[i][2])                   -- same number of roles
+  end
+  -- The motion steps are identical...
+  for i = 1, 3 do
+    for j = 1, #lp[i][2] do eq(lp[i][2][j], hp[i][2][j]) end
+  end
+  -- ...and the button step differs in exactly the last role.
+  local blp, bhp = lp[4][2], hp[4][2]
+  eq(blp[1], "right"); eq(bhp[1], "right")
+  eq(blp[2], "lp");    eq(bhp[2], "hp")
+  -- The shipped program is this factory, not a second copy that can drift.
+  eq(#Dev.PROGRAMS.qcf_punch, #lp)
+  eq(Dev.PROGRAMS.qcf_punch[4][2][2], "lp")
+end)
+
+H.test("dev-harness: qcf_program refuses a role that would press nothing", function()
+  -- A bad role is silently dropped by Dev.drive, so the run presses no button
+  -- at all and reads exactly like "the special never came out". Fail loudly.
+  ok(not pcall(Dev.qcf_program, "hp P1"))
+  ok(not pcall(Dev.qcf_program, "punch"))
+  ok(not pcall(Dev.qcf_program, nil))
+end)
+
 H.test("dev-harness: discover_keys degrades without throwing", function()
   stub()
   joypad = {get = function() error("no joypad") end, set = function() end}
