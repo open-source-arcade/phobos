@@ -6,6 +6,7 @@ local systemsModule = require 'scripts.core.systems'
 local hotkeyEvents   = require 'scripts.core.hotkey-events'
 local Safe           = require 'scripts.core.safe'
 local charSelect     = require 'scripts.state.char-select'
+local vsavTestMenu   = require 'scripts.trainers.vsav-test-menu'
 local allocProfiler  = require 'scripts.dev.alloc-profiler'
 local P = allocProfiler.measure
 
@@ -26,6 +27,15 @@ local function frame()
 	-- return to CSS, walking the cursors, confirming), so it must tick
 	-- before the match_begun gate. No-op while idle.
 	P("after.charSelect", charSelect.tick)
+
+	-- Same placement reasoning again, and it is load-bearing rather than
+	-- tidy: the test-menu settings this asserts are consumed at match INIT
+	-- (difficulty, bats) and during character select (auto-guard
+	-- free-select), both of which happen on the far side of the gate below.
+	-- Asserting them from register-before would always be one match late.
+	-- It gates itself on GamePhase, so it is silent outside a match/CSS --
+	-- including inside the cabinet's own test menu, which it must not fight.
+	P("after.vsavTestMenu", vsavTestMenu.registerAfter, globals.config.options)
 
 	if globals.state.game_state.match_begun == false then
 		return

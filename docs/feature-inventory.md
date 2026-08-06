@@ -45,7 +45,7 @@ Everything below is detail. These four are the decisions.
 
 | what | where | evidence |
 |---|---|---|
-| **11 VSAV test-menu offsets** — difficulty, damage level, timer speed, bats per game, event mode, auto-guard select, coin mode, continues, demo sound, stereo/mono, Y-flip | `trainers/vsav-test-menu.lua:11-24` | reverse-engineered and **none wired**. The `-- luacheck: ignore` line at `:3` *is* the list, and names exactly these 11; the other two offsets declared in the same block (`GAME_SPEED_MENU`, `FRAMESKIP`) are absent from it because they are genuinely used by Game Speed. File TODO: *"find and hook function that updates test menu config"*. **Highest-value cheap win in the tree.** |
+| ~~11 VSAV test-menu offsets~~ — **LANDED 2026-08-06** | `trainers/vsav-test-menu.lua`, `state/memory-map.lua` (`TestMenu`), `docs/test-menu-decoded.md` | Was: reverse-engineered and none wired, behind a `luacheck: ignore` line. Now: ten of the eleven are declared with the **exact bytes the cabinet menu can select**, read out of its own clamp instructions, and five are in the training menu under a new **Test Menu** category (damage level, difficulty, bats per game, auto-guard free select, flip screen vertically). The premise that it was "one function hook away" was wrong: settings reach the game three different ways (ROM table, copied at match init, read at point of use) and coin mode has **no fixed legal range** because its clamp depends on the game region — so it is deliberately still unwritten. The apply function was already named in the annotations: `0x009050 SPEED_SETTING_TO_GAME_SPEED`. |
 | character palette swap | — | `enable_custom_palette`, `p1_char_palette`, `p2_char_palette` — three keys, **zero readers**. `todo.txt`: *"Fun but not necessary… (Kyle doing this was so cool!)"* |
 | `hb_config_draw_axis` | `config.lua:162` | KNOWN ISSUE in the file: *"read but never actually consulted — cps2-hitboxes.lua unconditionally forces draw_axis to true whenever use_hb_config is on"* |
 | `show_hitboxes` | — | zero readers anywhere |
@@ -167,7 +167,9 @@ Each is a workaround the code itself flags.
    blocked-string limitation, `P2_REVERSAL_LIST_DESC`'s throw warning.
    **Harvest `strings_en.lua:41-247` verbatim before anything else.** The ES/JA/PT
    mirrors are ~700 lines each and die silently with it.
-2. **The 11 unwired VSAV test-menu offsets** — one function hook from being real.
+2. ~~**The 11 unwired VSAV test-menu offsets**~~ — landed 2026-08-06; see
+   `docs/test-menu-decoded.md`. What is left is one measurement (coin mode's
+   region-dependent range) and one `[OPEN]` apply path (timer speed, 0x00A3EA).
 3. **The 10 timer overlays with empty description strings** (`show_invuln_timer`,
    `show_mash_timer`, `show_throw_invuln_timer`, `show_curse_timer`,
    `show_pb_timer`, `show_pb_pushback_timer`, `show_pursuit_indicator`,
@@ -176,10 +178,37 @@ Each is a workaround the code itself flags.
    — *"Investigate and create GUI countdowns if possible for: 0x143 Throw
    Invulnerability Timer, 0x147 Invincibility Timer"*.
 4. **`bulletproof_reversal`** — marked shipped, menu exposure lost.
-5. **`state/move-conditions.lua`** — a predicate layer over the 183 already-declared
-   `conditions = {}` fields on every char-move. Its own header: *"a schema slot
-   with no implementation. This is the implementation."* Nothing calls it from the
-   live menu. Zero-cost to keep, invisible to lose.
+5. **`state/move-conditions.lua`** — a predicate layer over the `conditions = {}`
+   fields on every char-move. Its own header: *"a schema slot with no
+   implementation. This is the implementation."* **WIRED 2026-08-06** — the
+   P1/P2 Reversal List entries in `ui/menu/tree.lua` now carry a mark and a
+   per-entry description built by `state/move-eligibility.lua`. Specced in
+   `tests/move_eligibility_spec.lua`; live check (unrun) in
+   `probes/moves/verify_move_eligibility.lua`.
+
+   Counts, corrected while wiring it — the **183** figure quoted here and in
+   `fbneo-rr/TODO.md` is a `grep -c 'conditions ='` over
+   `state/char-moves/*.lua`, and **8 of those 183 lines are commented-out move
+   entries**. What actually loads is:
+
+   ```bash
+   lua -e 'package.path="./?.lua;"..package.path
+     local n,p,r,rc=0,0,0,0
+     for _,c in ipairs{"anakaris","aulbath","bishamon","bulleta","demitri",
+       "felicia","gallon","jedah","leilei","lilith","morrigan","qbee",
+       "sasquatch","victor","zabel"} do
+       for _,m in ipairs(require("scripts.state.char-moves."..c)) do
+         n=n+1; local k=0; for _ in pairs(m.conditions or {}) do k=k+1 end
+         if k>0 then p=p+1 end
+         if m.isReversalMove then r=r+1; if k>0 then rc=rc+1 end end
+       end end
+     print(n,p,r,rc)'   -- 175  100  145  91
+   ```
+
+   **175** live move entries, **100** with populated conditions, of which
+   **145** are reversal moves and **91** of those carry conditions — so the
+   Reversal List is where nearly all of this data actually lands, which is why
+   that is the surface it was wired to.
 6. **`savestate/library.lua`** — manifest, tags, sidecar `.luasav` handling. No
    in-game surface; only probes call it.
 7. **The 4 unwired menu widgets** — a rewrite that derives the widget set from
@@ -216,7 +245,7 @@ newest and least integrated, and **all depend on the `vsav.*` bridge**.
 | fill policy — who supplies input where a macro leaves a region OPEN | `state/fill-policy.lua`, `macro.get_row`, `MacroRow::open` | none |
 
 Adjacent and also unsurfaced: `state/evidence.lua` (REFUTED/TENTATIVE confidence
-levels as data), `state/move-conditions.lua`, `state/macro-timing.lua`,
+levels as data), `state/macro-timing.lua`,
 `state/breakpoint-catalog.lua` (585 per-character handler addresses, all
 `verified = false`), `dev/anim-tagger.lua`, `dev/rom-anim.lua`,
 `state/anim-index.lua`, `playground_anim_browser.lua`,
@@ -244,8 +273,9 @@ P2 Random Guard % *(label/behaviour mismatch)* · Guard Action Type *(10 choices
 choice 9 is "USE AT YOUR OWN RISK (OFTEN CRASHES)"; choice 10 plays a recording
 after pushblock)* · Guard Action Frequency · True Reversal · Reversal/Counter
 Input Motion (19 gestures) · Reversal/Counter Button · Guard Cancel Button ·
-Push Block Type ×2 · GC/PB dash-cancel delay · P1/P2 Reversal List *(183 moves ×
-15 characters, implemented as a RAM code hack)* · Reversal Strength ×2 ·
+Push Block Type ×2 · GC/PB dash-cancel delay · P1/P2 Reversal List *(145 reversal
+moves across 15 characters, implemented as a RAM code hack; entries marked
+`!`/`*` by `state/move-eligibility.lua`)* · Reversal Strength ×2 ·
 Bulletproof reversal *(dead)*.
 
 **Character-specific** — Anak Projectile (11 choices) · Lei-Lei Always Stun Item ·
@@ -286,7 +316,7 @@ Force · Infinite Round Timer *(inert, see bugs)* · P1/P2 Instant Meter Refill
 uncontrollable, duplicates Max Life)* · Game Speed (0 normal, 1–3 turbo) · BGM On
 *(SFX/voice channels and sound events "deliberately deferred")* · taunt disable
 *(always on)* · input lock while the menu is open · swap controls to dummy (Coin) ·
-the 11 unwired test-menu offsets.
+the 11 test-menu offsets (landed 2026-08-06).
 
 ### Frame data — 6
 

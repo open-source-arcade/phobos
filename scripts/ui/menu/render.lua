@@ -18,6 +18,29 @@ Render.text_selected_color = 0xFF0000FF
 Render.text_default_border_color = 0x101008FF
 Render.text_disabled_color = 0x999999FF
 
+--[[ The menu's layout numbers, exported rather than left as locals inside
+  draw_menu.
+
+  A caller that BUILDS a menu string needs the same budget the renderer will
+  draw it into, and the alternative is restating these numbers somewhere else
+  -- which is how a line ends up correct in the source and off the right edge
+  on screen. `tree.lua` reads them to size the reversal-list entries.
+
+  CHAR_W is the menu's own arithmetic, not a new claim: the category bar below
+  advances by `(#name + 5) * 4` per entry, and the legacy movelist steps 4px
+  per character between its gui.text calls.
+]]
+Render.LAYOUT = {
+  SCREEN_W      = 383,   -- "screen size 383,223", per draw_menu's own note
+  BOX_LEFT      = 23,
+  BOX_TOP       = 15,
+  BOX_RIGHT     = 360,
+  BOX_BOTTOM    = 195,
+  ENTRY_X_INSET = 10,    -- entries draw at BOX_LEFT + this
+  COLUMN_2_DX   = 150,   -- entries past the 11th move to a second column
+  CHAR_W        = 4,
+}
+
 function Render.draw_text(x, y, str, color, border_color)
   gui.text(x, y, str, color, border_color)
 end
@@ -39,10 +62,11 @@ end
 function Render.draw_menu(menu, main_menu_selected_index, sub_menu_selected_index, is_main_menu_selected, current_popup)
   local _gui_box_bg_color = 0x293139FF
   local _gui_box_outline_color = 0x840000FF
-  local _menu_box_left = 23
-  local _menu_box_top = 15
-  local _menu_box_right = 360
-  local _menu_box_bottom = 195
+  local L = Render.LAYOUT
+  local _menu_box_left = L.BOX_LEFT
+  local _menu_box_top = L.BOX_TOP
+  local _menu_box_right = L.BOX_RIGHT
+  local _menu_box_bottom = L.BOX_BOTTOM
   Render.draw_box(_menu_box_left, _menu_box_top, _menu_box_right, _menu_box_bottom, _gui_box_bg_color, _gui_box_outline_color)
 
   local _bar_x = _menu_box_left + 10
@@ -65,7 +89,7 @@ function Render.draw_menu(menu, main_menu_selected_index, sub_menu_selected_inde
     _base_offset = _base_offset + (#menu[i].name + 5) * 4
   end
 
-  local _menu_x = _menu_box_left + 10
+  local _menu_x = _menu_box_left + L.ENTRY_X_INSET
   local _menu_y = _menu_box_top + 23
   local _menu_y_interval = 10
   local _menu_x_interval = 10
@@ -73,7 +97,7 @@ function Render.draw_menu(menu, main_menu_selected_index, sub_menu_selected_inde
   local _draw_index = 0
   for i = 1, #menu[main_menu_selected_index].entries do
     if menu[main_menu_selected_index].entries[i].is_disabled == nil or not menu[main_menu_selected_index].entries[i].is_disabled() then
-      if _draw_index > 10 then _menu_x_interval = 150 else _menu_x_interval = 0 end
+      if _draw_index > 10 then _menu_x_interval = L.COLUMN_2_DX else _menu_x_interval = 0 end
       if _draw_index > 10 then _menu_y_second_column = true else _menu_y_second_column = false end
       if not _menu_y_second_column then
         menu[main_menu_selected_index].entries[i]:draw(_menu_x + _menu_x_interval, _menu_y + _menu_y_interval * _draw_index, not is_main_menu_selected and not current_popup and sub_menu_selected_index == i)

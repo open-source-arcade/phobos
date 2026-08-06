@@ -47,6 +47,7 @@ local specs = {
   "meter_lock_spec",
   "round_timer_spec",
   "move_conditions_spec",
+  "move_eligibility_spec",
   "breakpoints_spec",
   "harness_spec",
   "timeline_spec",

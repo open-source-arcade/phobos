@@ -176,7 +176,8 @@ Luaホットキー4でいつでもCSSに戻る",
 			GAUGE = "ゲージ",
 			MATCHUP = "Matchup",
 			PLAYER = "プレイヤー",
-			RECORDING = "録画"
+			RECORDING = "録画",
+			TEST_MENU = "テストメニュー"
 		},
 		choices = {
 			ANAK_PROJECTILE = {
@@ -320,6 +321,36 @@ Luaホットキー4でいつでもCSSに戻る",
 				"オフ",
 				"Xのみ",
 				"X,Y,三角"
+			},
+			TEST_BATS_PER_GAME = {
+				"Game Default",
+				"1",
+				"2",
+				"3",
+				"4"
+			},
+			TEST_DAMAGE_LEVEL = {
+				"Game Default",
+				"1",
+				"2",
+				"3",
+				"4"
+			},
+			TEST_DIFFICULTY = {
+				"Game Default",
+				"1",
+				"2",
+				"3",
+				"4",
+				"5",
+				"6",
+				"7",
+				"8"
+			},
+			TEST_ON_OFF = {
+				"Game Default",
+				"Off",
+				"On"
 			}
 		},
 		descriptions = {
@@ -468,6 +499,16 @@ EXはES値で行ってください",
 ショートホップ数を表示します",
 			SKIP_NEDGE_DISPLAYS_DESC = "ボタン離しを隠して入力履歴を見やすくします。",
 			TECH_THROWS_DESC = "ダミーがこの%で投げ抜けします。",
+			TEST_AUTO_GUARD_SELECT_DESC = "キャラクター選択でオートガードを選べるようにします。\
+次のキャラクター選択から反映されます。",
+			TEST_BATS_PER_GAME_DESC = "筐体テストメニューの1ゲームのバット数。\
+難易度と同じ理由で、次の試合から反映されます。",
+			TEST_DAMAGE_LEVEL_DESC = "筐体テストメニューのダメージレベル。\
+ダメージ計算時に読まれるため、次のヒットから反映されます。",
+			TEST_DIFFICULTY_DESC = "筐体テストメニューの難易度。\
+次の試合から反映されます（試合開始時に作業用バイトへコピーされるため）。",
+			TEST_Y_FLIP_DESC = "画面を上下反転します（筐体のモニターY軸設定）。\
+即座に反映されます。",
 			TRUE_REVERSAL_DESC = "これをオンにするとトゥルーリバーサルが使われます\
 ターボ速度ではトゥルー1Fリバーサルは75%しか成立しません、\
 FBNeoのLUA実装の粒度不足のため、他のリバーサル\
@@ -555,6 +596,11 @@ FBNeoのLUA実装の粒度不足のため、他のリバーサル\
 			SHORT_HOP_COUNTER = "ショートホップカウンタ表示",
 			SKIP_NEDGE_DISPLAYS = "ネガティブエッジ入力を隠す",
 			TECH_THROWS = "投げ抜け",
+			TEST_AUTO_GUARD_SELECT = "オートガード選択可",
+			TEST_BATS_PER_GAME = "1ゲームのバット数",
+			TEST_DAMAGE_LEVEL = "ダメージレベル",
+			TEST_DIFFICULTY = "難易度",
+			TEST_Y_FLIP = "画面上下反転",
 			THROW_INVULN_TIMER = "投げ無敵タイマー表示",
 			TRUE_REVERSAL = "トゥルーリバーサル",
 			USE_CHARACTER_SPECIFIC_SLOTS = "キャラ別スロットを使用",

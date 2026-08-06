@@ -177,7 +177,8 @@ Dash",
 			GAUGE = "Medidores",
 			MATCHUP = "Matchup",
 			PLAYER = "Jogador",
-			RECORDING = "Gravação"
+			RECORDING = "Gravação",
+			TEST_MENU = "Menu de teste"
 		},
 		choices = {
 			ANAK_PROJECTILE = {
@@ -321,6 +322,36 @@ Dash",
 				"Desligado",
 				"Só X",
 				"X,Y,Triângulo"
+			},
+			TEST_BATS_PER_GAME = {
+				"Game Default",
+				"1",
+				"2",
+				"3",
+				"4"
+			},
+			TEST_DAMAGE_LEVEL = {
+				"Game Default",
+				"1",
+				"2",
+				"3",
+				"4"
+			},
+			TEST_DIFFICULTY = {
+				"Game Default",
+				"1",
+				"2",
+				"3",
+				"4",
+				"5",
+				"6",
+				"7",
+				"8"
+			},
+			TEST_ON_OFF = {
+				"Game Default",
+				"Off",
+				"On"
 			}
 		},
 		descriptions = {
@@ -469,6 +500,16 @@ Ocorre estes segundos após ser atingido",
 fez seguidos com o Sasquatch",
 			SKIP_NEDGE_DISPLAYS_DESC = "Reduz a bagunça no histórico de inputs ocultando as soltas de botão.",
 			TECH_THROWS_DESC = "O dummy fará tech de agarrão nesta %.",
+			TEST_AUTO_GUARD_SELECT_DESC = "Permite escolher auto-defesa na seleção de personagem.\
+Vale na PRÓXIMA seleção de personagem, que é onde o jogo lê isso.",
+			TEST_BATS_PER_GAME_DESC = "Bats por partida do menu de teste do gabinete.\
+Vale na PRÓXIMA PARTIDA, pelo mesmo motivo da Dificuldade.",
+			TEST_DAMAGE_LEVEL_DESC = "Nível de dano do menu de teste do gabinete.\
+Vale já no próximo acerto: o jogo lê este byte ao calcular o dano.",
+			TEST_DIFFICULTY_DESC = "Dificuldade do menu de teste do gabinete.\
+Vale na PRÓXIMA PARTIDA: o jogo a copia para seu byte de trabalho ao iniciar.",
+			TEST_Y_FLIP_DESC = "Inverte a tela verticalmente (ajuste do eixo Y do monitor).\
+Vale imediatamente.",
 			TRUE_REVERSAL_DESC = "Ativar isto significa que um reversal exato será usado\
 Em velocidade turbo, um reversal exato de 1 frame só é possível 75% das vezes,\
 Pela falta de granularidade da implementação LUA do FBNeo, outras ações de\
@@ -556,6 +597,11 @@ Use para treino sensível ao timing. MUITO ÚTIL!!!!"
 			SHORT_HOP_COUNTER = "Mostrar contador de short hop",
 			SKIP_NEDGE_DISPLAYS = "Ocultar inputs de negative edge",
 			TECH_THROWS = "Tech de agarrão",
+			TEST_AUTO_GUARD_SELECT = "Seleção livre de auto-defesa",
+			TEST_BATS_PER_GAME = "Bats por partida",
+			TEST_DAMAGE_LEVEL = "Nível de dano",
+			TEST_DIFFICULTY = "Dificuldade",
+			TEST_Y_FLIP = "Inverter tela verticalmente",
 			THROW_INVULN_TIMER = "Mostrar timer de invuln. a agarrão",
 			TRUE_REVERSAL = "Reversal exato",
 			USE_CHARACTER_SPECIFIC_SLOTS = "Usar slots por personagem",

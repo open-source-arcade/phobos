@@ -61,6 +61,22 @@ return {
 			-- strings.lua's LANGUAGES list). Displayed as language names,
 			-- not translated per-locale.
 			LANGUAGE = { "English", "Japanese", "Spanish", "Portuguese" },
+
+			-- Operator test-menu settings. Index 1 is always "Game Default"
+			-- and writes nothing. The numbered entries are the cabinet test
+			-- menu's OWN options in its own order -- entry N writes byte
+			-- N-1 -- so they are labelled by position rather than by an
+			-- effect nobody has measured. Which damage level is hardest,
+			-- and whether "1 bat" means one round or one life bar, are not
+			-- claimed here because they have not been checked.
+			TEST_DIFFICULTY = { "Game Default", "1", "2", "3", "4", "5", "6", "7", "8" },
+			TEST_DAMAGE_LEVEL = { "Game Default", "1", "2", "3", "4" },
+			TEST_BATS_PER_GAME = { "Game Default", "1", "2", "3", "4" },
+			-- Off is byte 0 for both settings that use this list, and that
+			-- direction is from the ROM rather than assumed: each one is
+			-- reached by a TST.B / BEQ that skips the feature on zero
+			-- (auto-guard 0x020AF8, Y-flip 0x01EAE0).
+			TEST_ON_OFF = { "Game Default", "Off", "On" },
 		},
 
 		-- Menu-tab/section names (get_menu()'s top-level `name` fields).
@@ -71,6 +87,7 @@ return {
 			DISPLAY = "Display",
 			MATCHUP = "Matchup",
 			ETC = "Etc",
+			TEST_MENU = "Test Menu",
 		},
 
 		-- Menu item labels + descriptions. *_DESC holds a single string;
@@ -143,6 +160,11 @@ return {
 			SKIP_NEDGE_DISPLAYS = "Hide negative edge inputs",
 			BGM_ON = "BGM On",
 			GAME_SPEED = "Game Speed",
+			TEST_DIFFICULTY = "Difficulty",
+			TEST_DAMAGE_LEVEL = "Damage Level",
+			TEST_BATS_PER_GAME = "Bats Per Game",
+			TEST_AUTO_GUARD_SELECT = "Auto-Guard Free Select",
+			TEST_Y_FLIP = "Flip Screen Vertically",
 			PUSHBOX_AXIS = "Display Pushbox X Center",
 			INVULN_TIMER = "Show Invuln Timer",
 			MASH_TIMER = "Show Mash Timer",
@@ -239,6 +261,11 @@ return {
 			SKIP_NEDGE_DISPLAYS_DESC = "Reduce clutter in the input history by hiding button releases.",
 			BGM_ON_DESC = "Return to CSS if toggling or bgm will be kinda low(lua hotkey 4)",
 			GAME_SPEED_DESC = "Change the game speed\n0 = normal, 1-3 = turbo 1-3",
+			TEST_DAMAGE_LEVEL_DESC = "Cabinet test-menu damage level.\nTakes effect on the next hit -- the game reads this byte where damage is computed.",
+			TEST_DIFFICULTY_DESC = "Cabinet test-menu difficulty.\nTakes effect NEXT MATCH: the game copies it to its working byte when a match starts.",
+			TEST_BATS_PER_GAME_DESC = "Cabinet test-menu bats per game.\nTakes effect NEXT MATCH, for the same reason as Difficulty.",
+			TEST_AUTO_GUARD_SELECT_DESC = "Let players pick auto-guard at character select.\nTakes effect at the NEXT character select, which is where the game reads it.",
+			TEST_Y_FLIP_DESC = "Flip the screen vertically (the cabinet's monitor Y-axis setting).\nTakes effect immediately.",
 			PUSHBOX_AXIS_DESC = "Display the x center of the pushbox",
 			LANGUAGE_DESC = "Select the interface language.\nTakes effect after reloading the Lua script.",
 			MATCHUP_P1_DESC = "Character P1 will play in the next matchup",

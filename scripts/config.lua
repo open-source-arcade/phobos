@@ -89,6 +89,15 @@ local default_training_settings = {
 	display_combo_counter = false,
 	game_speed = 3,
 	bgm_on = true,
+	-- Operator test-menu settings, driven by scripts/trainers/vsav-test-menu.lua.
+	-- 1-based indices into that module's SETTINGS lists, and 1 is always
+	-- "Game Default" -- it writes nothing, so these defaults leave an existing
+	-- cabinet config exactly as it was.
+	test_difficulty = 1,
+	test_damage_level = 1,
+	test_bats_per_game = 1,
+	test_auto_guard_select = 1,
+	test_y_flip = 1,
 	-- Matchup menu: 1-based indices into char-select's selectable roster
 	-- (the 15 fighters in id order; Random Select excluded). Defaults are
 	-- the game's own CSS starting cursors: Demitri and Morrigan.

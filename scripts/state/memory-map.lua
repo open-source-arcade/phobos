@@ -862,6 +862,127 @@ MemoryMap.Match = {
   ROUND_TIMER            = 0x109,
 }
 
+-- ---------------------------------------------------------------------
+-- The operator TEST MENU's stored configuration (SYSTEM_BASE-relative).
+--
+-- WHEN THESE ARE VALID: always. Unlike most of this file, these are not
+-- phase-dependent -- they are the cabinet's persistent operator settings,
+-- restored from EEPROM at boot (0x00E9E2..0x00EA5A copies the whole block
+-- out to a shadow at 0xFF2F13.., which the menu diffs against to colour a
+-- changed line) and read wherever the game happens to need them. What IS
+-- phase-dependent is when a change takes EFFECT; see DERIVED below.
+--
+-- Named originally in the Mizuumi RAM map and imported into the Ghidra
+-- annotations as wiki_* data labels (`tools/re_search.py --addr FF80A0`).
+-- The RANGES below are not from the wiki -- each was read out of the test
+-- menu's own edit handler, which is the only thing that decides what a
+-- human sitting at the cabinet can select. That matters: Y_FLIP toggles
+-- BIT 7, so its two legal bytes are 0x00 and 0x80, and writing 1 there
+-- would be a config the menu itself can never produce.
+--
+--   offset  addr      what                 legal bytes   clamp instruction
+--   0x096   0xFF8096  monitor Y-axis flip  0x00 / 0x80   EORI.B #$80 @0x00FC78
+--   0x097   0xFF8097  coin mode            [OPEN]        @0x00F684, region-dependent
+--   0x098   0xFF8098  continues enabled    0 / 1         EORI.B #$01 @0x00FC1C
+--   0x099   0xFF8099  demo sound           0 / 1         EORI.B #$01 @0x00FCE4
+--   0x09A   0xFF809A  sound stereo/mono    0 / 1         EORI.B #$01 @0x00FD32
+--   0x0A0   0xFF80A0  difficulty           0..7          ANDI.B #$07 @0x01016C
+--   0x0A1   0xFF80A1  damage level         0..3          ANDI.B #$03 @0x010310
+--   0x0A2   0xFF80A2  timer (clock) speed  0..3          ANDI.B #$03 @0x0103D4
+--   0x0A3   0xFF80A3  game speed           0..6          wrap @0x01048A..0x0104A4
+--   0x0A4   0xFF80A4  bats per game        0..3          ANDI.B #$03 @0x0105E4
+--   0x0A5   0xFF80A5  event mode           0 / 1         EORI.B #$01 @0x010668
+--   0x0BB   0xFF80BB  auto-guard select    0 / 1         EORI.B #$01 @0x0106FA
+--
+-- All twelve clamps are [ROM], read from .ghidra-cache/program-image-true.bin
+-- (the decrypted opcode view) at the addresses above. Ghidra corroborates the
+-- block independently: 0x01014E is `case_0`, 0x010178 `DifficultySelection`,
+-- 0x0104AE `GameSpeedSelectionMenuDisplay`.
+--
+-- COIN_MODE IS THE ONE WITH NO RANGE, and it is not laziness. Its handler at
+-- 0x00F684 clamps against two registers whose values depend on the GAME REGION
+-- word at 0xFF8090 (`CMPI.W #$0004,0x90(a5)` / `#$000C`), and EVENT_MODE
+-- overwrites it outright at 0x010678. So "what a human could select" is not a
+-- constant here, and nothing should write it until that is measured.
+MemoryMap.TestMenu = {
+  Y_FLIP            = 0x096,
+  COIN_MODE         = 0x097,
+  CONTINUES         = 0x098,
+  DEMO_SOUND        = 0x099,
+  STEREO_MONO       = 0x09A,
+  DIFFICULTY        = 0x0A0,
+  DAMAGE_LEVEL      = 0x0A1,
+  TIMER_SPEED       = 0x0A2,
+  GAME_SPEED        = 0x0A3,
+  BATS_PER_GAME     = 0x0A4,
+  EVENT_MODE        = 0x0A5,
+  AUTO_GUARD_SELECT = 0x0BB,
+}
+
+-- Where a test-menu setting is COPIED TO before the game acts on it.
+--
+-- This is the difference the trainer's TODO was really asking about, and it is
+-- not the same answer for all of them. Three shapes exist:
+--
+--  1. TRANSLATED THROUGH A ROM TABLE, at 0x009050 -- which the annotations
+--     already name `SPEED_SETTING_TO_GAME_SPEED`, with the per-instruction
+--     comments "load the game speed setting from the test menu into D0" /
+--     "move speed_table[game_speed] into A5+0x116":
+--
+--       009050  MOVEQ  #0,D0
+--       009052  MOVE.B (A5+$00A3),D0        ; GAME_SPEED, 0..6
+--       009056  LEA    ($00A7F0,PC),A0      ; the table below
+--       00905A  MOVE.B (A0,D0.W),(A5+$0116) ; FRAMESKIP = table[speed]
+--
+--     GAME_SPEED_TABLE is that table, read from the DATA view of the image
+--     (0x00A7F0; the fetch is through A0, so it is not decrypted -- the code
+--     view reads as noise there, which is how the view was confirmed).
+--
+--  2. COPIED VERBATIM AT MATCH INIT, at 0x008FBC..0x008FC8:
+--       MOVE.B (A5+$00A0),(A5+$00BE)   difficulty
+--       MOVE.B (A5+$00A4),(A5+$0108)   bats
+--       MOVE.B (A5+$0098),(A5+$011F)   continues
+--     A mid-match write to the SETTING therefore lands next match, not now.
+--     DO NOT write the working copy to force it sooner: these are the values
+--     the match itself decrements, and pinning one every frame is a stuck
+--     match, not a faster setting. (0xFF8116 is the exception, and only
+--     because it is a pure input to the frameskip pattern -- nothing counts
+--     with it.)
+--
+--  3. READ AT THE POINT OF USE, so a write takes effect immediately. Confirmed
+--     for DAMAGE_LEVEL, which indexes a four-way switch:
+--       018E14  MOVEQ  #0,D0
+--       018E16  MOVE.B (A5+$00A1),D0
+--       018E1A  ADD.W  D0,D0
+--       018E1C  MOVE.W ($018E24,PC,D0.W),D1
+--       018E20  JMP    ($018E24,PC,D1.W)     ; Ghidra: switch, case_0..case_3
+--     and, as a boolean test, for AUTO_GUARD_SELECT (TST.B 0xBB(a5) at
+--     0x020AF8 / 0x020B10) and Y_FLIP (0x001372, 0x01EAE0).
+--
+-- [OPEN] TIMER_SPEED's apply path. 0x00A3EA looks like the same shape --
+-- MOVE.B (A5+$00A4),D1 / LSL.W #2,D1 / MOVE.B (A5+$00A2),D1 / MOVE.B
+-- (tbl,PC,D1.W),(A5+$010A) -- but the MOVE.B discards the shifted bats term
+-- instead of OR-ing it, and the 16 bytes at 0x00A3FE are high-entropy in
+-- every image view rather than plausible clock rates. Ghidra marks 0x00A3E2
+-- `Investigate-Me`. Treat the region as undecoded; the RANGE above is still
+-- [ROM] and independent of it.
+MemoryMap.TestMenuDerived = {
+  FRAMESKIP        = 0x116,  -- from GAME_SPEED via GAME_SPEED_TABLE @0x009050
+  DIFFICULTY_LIVE  = 0x0BE,  -- from DIFFICULTY @0x008FBC (also 0x00A55E)
+  BATS_LIVE        = 0x108,  -- from BATS_PER_GAME @0x008FC2 (also 0x00921C)
+  CONTINUES_LIVE   = 0x11F,  -- from CONTINUES @0x008FC8 (also 0x009216/0x00A564)
+}
+
+-- speed_table @0x00A7F0, indexed by GAME_SPEED 0..6. [ROM]
+--
+-- Lua is 1-based, so index 0 lives at [1]. Read it through
+-- TestMenu.frameskip_for_speed() rather than indexing it by hand.
+--
+-- Speeds 4..6 REPEAT 0..2 -- the menu offers seven settings over four
+-- distinct frameskip patterns. That is the ROM's, not a transcription error:
+-- 00 06 07 08 00 06 07 at 0x00A7F0 in program-image-data.bin.
+MemoryMap.GAME_SPEED_TABLE = { 0x00, 0x06, 0x07, 0x08, 0x00, 0x06, 0x07 }
+
 -- CPU code addresses for memory.registerexec() hooks -- NOT data offsets,
 -- do not add SYSTEM_BASE/P1_BASE/P2_BASE to these.
 --

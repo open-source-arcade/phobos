@@ -7,8 +7,11 @@ local MemoryMap = require 'scripts.state.memory-map'
 local util = require 'scripts.utilities'
 local S = require 'scripts.i18n.strings'
 local Widgets = require 'scripts.ui.menu.widgets'
+local Render = require 'scripts.ui.menu.render'
 local charSelect = require 'scripts.state.char-select'
 local gameMemory = require 'scripts.utilities.game_memory'
+local MoveConditions = require 'scripts.state.move-conditions'
+local MoveEligibility = require 'scripts.state.move-eligibility'
 
 -- The selectable roster for the Matchup menu: the 15 CSS fighters in id
 -- order, from the authoritative table. Random Select (0x0B) is excluded
@@ -63,11 +66,81 @@ end
 local function check_for_pb_disabled()
   return training_settings.guard_action ~= 0x3 -- PB
 end
-local function set_p1_reversal_names()
-  return charMovesModule.get_player_movelists().P1.reversal_names
+--[[ The reversal lists, marked with what each move needs.
+
+  `move-conditions.lua` has answered "can this move come out" since it was
+  written and had no caller; this is the caller. 91 of the cast's 145 reversal
+  moves declare conditions, and until now the list said only the name -- so
+  choosing Aulbath's Direct Scissors (3 meter) at zero meter, or a Taunt
+  reversal with no taunts left, produced a reversal that silently never
+  happened and no way to see why.
+
+  WIDTH IS COMPUTED, NOT CHOSEN, and the hard constraint is the RIGHT EDGE OF
+  THE SCREEN -- text past 383px is simply not drawn. Victor's "Giga Hammer
+  ~~Easter Egg~~" is 26 characters; with the `< ` / ` >` selection brackets
+  and a mark it comes to 28 characters against a 27-character budget, so the
+  mark cannot be appended and hoped for. MoveEligibility.label truncates the
+  NAME to keep the MARK, and the spec sweeps the whole cast against this
+  budget. `advantage_text`'s 121px-on-117px bug is the precedent.
+
+  WHICH COLUMN THESE ENTRIES LAND IN VARIES, so the budget is sized against
+  the tighter of the two origins (the second column) and is therefore safe in
+  either. render.lua sends the 12th VISIBLE entry onward to a second column,
+  and how many entries above these are hidden depends on `guard_action`, on
+  `guard`, and on whether P1 is one of the three characters with a
+  character-specific item. Working through tree.lua's own `is_disabled`
+  predicates for the two `guard_action` values that make these entries visible
+  at all (4 and 7): p1_reversal_list lands at draw index 8-12, i.e. column 1
+  when no character-specific item is showing and column 2 when one is;
+  p2_reversal_strength is always in column 2. DERIVED FROM THE SOURCE, NOT
+  OBSERVED -- nobody has looked at the running menu to confirm it.
+
+  Not addressed here, and pre-existing: a column-1 row wider than COLUMN_2_DX
+  (150px / 37 chars) overlaps whatever sits in column 2, which the longest
+  move names already do today without any mark. Sizing to the column instead
+  of the screen edge would truncate almost every name to 14 characters, which
+  is a worse regression than the overlap it would fix.
+]]
+local L = Render.LAYOUT
+local DESCRIPTION_CHARS = MoveEligibility.description_chars(L)
+local function value_budget(label)
+  return MoveEligibility.list_budget(L, label, 2)
 end
-local function set_p2_reversal_names()
-  return charMovesModule.get_player_movelists().P2.reversal_names
+
+local p1_reversal_descs, p2_reversal_descs
+
+-- Both sides in ONE pass over charMoves, so the names, the move objects the
+-- marks are computed from, and the memory reading behind them are all the
+-- same frame -- the skew dummyState.lua's comment describes cannot exist here
+-- either. Previously this called get_player_movelists() twice.
+--
+-- The context read is pcall'd: MoveConditions.context reaches into both
+-- player structs, and a menu that throws on a screen where those are not
+-- populated is far worse than a menu without marks. No context means plain
+-- names, which is exactly what shipped before.
+local function refresh_reversal_lists()
+  local lists = charMovesModule.get_player_movelists()
+  local sides = {
+    { key = "P1", self_base = MemoryMap.P1_BASE, opp_base = MemoryMap.P2_BASE,
+      label = S.menu.labels.P1_REVERSAL_LIST },
+    { key = "P2", self_base = MemoryMap.P2_BASE, opp_base = MemoryMap.P1_BASE,
+      label = S.menu.labels.P2_REVERSAL_LIST },
+  }
+  local out = {}
+  for _, side in ipairs(sides) do
+    local moves = lists[side.key] or {}
+    local ok, ctx = pcall(MoveConditions.context, side.self_base, side.opp_base)
+    if ok and ctx then
+      out[side.key] = { MoveEligibility.annotate(moves.reversals, moves.reversal_names, ctx, {
+        budget = value_budget(side.label),
+        width = DESCRIPTION_CHARS,
+        side = side.key,
+      }) }
+    else
+      out[side.key] = { moves.reversal_names or {}, {} }
+    end
+  end
+  return out.P1[1], out.P1[2], out.P2[1], out.P2[2]
 end
 local function char_specific_reversal_is_disabled()
   return  training_settings.guard_action ~= 4 and
@@ -123,14 +196,18 @@ local function localize()
   guard_action_frequency_menu_item = Widgets.list_menu_item(S.menu.labels.GC_FREQ, training_settings, "gc_freq", gc_freq,5, S.menu.descriptions.GC_FREQ_DESC)
   guard_action_frequency_menu_item.is_disabled = function() return training_settings.guard_action == 1 end
 
-  p1_reversal_names = set_p1_reversal_names()
-  p1_reversal_list_menu_item = Widgets.list_menu_item(S.menu.labels.P1_REVERSAL_LIST, training_settings, "p1_reversal_list", p1_reversal_names, 1)
+  p1_reversal_names, p1_reversal_descs,
+  p2_reversal_names, p2_reversal_descs = refresh_reversal_lists()
+  p1_reversal_list_menu_item = Widgets.list_menu_item(S.menu.labels.P1_REVERSAL_LIST, training_settings, "p1_reversal_list", p1_reversal_names, 1, p1_reversal_descs)
   p1_reversal_list_menu_item.is_disabled = char_specific_reversal_is_disabled
   p1_reversal_strength_menu_item = Widgets.list_menu_item(S.menu.labels.REVERSAL_STRENGTH, training_settings, "p1_reversal_strength", S.menu.choices.REVERSAL_STRENGTH, 1)
   p1_reversal_strength_menu_item.is_disabled = char_specific_reversal_is_disabled
 
-  p2_reversal_names = set_p2_reversal_names()
-  p2_reversal_list_menu_item = Widgets.list_menu_item(S.menu.labels.P2_REVERSAL_LIST_INITIAL, training_settings, "p2_reversal_list", p2_reversal_names, 1,  S.menu.descriptions.P2_REVERSAL_LIST_INITIAL_DESC_LIST)
+  -- The per-entry table takes the `_item_description` slot; the list's own
+  -- text moves to `_default_description`, which is what the widget already
+  -- falls back to for an entry with nothing of its own to say. So an
+  -- unconditioned move reads exactly as it did before this wiring.
+  p2_reversal_list_menu_item = Widgets.list_menu_item(S.menu.labels.P2_REVERSAL_LIST_INITIAL, training_settings, "p2_reversal_list", p2_reversal_names, 1, p2_reversal_descs, S.menu.descriptions.P2_REVERSAL_LIST_INITIAL_DESC_LIST[1])
   p2_reversal_list_menu_item.is_disabled = char_specific_reversal_is_disabled
   p2_reversal_strength_menu_item = Widgets.list_menu_item(S.menu.labels.P2_REVERSAL_STRENGTH, training_settings, "p2_reversal_strength", S.menu.choices.REVERSAL_STRENGTH, 1, nil, S.menu.descriptions.P2_REVERSAL_STRENGTH_DESC)
   p2_reversal_strength_menu_item.is_disabled = char_specific_reversal_is_disabled
@@ -294,6 +371,23 @@ return {
         Widgets.checkbox_menu_item(S.menu.labels.MOVE_STRENGTH_TESTING, training_settings, "show_move_strength", false,""),
         Widgets.checkbox_menu_item(S.menu.labels.PROJECTILE_COUNT_LIMITER_TESTING, training_settings, "show_projectile_count_limiter", false,""),
       }
+    },
+    -- The cabinet's own operator settings, asserted by
+    -- scripts/trainers/vsav-test-menu.lua. Every list starts with "Game
+    -- Default" at index 1, which writes nothing -- so these are inert until
+    -- chosen, and the module refuses any byte the real test menu could not
+    -- produce. The descriptions say WHEN each one lands, because that
+    -- differs per setting and is the difference between "it works" and "it
+    -- did nothing"; see MemoryMap.TestMenuDerived for the disassembly.
+    {
+      name = S.menu.categories.TEST_MENU,
+      entries = {
+        Widgets.list_menu_item(S.menu.labels.TEST_DAMAGE_LEVEL, training_settings, "test_damage_level", S.menu.choices.TEST_DAMAGE_LEVEL, 1, S.menu.descriptions.TEST_DAMAGE_LEVEL_DESC),
+        Widgets.list_menu_item(S.menu.labels.TEST_DIFFICULTY, training_settings, "test_difficulty", S.menu.choices.TEST_DIFFICULTY, 1, S.menu.descriptions.TEST_DIFFICULTY_DESC),
+        Widgets.list_menu_item(S.menu.labels.TEST_BATS_PER_GAME, training_settings, "test_bats_per_game", S.menu.choices.TEST_BATS_PER_GAME, 1, S.menu.descriptions.TEST_BATS_PER_GAME_DESC),
+        Widgets.list_menu_item(S.menu.labels.TEST_AUTO_GUARD_SELECT, training_settings, "test_auto_guard_select", S.menu.choices.TEST_ON_OFF, 1, S.menu.descriptions.TEST_AUTO_GUARD_SELECT_DESC),
+        Widgets.list_menu_item(S.menu.labels.TEST_Y_FLIP, training_settings, "test_y_flip", S.menu.choices.TEST_ON_OFF, 1, S.menu.descriptions.TEST_Y_FLIP_DESC),
+      }
     }
 }
 end
@@ -326,16 +420,25 @@ end
 -- The split still earns its keep for the reason it was made: building the whole
 -- tree unconditionally cost a measured 36.9 KB/frame / 2.2 MB/s with the menu
 -- CLOSED, the single largest source of Lua garbage in the running trainer.
+--
+-- MARKING THE ENTRIES COSTS ONE PASS, NOT A SECOND BUILD. This used to call
+-- get_player_movelists() twice (once per side); it now calls it once and reads
+-- both sides out of the one result, so the added work is two
+-- MoveConditions.context() readings (~20 memory reads) plus a short string per
+-- reversal move -- roughly 30 strings a frame, and only while the menu is on
+-- screen. [OPEN] not profiled against the 36.9 KB figure above; if the menu
+-- ever feels heavy this is the first thing to memoise, keyed on the character
+-- plus the handful of ctx fields any condition actually reads.
 function Tree.refresh_move_lists()
-  p1_reversal_names = set_p1_reversal_names()
-  p2_reversal_names = set_p2_reversal_names()
+  p1_reversal_names, p1_reversal_descs,
+  p2_reversal_names, p2_reversal_descs = refresh_reversal_lists()
 end
 
 function Tree.build()
   Tree.refresh_move_lists()
-  p1_reversal_list_menu_item = Widgets.list_menu_item(S.menu.labels.P1_REVERSAL_LIST, training_settings, "p1_reversal_list", p1_reversal_names, 1, nil, S.menu.descriptions.P2_REVERSAL_LIST_DESC )
+  p1_reversal_list_menu_item = Widgets.list_menu_item(S.menu.labels.P1_REVERSAL_LIST, training_settings, "p1_reversal_list", p1_reversal_names, 1, p1_reversal_descs, S.menu.descriptions.P2_REVERSAL_LIST_DESC )
   p1_reversal_list_menu_item.is_disabled = char_specific_reversal_is_disabled
-  p2_reversal_list_menu_item = Widgets.list_menu_item(S.menu.labels.P2_REVERSAL_LIST, training_settings, "p2_reversal_list", p2_reversal_names, 1, nil, S.menu.descriptions.P2_REVERSAL_LIST_DESC)
+  p2_reversal_list_menu_item = Widgets.list_menu_item(S.menu.labels.P2_REVERSAL_LIST, training_settings, "p2_reversal_list", p2_reversal_names, 1, p2_reversal_descs, S.menu.descriptions.P2_REVERSAL_LIST_DESC)
   p2_reversal_list_menu_item.is_disabled = char_specific_reversal_is_disabled
 
   p1_reversal_strength_menu_item = Widgets.list_menu_item(S.menu.labels.REVERSAL_STRENGTH, training_settings, "p1_reversal_strength", S.menu.choices.REVERSAL_STRENGTH, 1)

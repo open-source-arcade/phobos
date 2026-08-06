@@ -177,7 +177,8 @@ Dash",
 			GAUGE = "Medidores",
 			MATCHUP = "Matchup",
 			PLAYER = "Jugador",
-			RECORDING = "Grabación"
+			RECORDING = "Grabación",
+			TEST_MENU = "Menú de prueba"
 		},
 		choices = {
 			ANAK_PROJECTILE = {
@@ -321,6 +322,36 @@ Dash",
 				"Apagado",
 				"Solo X",
 				"X,Y,Triángulo"
+			},
+			TEST_BATS_PER_GAME = {
+				"Game Default",
+				"1",
+				"2",
+				"3",
+				"4"
+			},
+			TEST_DAMAGE_LEVEL = {
+				"Game Default",
+				"1",
+				"2",
+				"3",
+				"4"
+			},
+			TEST_DIFFICULTY = {
+				"Game Default",
+				"1",
+				"2",
+				"3",
+				"4",
+				"5",
+				"6",
+				"7",
+				"8"
+			},
+			TEST_ON_OFF = {
+				"Game Default",
+				"Off",
+				"On"
 			}
 		},
 		descriptions = {
@@ -469,6 +500,16 @@ Ocurre estos segundos después de ser golpeado",
 hecho seguidos con Sasquatch",
 			SKIP_NEDGE_DISPLAYS_DESC = "Reduce el desorden en el historial ocultando las sueltas de botón.",
 			TECH_THROWS_DESC = "El maniquí hará tech de agarres a este %.",
+			TEST_AUTO_GUARD_SELECT_DESC = "Permite elegir auto-guardia en la selección de personaje.\
+Se aplica en la PRÓXIMA selección de personaje, que es donde el juego lo lee.",
+			TEST_BATS_PER_GAME_DESC = "Bats por partida del menú de prueba del mueble.\
+Se aplica en el PRÓXIMO COMBATE, por la misma razón que la Dificultad.",
+			TEST_DAMAGE_LEVEL_DESC = "Nivel de daño del menú de prueba del mueble.\
+Se aplica en el próximo golpe: el juego lee este byte al calcular el daño.",
+			TEST_DIFFICULTY_DESC = "Dificultad del menú de prueba del mueble.\
+Se aplica en el PRÓXIMO COMBATE: el juego la copia a su byte de trabajo al empezar.",
+			TEST_Y_FLIP_DESC = "Voltea la pantalla verticalmente (ajuste del eje Y del monitor).\
+Se aplica de inmediato.",
 			TRUE_REVERSAL_DESC = "Activar esto usa un reversal exacto\
 A velocidad turbo un reversal exacto de 1 frame solo es posible el 75% de las veces,\
 Por la falta de granularidad de la implementación LUA de FBNeo, otras\
@@ -556,6 +597,11 @@ Crea un savestate al pulsar grabar, y lo carga antes de reproducir.\
 			SHORT_HOP_COUNTER = "Mostrar contador de short hop",
 			SKIP_NEDGE_DISPLAYS = "Ocultar entradas de negative edge",
 			TECH_THROWS = "Tech de agarres",
+			TEST_AUTO_GUARD_SELECT = "Selección libre de auto-guardia",
+			TEST_BATS_PER_GAME = "Bats por partida",
+			TEST_DAMAGE_LEVEL = "Nivel de daño",
+			TEST_DIFFICULTY = "Dificultad",
+			TEST_Y_FLIP = "Voltear pantalla verticalmente",
 			THROW_INVULN_TIMER = "Mostrar temp. de invuln. a agarres",
 			TRUE_REVERSAL = "Reversal exacto",
 			USE_CHARACTER_SPECIFIC_SLOTS = "Usar ranuras por personaje",
