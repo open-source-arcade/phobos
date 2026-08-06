@@ -337,9 +337,28 @@ MemoryMap.Player = {
   -- sampling-phase dependent and read 9 for a loaded 10. See wakeup-decoded #11.
   CHARSELECT_TIMER       = 0x026, -- only ever referenced commented-out (gameState.lua)
   DOWN_TIMER             = 0x026, -- in-match alias: knockdown down-time (10 no-roll / 9 rolling, hit type 73), then reloaded by the TIMER-kind roll handlers as the slide length. THREE roll mechanisms exist, not two: TIMER arms this byte and counts it down (Morrigan, Lilith, Q-Bee); ANIMATION arms nothing and exits when ANIM_NEW_FLAG (+0x21) goes negative, one cycle of that character's OWN roll block (0x024EA4 shared by five, plus Gallon and Lei-Lei); PHYSICS makes the roll a ballistic HOP, phase 0 loading Y velocity and gravity and the slide phase running Physics_IntegrateAndGroundTest (0x0273E2) until it reports the floor (Bulleta, Demitri, Victor, Bishamon, Felicia). The slide is NOT always LANDED_STATE 6 -- phase 0 picks its own successor, so Bishamon goes 0->4->6, Demitri 0->2->4, Lei-Lei slides in 2, and four characters have no phase 6 at all. MEASURED for the whole cast 2026-08-02, every value predicted from ROM first: 24 ticks for Morrigan, Lilith, Q-Bee, Anakaris, Aulbath, Sasquatch, Jedah, Bulleta, Demitri and Victor; 20 for Zabel, Gallon and Lei-Lei; 28 for Bishamon; 13 for Felicia, who hops TWICE. Measure this byte as the countdown's LENGTH -- its first sampled value is sampling-phase dependent and reads 9 for a loaded 10
+  -- THIRD claimant of the same byte, added 2026-08-06. While Q-Bee is in
+  -- Float (LANDED_STATE == 0x10) +0x026 is the FLOAT countdown: armed by the
+  -- entry action at 0x027466 from the 3-byte table at 0x027498 (24 neutral /
+  -- 32 forward / 16 back) and counted down by the state handler at 0x022DDA,
+  -- which also uses `+0x026 & 0x1F` as the index into its Y-offset wave. So
+  -- this byte is a knockdown timer, a roll-slide length AND a float timer
+  -- depending on which sub-state machine is running -- qualify every read of
+  -- it with LANDED_STATE, never with the character alone (Q-Bee is a
+  -- TIMER-kind roll character too, so both meanings are live for HER).
+  -- Decode: docs/qbee-float-decoded.md; audit: tools/qbee_float_from_rom.py.
+  FLOAT_TIMER            = 0x026, -- Q-Bee, and only while LANDED_STATE == 0x10
   CHARSELECT_TIME_LIMIT  = 0x027, -- only ever referenced commented-out ("infinite char select time")
 
   AIR_STATE              = 0x038, -- byte, ~= 0 means airborne
+  -- Ghidra calls this "Attack Hit Flag". It is the CHAIN PERMISSION: set to 1
+  -- on the ATTACKER at 0x018230, in the routine that registers a connection
+  -- (hit or block), and cleared at 0x028EFA the instant a chain consumes it --
+  -- so it is one-shot, and one chain per connection is what enforces it.
+  -- The chain path refuses without it (0x028E66); Renda_Check is called at
+  -- 0x028E5E, BEFORE this gate, and never reads it. That is why renda works on
+  -- a whiff and a chain does not. [ROM]
+  ATTACK_CONNECTED       = 0x039, -- byte ~= 0, one chain's worth of permission
 
   -- Airborne kinematics, all signed longwords in a fixed-point unit where
   -- 65536 = one pixel (Demitri's neutral jump is 507904 = 7.75 px/tick up).
@@ -394,7 +413,17 @@ MemoryMap.Player = {
   INCOMING_MOVE_VALUE    = 0x106, -- "see tweets per character" per original comment
 
   IS_DASHING             = 0x115, -- byte ~= 0
-  CHAIN_FLAG             = 0x119, -- byte ~= 0, chain-cancel window
+  -- NOT a window -- a LATCH, set to 0xFF by `st.b` at 0x028ED0 the instant a
+  -- CHAIN CANCEL is taken, and cleared with the rest of the mass reset at
+  -- 0x026EEA on return to neutral. Its consequence is the interesting part:
+  -- canPlayerDoSpecialMove (0x0290D4) and Reversal-Super_Check (0x02925C) both
+  -- return false while it is set, which IS the published rule that chaining
+  -- locks you out of special cancels.
+  --
+  -- RENDA_FLAG (+0x11A) is the SIBLING of this byte, not a synonym: a renda
+  -- re-cancel sets that one and never this one, which is why renda keeps your
+  -- special cancel. docs/chain-and-renda-decoded.md  [ROM]
+  CHAIN_FLAG             = 0x119, -- byte ~= 0, a chain cancel was taken
   IS_CROUCHING           = 0x121, -- byte ~= 0
 
   PROJECTILE_ACTIVE      = 0x149, -- word, used by autoguard's incoming-projectile check
@@ -410,7 +439,25 @@ MemoryMap.Player = {
   -- strength's pushback curve) -- see 0x027E04's BMI. So its length is
   -- data-driven per incoming-move-strength, not a fixed timer duration.
   PUSHBACK_TIMER         = 0x164, -- word, pushback-curve frame index (ASCENDING, not a countdown)
-  CANCEL_TIMER           = 0x167, -- byte ~= 0, special/normal cancel window
+  -- Loaded per (character, attack animation) from 0x0BE89A by
+  -- LoadCancelableAttackAnimation (0x027EA2), decremented on the shared ladder
+  -- at 0x0224D4. Despite Ghidra naming that table `chain_cancel_timers`, this
+  -- byte has exactly ONE reader in the image -- 0x02915A, inside
+  -- canPlayerDoSpecialMove -- and the chain routine at 0x028E6E never touches
+  -- it. It is the SPECIAL-cancel window. Do not use it to reason about chains.
+  -- [ROM] verified by an exhaustive a6-displacement scan of 0x000000-0x080000.
+  CANCEL_TIMER           = 0x167, -- byte ~= 0, SPECIAL-cancel window
+  -- Same shape, from 0x0BEC5A at 0x027EB2; read at 0x0292EA (EX cancels). [ROM]
+  EX_CANCEL_TIMER        = 0x168, -- byte ~= 0, EX-cancel window
+  -- The CHAIN input-buffer window, and the only timer the chain path reads.
+  -- While it is nonzero, Chain_Timer_Check (0x027E76) and the chain path
+  -- itself (0x028E80) OR this tick's INPUT_PRESSED into BUTTON_LATCH (+0x12E).
+  -- Two immediate writers, both per tick on the ladder at 0x022500:
+  --   0x018262  = 14   on the ATTACKER when an attack registers (hit or block)
+  --   0x023974  = 0xFF on a human player entering the block state (0x023960)
+  -- The 0xFF site sits with BLOCK_STUN_TIMER/TECH_HIT_TIMER on the DEFENDER,
+  -- so whose buffer it is there is [OPEN]. [ROM]
+  CHAIN_TIMER            = 0x169, -- byte, chain input-buffer window (ticks)
   MOVE_STRENGTH_RECEIVED = 0x059, -- byte. NOTE (timers.lua draw_move_strength_display): the P1-labeled read
                                    -- (move_strength_p1) actually uses P2_BASE and vice versa -- variable names
                                    -- and addresses are swapped but the display line cross-references them back
@@ -535,6 +582,12 @@ MemoryMap.Player = {
   INPUT_HELD             = 0x122, -- word, this tick's stick+buttons
   INPUT_PRESSED          = 0x126, -- word, rising edge
   INPUT_RELEASED         = 0x128, -- word, falling edge
+  -- The CHAIN buffer. INPUT_PRESSED is ORed into this while CHAIN_TIMER
+  -- (+0x169) runs (0x027E80), and the chain path reads it at 0x028E76 whether
+  -- or not the timer is still up -- so a button pressed early still chains.
+  -- Cleared at 0x028EFE the moment a chain is taken. Renda never reads it:
+  -- Renda_Check goes straight to INPUT_PRESSED. [ROM]
+  BUTTON_LATCH           = 0x12E, -- word, buttons buffered for the chain check
   TECHHIT_INPUT_STATE    = 0x123, -- byte, low 2 bits feed NORMAL_VARIANT_SELECT
   -- Punch-vs-kick discriminator on the FUSED proximity dispatch sites (Zabel's
   -- and Lilith's dash attacks): zero selects base 0, nonzero base 6, so one
@@ -543,8 +596,30 @@ MemoryMap.Player = {
   NORMAL_GROUP_IS_KICK   = 0x101, -- byte. NOTE: System.CURRENT_STAGE is also
                                   -- 0x101 but is SYSTEM_BASE-relative -- a
                                   -- different field entirely. Qualify the base.
-  RENDA_FLAG             = 0x11A, -- byte, annotated "Renda Flag"; guards a
-                                  -- branch in the normal-attack dispatch
+  -- Set to 0xFF by `st.b` at 0x028FF0, the tail of Renda_Check (0x028FB0),
+  -- when a normal is re-cancelled into ITSELF -- same strength, same
+  -- punch/kick group. Cleared with CHAIN_FLAG in the mass reset at 0x026EF6.
+  --
+  -- IT IS NOT CHAIN_FLAG'S SYNONYM AND NOT RENDA_WINDOW'S. Three readers, and
+  -- they are what the flag is FOR:
+  --   0x0188EE  a renda-cancelled hit takes a different hitstop record (+0x60)
+  --   0x048602  Q-Bee's dispatch skips the near/far test and forces anim 0x54
+  --   0x0506F8 / 0x0507D0  the same shape in Jedah's block
+  -- Notably canPlayerDoSpecialMove does NOT read it (it reads CHAIN_FLAG), so
+  -- renda keeps your special cancel where a chain loses it.
+  --
+  -- Per-character writers exist too (0x04C30C/0x04C342/0x04CEC0/0x04CEFC), so
+  -- some characters set it outside Renda_Check. [ROM]
+  RENDA_FLAG             = 0x11A, -- byte ~= 0, a renda re-cancel was taken
+  -- The chain lockout. Tested first thing in the chain path (0x028E6E) and
+  -- nowhere else; a nonzero value refuses the chain outright. Renda does not
+  -- read it. Exactly four references in the image: two clears (0x022A92,
+  -- 0x022C28), one mass-reset write (0x026F62), and two character-block sites
+  -- that set it to 1 -- 0x036468 and 0x04B09C -- each of which also clears
+  -- BUTTON_LATCH in the same breath. That is the shape of the published
+  -- "chains are disabled out of airdash" rule, but WHICH characters those two
+  -- sites belong to is [OPEN] (the surrounding labels are bare case_N). [ROM]
+  CHAINS_DISABLED        = 0x1B2, -- byte ~= 0, chain cancels refused
   PUSHBLOCK_COUNTER      = 0x170, -- byte
   IS_TECH_HIT            = 0x171, -- byte ~= 0
   REVERSAL               = 0x174, -- byte
@@ -672,10 +747,21 @@ MemoryMap.MoveRecord = {
                            -- specials and ES -- so it does NOT mean "special".
   FIELD_17         = 0x17, -- byte, 48 distinct values -- a magnitude, not a flag
   FIELD_1A         = 0x1A, -- byte, 8 distinct values
-  FIELD_1E         = 0x1E, -- byte, a BITFIELD (observed 0x08/0x10/0x20/0x30/
-                           -- 0x60/0x80/0xFF, and 0x30 == 0x10|0x20). Demitri's
-                           -- ES moves set 0x10, but 12 of 16 characters never
-                           -- set it at all, so it is not an ES marker.
+  -- A BITFIELD (observed 0x08/0x10/0x20/0x30/0x60/0x80/0xFF, and
+  -- 0x30 == 0x10|0x20). NOT an ES marker, and the two ways of asking disagree,
+  -- which is the part to carry:
+  --   * `+0x1E == 0x10` exactly: 21 records in the whole ROM, 16 of them
+  --     Demitri's, and TWELVE of the sixteen characters have none (Bulleta,
+  --     Gallon, Victor, Zabel, Morrigan, Anakaris, Felicia, Bishamon,
+  --     Sasquatch, Hyper Zabel, Lei-Lei, Jedah) -- all of whom have ES moves.
+  --   * bit 0x10 SET, which is the test the "bitfield" reading implies: only
+  --     NINE of the sixteen have none. Morrigan (10 records), Felicia (23) and
+  --     Lei-Lei (6) set the bit inside a compound value and are on the
+  --     twelve-name list above only because they never hold 0x10 alone.
+  -- Re-derived 2026-08-06 from `tools/box_tables_from_rom.py --inventory`,
+  -- which prints the `f1e` column per slot inside each verified table bound.
+  -- Either way it is a necessary condition at best. [ROM]
+  FIELD_1E         = 0x1E, -- byte, bitfield; see above
   FIELD_1F         = 0x1F, -- byte, 7 distinct values
 
   -- DISPROVED as a general recovery constant. Its ONLY reader is 0x0182B4,
@@ -1172,6 +1258,19 @@ MemoryMap.Projectile = {
 -- Anakaris, Hyper Zabel and Oboro Bishamon are absent because they genuinely
 -- have no proximity normals -- their standing normals index the animation
 -- directly by strength. Zabel has a dash site but no standing one.
+--
+-- Re-read from the ROM 2026-08-06, all 13 standing pairs plus Zabel's and
+-- Lilith's dash sites: every site address and every L/M/H threshold below
+-- still matches, and Anakaris and Hyper Zabel still have none. Command:
+-- `python3 tools/box_tables_from_rom.py --inventory`, whose per-character
+-- header prints `standing punches/kicks L/M/H = a/b/c (site .., table ..)`.
+-- [ROM]
+--
+-- PUBLICATION NOTE, because this section was invisible for a long time: its
+-- entries are TABLES, not hex literals, so every regex consumer of this file
+-- skipped it silently and the near/far dispatch reached no published surface
+-- at all. m68k_symbols.MemoryMap.groups now parses this shape and
+-- vsav-knowledge's gen_memory_map.py emits it under a `groups` key.
 MemoryMap.ProximityDispatch = {
   -- `sites` are the dispatch code; `tables` are the 3-word L/M/H threshold
   -- tables those sites index, inline in the ROM just after each site's jmp.
@@ -1243,16 +1342,18 @@ MemoryMap.CharSelect = {
 --
 -- THREE THINGS TO KNOW BEFORE USING THESE.
 --
--- 1. FRESHNESS IS UNPROVEN. The shadow<->register pairing is established by
---    the INIT routine. Nothing here shows that the per-frame writer keeps the
---    shadow in step, and it has not been observed live. Treat a value as the
---    boot state until a probe says otherwise. This is exactly the shape of
---    mistake CLAUDE.md's "measure before explaining" section is about.
--- 2. THE SCROLL X/Y ROWS ARE INFERRED, NOT DECODED. They are written from D0,
---    so they cannot be paired by value the way the bases and control words
---    can; they rest on the shadow tracking CpsReg+0x16 and skipping the four
---    CPS1-only "stars" registers. SCROLL1_X/Y are the weakest of all -- the
---    init routine never writes the corresponding hardware register.
+-- 1. FRESHNESS: the per-frame writer is now DECODED, and it does keep these
+--    in step -- docs/dasm/video-commit.asm, docs/video-layers-decoded.md.
+--    0x001288 pushes shadow -> hardware once per frame and re-latches the
+--    shadow from the game's own working copy in the same breath. What is
+--    still `[OPEN]` is only whether a given value has been REFRESHED this
+--    frame or is a leftover; the pairing itself is no longer an inference.
+-- 2. THE SCROLL X/Y ROWS WERE INFERRED AND ARE NOW CONFIRMED -- with a
+--    correction. They are not mirrors of the hardware register. They are the
+--    game's LOGICAL camera values; the commit block converts each one
+--    (0x40 / 0x100 / 0x300 / 0x700 offsets and sign flips) into the hardware
+--    form and parks that in VideoStaged below, which is what actually
+--    reaches CPS-A. So a screenshot lags these by one frame. [ROM]
 -- 3. THE HARDWARE REGISTERS THEMSELVES ARE AT THE 0x804000 MIRROR, not the
 --    canonical 0x800100. Searching the ROM for 0x8001xx finds 94 byte matches
 --    and zero real ones. Do not repeat that search.
@@ -1284,14 +1385,159 @@ MemoryMap.Video = {
   --   enable bits: 0x02 scroll1, 0x04 scroll2, 0x08 scroll3
   -- Init value 0x1B02 is a BOOT state with only scroll1 enabled. It is NOT
   -- VSAV's in-match layer configuration -- do not quote it as one.
-  LAYER_CONTROL   = 0xFF8032,  -- CPS-B 0x66, init 0x1B02
+  LAYER_CONTROL   = 0xFF8032,  -- CPS-B 0x66, init 0x1B02, in-match 0x1B0E
+  -- The SECOND copy of layer control, written beside the first at init
+  -- (0x000C82). docs/cps2-hardware-registers.md listed "which consumer reads
+  -- it" as [OPEN]; it is a commit-path variant. Both commit sites push CPS-B
+  -- 0x66, one from LAYER_CONTROL and one from here, and the selector reads
+  -- TestMenu.Y_FLIP (0xFF8096) -- but 0x001372 and 0x00161A branch on it with
+  -- OPPOSITE polarity, so WHICH word is live is still [OPEN]. Anything
+  -- OVERRIDING layer control must write both; scripts/state/video/layers.lua
+  -- does. [ROM] docs/dasm/video-commit.asm
+  LAYER_CONTROL_ALT = 0xFF8156,
+  -- Same story one register over: the flip-path SCROLL2 Y (0x001384 computes
+  -- 0x300 - this, where the other path uses SCROLL2_Y). [ROM]
+  SCROLL2_Y_ALT   = 0xFF8154,
   PALETTE_CONTROL = 0xFF8034,  -- CPS-B 0x70, init 0x003F = all 6 palette pages
   OBJ_RAM_BASE    = 0xFF8036,  -- 0x400000, init 0x7080 -> 0x708000
+  -- 0x400002. Written at init only; the per-frame commit skips it. [OPEN]
+  FRG_0002        = 0xFF8038,
+  -- 0x400004, the LAYER-vs-SPRITE PRIORITY word. Pushed every frame by
+  -- 0x0012C8, and rewritten in lockstep with LAYER_CONTROL at ~190 stage-setup
+  -- sites (0x1B0E/0x2461 is the common in-match pair). Nibble 3/2/1 = the
+  -- 3-bit threshold for scroll3/scroll2/scroll1; a layer draws over every
+  -- sprite whose own 3-bit priority is below its threshold. [ROM]
+  --
+  -- CONFLICTING CLAIMANT, both listed on purpose: the Mizuumi RAM map has
+  -- 0xFF803A as "Standing Height mirror - used for air-throw elevation
+  -- checks" (imported as `wiki_standing_height_mirror_used_for_air_throw_e`).
+  -- That cannot be what 0x0012C8 pushes to a video register, so either the
+  -- wiki name is wrong or the byte is reused across phases. Do not write it
+  -- from gameplay code on the strength of either name.
+  LAYER_SPRITE_PRIO = 0xFF803A,
+  -- 0x400008 / 0x40000A: the GLOBAL SPRITE X/Y OFFSETS (init 0x40 / 0x10),
+  -- pushed every frame by 0x0012D0 / 0x0012D8. Anything mapping objtap
+  -- sprite-list coordinates to screen coordinates needs this pair, and these
+  -- are the live values -- VideoHardware.SPRITE_OFFSET holds only the init
+  -- constants. [ROM]
+  --
+  -- CORRECTION TO A PUBLISHED NAME. The Mizuumi map calls 0xFF803D "HUD
+  -- Location" and 0xFF803F "HUD Origin". Those are the LOW BYTES of these two
+  -- words. They do move the HUD -- because the HUD is drawn as sprites -- but
+  -- they move EVERY sprite, fighters included. Treat the wiki names as a
+  -- byte-granularity view of a whole-screen sprite shift.
+  SPRITE_X_OFFSET = 0xFF803C,
+  SPRITE_Y_OFFSET = 0xFF803E,
   RASTER_IRQ_CTRL = 0xFF80E4,  -- 0x4E, init 0x0200
   IRQ_SCANLINE_A  = 0xFF80E6,  -- 0x50, init 0x0106 (262)
   IRQ_SCANLINE_B  = 0xFF80E8,  -- 0x52, init 0x0106 (262)
   -- LONGWORD, not a word like everything else here.
   PALETTE_RAM_PTR = 0xFF80D0,  -- init 0x0090C000
+}
+
+-- ---------------------------------------------------------------------
+-- The STAGED video words -- what the hardware will actually see next frame.
+--
+-- VSAV double-buffers its video registers. Once per frame (0x001288, inside
+-- the routine that then calls Get_CPS2_Inputs) it does, for each layer base:
+--
+--     move.w  0x40(a5), 0x00804102     ; push LAST frame's staged value
+--     move.w  0x18(a5), 0x40(a5)       ; latch THIS frame's working value
+--
+-- and separately, in the scroll-commit block (0x001626 / 0x0016BA), it pushes
+-- these staged words to CPS-A and recomputes each one from MemoryMap.Video's
+-- logical value with a fixed conversion:
+--
+--     0xFF804A SCROLL1 X  <- Video.SCROLL1_X - 0x40
+--     0xFF804C SCROLL1 Y  <- 0x100 - Video.SCROLL1_Y
+--     0xFF804E SCROLL2 X  <- Video.SCROLL2_X - 0x100
+--     0xFF8050 SCROLL2 Y  <- 0x300 - Video.SCROLL2_Y
+--     0xFF8052 SCROLL3 X  <- Video.SCROLL3_X - 0x40
+--     0xFF8054 SCROLL3 Y  <- 0x700 - Video.SCROLL3_Y
+--     0xFF8056 ROWSCROLL  <- 0x300 - Video.ROWSCROLL_OFFS
+--
+-- WHY YOU WANT THESE AND NOT ONLY MemoryMap.Video: a screenshot shows the
+-- STAGED values, one frame behind the logical camera. Correlating a captured
+-- frame against Video.SCROLL2_X is off by a frame and by the offset above.
+-- [ROM] docs/dasm/video-commit.asm
+-- ---------------------------------------------------------------------
+
+-- ---------------------------------------------------------------------
+-- HUD state. WHEN VALID: mid-match only unless a row says otherwise.
+--
+-- Two things this section is NOT.
+--
+-- It is not the health/meter VALUES -- those are Player.WHITE_LIFE,
+-- Player.RED_LIFE, Player.METER_STOCKS and Player.METER and they stay there.
+-- What is here is the state the HUD renders that you cannot read off those.
+--
+-- And it is not a set of per-element visibility switches, however much the
+-- first two rows read like one. VSAV's HUD elements are OBJECTS in the shared
+-- 0xFFE800 array (0x200 stride, driven from 0x088FE8), so the same slot means
+-- different things in different phases: 0xFFF200 is annotated "Life Bar HUD is
+-- set to enabled" at 0x0892E6 AND "FREE PLAY Indicator is set to enabled" at
+-- 0x08C134. Also note the instruction at 0x0892E6 is `move.b #1, 0x1(a6)` --
+-- the byte is the object's +0x01, not the base. `[OPEN]`, and nothing should
+-- write these until someone measures which slot is which mid-match. To hide
+-- background layers use scripts/state/video/layers.lua, which is [ROM].
+-- ---------------------------------------------------------------------
+
+MemoryMap.Hud = {
+  -- Object bases, per the Ghidra comments named above. [ANNOTATION] [OPEN]
+  LIFEBAR_OBJ            = 0xFFF200,
+  SUPER_METER_OBJ        = 0xFFF000,
+  -- Wiki RAM map. Vampire_Savior_Hacks.md:431 is the load-bearing citation:
+  -- "the address for manipulating the H.U.D. Announcements during battle.
+  -- READY, FIGHT, K.O., LOSE, PERFECT". [ANNOTATION]
+  ANNOUNCEMENT           = 0xFF800D,
+  -- Displayed round clock. Same address as Match.ROUND_TIMER, named again
+  -- here only so a HUD reader does not have to know it lives under Match.
+  ROUND_CLOCK            = 0xFF8109,
+  -- Bats (round markers) working copy, seeded from TestMenu.BATS_PER_GAME by
+  -- TestMenuConfig_SeedMatchWorkingCopies (MOVE.B (A5+$00A4),(A5+$0108) at
+  -- 0x008FC0). Not a key in vsavj-hw.json; the annotation is on the code. [ROM]
+  BATS_REMAINING         = 0xFF8108,
+  -- P2-side instances, which is how the wiki RAM map recorded them. The P1
+  -- mirrors are P2 minus PLAYER_STRIDE and are NOT independently confirmed --
+  -- see HudPlayer below for the offsets, which is the form to prefer.
+  P2_COMBO_COUNTER       = 0xFF8944,
+  P2_NOTIFICATION        = 0xFF8BB5,
+  P2_DEATHBLOW_TYPE      = 0xFF8BB6,
+}
+
+-- Per-player HUD offsets, for MemoryMap.addr(1/2, ...). Wiki RAM map, keyed
+-- off each player's block; ~15 Ghidra sites corroborate the combo counter
+-- (Combo_LookupTableEntry 0x00AFD4, MatchRating_FromComboCounter 0x00D6F2).
+--
+-- KNOWN CONFLICT, stated rather than resolved: MemoryMap.Unconfirmed also
+-- carries 0x144/0x145 as PEON2_HITSTUN_FLAG_LOW/HIGH. The wiki + Ghidra
+-- reading (received-combo-hits) is much better corroborated, but the peon2
+-- names are what scripts/trackers/ inherited, so both are recorded.
+MemoryMap.HudPlayer = {
+  COMBO_HITS_RECEIVED     = 0x144,  -- byte
+  COMBO_HITS_RECEIVED_AIR = 0x145,  -- byte
+  -- Banner selector: 0x00 none, 0x02 First Attack, 0x04 Tech-Hit,
+  -- 0x06 Guard Cancel, 0x08 Down, 0x0A Fight, 0x0C Reversal, 0x0E Winner!
+  NOTIFICATION            = 0x3B5,
+  -- 0x00 Normal .. 0x04 Time Over, 0x05 GC Finish, 0x06 Dark Force,
+  -- 0x07 Cheap Finish
+  DEATHBLOW_TYPE          = 0x3B6,
+  BATS_LOST               = 0x3B0,
+}
+
+MemoryMap.VideoStaged = {
+  SCROLL1_BASE   = 0xFF8040,  -- <- Video.SCROLL1_BASE
+  SCROLL2_BASE   = 0xFF8042,  -- <- Video.SCROLL2_BASE
+  SCROLL3_BASE   = 0xFF8044,  -- <- Video.SCROLL3_BASE
+  OTHER_BASE     = 0xFF8046,  -- <- Video.OTHER_BASE
+  PALETTE_BASE   = 0xFF8048,  -- <- Video.PALETTE_BASE
+  SCROLL1_X      = 0xFF804A,
+  SCROLL1_Y      = 0xFF804C,
+  SCROLL2_X      = 0xFF804E,
+  SCROLL2_Y      = 0xFF8050,
+  SCROLL3_X      = 0xFF8052,
+  SCROLL3_Y      = 0xFF8054,
+  ROWSCROLL_OFFS = 0xFF8056,
 }
 
 -- Hardware-side addresses, for reference and for anyone reading the ROM.

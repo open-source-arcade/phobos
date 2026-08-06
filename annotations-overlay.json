@@ -1,4 +1,86 @@
 {
+ "0x00092E": {
+  "comment": "move.w #0, $008040A0 -- head of a SECOND, earlier video-register init distinct from the one at 0x000B84. Programs CPS-A 0x0C/0x0E/0x00/0x02/0x04/0x06/0x08/0x0A, VIDEOCONTROL and CPS-B 0x66/0x70 with slightly DIFFERENT values (VIDEOCONTROL 0x000E not 0x000F, SCROLL1 X 0xFFC0). Writes no work-RAM shadow. [OPEN] which of the two runs, and in what order.",
+  "label": "Video_Init_Early",
+  "source": "phobos docs/video-layers-decoded.md + docs/dasm/video-commit.asm (discriminated abs.l scan of the true image, 74 sites)",
+  "verify": {
+   "bytes": "33fc00000080",
+   "view": "code"
+  }
+ },
+ "0x0009FC": {
+  "comment": "move.w #$1B02, $00804166 -- CPS-B 0x66 LAYER CONTROL, in the early init. Same boot value as 0x000BE0: order OBJ > SCROLL3 > SCROLL2 > SCROLL1 with ONLY scroll1 enabled. This is NOT the in-match configuration -- 0x1B0E is (all three scroll layers on), and NONE of the ~190 stage-setup sites write 0x1B02.",
+  "label": "Video_Init_Early_LayerControl",
+  "source": "phobos docs/video-layers-decoded.md + docs/dasm/video-commit.asm (discriminated abs.l scan of the true image, 74 sites)",
+  "verify": {
+   "bytes": "33fc1b020080",
+   "view": "code"
+  }
+ },
+ "0x001288": {
+  "comment": "move.w 0x40(a5), $00804102 -- head of the PER-FRAME video register commit (0x001288..0x0012F6), the writer docs/cps2-hardware-registers.md listed as its first unchased lead. It answers that doc's [OPEN] on shadow freshness: the shadow IS live. Shape is a DOUBLE BUFFER -- push last frame's STAGED word to the hardware, then latch this frame's working value into the staged slot, in adjacent instructions. So there are THREE copies of every scroll value: working 0xFF8018.., staged 0xFF8040.., and the live CPS-A register. A SCREENSHOT SHOWS THE STAGED ONE, one frame behind.",
+  "label": "Video_CommitRegisters_PerFrame",
+  "source": "phobos docs/video-layers-decoded.md + docs/dasm/video-commit.asm (discriminated abs.l scan of the true image, 74 sites)",
+  "verify": {
+   "bytes": "33ed004000804102",
+   "view": "code"
+  }
+ },
+ "0x0012C8": {
+  "comment": "move.w 0x3a(a5), $00400004 -- pushes 0xFF803A to the CPS2 LAYER-vs-SPRITE PRIORITY register. Three 3-bit thresholds keyed by layer id (nibble 3 scroll3, 2 scroll2, 1 scroll1; OBJ hardcoded 0); a layer draws over every sprite whose own 3-bit priority is below its threshold. ~190 sites write this word in the instruction immediately after the layer-control shadow, always as a matched pair (0x1B0E/0x2461 usually). NOTE the wiki claims 0xFF803A is a standing-height mirror; see that address's own entry.",
+  "label": "Video_Commit_LayerSpritePriority",
+  "source": "phobos docs/video-layers-decoded.md + docs/dasm/video-commit.asm (discriminated abs.l scan of the true image, 74 sites)",
+  "verify": {
+   "bytes": "33ed003a00400004",
+   "view": "code"
+  }
+ },
+ "0x0012D0": {
+  "comment": "move.w 0x3c(a5), $00400008 -- pushes 0xFF803C to the CPS2 GLOBAL SPRITE X OFFSET (0x40 at init); 0x0012D8 does the same for Y from 0xFF803E (0x10). FBNeo reads these as pof->nShiftX / nShiftY. Anything converting objtap sprite-list coordinates to screen coordinates needs the LIVE pair, not the init constants.",
+  "label": "Video_Commit_GlobalSpriteOffset",
+  "source": "phobos docs/video-layers-decoded.md + docs/dasm/video-commit.asm (discriminated abs.l scan of the true image, 74 sites)",
+  "verify": {
+   "bytes": "33ed003c00400008",
+   "view": "code"
+  }
+ },
+ "0x001372": {
+  "comment": "OVERRIDES Ghidra's hedged 'PostVBlankYScrollHandler?'. tst.b 0x96(a5) = TestMenu.Y_FLIP (monitor Y-axis flip), then two arms that each push CPS-B 0x66 LAYER CONTROL and CPS-A 0x12 SCROLL2 Y from a DIFFERENT pair of shadow words: flip clear -> 0xFF8156 / 0xFF8154, flip set -> 0xFF8032 / 0xFF8028. THIS IS WHAT 0xFF8154 AND 0xFF8156 ARE FOR -- docs/dasm/video-init.asm recorded both as 'second copy, [OPEN] which consumer'. [OPEN] the polarity: 0x00161A branches on the same flag the other way round.",
+  "label": "Video_CommitLayerControl_Short",
+  "override": true,
+  "source": "phobos docs/video-layers-decoded.md + docs/dasm/video-commit.asm (discriminated abs.l scan of the true image, 74 sites)",
+  "verify": {
+   "bytes": "4a2d00966618",
+   "view": "code"
+  }
+ },
+ "0x00161A": {
+  "comment": "move.b 0x96(a5), d0 / and.b 0xea(a5), d0 -- head of the FULL per-frame scroll commit (0x00161A..0x0016B8). Each axis: push the STAGED word to CPS-A, then recompute it from the game's LOGICAL camera. X is logical-minus-k and Y is k-minus-logical, four instructions apart -- generalising from one axis gives a camera that mirrors on the other. 0xFF804A<-0xFF8022-0x40, 0xFF804C<-0x100-0xFF8024, 0xFF804E<-0xFF8026-0x100, 0xFF8050<-0x300-0xFF8028, 0xFF8052<-0xFF802A-0x40, 0xFF8054<-0x700-0xFF802C, 0xFF8056<-0x300-0xFF802E.",
+  "label": "Video_CommitScrollRegisters",
+  "source": "phobos docs/video-layers-decoded.md + docs/dasm/video-commit.asm (discriminated abs.l scan of the true image, 74 sites)",
+  "verify": {
+   "bytes": "102d0096c02d00ea",
+   "view": "code"
+  }
+ },
+ "0x001762": {
+  "comment": "move.w 0x34(a5), $00804170 -- pushes CPS-B 0x70 PALETTE CONTROL from 0xFF8034 (0x003F = all six pages), then CPS-A 0x0A PALETTE base from the staged 0xFF8048 and re-latches that from the working 0xFF8020. Palette control is NOT double buffered; the base is.",
+  "label": "Video_CommitPalette",
+  "source": "phobos docs/video-layers-decoded.md + docs/dasm/video-commit.asm (discriminated abs.l scan of the true image, 74 sites)",
+  "verify": {
+   "bytes": "33ed003400804170",
+   "view": "code"
+  }
+ },
+ "0x004EBC": {
+  "comment": "move.w #$1B0E, 0x32(a5) -- one of ~190 sites that reconfigure the layers by writing the WORK-RAM SHADOW rather than the register. 0x1B0E is the common in-match value: all three scroll layers enabled, drawn OBJ > SCROLL3 > SCROLL2 > SCROLL1. The next instruction writes the matching layer-vs-sprite priority to 0xFF803A. Named as the representative example -- the other ~189 are the same two instructions with different immediates (0x1E0E/0x4261, 0x2D0E/0x4621, 0x270E/0x2641, 0x360E/0x6241).",
+  "label": "Video_StageSetup_LayerControl_Example",
+  "source": "phobos docs/video-layers-decoded.md + docs/dasm/video-commit.asm (discriminated abs.l scan of the true image, 74 sites)",
+  "verify": {
+   "bytes": "3b7c1b0e0032",
+   "view": "code"
+  }
+ },
  "0x008E10": {
   "comment": "addq.b #1, 0x81(a5) -- increments LOGICAL_FRAME_COUNTER. Hooking here and comparing hit count against the counter's own delta is the airtight test for exec-hook rate; no claim about hook addresses survives it. The counter is a BYTE and wraps, so any recording longer than ~4s must handle that.",
   "label": "Tick_Counter_Increment",
@@ -241,6 +323,15 @@
    "view": "code"
   }
  },
+ "0x018230": {
+  "comment": "move.b #1, 0x39(a6) on the ATTACKER (a6 is the attacker in this routine; 0x0182D8's annotation records that a1 is the defender). +0x39 is Ghidra's 'Attack Hit Flag' and it is the CHAIN PERMISSION -- the chain path refuses without it at 0x028E66, and 0x028EFA clears it the instant a chain consumes it, so it is one chain per connection. Renda is tested before this gate and never reads it, which is exactly why renda works on whiff.",
+  "label": "Attack_Registered_GrantChain",
+  "source": "phobos docs/chain-and-renda-decoded.md; tools/chain_tables_from_rom.py; ROM read 2026-08-06",
+  "verify": {
+   "bytes": "1d7c00010039",
+   "view": "code"
+  }
+ },
  "0x0182BC": {
   "comment": "Reloads RENDA_DECAY_TIMER (+0x162) to 0xF0 (240) every time RENDA_COUNTER (+0x161) is added to, two instructions earlier. When it expires the ladder clears the counter at 0x0224C0, so this is the accumulator's LIFETIME. Distinct from RENDA_WINDOW (+0x15E), which gates whether accumulation happens at all -- hence 'decay', not 'timer'. Decoded 2026-08-03; +0x162 had no name anywhere before.",
   "label": "Renda_Accumulator_ResetDecay",
@@ -278,12 +369,12 @@
   }
  },
  "0x0221C8": {
-  "comment": "Inline data, four bytes 00 02 01 03: a pure bit0<->bit1 swap applied to the low two bits of +0x122 by Input_ApplyFacingToDirection on one facing only. THOSE ARE THE DIRECTION BITS, NOT THE ATTACK BITS. phobos memory-map.lua said 'the low two attack bits are swapped', which was wrong on both counts -- andi.w #3 at 0x022198 masks the low two bits of the WORD, which is the direction byte, and the attack bits (0x7700) are never touched. Corrected 2026-08-03. The consequence is the opposite of what that comment implied: because the swap fires on one side only, post-remap bit 1 is FORWARD and bit 0 is BACK on BOTH sides, so the field is facing-normalised and MORE readable, not less. Label it forward/back, never left/right. Corroborated by Jump_StartUp (0x027A50) selecting its kinematics entry from 0x123 & 3 with btst #1 -> the forward entry.",
+  "comment": "Inline data, four bytes 00 02 01 03: a pure bit0<->bit1 swap applied to the low two bits of +0x122 by Input_ApplyFacingToDirection on one facing only. THOSE ARE THE DIRECTION BITS, NOT THE ATTACK BITS. phobos memory-map.lua said 'the low two attack bits are swapped', which was wrong on both counts -- andi.w #3 at 0x022198 masks the low two bits of the WORD, which is the direction byte, and the attack bits (0x7700) are never touched. Corrected 2026-08-03. The consequence is the opposite of what that comment implied: because the swap fires on one side only, post-remap bit 1 is FORWARD and bit 0 is BACK on BOTH sides, so the field is facing-normalised and MORE readable, not less. Label it forward/back, never left/right. Corroborated by Jump_StartUp (0x027A50) selecting its kinematics entry from 0x123 & 3 with btst #1 -> the forward entry. [verify fixed 2026-08-06] this block declared view 'data' and MISMATCHED on every run; the table is read PC-relative alongside the instruction that fetches it, so it decrypts with the opcodes and lives in the CODE view. Confirmed against all three cached images: code 00020103 (correct), data d68d5bb6, raw 8dd6b65b. The bytes and the finding were always right -- only the view field was wrong.",
   "label": "Input_FacingSwapTable",
   "source": "phobos docs/wakeup-decoded.md; ROM read via tools/ghidra_rom.py 2026-08-03",
   "verify": {
    "bytes": "00020103",
-   "view": "data"
+   "view": "code"
   }
  },
  "0x022478": {
@@ -313,12 +404,77 @@
    "view": "code"
   }
  },
+ "0x022500": {
+  "comment": "The CHAIN_TIMER (+0x169) step of Reduce_Player_Timers: tst.b/subq.b, one per TICK. Two immediate writers in the image -- #14 at 0x018262 on the attacker when an attack registers, and #0xFF at 0x023974 on a human entering the block state. While it is nonzero, 0x027E80 and 0x028E80 OR INPUT_PRESSED into BUTTON_LATCH (+0x12E), which is what buffers a chain input. It is a BYTE here, unlike RENDA_WINDOW (+0x15E) three steps earlier, which is a word -- do not carry the word assumption across.",
+  "label": "Ladder_ChainTimer_Step",
+  "source": "phobos docs/chain-and-renda-decoded.md; tools/chain_tables_from_rom.py; ROM read 2026-08-06",
+  "verify": {
+   "bytes": "4a2e01696704532e0169",
+   "view": "code"
+  }
+ },
  "0x022566": {
   "comment": "Reads player +0x160 as a countdown index into the word table at 0x028AC0 (0,1,0,1,... 0,2,0,2,...), signs it by +0x5D, and stores the result to +0x10C, which is an X displacement added to X_POS. So mechanically this is the hit-stop shake. BUT NO WRITER ANYWHERE IN THE IMAGE SETS +0x160 NON-ZERO -- every write is a zero (0x03DEBE, 0x0436B2, 0x046004, 0x047F84, 0x04D086 all move a cleared d0; 0x04366E and 0x047EE8 are clr.b) -- so the beq two instructions below is always taken and this path appears vestigial on this revision. Deliberately NOT given a friendly field name in phobos: a live column for +0x160 would read 0 forever, and a mystery number that never moves is worse than no column. [OPEN] next step: watchpoint 0xFF8560/0xFF8960 across a full match; if nothing fires, it is dead. Beware the trap that player+0x160 for P1 is 0xFF8560, NOT 0xFF8160 -- the #2/#4 writes at 0x00A7B0/0x00A7C8 are A5-relative (SYSTEM_BASE) and are a different field.",
   "label": "Hitstop_Jitter_Index_UNUSED",
   "source": "phobos docs/wakeup-decoded.md; ROM read via tools/ghidra_rom.py 2026-08-03",
   "verify": {
    "bytes": "122e0160",
+   "view": "code"
+  }
+ },
+ "0x022A38": {
+  "comment": "PREJUMP, for all fourteen characters that are not Anakaris. Runs while LANDED_STATE (+0x007) is 0 and does NOTHING until ANIM_NEW_FLAG (+0x21) goes negative -- so prejump length is the length of the prejump ANIMATION, not a countdown. Only then does it advance LANDED_STATE to 2, set AIR_STATE (+0x038) = 1 and load anim 0x10/0x11/0x12 chosen from ROLL_DIRECTION (+0x00A), which is why the three jump directions have three different prejump animations. AIR_STATE going non-zero HERE is the boundary scripts/state/prejump.lua is denominated against. Anakaris never reaches this: 0x022A0E vectors CHAR_ID 6 to 0x02678C first, and his equivalent (0x0267C4) sets AIR_STATE = 1 unconditionally with no animation gate, so his 3-tick row measures a different event from the other fourteen. Ghidra's auto-generated name was case_0.",
+  "label": "Jump_Prejump_AwaitAnimEnd",
+  "override": true,
+  "source": "phobos docs/qbee-float-decoded.md; decoded 2026-08-06 from tools/m68k_english.py listings, audited by tools/qbee_float_from_rom.py",
+  "verify": {
+   "bytes": "4a2e00216a005532",
+   "view": "code"
+  }
+ },
+ "0x022AF2": {
+  "comment": "Per-character bitmask tested as btst.l CHAR_ID,D1 in the airborne action ladder: 0x28102810 selects the characters whose air dash comes from a dash INPUT (Is_Player_Dashing, 0x027B80). btst.l takes its bit number mod 32, so the mask is a 32-slot roster matching the walk-speed table's ordering at 0x0BD87A. Bits 4 / 11 / 13 = Zabel, Hyper-Zabel, Lei-Lei, plus their unused EX aliases at +0x10 (20, 27, 29). Paired with 0x022B0A.",
+  "label": "AirOptions_AirDashMask_DashInput",
+  "source": "phobos docs/qbee-float-decoded.md; decoded 2026-08-06 from tools/m68k_english.py listings, audited by tools/qbee_float_from_rom.py",
+  "verify": {
+   "bytes": "223c28102810",
+   "view": "code"
+  }
+ },
+ "0x022B0A": {
+  "comment": "The second per-character air-dash bitmask, 0x90009000 = bits 12 and 15 -- Q-BEE and JEDAH, plus their unused EX aliases at +0x10 (28, 31). These two do not use the dash-input path of 0x022AF2; their air dash is gated on the flag +0x113 instead. NOTE THE LADDER ORDER: Q-Bee's Float (0x022AEA) is tested BEFORE this, so on the apex tick with up held Float wins over her air dash. [OPEN] what writes +0x113.",
+  "label": "AirOptions_AirDashMask_FlagGated",
+  "source": "phobos docs/qbee-float-decoded.md; decoded 2026-08-06 from tools/m68k_english.py listings, audited by tools/qbee_float_from_rom.py",
+  "verify": {
+   "bytes": "223c90009000",
+   "view": "code"
+  }
+ },
+ "0x022DDA": {
+  "comment": "Q-Bee's Float, the state itself -- LANDED_STATE (+0x007) == 0x10, index 8 of the airborne jump table at 0x022A24. THIS IS WHAT MAKES IT A HOVER: it never calls Physics_IntegrateAndGroundTest (0x0273E2), so gravity is SUSPENDED rather than counteracted and Y_VELOCITY / Y_ACCELERATION are frozen for the whole float. Per tick it decrements +0x026 and exits at zero; adds X_VELOCITY (+0x040) to X_POS (+0x010), so the jump's horizontal momentum carries on unchanged; and adds one entry of the wave at 0x022E42, indexed by +0x026 & 0x1F, to Y_POS (+0x014). Still actionable: it calls the attack and proximity-block ladders. Exits early if UP is released -- Walking_HumanRoutine (0x0272D2) tests bit 3 of +0x123 and this beq's on it. Ghidra's auto-generated name was case_8.",
+  "label": "QBee_Float_State",
+  "override": true,
+  "source": "phobos docs/qbee-float-decoded.md; decoded 2026-08-06 from tools/m68k_english.py listings, audited by tools/qbee_float_from_rom.py",
+  "verify": {
+   "bytes": "532e00266756",
+   "view": "code"
+  }
+ },
+ "0x022E36": {
+  "comment": "Q-Bee's Float exit, reached on either termination condition -- the +0x026 countdown reaching zero, or UP released / jumps disabled. Restores LANDED_STATE (+0x007) = 2, the ordinary airborne state, and loads anim 0x1D. She resumes falling from the Y_VELOCITY she had at the apex, so the float is a pause in the arc rather than a new jump.",
+  "label": "QBee_Float_Exit",
+  "source": "phobos docs/qbee-float-decoded.md; decoded 2026-08-06 from tools/m68k_english.py listings, audited by tools/qbee_float_from_rom.py",
+  "verify": {
+   "bytes": "1d7c00020007",
+   "view": "code"
+  }
+ },
+ "0x022E42": {
+  "comment": "32 signed 16.16 longwords added to Y_POS (+0x014) one per float tick, indexed by +0x026 & 0x1F. A symmetric triangle wave of amplitude 0x8000 (half a pixel) that sums to EXACTLY ZERO over its full 32-tick period -- a wing-beat, not lift. It does not cancel over a float shorter than the period, though: only the 32-tick forward float nets zero, while the 24-tick neutral float rises 2.25 px and the 16-tick back float rises 4.00 px, so the SHORTER float gains more height. Ends exactly where case_9 (0x022EC2) begins. Read PC-relative, so it is the CODE view.",
+  "label": "QBee_Float_YOffsetTable",
+  "source": "phobos docs/qbee-float-decoded.md; decoded 2026-08-06 from tools/m68k_english.py listings, audited by tools/qbee_float_from_rom.py",
+  "verify": {
+   "bytes": "0000000000001000",
    "view": "code"
   }
  },
@@ -1338,6 +1494,16 @@
    "view": "code"
   }
  },
+ "0x0267C4": {
+  "comment": "ANAKARIS's neutral-UP handler -- he has no neutral jump, and he, not Q-Bee, is the character who hovers when up is held from the ground. Reached only via 0x0267AA, which sends ROLL_DIRECTION (+0x00A) != 0 elsewhere, so this arm is the up-only one. Unlike the cast's prejump (0x022A38) there is NO ANIM_NEW_FLAG gate: it sets AIR_STATE (+0x038) = 1 immediately, arms +0x151 = 1, the Float-State Timer +0x152 = 0x77 and clears the Float-State Action Counter +0x153, then loads anim 0x34. Ghidra's auto-generated name was case_0.",
+  "label": "Anakaris_Float_Enter",
+  "override": true,
+  "source": "phobos docs/qbee-float-decoded.md; decoded 2026-08-06 from tools/m68k_english.py listings, audited by tools/qbee_float_from_rom.py",
+  "verify": {
+   "bytes": "542e0007422e0121",
+   "view": "code"
+  }
+ },
  "0x026A3A": {
   "comment": "The shared-engine idiom for player +0x23, the animation frame record's byte 3: `tst.b 0x23(a6)` / act / `clr.b 0x23(a6)`. It is a ONE-SHOT per-frame cue -- 603 reads against 204 clears and only ~13 direct writes across the ROM -- loaded with the duration and flags by 0x027EEC and consumed by whoever polls it. Here: advance LANDED_STATE to 2, clear DASH_ATTACK (+0x175), clear the cue. 0x026C5E is the same idiom again. The byte has NO single global meaning: 8 distinct values across hurt animations but 84 across the main table, read by 487 different routines, nearly all per-character move code.",
   "label": "Consume_AnimFrameMark",
@@ -1355,6 +1521,44 @@
   "source": "phobos docs/wakeup-decoded.md #17",
   "verify": {
    "bytes": "202e0048d1ae",
+   "view": "code"
+  }
+ },
+ "0x027446": {
+  "comment": "Q-BEE'S FLOAT, entry test. Returns Z-clear (caller bne's to 0x027466) iff all three hold: CHAR_ID (+0x382) == 0x0C -- a bare equality, so Float is hers alone and no per-character table is involved; Y_VELOCITY (+0x044) < 0 AND Y_VELOCITY - Y_ACCELERATION (+0x04C) >= 0, which is the SINGLE tick the jump crosses its apex; and bit 3 (UP) of INPUT_HELD's low byte (+0x123) set. The two comparisons are deliberately asymmetric -- bpl skips on zero, bmi does not -- so a jump whose velocity lands exactly on zero floats one tick later. Float therefore CANNOT be entered from the ground and can fire at most once per uninterrupted jump arc. Ghidra's name was Hover-Jump, which reads as a move name and does not say it is a one-tick apex predicate.",
+  "label": "QBee_Float_EntryPredicate",
+  "override": true,
+  "source": "phobos docs/qbee-float-decoded.md; decoded 2026-08-06 from tools/m68k_english.py listings, audited by tools/qbee_float_from_rom.py",
+  "verify": {
+   "bytes": "0c2e000c0382",
+   "view": "code"
+  }
+ },
+ "0x027466": {
+  "comment": "Q-Bee's Float, entry action. Sets LANDED_STATE (+0x007) = 0x10, which is index 8 of the airborne jump table at 0x022A24 and dispatches to the state handler 0x022DDA. Picks a variant 0/1/2 from the sign of X_VELOCITY's HIGH word (tst.w +0x040, so a sub-pixel drift reads as zero) against FACING (+0x00B), arms the float countdown +0x026 from the 3-byte table at 0x027498, and loads anim 0x1C. Reached from BOTH 0x022AEA (up held) and 0x022B56 (0x02749C, which is unreachable).",
+  "label": "QBee_Float_Enter",
+  "source": "phobos docs/qbee-float-decoded.md; decoded 2026-08-06 from tools/m68k_english.py listings, audited by tools/qbee_float_from_rom.py",
+  "verify": {
+   "bytes": "1d7c00100007",
+   "view": "code"
+  }
+ },
+ "0x027498": {
+  "comment": "Q-Bee's float length in TICKS, indexed by the variant 0x027466 computes: 0x18 (24) neutral, 0x20 (32) forward, 0x10 (16) back. Copied into +0x026. Read PC-relative, so it is the CODE view. The forward float being the long one matches the community wiki's description of the forward float covering half the screen while neutral and back are short. The fourth byte is not part of the table -- the variant is only ever 0..2.",
+  "label": "QBee_Float_DurationTable",
+  "source": "phobos docs/qbee-float-decoded.md; decoded 2026-08-06 from tools/m68k_english.py listings, audited by tools/qbee_float_from_rom.py",
+  "verify": {
+   "bytes": "182010",
+   "view": "code"
+  }
+ },
+ "0x02749C": {
+  "comment": "NOT A DASH, AND NOT REACHABLE. Byte-for-byte the same apex predicate as 0x027446 -- same CHAR_ID == 0x0C compare, same Y_VELOCITY / Y_ACCELERATION apex test -- and its caller (0x022B52) branches to the same float entry action 0x027466. The only difference is the final gate: tst.b +0x23B instead of the UP bit. Player+0x23B is never SET by anything: its only writes in the program region are two clr.b on landing (0x022A88, 0x022C1E) and the bulk MassClearing reset (0x026F36), and its only read is the gate here. The 0x02BE3C 'move.b #1,0x23b(a6)' a byte scan finds is a DIFFERENT field -- A6 is SYSTEM_BASE there (it is writing camera edges), so it targets 0xFF823B, not player+0x23B. Scan validated against a control: the same method finds the known single setter of PURSUIT_EXEMPT at 0x02922E. So this arm of Float is dead code in this revision. Ghidra's name was Homing_AirDash2, which describes Q-Bee's signature airdash and is neither what this routine does nor reachable; her airdash is gated at 0x022B0A instead. [OPEN] a write through a pointer register is not ruled out by a displacement scan.",
+  "label": "QBee_Float_EntryPredicate_Alt_UNREACHABLE",
+  "override": true,
+  "source": "phobos docs/qbee-float-decoded.md; decoded 2026-08-06 from tools/m68k_english.py listings, audited by tools/qbee_float_from_rom.py",
+  "verify": {
+   "bytes": "0c2e000c0382",
    "view": "code"
   }
  },
@@ -1486,6 +1690,16 @@
    "view": "code"
   }
  },
+ "0x027E86": {
+  "comment": "Loads the two cancel-window timers before falling through into LoadAttackAnimation (0x027EB8), which is what makes taking THIS entry point the classification 'cancelable'. a0 = 0x0BE89A + CHAR_ID*30 (lsl #5 minus *2 at 0x027E92-0x027E96), byte [anim_id] -> +0x167; the same shape from 0x0BEC5A -> +0x168. CORRECTION WORTH CARRYING: 0x0BE89A is labelled chain_cancel_timers, but +0x167 has exactly ONE reader in the image -- 0x02915A inside canPlayerDoSpecialMove -- and the chain routine at 0x028E6E never reads it. It is the SPECIAL-cancel window. The chain's own window is +0x169 (CHAIN_TIMER), loaded nowhere near here. [ROM]",
+  "label": "LoadCancelableAttackAnimation",
+  "override": true,
+  "source": "phobos docs/chain-and-renda-decoded.md; tools/chain_tables_from_rom.py; ROM read 2026-08-06",
+  "verify": {
+   "bytes": "024000ff7200122e0382",
+   "view": "code"
+  }
+ },
  "0x027EEC": {
   "comment": "`move.l (a0), 0x20(a6)` -- ONE instruction copies the current animation frame record's first long into player +0x20..+0x23. So +0x20 ANIM_TIMER (this frame's duration), +0x21 ANIM_NEW_FLAG (its flags: 0x40 loop, 0x80 stop), +0x22 and +0x23 are all the SAME four bytes of frame data, refreshed whenever the cursor advances. That is why +0x23 changes exactly on frame boundaries -- confirmed by a live write-hook: a single writer, 31 firings, every one on a frame change.",
   "label": "Animate_Frame_LoadRecord",
@@ -1563,6 +1777,91 @@
   "verify": {
    "bytes": "090909020909",
    "view": "data"
+  }
+ },
+ "0x028E5E": {
+  "comment": "bsr Renda_Check (0x028FB0); a nonzero return branches to 0x028ED4 and STARTS THE MOVE AGAIN, skipping the entire chain path below -- which is why a renda re-cancel never sets CHAIN_FLAG (+0x119) and therefore never costs the player a special cancel. This ordering is the discriminator between the two mechanics: renda is decided HERE, before the +0x39 (ATTACK_CONNECTED) gate two instructions down, so renda works on a whiff and a chain does not.",
+  "label": "AttackInput_TryRenda_Then_Chain",
+  "override": true,
+  "source": "phobos docs/chain-and-renda-decoded.md; tools/chain_tables_from_rom.py; ROM read 2026-08-06",
+  "verify": {
+   "bytes": "61000150660000704a2e0039",
+   "view": "code"
+  }
+ },
+ "0x028E6E": {
+  "comment": "THE CHAIN COMBO (magic series), start to finish, and it is one routine with no CHAR_ID read anywhere -- the series is GLOBAL (verified: zero occurrences of the offset word 0x0382 in 0x028E42-0x029000). Gates in order: +0x1B2 (CHAINS_DISABLED) must be zero; d0 = BUTTON_LATCH (+0x12E), ORed with INPUT_PRESSED (+0x126) when CHAIN_TIMER (+0x169) is still running; mask 0x7700; 0x028F78 requires EXACTLY ONE button (the published 'pressing two buttons drops the chain'); 0x028F36 returns the successor mask for the move already running; AND them. Ghidra's name was ?_ChainsORCancelsCheck, which reads as an open question -- it is not one.",
+  "label": "ChainCancel_Decide",
+  "override": true,
+  "source": "phobos docs/chain-and-renda-decoded.md; tools/chain_tables_from_rom.py; ROM read 2026-08-06",
+  "verify": {
+   "bytes": "4a2e01b2660000c0302e012e",
+   "view": "code"
+  }
+ },
+ "0x028E9E": {
+  "comment": "Five 10-byte steps decoding the surviving button bit into INCOMING_MOVE_STRENGTH (+0x102, d2) and NORMAL_GROUP_IS_KICK (+0x101, d3): bit 12 LK -> 0/2, bit 9 MP -> 2/0, bit 13 MK -> 2/2, bit 10 HP -> 4/0, bit 14 HK -> 4/2. Bit 8 (LP) is ABSENT and no successor mask contains it: LP can start a chain and can never end one. Re-derived mechanically by tools/chain_tables_from_rom.py.",
+  "label": "ChainCancel_PriorityLadder",
+  "source": "phobos docs/chain-and-renda-decoded.md; tools/chain_tables_from_rom.py; ROM read 2026-08-06",
+  "verify": {
+   "bytes": "740076020800000c6628",
+   "view": "code"
+  }
+ },
+ "0x028ED0": {
+  "comment": "st.b CHAIN_FLAG (+0x119) -- the chain's tail. Reached ONLY from the chain ladder; the renda branch jumps past it to 0x028ED4. canPlayerDoSpecialMove (0x0290D4) and Reversal-Super_Check (0x02925C) both refuse while this is set, which is the ROM behind 'performing a chain locks you out of special move cancels'.",
+  "label": "ChainCancel_SetFlag",
+  "source": "phobos docs/chain-and-renda-decoded.md; tools/chain_tables_from_rom.py; ROM read 2026-08-06",
+  "verify": {
+   "bytes": "50ee0119",
+   "view": "code"
+  }
+ },
+ "0x028F36": {
+  "comment": "THE MAGIC SERIES, and it is six 16-bit numbers. Switches on INCOMING_MOVE_STRENGTH (0/2/4) through the 3-entry table at 0x028F44, then folds in one extra button when NORMAL_GROUP_IS_KICK is zero (a punch): LP->0x7600, LK->0x6600, MP->0x6400, MK->0x4400, HP->0x4000, HK->0x0000. Read as an order that is exactly LP < LK < MP < MK < HP < HK with skipping allowed. Extracted with --check by tools/chain_tables_from_rom.py.",
+  "label": "ChainCancel_SuccessorMask",
+  "source": "phobos docs/chain-and-renda-decoded.md; tools/chain_tables_from_rom.py; ROM read 2026-08-06",
+  "verify": {
+   "bytes": "7400142e0102343b20064efb2002",
+   "view": "code"
+  }
+ },
+ "0x028F78": {
+  "comment": "Counts set bits among LP/MP/HP/LK/MK/HK in d0 and ends cmpi.w #1,d1, so Z is set iff EXACTLY ONE button is down. The caller at 0x028E8C drops the chain on anything else. This is the ROM behind the published rule that pressing multiple buttons during the chain window causes the chain to drop.",
+  "label": "ChainCancel_ExactlyOneButton",
+  "source": "phobos docs/chain-and-renda-decoded.md; tools/chain_tables_from_rom.py; ROM read 2026-08-06",
+  "verify": {
+   "bytes": "7200080000086702",
+   "view": "code"
+  }
+ },
+ "0x028FB0": {
+  "comment": "RENDA, and it is NOT the chain combo. Gates: AIR_STATE (+0x38) must be 0 (renda is ground-only); +0x111 must equal +0x110; ANIM_NEW_FLAG (+0x21) BIT 0 must be set; some button must be pressed. Then the payoff: it computes the button to look for FROM THE MOVE ALREADY RUNNING -- (INCOMING_MOVE_STRENGTH >> 1) + 8, plus 4 when NORMAL_GROUP_IS_KICK -- so LP looks for LP and MK for MK. Renda re-cancels a normal into ITSELF; it never changes button. The bit-0 gate is per-ANIMATION-FRAME data (+0x21 is refreshed from the frame record at 0x027EEC), which is what the wiki means by 'each light normal has a hard-coded renda window, and not every light normal has one'. Ghidra had only the bare name Renda_Check.",
+  "label": "Renda_Decide",
+  "override": true,
+  "source": "phobos docs/chain-and-renda-decoded.md; tools/chain_tables_from_rom.py; ROM read 2026-08-06",
+  "verify": {
+   "bytes": "4a2e003866000036102e0111",
+   "view": "code"
+  }
+ },
+ "0x028FF0": {
+  "comment": "st.b RENDA_FLAG (+0x11A), then reload d2/d3 from the player's OWN INCOMING_MOVE_STRENGTH (+0x102) and NORMAL_GROUP_IS_KICK (+0x101) -- unchanged, i.e. start the same move again -- and return 1. Ghidra's name was set_flags_return_true. Note what it does NOT do: it never touches CHAIN_FLAG (+0x119), so a renda keeps the special cancel a chain would have cost.",
+  "label": "Renda_SetFlag_ReturnSameMove",
+  "override": true,
+  "source": "phobos docs/chain-and-renda-decoded.md; tools/chain_tables_from_rom.py; ROM read 2026-08-06",
+  "verify": {
+   "bytes": "50ee011a142e0102162e0101",
+   "view": "code"
+  }
+ },
+ "0x0290D4": {
+  "comment": "tst.b CHAIN_FLAG (+0x119) inside canPlayerDoSpecialMove (0x0290C4); nonzero branches to return_false (0x029170). THIS IS THE LOCKOUT ITSELF -- the ROM behind 'performing a chain locks you out of special move cancels'. The sibling test in Reversal-Super_Check is 0x02925C. Neither routine reads RENDA_FLAG (+0x11A), which is why a renda re-cancel KEEPS your special cancel where a chain loses it. Verified by an exhaustive a6-displacement scan of 0x000000-0x080000: +0x11A has 15 references and none is here. Ghidra had the bare comment 'Chain Flag' and no label.",
+  "label": "CanDoSpecial_ChainLockout",
+  "source": "phobos docs/chain-and-renda-decoded.md; tools/chain_tables_from_rom.py; ROM read 2026-08-06",
+  "verify": {
+   "bytes": "4a2e011966000096",
+   "view": "code"
   }
  },
  "0x02922E": {
@@ -1776,6 +2075,47 @@
    "bytes": "0002df040002",
    "view": "data"
   }
+ },
+ "0x0BE89A": {
+  "comment": "RENAMED FROM chain_cancel_timers, which sends anyone asking 'how long is the chain window' to the wrong byte. Read at 0x027EA2 as base + CHAR_ID*30, byte [anim_id] -> Player.CANCEL_TIMER (+0x167). That byte has exactly FIVE references in the image and exactly ONE reader: 0x02915A, inside canPlayerDoSpecialMove. The chain routine (0x028E6E) never touches it; the chain's own window is CHAIN_TIMER (+0x169), loaded nowhere near here. Companion table 0x0BEC5A -> +0x168 is EX cancels (read 0x0292EA). [OPEN] the index domain: the per-character stride is 30 but animation ids reach at least 0x54, so character slices OVERLAP -- do not publish a per-character row until the 82 call sites of 0x027E86 are enumerated. DATA view. Inspect with tools/chain_tables_from_rom.py --cancel-timers.",
+  "label": "special_cancel_timers",
+  "override": true,
+  "source": "phobos docs/chain-and-renda-decoded.md; tools/chain_tables_from_rom.py; ROM read 2026-08-06",
+  "verify": {
+   "bytes": "0a0a0a0a03030a0a",
+   "view": "data"
+  }
+ },
+ "0xFF803A": {
+  "comment": "TWO CLAIMANTS, both recorded rather than one picked. (1) [ROM] the work-RAM shadow of CPS2 register 0x400004, the LAYER-vs-SPRITE PRIORITY word: 0x0012C8 pushes it every frame, and ~190 stage-setup sites write it in the instruction right after the layer-control shadow, as 0x2461 / 0x4261 / 0x4621 / 0x2641 / 0x6241. Those are priority nibbles. (2) [ANNOTATION] the Mizuumi RAM map's 'Standing Height mirror - used for air-throw elevation checks', which is the name this entry replaces. A height cannot be what 0x0012C8 sends to a video register, so either the wiki name is wrong or the word is reused across phases. Do not write it from gameplay code on the strength of either name.",
+  "label": "layer_vs_sprite_priority",
+  "override": true,
+  "source": "phobos docs/video-layers-decoded.md + docs/dasm/video-commit.asm (discriminated abs.l scan of the true image, 74 sites)"
+ },
+ "0xFF803C": {
+  "comment": "[ROM] shadow of CPS2 register 0x400008, the GLOBAL SPRITE X OFFSET (0x40 at init), pushed every frame by 0x0012D0. CORRECTS A PUBLISHED NAME: the Mizuumi map's 'HUD Location' at 0xFF803D is the LOW BYTE of this word. It does move the HUD -- the HUD is drawn as sprites -- but it moves EVERY sprite, fighters included.",
+  "label": "global_sprite_x_offset",
+  "source": "phobos docs/video-layers-decoded.md + docs/dasm/video-commit.asm (discriminated abs.l scan of the true image, 74 sites)"
+ },
+ "0xFF803E": {
+  "comment": "[ROM] shadow of CPS2 register 0x40000A, the GLOBAL SPRITE Y OFFSET (0x10 at init), pushed every frame by 0x0012D8. The Mizuumi map's 'HUD Origin' at 0xFF803F is the LOW BYTE of this word; see +0x03C.",
+  "label": "global_sprite_y_offset",
+  "source": "phobos docs/video-layers-decoded.md + docs/dasm/video-commit.asm (discriminated abs.l scan of the true image, 74 sites)"
+ },
+ "0xFF8040": {
+  "comment": "[ROM] head of the STAGED video block 0xFF8040..0xFF8056 -- the hardware-form copy the per-frame commit (0x001288, 0x00161A) actually sends to CPS-A, one frame behind the game's logical values at 0xFF8018..0xFF802E. Layout: +0x40/42/44/46/48 scroll1/2/3/other/palette base, +0x4A..+0x56 scroll1 X, scroll1 Y, scroll2 X, scroll2 Y, scroll3 X, scroll3 Y, rowscroll. A SCREENSHOT SHOWS THESE, not the logical ones.",
+  "label": "staged_scroll1_base",
+  "source": "phobos docs/video-layers-decoded.md + docs/dasm/video-commit.asm (discriminated abs.l scan of the true image, 74 sites)"
+ },
+ "0xFF8154": {
+  "comment": "[ROM] the monitor-Y-flip variant of SCROLL2_Y. 0x001384 computes 0x300 - this and sends it to CPS-A 0x12, where the other arm of the same routine uses 0xFF8028. Pairs with 0xFF8156; see that entry.",
+  "label": "scroll2_y_flip_copy",
+  "source": "phobos docs/video-layers-decoded.md + docs/dasm/video-commit.asm (discriminated abs.l scan of the true image, 74 sites)"
+ },
+ "0xFF8156": {
+  "comment": "[ROM] the monitor-Y-flip variant of LAYER_CONTROL (0xFF8032). Written beside it at init (0x000C82) and read by the commit sites 0x001378 / 0x0016BA, which push it to CPS-B 0x66 instead of 0xFF8032 depending on TestMenu.Y_FLIP (0xFF8096). docs/dasm/video-init.asm recorded it as 'second copy, [OPEN] which consumer'; this is the consumer. Its scroll partner is 0xFF8154 (SCROLL2 Y). [OPEN] which of the two words is live in a match -- 0x001372 and 0x00161A branch on the flip with opposite polarity, so anything OVERRIDING layer control should write both.",
+  "label": "layer_control_flip_copy",
+  "source": "phobos docs/video-layers-decoded.md + docs/dasm/video-commit.asm (discriminated abs.l scan of the true image, 74 sites)"
  },
  "_README": [
   "Names WE established, merged into the Ghidra annotation export so the",

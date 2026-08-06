@@ -48,6 +48,7 @@ local specs = {
   "round_timer_spec",
   "move_conditions_spec",
   "move_eligibility_spec",
+  "chain_renda_spec",
   "breakpoints_spec",
   "harness_spec",
   "timeline_spec",
@@ -81,12 +82,15 @@ local specs = {
   "moves_state_spec",
   "sprite_map_spec",
   "sprite_explorer_spec",
+  "video_registers_spec",
+  "video_readout_spec",
   "anim_observations_spec",
   "anim_tagger_spec",
   "evidence_spec",
   "figure_spec",
   "rom_anim_spec",
   "prejump_spec",
+  "qbee_float_spec",
 }
 
 for _, s in ipairs(specs) do
