@@ -22,8 +22,58 @@
   also steps the machine WITHOUT a rollout and asserts the hash DOES change. A
   check that cannot fail is worse than no check.
 
-    lemalta test --lua scripts/probes/engine/verify_rollout.lua \
+    lemalta test --alongside --lua scripts/probes/engine/verify_rollout.lua \
       --log verify_rollout.log --marker ROLLOUT_DONE --timeout 150
+
+  Log lands at scripts/probes/engine/verify_rollout.log.
+
+  EXPECT: `SUMMARY: 13 passed, 0 failed`. Committed run:
+  scripts/verify_rollout.log, 2026-08-01 (the pre-move location; a fresh run
+  writes beside this file), and the same figures are cited in
+  docs/handoff-scenario-pipeline.md §9. `[MEASURED]`
+
+      # spec.max_steps() = 200
+      # tick counter over the rollout: 87 -> 146, 59 single-step advances
+      # hash before 932438073 -> after 932438073  (restored=true)
+      # NEGATIVE CONTROL: 10 real frames moved the hash
+      #   932438073 -> 2478830057
+      # baseline vs mashing LP: 59 of 60 steps differ in P1's animation
+      #   baseline distinct animation pointers: 10
+      #   mashing  distinct animation pointers: 3
+      SUMMARY: 13 passed, 0 failed
+
+  The hashes themselves are anchor-specific and will differ on any other
+  savestate or emulator build; what must hold is the SHAPE -- before ==
+  after, and the control's two values differing.
+
+  Mashing producing FEWER distinct animation pointers (3 against 10) is the
+  expected direction, not a regression: LP pins Demitri into a short attack
+  loop while the idle baseline cycles a longer one.
+
+  THE NON-VACUITY CHECK is #5, "staged input changes the future": 0
+  differing steps would mean `inputs` is silently ignored, and every
+  counterfactual built on this tool would then agree with its baseline --
+  reading as a finding about the game rather than as a broken tool.
+
+  DENOMINATOR: rollout STEPS, one machine step each, and that is asserted
+  rather than assumed -- the game's own LOGICAL_FRAME_COUNTER must advance
+  by exactly 1 across 59 of the 59 transitions. Nothing here is sampled on
+  the frameskip stream, so the one-to-two-ticks-per-frame ambiguity does not
+  apply to any number in this file.
+
+  FAIL LOOKS LIKE:
+    * "0 single-step advances". The rollout returned rows without stepping
+      the machine, so every row is the present dressed as the future. Failure
+      mode 1: looks like "the future is boring".
+    * "0 of 60 steps differ in P1's animation". Failure mode 3: `inputs` is a
+      no-op.
+    * the NEGATIVE CONTROL failing -- "10 real frames moved the hash
+      932438073 -> 932438073". READ THIS ONE FIRST ON A GREEN RUN. If the
+      hash cannot distinguish states, all four `restored` passes above it are
+      tautologies and the other 12 checks mean nothing.
+    * `restored=false` on any of the four rollouts. Failure mode 2, and the
+      worst of them: every later measurement in whatever run used the tool
+      was taken on a machine that quietly moved.
 ]]
 local Dev = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

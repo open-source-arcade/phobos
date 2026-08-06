@@ -6,6 +6,39 @@
   without live confirmation -- and the follow-up hook on 0x2FCD6 never
   fired once, which means either 0x2FCC6 is never reached, or code flow
   never even gets to 0x026144 the way assumed. Checking the foundation.
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/engine/investigate_status1_dispatch_live.lua \
+      --log investigate_status1_dispatch_live.log \
+      --marker STATUS1_DISPATCH_LIVE_DONE --timeout 300
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/engine/investigate_status1_dispatch_live.log.
+
+  EXPECT: the two checks are "impact observed" and "at least one dispatch site
+  fired" -- and the SECOND ONE IS EXPECTED TO FAIL, which makes this probe
+  unusual and makes a naive "SUMMARY: 2 passed" the suspicious result.
+
+  docs/game-loop.md, `[MEASURED]` via investigate_block_entry_singlestep.lua:
+  the Status1 dispatch chain at 0x026144 does NOT fire when
+  BLOCKING_OR_HIT_FLAG becomes 2 -- 217 exec-hook events over the capture
+  window, zero of them 0x026144. The flag is set from collision/hit-application
+  code instead, and the dispatch chain only READS it afterwards.
+
+  So: "impact observed" passing and the dispatch check FAILING with 0 events
+  is the result consistent with the current RE. If a run reports firings at
+  0x026144, that contradicts docs/game-loop.md and is the finding -- confirm
+  the hook is filtered to the right player before writing it up, because an
+  unfiltered hook counts P2's and every object's traffic too.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

@@ -20,9 +20,73 @@
   CSS_SAVESTATE_CHARS="Morrigan, Q-Bee" restricts the sweep (comma list,
   same forgiving name matching as CSS_MATCHUP). Default: all 15.
 
+  CSS_SAVESTATE_CHARS format, exactly: a comma-separated list of names,
+  matched after lowercasing and stripping every non-alphanumeric character, so
+  "qbee", "Q-Bee" and "q bee" all hit the same fighter and spaces around the
+  commas are free. Unset means all 15. A name that matches nothing is dropped
+  SILENTLY; only an empty result is reported, as the "CSS_SAVESTATE_CHARS
+  matched at least one character" failure. Random Select (0x0B) is excluded by
+  the roster loop, and the hidden characters are outside it by construction --
+  the loop bound is 0x0F, while Dark Gallon is 0x12 and Oboro is 0x18
+  (game_memory.character_names), so neither can ever enter a sweep.
+
   RUN:
-    lemalta test --lua /home/nbee/dev/anita/phobos/scripts/probes/css/css_make_savestate.lua \
+    lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/css/css_make_savestate.lua \
       --log css_make_savestate.log --marker CSS_SAVE_DONE --timeout 400
+
+    # one character, for a quick smoke test of the driver
+    CSS_SAVESTATE_CHARS="Q-Bee" lemalta test --alongside \
+      --lua /home/nbee/dev/anita/phobos/scripts/probes/css/css_make_savestate.lua \
+      --log css_make_savestate.log --marker CSS_SAVE_DONE --timeout 400
+
+  Log lands at scripts/probes/css/css_make_savestate.log, the stream beside it
+  as css_make_savestate.ndjson.
+
+  READ THIS BEFORE RUNNING IT -- THE OUTPUT PATHS ARE STALE. [OPEN, found
+  2026-08-06 by inspection, not by a run] The comment above says cwd is
+  dev-scripts/, and it was, when this probe lived there. It now lives at
+  scripts/probes/css/, three levels deeper, and scripts/dev/harness.lua's
+  own cwd note (search it for "AND THERE IS A THIRD VARIABLE") records both
+  candidate cwds: the SCRIPT'S OWN directory at load time, and the CHECKOUT
+  ROOT from inside a callback. `Library.open{ dir = "." }` resolves against
+  neither of those to dev-scripts/, and there is no savestate-library.json or
+  savestates/ at the checkout root or at scripts/probes/css/. So a run today
+  will not write into the catalogued library at dev-scripts/; it will try to
+  create a second one somewhere else, or fail on the save. This is the same
+  shape as the depth bug harness.lua fixed for savestate LOADS -- Library.open
+  never got the same treatment. Fixing it means a depth-resolved dir, not a
+  new literal.
+
+  EXPECT once the path above is sorted: SUMMARY: 45 passed, 0 failed -- and
+  the count is load-bearing, because it is exactly THREE checks per character
+  (P1 is X / saved savestates/vsavj_p1_x.fs / catalogued in the manifest)
+  times 15. Any other total means a round was skipped or aborted, so read the
+  number, not the word "passed". Characters run in char_id order with Random
+  Select missing from the middle: 0x00..0x0A, then 0x0C..0x0F.
+
+  [MEASURED] dev-scripts/css_make_savestate.log, 2026-07-27: SUMMARY: 45
+  passed, 0 failed, all 15 characters, 15 records emitted to
+  dev-scripts/css_make_savestate.ndjson. That log predates the move and is
+  gitignored, so it may not be on your disk. From the ndjson, a round costs
+  roughly 560-590 emulator frames end to end (Bulleta saved at f573, Jedah at
+  f8635), so a full sweep is about 8,600 frames -- budget the timeout for the
+  whole queue, not for one character.
+
+  THE NON-VACUITY CHECK IS "%s: P1 is %s", and it gates the save: nothing is
+  written unless the fighter that actually loaded matches the name the file is
+  about to carry. That ordering is the point -- a savestate named for the
+  wrong fighter is worse than a missing one, because everything downstream
+  trusts the name (docs/harness.md, "Every savestate is P1 = the character,
+  P2 = Morrigan").
+
+  FAIL LOOKS LIKE: "X: P1 is Y" -- the driver reached a match with the wrong
+  fighter, and note that NO file is written for that round, so a partial
+  library plus a passing-looking SUMMARY is impossible by construction; "X:
+  driver accepted the request" failing, which means the driver was still busy
+  from the previous round; "X: driver finished within a minute", which aborts
+  the WHOLE sweep on purpose rather than letting fourteen more rounds time out
+  one by one; or a SUMMARY that is a multiple of 3 but smaller than 45, which
+  means CSS_SAVESTATE_CHARS was set and you are looking at a partial sweep.
 ]]
 
 local MemoryMap  = require 'scripts.state.memory-map'

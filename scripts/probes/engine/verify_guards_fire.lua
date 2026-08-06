@@ -30,8 +30,24 @@
   an unreadable message costs the next session an afternoon.
 
   Run:
-    lemalta test vsavj --lua scripts/probes/engine/verify_guards_fire.lua \
-      --log scripts/verify_guards_fire.log --marker GUARDS_FIRE_DONE
+    lemalta test vsavj --alongside --lua scripts/probes/engine/verify_guards_fire.lua \
+      --log verify_guards_fire.log --marker GUARDS_FIRE_DONE --timeout 180
+
+  `--log` IS A BARE FILENAME ON PURPOSE -- lemalta resolves it beside this
+  script, which is where FBNeo's chdir() puts it. This header used to say
+  `--log scripts/verify_guards_fire.log`; the poller then watched a path
+  nothing writes and would have reported a hang on a completed run. That is the
+  verify_macro_playback defect, which cost six days.
+
+  Log lands at scripts/probes/engine/verify_guards_fire.log.
+
+  EXPECT: SUMMARY: 4 passed, 0 failed -- one per numbered case above, and the
+  assertions are on the MESSAGE, so a guard that fires for the wrong reason
+  fails here. Any case reporting passed with 0 failures BUT fewer than 4 checks
+  means a guard did not fire at all, which is the state this probe exists to
+  distinguish from health. `[OPEN]` -- no committed log sits beside this probe,
+  so the 4/0 above is structural (four cases, each asserting once), not a
+  measurement.
 ]]
 
 local Dev        = require 'scripts.dev.harness'

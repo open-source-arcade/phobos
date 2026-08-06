@@ -12,6 +12,42 @@
   out once in investigate_blockstun_actionable.lua for the light-punch case;
   re-verifying it per strength would triple the run length for a check
   that's about jump animation, not about the hit).
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/blockstun/investigate_blockstun_recovery_sweep.lua \
+      --log investigate_blockstun_recovery_sweep.log \
+      --marker BLOCKSTUN_SWEEP_DONE --timeout 400
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/blockstun/investigate_blockstun_recovery_sweep.log.
+
+  EXPECT: SUMMARY: 2 passed, 0 failed -- "every strength rep completed (no
+  timeouts)" and "all strengths were attempted" (#results == 3, lp/mp/hp). The
+  savestate is reloaded between reps so each starts from the same distance; a
+  rep that times out is usually the attack thrown from out of range, and shows
+  up as a perfectly clean recording of nothing connecting.
+
+  ITS HEADLINE RESULT IS RETRACTED, AND THAT IS THE MOST IMPORTANT THING TO
+  KNOW BEFORE RE-RUNNING. docs/game-loop.md carries a `[RETRACTED 2026-08-04]`
+  banner over this sweep's 20/30/38-tick table: those numbers are DOUBLED (the
+  same logic-tick vs frame-clock artifact that corrected the block-stun
+  durations to 8/13/16) and the "recovery gap" they describe does not exist.
+  docs/hit-interactions-handoff.md repeats the warning: the probe is still a
+  working real-hit sweep rig, but must not be used to extend that table across
+  characters, which would generalise an artefact.
+
+  So a re-run reproducing ~20/30/38 is NOT a pass -- it is this probe
+  reproducing its known measurement error. Sample on the TICK clock
+  (docs/harness.md 3-4) before any duration from here is believed.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

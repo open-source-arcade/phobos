@@ -22,8 +22,52 @@
   whether a hit COINCIDES with a special actually coming out.
 
   RUN:
-    lemalta test --lua /home/nbee/dev/anita/phobos/scripts/probes/engine/bp_variant.lua \
+    lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/engine/bp_variant.lua \
       --log bp_variant.log --marker BP_VARIANT_DONE --timeout 200
+
+  Log lands at scripts/probes/engine/bp_variant.log.
+
+  EXPECT, four checks at most, and the last two only run if the earlier ones
+  cleared:
+
+    1. both catalogue entries exist
+    2. ground and air are distinct addresses (early return if either is nil,
+       so the SUMMARY stops at 2 there)
+    3. NON-VACUITY -- watch.entries > 0, "a special actually came out". This
+       is the check the whole file turns on. The _Attempt addresses are the
+       input CHECK, which runs every frame regardless (~2.55 hits/frame with
+       nothing pressed), so a run whose qcf+P never produced a move still
+       reports large, stable, entirely meaningless hit counts. 0 entries
+       means every number below it is noise.
+    4. only if (3) passed -- coincident ground ~= air, i.e. indexed per
+       VARIANT. EQUAL coincidence counts is the per-MOVE answer: a real
+       result, reported as a FAIL. Read the verdict off the
+       "# coincident ground=N air=M" line, not off pass/fail.
+
+  AS COMMITTED, THE COMMAND ABOVE ABORTS AT FRAME 0 ON THE DEFAULT RIG, and
+  the committed log says so -- dev-scripts/bp_variant.log, 2026-07-26 (the
+  pre-move location; a fresh run writes beside this file now):
+
+      # PRECONDITIONS FAILED:
+      #   - P1 is Demitri, expected MO
+      SUMMARY: 0 passed, 1 failed
+      BP_VARIANT_DONE
+
+  That is the precondition working, not a flake, and the command cannot fix
+  it: this file declares no `savestate =`, and nothing else here puts
+  Morrigan on P1. Either add
+  `savestate = "../dev-scripts/savestates/vsavj_p1_morrigan.fs"` to Dev.begin
+  (it exists) or bring the rig up on Morrigan first. Until then the header's
+  question has never actually been asked. `[MEASURED 2026-07-26]` + `[OPEN]`
+
+  FAIL LOOKS LIKE: `SUMMARY: 2 passed, 1 failed` with the rig genuinely on
+  Morrigan and "# input phase:" reporting 0 entries -- the addresses
+  resolved and the driven qcf+P still produced no special, so nothing was
+  measured. Also wrong, and quieter: "# coincident ground=0 air=0", which
+  fails check 4 for the reason that looks most like the per-MOVE answer --
+  no coincidence was ever recorded at all, so the two are equal by absence
+  rather than by indexing. Compare the coincident line against the hits line
+  before believing either verdict.
 ]]
 
 local Dev = require 'scripts.dev.harness'

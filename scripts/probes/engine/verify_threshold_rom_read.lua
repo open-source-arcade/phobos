@@ -20,8 +20,48 @@
   and the first two of those are independently published on the community
   wiki (5MP flips at 32, 5HP at 36), so this is not circular.
 
-      lemalta test --lua scripts/probes/engine/verify_threshold_rom_read.lua \
+      lemalta test --alongside --lua scripts/probes/engine/verify_threshold_rom_read.lua \
         --log verify_threshold_rom_read.log --marker THRESH_ROM_DONE --timeout 120
+
+  Log lands at scripts/probes/engine/verify_threshold_rom_read.log.
+
+  EXPECT A FAIL. THAT IS THE SETTLED ANSWER, NOT A BROKEN RUN. One check,
+  aggregating all three cases, and it has been red since it was written.
+  Committed run: scripts/verify_threshold_rom_read.log, 2026-07-30 (the
+  pre-move location; a fresh run writes beside this file). `[MEASURED]`
+
+      # 0x02FB40  Demitri punches (LP/MP/HP) got 23475/44916/384
+      #                                      want 28/32/36     MISMATCH
+      # 0x02FBBE  Demitri kicks (LK/MK/HK)   got 20458/59918/47954
+      #                                      want 40/52/60     MISMATCH
+      # 0x048624  Q-Bee punches              got 63220/16633/26314
+      #                                      want 36/36/32     MISMATCH
+      SUMMARY: 0 passed, 1 failed
+
+  followed by the "must NOT read thresholds live" advice block. The
+  consequence is recorded in docs/move-record-notes.md: memory.read* below
+  0x100000 does not return the data view, so scripts/state/move-data.lua's
+  generated curves stay the right answer on the Lua side and the panel reads
+  from them rather than from ROM.
+
+  NON-VACUITY is structural rather than a separate check, and it works: the
+  got/want columns are printed for every case, so a read that never happened
+  shows as `got -1/-1/-1` rather than as silence. -1 is the pcall-failure
+  sentinel and means something different from a wrong number -- unreachable
+  address, not wrong image. Do not read the two as the same failure.
+
+  Nothing here is timed and nothing is sampled on the frameskip clock; there
+  is no savestate and no tick denominator to get wrong.
+
+  FAIL LOOKS LIKE -- meaning, a result to DISBELIEVE rather than celebrate:
+  `SUMMARY: 1 passed, 0 failed` with three MATCH lines. That would mean the
+  Lua binding's view below 0x100000 changed under this repo. It is possible
+  (it has changed from fbneo-rr mid-session before), but confirm against
+  `python3 tools/box_tables_from_rom.py --inventory` before retiring
+  move-data.lua's generated table on the strength of it. Also distinct, and
+  not the same finding: `got -1/-1/-1` on all three, which is unreachability
+  rather than the wrong view. `[OPEN]` exactly which view is returned --
+  docs/game-loop.md §0 and docs/move-record-notes.md label it differently.
 ]]
 
 local Dev = require 'scripts.dev.harness'

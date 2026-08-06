@@ -15,6 +15,40 @@
   or onstep callback." So: the write-breakpoint's callback registers
   cpu.onstep and kicks off the first step; onstep's own callback logs PC
   and calls stepinto() again, for a fixed instruction budget.
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/blockstun/investigate_block_entry_singlestep.lua \
+      --log investigate_block_entry_singlestep.log \
+      --marker BLOCK_ENTRY_SINGLESTEP_DONE --timeout 300
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/blockstun/investigate_block_entry_singlestep.log.
+
+  EXPECT: SUMMARY: 1 passed, 0 failed -- "captured the full step budget", i.e.
+  the trace reached all 400 instructions of STEP_BUDGET. Anything short means
+  cpu.stepinto stopped feeding and the tail of the trace is missing rather than
+  absent; anything at 0 means the write-breakpoint never armed and the run is
+  reporting on nothing. The early-exit branch fires "single-step trace
+  captured" as a FAILURE on purpose when the scenario times out before the flag
+  ever reaches 2.
+
+  THE INTERESTING OUTPUT IS THE PC LIST, not the SUMMARY. What this probe
+  already produced, `[MEASURED]` and written up in docs/game-loop.md ("The real
+  hit/block-registration site, and why it's not 0x026144"): the flag is set
+  from collision/hit-application code, NOT from the Status1-dispatch chain --
+  0x026144 fired ZERO times across 217 exec-hook events in the same window, and
+  the trace runs back through 0x014E8A (Get_Next_RNG) and 0x017F6A (collision
+  step 12). A re-run that shows 0x026144 in the stream contradicts that, and
+  the doc is what would need correcting.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

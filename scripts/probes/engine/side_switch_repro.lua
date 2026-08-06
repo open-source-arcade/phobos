@@ -23,8 +23,66 @@
   (registerafter returns the previous callback) rather than clobbering.
 
   RUN:
-    lemalta test --lua /home/nbee/dev/anita/phobos/scripts/probes/engine/side_switch_repro.lua \
+    lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/engine/side_switch_repro.lua \
       --log side_switch_repro.log --marker SIDE_SWITCH_DONE --timeout 300 --follow side
+
+  Output: scripts/probes/engine/side_switch_repro.log, and side.state /
+  side.switch / lua.heap records in side_switch_repro.ndjson beside it.
+
+  EXPECT, AND THIS IS THE UNUSUAL PART: A CRASH, NOT A SUMMARY. This probe
+  has never been observed to finish. The committed log --
+  dev-scripts/side_switch_repro.log, 2026-07-27 (the pre-move location) --
+  ends mid-run, with no SUMMARY and no marker:
+
+      # streams: side_switch_repro.ndjson (run side_switch_repro-20260727-002217)
+      # loading the production training stack
+
+  and side_switch_repro.ndjson is 0 bytes. Not one probe line after the
+  require. Commit f7acf8c records why in its own message: loading the full
+  stack on the headless rig killed the emulator with an access violation in
+  d3d9.dll (user-captured report 23:48:41, build 22:47:58). The file was kept
+  deliberately -- it is the best repro candidate for that C++ crash. Handoff
+  note: ~/dev/anita/d3d9-crash-note.md. `[MEASURED 2026-07-27]`
+
+  So today, pasting the command above should be expected to hang until the
+  300s timeout with the log ending at "# loading the production training
+  stack". THAT IS THE CURRENT RESULT, not a broken run. The same commit also
+  records that the side-switch bug report itself was WITHDRAWN before this
+  ever got to drive, so the reactive question below is untested rather than
+  answered. `[OPEN]`
+
+  A RUN THAT GETS FURTHER (i.e. the d3d9 crash is fixed) should show, in
+  order: "# requesting a fresh match via the production char-select driver",
+  "# fresh match live; match_begun=true", six "# SIDE SWITCH n/6" lines, the
+  "# reactive errors: N distinct, M total" line, the heap triple, and
+  `SUMMARY: 2 passed, 0 failed`.
+
+  BUT THAT SUMMARY IS NEARLY EMPTY, AND THE HEADER HAS TO SAY SO. Of the two
+  end-of-run checks, one is the literal constant `Dev.check(run, true, ...)`
+  -- it reports the subscriber-error count and CANNOT FAIL at any value. So
+  `2 passed` is compatible with zero errors and with thousands. The only
+  check that can fail on a completed run is the non-vacuity one, switches >=
+  6. Judge the two things this probe exists for on the LOG BODY:
+
+    * REACTIVE  "# reactive errors: 0 distinct, 0 total" is the clean
+      result. Anything else is the bug reproduced, and the
+      "---- first occurrence with stack ----" blocks below it are the
+      finding. A "# FACING TRANSIENT:" line anywhere means FACING held a
+      value that was neither 0 nor 1 mid-flip, which is the concrete
+      mechanism the report guessed at.
+    * HEAP  "# heap: first sample A KB, post-1800f floor B KB, final C KB".
+      A rising FLOOR is a leak; a sawtooth around a flat floor is churn. The
+      cooldown phase is hands-off precisely so growth there is retention
+      rather than input allocation. Nothing asserts any of this.
+
+  FAIL LOOKS LIKE, once it runs at all:
+    * `SUMMARY: 1 passed, 1 failed` with "achieved side switches by driving
+      (got 0)" -- 5400 frames of walk-and-hop never crossed the axis. The
+      walk direction is derived from P1's FACING byte, so a FACING read that
+      is wrong makes P1 walk away forever and this is what it looks like.
+    * `SUMMARY: 0 passed, 1 failed` with "fresh match started" -- the
+      char-select driver went idle without producing a match; the preceding
+      "# char-select driver idle but no match:" line carries its status.
 ]]
 
 -- Instrument the error path BEFORE the stack loads, so even subscribe-time

@@ -19,8 +19,50 @@
   is understood; guessing again would just be a faster way to be wrong.
 
   RUN:
-    lemalta test --lua /home/nbee/dev/anita/phobos/scripts/probes/css/css_cursor_watch.lua \
+    lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/css/css_cursor_watch.lua \
       --log css_cursor_watch.log --marker CSS_WATCH_DONE --timeout 260
+
+  Log lands at scripts/probes/css/css_cursor_watch.log.
+
+  TWO Dev.checks at the end, plus one early-exit failure ("reached character
+  select") if CSS never comes up within 600 frames. The non-vacuity check is
+  the first one: P1_CURSOR must hold exactly ONE distinct value in the last
+  bucket. A run that sampled nothing reports n=0 and fails, so "settled"
+  cannot be confused with "never looked". The field that proves sampling
+  happened at all is P1_CS_TIMER -- it is the only one expected to MOVE.
+
+  EXPECT: SUMMARY: 2 passed, 0 failed, and this table over six 120-frame
+  buckets ([n:vals] = n distinct values seen in that bucket):
+
+    P1_CURSOR    changes=0     [1:01] x6
+    P2_CURSOR    changes=0     [1:05] x6
+    P1_CHAR_ID   changes=0     [1:01] x6
+    P2_CHAR_ID   changes=0     [1:05] x6
+    P1_CS_TIMER  changes=11    [2:1D,1E] [2:1B,1C] [2:19,1A] [2:17,18]
+                               [2:15,16] [2:13,14]
+
+  [MEASURED] dev-scripts/css_cursor_watch.log, 2026-07-26, P1=Demitri
+  P2=Morrigan. That log predates the move of these probes out of dev-scripts/
+  and is gitignored, so it may not be on your disk. CSS came up at frame 105.
+
+  The cursor is COMPLETELY STABLE with nothing pressed: 0 changes across all
+  720 frames, on both pads. Whatever css_make_savestate saw was not this
+  address moving on its own -- css_transient.lua chased the rest of it.
+
+  TWO DIFFERENT BYTES COUNT DOWN FROM 0x1E ON THIS SCREEN and confusing them
+  costs a session:
+    * CHARSELECT_TIMER (+0x26, sampled here as P1_CS_TIMER) is the SECONDS
+      clock -- 11 decrements over 720 frames, so roughly one per 60 frames.
+    * P1/P2_RESTRICTION_TIMER (0xFF8439 / 0xFF8839) is a 30-FRAME input
+      lockout -- 0x1E to 0x00 in 30 frames, measured in css_confirm_probe.log
+      (f99..f129). Selection inputs are ignored until it reaches zero
+      (annotations: CHAR-SEL_InputValueAssesment 0x020A3E).
+
+  FAIL LOOKS LIKE: P1_CURSOR with n>1 in the last bucket, which would mean the
+  cursor really does move untouched and every navigation probe's settle logic
+  is unsound; `changes` non-zero on either cursor or either CHAR_ID, same
+  thing seen earlier; or P1_CS_TIMER with changes=0, which means the probe
+  sampled a frozen machine and the four "stable" rows prove nothing.
 ]]
 
 local MemoryMap = require 'scripts.state.memory-map'

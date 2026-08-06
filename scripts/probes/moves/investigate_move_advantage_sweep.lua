@@ -29,6 +29,66 @@
       DRY_RUN=1 lua scripts/probes/moves/investigate_move_advantage_sweep.lua
 
   prints the plan without launching anything.
+
+  Run (the rig must be EMPTY first -- `lemalta status`):
+
+    lemalta test --alongside \
+      --lua scripts/probes/moves/investigate_move_advantage_sweep.lua \
+      --log investigate_move_advantage_sweep.log \
+      --marker MOVE_ADV_SWEEP_DONE --timeout 400
+
+  This header carried no runnable command at all until 2026-08-06 -- only the
+  fragment `MOVE_ADV_SITUATION=mid_range_hit lemalta test --alongside --lua ...`
+  below, which cannot be pasted. It was also invisible to
+  `tools/probe_headers.py`, because that only knew about `Dev.begin` and this
+  probe enters through `Timeline.run`; the checker covers both now.
+
+  Log lands at scripts/probes/moves/investigate_move_advantage_sweep.log.
+  `--log` is a BARE FILENAME on purpose: lemalta resolves it beside the script
+  (lemalta.py:4887-4892). And note the run note in docs/move-record-notes.md --
+  two attempts under `--log investigate_move_advantage_trace.log` both timed out
+  with "harness log: never created", specific to that FILENAME and not to the
+  script or the env vars. If that happens, change the log name before
+  investigating the probe.
+
+  Four env vars, all optional:
+
+    MOVE_ADV_SAVESTATE=<path|slug>  default ../dev-scripts/savestates/vsavj_p1_demitri.fs
+    MOVE_ADV_STRENGTHS=lp,mp,hp     comma list; default lp,mp,hp -- one rep each
+    MOVE_ADV_SITUATION=<preset>     default point_blank_hit; mid_range_hit is
+                                    the other, and running BOTH is the point:
+                                    box_id is a function of spacing
+                                    (0x01/0x03/0x05 point-blank vs
+                                    0x02/0x04/0x07 mid range, Phase 10)
+    MOVE_ADV_TRACE=1                per-tick trace
+
+  EXPECT: one rep per entry in MOVE_ADV_STRENGTHS, each reloading the savestate,
+  and a per-strength row of startup / atkrecov / hitstun / advantage / box_id.
+  A rep whose hit did not connect reports no transition and is the failure to
+  watch for -- P2 stands neutral precisely so every hit lands, so a miss means
+  the spacing preset did not hold.
+
+  ITS PUBLISHED TABLE IS MEASURED THROUGH A CLOCK NOW KNOWN TO BE DOUBLED, and
+  that is the most important thing to know before believing a re-run.
+  docs/move-record-notes.md Phase 22 `[MEASURED]` records:
+
+    strength  startup  atkrecov  hitstun  advantage  box_id
+      LP         8        18        30       +12      0x01
+      MP        12        36        40        +4      0x03
+      HP        16        60        48       -12      0x05
+
+  and Phase 23 then found the tick stream firing ~1.937 times per logic tick,
+  stating outright that this is "the sampling clock for the advantage sweep".
+  So reproducing the table above is NOT a pass -- it is reproducing the error.
+  Phase 23 also warns against simply halving. Sample on the TICK clock
+  (docs/harness.md 3-4) and treat every figure here as `[OPEN]`.
+
+  THE 0x0182B4 RESULT IS SOUND, because it is a COUNT of hook firings and not a
+  duration. `[MEASURED]`, docs/move-record-notes.md: 0x0182B4 fired 0 times for
+  all three strengths, while each hit was real and correctly detected. That
+  matches the gate -- +0x15E starts at 0 on a first isolated hit, so the
+  accumulation branch is skipped. A re-run showing nonzero firings here on
+  isolated hits contradicts that and is the finding.
 ]]
 
 -- No 'scripts.dev.harness' require: the one thing this probe used it for
@@ -61,7 +121,13 @@ end
 -- next reader sees which spacing a number came from, and means the comparison
 -- is one command:
 --
---     MOVE_ADV_SITUATION=mid_range_hit lemalta test --lua ...
+--     MOVE_ADV_SITUATION=mid_range_hit lemalta test --alongside \
+--       --lua scripts/probes/moves/investigate_move_advantage_sweep.lua \
+--       --log investigate_move_advantage_sweep.log \
+--       --marker MOVE_ADV_SWEEP_DONE --timeout 400
+--
+-- That line used to trail off in `--lua ...`, which is not a command: no --log
+-- for lemalta to poll and no --marker to terminate on, so pasting it hangs.
 --
 -- Running the same measurement at two presets is the cheapest available test of
 -- both that +/-1 discrepancy and Morrigan's still-open 5HP anomaly.

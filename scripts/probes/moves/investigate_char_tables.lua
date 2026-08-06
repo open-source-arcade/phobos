@@ -1,7 +1,7 @@
 --[[
   INVESTIGATION: are the per-character tables what they look like?
 
-      lemalta test --lua /home/nbee/dev/anita/phobos/scripts/probes/moves/investigate_char_tables.lua \
+      lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/moves/investigate_char_tables.lua \
         --log investigate_char_tables.log --marker CHAR_TABLES_DONE --timeout 300
 
   docs/per-character-tables.md carries three tables found by the CHAR_ID
@@ -39,6 +39,94 @@
 
   No --needs-render: this reads RAM and drives inputs, and never touches
   objtap.
+
+  $CHAR_TABLES_CHAR PICKS THE SAVESTATE, and its value is spliced straight
+  into "../dev-scripts/savestates/vsavj_p1_<value>.fs". So the accepted
+  values are the savestate slugs that exist on disk, and nothing else:
+
+    anakaris  aulbath  bishamon  bulleta  demitri  felicia  gallon  jedah
+    leilei  lilith  morrigan  qbee  sasquatch  victor  zabel
+
+  Unset means demitri. A cast sweep here is FIFTEEN runs, not seventeen:
+  Shadow and Oboro Bishamon are reached through CSS flags rather than a
+  roster slot (docs/handoff-wakeup-visualizer.md) and have no savestate.
+  A misspelt value is not silent -- Dev.begin fails the run with
+  "savestate '<file>' not found; tried: ..." and stops before measuring.
+
+  THE OLD CROSS-CHARACTER RESULT FROM THIS PROBE IS VOID. Do not trust a
+  sweep found in the git history. savestate.load() silently loaded NOTHING
+  for any path other than the one already active: FBNeo chdir()s to the
+  script's own directory, "../dev-scripts/savestates/" therefore resolved
+  against fbneo-rr/, and that directory had no savestates/ subdirectory at
+  all -- while the Lua binding swallowed the failure, so pcall reported
+  success every time. Every character reported CHAR_ID 0x01 (Demitri) with
+  identical +0x44 readings. Root-caused and fixed; the writeup is in
+  docs/move-record-handoff.md under "Infrastructure: read this before
+  running anything", and it names THIS probe's per-character sweep as the
+  one void cross-character claim in the history. Re-verified after the fix:
+  CHAR_TABLES_CHAR=morrigan reports P1=Morrigan (MO), CHAR_ID 0x05.
+  [MEASURED]
+
+  Two log lines are the guard against that ever passing quietly again, and
+  they are the FIRST thing to read in any run:
+
+    # loading savestate: <path>
+    # derived precondition from filename: P1 must be <Character>
+
+  Dev.begin derives the character precondition from the savestate filename,
+  so a load that lands the wrong character now ABORTS the run rather than
+  measuring Demitri under someone else's name.
+
+  EXPECT [OPEN] -- no committed log sits beside this probe, so the pass
+  condition below is structural. Three Dev.check calls, in this order, and
+  no early-exit failure branch:
+
+    1. player+0x18 matches the graphics-bank table
+    2. player+0x44 at REST differs from the table
+    3. the character actually jumped (height N)
+
+  A healthy run is therefore SUMMARY: 3 passed, 0 failed.
+
+  CHECK 3 IS THE NON-VACUITY CHECK and is the only one that carries weight.
+  Without a real jump every number the analysis block prints is the standing
+  value, and a standing run reads exactly like a result -- which is the
+  failure this probe was rewritten to stop. `height > 10` is the whole
+  control.
+
+  CHECK 2 IS NEARLY UNFALSIFIABLE and must not be quoted as evidence. Every
+  table entry lies in -9..0 while the field reads -1 at rest, so it passes
+  for all fifteen characters by arithmetic. It records only that the at-rest
+  comparison -- the thing that produced a premature refutation -- is not the
+  test.
+
+  THE FINDING IS IN THE LOG BODY, NOT THE SUMMARY. Nothing about +0x044 is
+  asserted; it is reported. For Demitri, docs/per-character-tables.md records
+  ground Y 40, peak Y 116, jump height 76, Y reversing at the apex, and
+  +0x044 ranging -1..-8, where -8 is exactly Demitri's table entry.
+  [MEASURED] So a Demitri run should print:
+
+    # ground Y 40   peak Y 116   jump height 76
+    # Y reversed direction at the apex: true
+    # +0x044 over the jump: min -8  max -1  (table says -8)
+    # +0x044 REACHES the table value during the jump.
+
+  FAIL LOOKS LIKE: "the character actually jumped (height 0)", or a height
+  in single digits -- the inputs never reached the game and every line above
+  is the standing value. Also failing: "ground Y 40  peak Y 40", "apex:
+  false", or "min -1  max -1" (the field never moved). And the quiet one:
+  the log naming a character other than the one in $CHAR_TABLES_CHAR, which
+  is the savestate bug returned and makes the run's numbers belong to
+  whoever was already loaded.
+
+  THE SWEEP IS THE POINT, AND Q-BEE DECIDES IT. One character reaching its
+  own value is weak -- these are small negative numbers over a small range.
+  Q-Bee's entry is 0 while every other character's is negative, so `min 0`
+  on a qbee run is the single most informative result available here. Read
+  it carefully, though: Q-Bee HOVERS when up is held and no other character
+  does (CLAUDE.md), so holding "P1 Up" for 90 ticks is not the same
+  experiment on her, and the `height > 10` control was tuned to everyone
+  else's arc. Treat a qbee run as needing its own reading of the shape, not
+  as one more row in the table.
 ]]
 
 local Dev       = require 'scripts.dev.harness'

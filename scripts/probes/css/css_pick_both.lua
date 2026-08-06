@@ -5,7 +5,7 @@
   passes straight through to the emulator:
 
     CSS_MATCHUP="Gallon vs Q-Bee" \
-      lemalta test --lua /home/nbee/dev/anita/phobos/scripts/probes/css/css_pick_both.lua \
+      lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/css/css_pick_both.lua \
         --log css_pick_both.log --marker CSS_PICK_BOTH_DONE --timeout 300 --follow css
 
     # several rounds: each match holds a few seconds, then the run forces a
@@ -26,6 +26,88 @@
   here is a real finding now, not exploration.
 
   Defaults to "Lei-Lei vs Jedah" when CSS_MATCHUP is unset.
+
+  CSS_MATCHUP format, exactly as parse_matchups reads it:
+    * rounds are separated by ";"  -- "A vs B; C vs D"
+    * a round is "X vs Y" (also "X VS. Y") or "X / Y"
+    * names are lowercased with every non-alphanumeric character stripped, so
+      "qbee", "Q-Bee", "lei lei" and "Lei-Lei" all resolve
+    * Random Select (0x0B) is REFUSED by name -- it would load an arbitrary
+      fighter behind a specific label
+    * an unparseable round or an unknown name aborts the whole run on the
+      "CSS_MATCHUP parsed" check, and the log prints every valid name first
+
+  Log lands at scripts/probes/css/css_pick_both.log, the stream beside it as
+  css_pick_both.ndjson.
+
+  THREE Dev.checks PER ROUND, all in the `inspect` phase at pframe 180: P1 is
+  the requested fighter, P2 is the requested fighter, in a live match. Every
+  other Dev.check in this file is a fail_out -- an early exit that ends the
+  run. So the expected total is 3 x the number of rounds, and the COUNT is the
+  result: a SUMMARY that is not a multiple of 3, or is a smaller multiple than
+  the rounds you asked for, means a round aborted.
+
+  THE NON-VACUITY CHECK IS THE PAIR OF NAME ASSERTIONS. They are resolved
+  after the match starts, through the authoritative table (Dev.character ->
+  game_memory.character_names), never from the cursor value the navigation
+  itself produced -- so a run that pressed nothing, or navigated by luck,
+  cannot pass by agreeing with itself.
+
+  EXPECT for the two-round example above: SUMMARY: 6 passed, 0 failed.
+
+  [MEASURED] dev-scripts/css_pick_both.log, 2026-07-26, with
+  CSS_MATCHUP="Gallon vs Q-Bee; Victor vs Anakaris", starting from P1=Demitri
+  P2=Morrigan. That log predates the move of these probes out of dev-scripts/
+  and is gitignored, so it may not be on your disk. What it recorded:
+
+    # grid map: 64 known edges
+    round 1  on CSS and settled: P1cur=0x01 P2cur=0x05
+             P1 -> 0x02 (Gallon) in 2 taps, P2 -> 0x0C (Q-Bee) in 2 taps
+             match started after 220 confirm frames
+    round 2  on CSS and settled: P1cur=0x01 P2cur=0x05
+             P1 -> 0x03 (Victor) in 0 full taps, P2 -> 0x06 (Anakaris) in 1
+             match started after 221 confirm frames
+    9 records emitted to css_pick_both.ndjson
+
+  TWO THINGS IN THAT LOG ARE WORTH KNOWING BEFORE READING A NEW ONE:
+
+    * THE CURSORS RESET TO 0x01 / 0x05 EVERY ROUND. Round 2 settled on the
+      same pair after a Gallon-vs-Q-Bee match, so CSS restores a fixed default
+      rather than leaving the cursors on the fighters that were just loaded.
+      Do not use "the cursor is where I left it" as a routing assumption.
+    * "after 0 full taps" WITH AN EMPTY PATH DOES NOT MEAN "already there".
+      Round 2's P1 sat on 0x01 at settle and reached 0x03 two navigate frames
+      later -- 0x01+right->0x03, which is what css_map_probe recorded and what
+      scripts/state/css-grid-map.lua holds. The cursor moved on the first HELD
+      frame, before the tap cycle closed and incremented pl.taps.
+
+  A CORRECTION TO THE PROSE ABOVE, which the log settles: the navigation map
+  is NOT read from dev-scripts/css_grid_map.lua -- no such file exists. The
+  code calls Grid.load_default(), which requires the committed module
+  scripts/state/css-grid-map.lua (64 edges, extracted from ROM 0x0211E4). That
+  grid is opened with NO path, so Grid:save() is a permanent no-op and the
+  "# grid map saved" lines this file logs can never appear. Their absence is
+  correct, not a symptom. Runtime learning still happens in memory, which is
+  what makes a GRID CHANGED line meaningful.
+
+  HIDDEN CHARACTERS ARE NOT SELECTABLE HERE and the parser does not stop you
+  asking. BY_NAME is built from the whole of game_memory.character_names, so
+  CSS_MATCHUP="Dark Gallon vs Oboro" parses cleanly -- and then the router
+  hunts for cursor slots 0x12 and 0x18, which are not on this screen, until
+  MAX_TAPS (120) trips fail_out. Shadow is reached by START inputs on the
+  Random Select slot (annotations: 0xFF8842, "Start inputs at Random-Select
+  Counter"; the wiki puts P1's counter at 0xFF8444 and records five presses),
+  which this probe does not drive at all.
+
+  FAIL LOOKS LIKE: "round N: P1 navigated to slot 0xXX (name)" -- 120 taps and
+  the router never arrived, which is a routing or input failure, not a grid
+  finding; "round N: P1 is Y (wanted X)" -- both cursors reported on target
+  and the wrong fighter loaded, which would mean slot does NOT equal char_id
+  on this screen and is the most serious result this probe can produce; "round
+  N: match started after confirming" after 900 confirm frames, with the
+  cursors on target -- confirm not taking (compare css_confirm_probe.lua); or
+  a "# GRID CHANGED" line, which says the machine disagrees with the
+  ROM-extracted map and must be reported rather than re-learned away.
 ]]
 
 local MemoryMap  = require 'scripts.state.memory-map'

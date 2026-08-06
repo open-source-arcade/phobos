@@ -29,8 +29,44 @@
   PART 2 -- MEASURE. Only phases the capture actually contains get a duration.
   A phase that never appeared is reported as absent, not as zero.
 
-    lemalta test --lua scripts/probes/wakeup/investigate_wakeup_frames.lua \
+    lemalta test --alongside --lua scripts/probes/wakeup/investigate_wakeup_frames.lua \
       --log wakeup_frames.log --marker WAKEUP_DONE --timeout 300
+
+  EXPECT: SUMMARY: 5 passed, 0 failed.
+
+    * the rollout restored the machine;
+    * THE NON-VACUITY GATE IS THE WHOLE OF PART 1, all four of them, and
+      nothing in PART 2 is worth reading without it: the defender left
+      neutral, MOVE_SUBSTATE took more than one value, LANDED_STATE took more
+      than one value, and the defender was airborne at some point. If any
+      fails the probe prints `INSTRUMENT NOT VALIDATED` and reports NO
+      durations. That is the correct outcome, not a broken run;
+    * the pushback-span check is CONDITIONAL and did NOT fire in the measured
+      take (below), so 5 is the full-pass count, not 6.
+
+  [MEASURED] docs/wakeup-decoded.md §4, from this probe -- Demitri 2HK
+  sweeping Morrigan, 150 ticks after a measured 47-tick approach, all four
+  validations passed:
+
+    MOVE_SUBSTATE path : 0(11t) -> 4(73t) -> 10(27t) -> 0(39t)
+    LANDED_STATE  path : 2(10t) 0(1t) 2(10t) 0(1t) 2(34t) 4(7t) 6(11t) 8(10t)
+                         0(1t) 2(25t) 0(3t) 2(37t)
+    MOVE_SUBSTATE 48   : NOT seen
+    +0x164             : stayed 0 for the whole window, while +0x59 read 2 and
+                         vsav.curvelen(2) reports 20
+
+  +0x164 staying 0 is exactly why the span check never fires: i_lo is nil, so
+  the `fits the ROM curve length` line is absent from a correct run.
+
+  FAIL LOOKS LIKE: any PART 1 validation failing -- the capture did not contain
+  a knockdown, so check who is in P2 and whether the sweep connected, rather
+  than reading the paths. A MOVE_SUBSTATE path with no 4 and no 10 means the
+  sweep landed as something else entirely. Seeing 48 in the value list would be
+  the interesting failure: §7 and §18 hold that it is unreachable dead code, so
+  a sighting overturns both.
+
+  NO LOG IS COMMITTED BESIDE THIS PROBE (`wakeup_frames.log` does not exist
+  here); the paths above come from the doc.
 ]]
 local Dev = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

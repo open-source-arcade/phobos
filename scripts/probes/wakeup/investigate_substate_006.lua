@@ -9,6 +9,36 @@
   mistake (assuming code adjacent to a table is reached BY the table) is
   what went wrong with 0x270DC and, on a second look, with the code
   right after 0x2FCE0's table too.
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/wakeup/investigate_substate_006.lua \
+      --log investigate_substate_006.log \
+      --marker SUBSTATE_006_DONE --timeout 300
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/wakeup/investigate_substate_006.log.
+
+  EXPECT: SUMMARY: 2 passed, 0 failed -- "impact observed" and "substate_006
+  changed at least once". The second is the non-vacuity check, and it is the
+  one that matters: a field that never moves across a whole block produces an
+  empty capture, which reads exactly like a clean run.
+
+  READ THE TRANSITION LIST. player+0x006 is the field scripts/state/
+  phase-model.lua and the defender-lane work both key off (0x006 == 2 is
+  walking, 0 is pinned -- see scripts/probes/anim/verify_defender_lanes.lua),
+  so the sequence of values through a real block is the output, not the count.
+
+  `[OPEN]` -- no committed log sits beside this probe, so there is no recorded
+  transition sequence to check a re-run against.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

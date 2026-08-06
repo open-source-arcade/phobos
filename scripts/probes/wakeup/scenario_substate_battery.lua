@@ -16,9 +16,53 @@
   a run that did not contain what it was named after must not feed the coverage
   graph.
 
-    lemalta test --lua scripts/probes/wakeup/scenario_substate_battery.lua \
+    lemalta test --alongside --lua scripts/probes/wakeup/scenario_substate_battery.lua \
       --log scenario_substate_battery.log --marker SCENARIO_BATTERY_DONE \
       --timeout 200
+
+  EXPECT: six checks on a clean run -- one per scenario, plus the control:
+
+    * block       seen.blocked, i.e. Status 2 == 0x0C. NOT "left neutral": a
+                  block and a hit both leave neutral, so the weaker gate
+                  cannot tell them apart.
+    * stand_hit   seen.left_neutral
+    * crouch_hit  seen.left_neutral
+    * sweep       seen.states[4] and seen.states[10].  THE CONTROL.
+    * airhit      seen.hit_while_airborne. NOT "airborne at some point" --
+                  that form passed on a 0 -> 4 -> 0 grounded hit with an
+                  unrelated jump earlier in the take.
+    * control: the sweep still reaches sub-state 10.
+
+  THE NON-VACUITY CHECK IS THE SWEEP, and it is asserted twice. It is the one
+  scenario whose path this repo already has (0 -> 4 -> 10 -> 0,
+  docs/wakeup-decoded.md §4), so if it fails nothing else in the run is
+  comparable to anything previously measured and the other four numbers should
+  not be reported at all. Each scenario's own `expect` is likewise its own
+  non-vacuity gate: a rollout where nothing connected comes back res.ok=false
+  rather than as an empty path that reads like success, and only a qualifying
+  run emits EDGE lines for tools/substate_graph.py.
+
+  [MEASURED] docs/handoff-scenario-pipeline.md §1 item 4 (session of
+  2026-07-31) records the battery going **0/6 -> 5/5** when this file replaced
+  investigate_substate_battery.lua -- all five scenarios happened. That is a
+  scenario count quoted in a handoff, not a SUMMARY line read off a run, so
+  the figure to reproduce is the probe's own last line:
+
+    # 5 of 5 scenarios happened
+
+  and `SUMMARY: 6 passed, 0 failed` is derived from the check list above rather
+  than observed. `[OPEN]` NO LOG IS COMMITTED BESIDE THIS PROBE
+  (`scenario_substate_battery.log` does not exist here), so there is no
+  measured summary to diff a fresh run against.
+
+  FAIL LOOKS LIKE: `sweep: did NOT happen` -- stop there and fix the rig,
+  because the run has no baseline. `block: did NOT happen` together with the
+  SMALLEST min gap of any scenario is the known direction trap this header
+  describes: the defender walked INTO the attack instead of away from it.
+  `airhit: did NOT happen` with a logged path of 0 -> 4 -> 0 is an ordinary
+  grounded hit, which the older weaker gate used to pass. And 5 of 5 reported
+  while every logged path reads 0 -> 0 would mean Scenario.run's gates are not
+  reading the defender at all -- the shape a vacuous pass takes here.
 ]]
 local Dev = require 'scripts.dev.harness'
 local Scenario = require 'scripts.dev.scenario'

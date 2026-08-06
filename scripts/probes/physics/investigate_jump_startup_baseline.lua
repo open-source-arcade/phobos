@@ -30,6 +30,43 @@
   input delivery, not disagreement -- a staged input record is applied at the
   START of the step it was staged for, while joypad.set issued from inside the
   tick hook lands a tick later, after that tick's BufferInput has already run.
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/physics/investigate_jump_startup_baseline.lua \
+      --log investigate_jump_startup_baseline.log \
+      --marker JUMP_BASELINE_DONE --timeout 200
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/physics/investigate_jump_startup_baseline.log.
+
+  EXPECT: SUMMARY: 2 passed, 0 failed -- the latency lands in 0 < latency < 30,
+  and AIR_STATE went nonzero within 60 ticks.
+
+  THE MEASURED FIGURE, `[MEASURED]` in docs/game-loop.md: from a neutral idle
+  with no prior hit, holding up takes 5 TICKS to make AIR_STATE nonzero FOR
+  DEMITRI. That is the number a re-run should reproduce.
+
+  DO NOT GENERALISE IT -- PREJUMP IS PER-CHARACTER, and this probe measures one
+  character. The cast-wide answer is already measured by
+  scripts/probes/physics/investigate_prejump_sweep.lua (one savestate per
+  character via savestate.library_load, input staged through spec.rollout):
+  4 ticks for 14 of 15 characters, and 3 for Anakaris -- the only exception,
+  and faster than everyone else despite the slowest jump physics in the game.
+
+  WHY 5 HERE AND 4 THERE, so the discrepancy is not re-investigated: those are
+  ROLLOUT-denominated figures and the live number is one tick higher across the
+  board, because joypad.set from inside the tick hook lands on the FOLLOWING
+  tick's BufferInput. 5 live == 4 rollout. A live run reporting 4, or a rollout
+  reporting 5, is the thing to look into.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

@@ -17,8 +17,55 @@
     - confirm works             -> char-active/phase changes after the press
 
   RUN:
-    lemalta test --lua /home/nbee/dev/anita/phobos/scripts/probes/css/css_confirm_probe.lua \
+    lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/css/css_confirm_probe.lua \
       --log css_confirm_probe.log --marker CSS_CONFIRM_DONE --timeout 260
+
+  Log lands at scripts/probes/css/css_confirm_probe.log.
+
+  THREE Dev.checks, all in the `done` stage, plus one early-exit failure
+  ("reached CSS with a nonzero cursor") if the watch stage runs 900 frames
+  without CSS coming up. The FIRST is the NON-VACUITY check and it is the
+  whole point of the probe's design: "LP press visible in joypad.get
+  read-back (N/M frames)". A probe that pressed a key name the driver does not
+  have would drive 600 frames, press nothing, and every other reading would
+  still look sane -- landed == 0 is what catches that.
+
+  EXPECT: SUMMARY: 3 passed, 0 failed, and a match that actually starts.
+
+  [MEASURED] dev-scripts/css_confirm_probe.log, 2026-07-26, P1=Demitri
+  P2=Morrigan. That log predates the move of these probes out of dev-scripts/
+  and is gitignored, so it may not be on your disk. Figures:
+
+    * CSS reached at f99 with P1cur=0x01 P2cur=0x05, restrict=0x1E
+    * restrict counts 0x1E -> 0x00 one per frame, f99 to f129: THIRTY frames
+    * LP visible in the read-back on 7 of 15 pressing frames (the 2-down /
+      28-up cadence means only some pressing frames are sampled -- any
+      non-zero count is the pass)
+    * match started at press-frame 220, act going 0x00/0x00 -> 0x01/0x01
+
+  THE PREMISE IN THE FIRST LINE OF THIS HEADER IS DISPROVED BY ITS OWN LOG.
+  Confirm is not broken: a clean LP edge locks a character in and starts the
+  match, exactly as CHAR-SEL_Input-Analysis (0x020B38) says any single attack
+  button should. What css_make_savestate was missing was the WAIT -- inputs
+  before the restriction timer hits zero are discarded
+  (CHAR-SEL_InputValueAssesment, 0x020A3E). Read this as a confirmation of the
+  annotations, not as a bug hunt.
+
+  ONE THING TO KNOW BEFORE TRUSTING check 2: the RESTRICTION constant above is
+  a hand-typed 0xFF8839, and per scripts/state/memory-map.lua that is
+  CharSelect.P2_RESTRICTION_TIMER -- P1's copy is 0xFF8439. The check text
+  says "restriction timer FF8839 reached zero", so it is reading P2's byte
+  whatever the player. Both count together in practice and the reading above
+  still stands, but a successor wanting P1 specifically should use
+  MemoryMap.CharSelect.P1_RESTRICTION_TIMER rather than this literal.
+
+  FAIL LOOKS LIKE: `landed = 0/N` -- nothing was pressed for 600 frames and
+  the other two checks are worthless (Dev.begin discovers the key names; do
+  not invent them); restrict never reaching 0x00, which would mean the timer
+  is not what the annotations say and the whole input model is wrong; or "600
+  frames of LP edges, still not in a match" with landed > 0 and restrict == 0,
+  which is the genuinely interesting failure -- presses landing, the lockout
+  clear, and confirm still not taking.
 ]]
 
 local MemoryMap = require 'scripts.state.memory-map'

@@ -13,8 +13,51 @@
   exactly what is being hunted and any aggregation would hide it.
 
   RUN:
-    lemalta test --lua /home/nbee/dev/anita/phobos/scripts/probes/css/css_transient.lua \
+    lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/css/css_transient.lua \
       --log css_transient.log --marker CSS_TRANSIENT_DONE --timeout 260
+
+  Log lands at scripts/probes/css/css_transient.log.
+
+  THREE Dev.checks: "recorded at least one cursor value" (the non-vacuity
+  check -- 0 distinct values means the registerafter hook never sampled and
+  every line below it is empty), "on_css() became true during the window"
+  (the transition happened at all), and "#vals == 1", which is the hypothesis
+  under test.
+
+  EXPECT ONE FAILURE, AND IT IS THE ANSWER: SUMMARY: 2 passed, 1 failed. The
+  failing line is the third check. THE COMMITTED LOG DISAGREES WITH THE PROSE
+  ABOVE and the log wins -- the prose expects to catch a single-frame glitch
+  inside CSS, and no such glitch was found.
+
+  [MEASURED] dev-scripts/css_transient.log, 2026-07-26, P1=Demitri
+  P2=Morrigan. That log predates the move of these probes out of dev-scripts/
+  and is gitignored, so it may not be on your disk. It recorded exactly two
+  distinct states across the 420-frame window:
+
+    f61    on_css=false P1cur=0x00 P2cur=0x00
+    f164   on_css=true  P1cur=0x01 P2cur=0x05
+    0x00 seen on 103 frame(s) / 0x01 seen on 317 frame(s)
+
+  So the cursor takes two values, but not because it flickers: 0x00 is what
+  the byte reads while the match is still tearing down, and 0x01 is the
+  settled CSS value. on_css() first went true at f164 with P1cur ALREADY 0x01
+  -- the cursors hold their final slots by the time the predicate flips.
+  That is the finding css_pick_both.lua's `to_css` phase is built on, and the
+  0x01 -> 0x05 jump css_make_savestate hit is NOT reproduced here.
+
+  BECAUSE OF THAT, THIS CHECK IS MIS-SCOPED and cannot be made to pass. It
+  counts distinct values from frame 61 -- before CSS exists -- so the pre-CSS
+  0x00 is always in the tally and #vals can essentially never be 1. Scoping
+  the tally to frames where on_css() is true is what would turn it into a real
+  transient detector. Left as-is deliberately: the FAIL line is the record of
+  what was measured, and rewriting the check to pass would erase it.
+
+  FAIL LOOKS LIKE (i.e. a result that is genuinely wrong, not the expected
+  FAIL above): three or more distinct P1 cursor values, or any change of state
+  logged AFTER the `on_css() first true` line -- either would be the real
+  intra-CSS transient this run went looking for and did not find. Also wrong:
+  `on_css() became true during the window` failing, which means
+  RETURN_TO_CSS_TRIGGER did not land and the whole window is in-match noise.
 ]]
 
 local MemoryMap = require 'scripts.state.memory-map'

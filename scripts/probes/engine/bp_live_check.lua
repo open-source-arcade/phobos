@@ -18,7 +18,7 @@
   in the savestate. Question 2 only gets answered if she is.
 
   RUN (from the fbneo-rr checkout, script path absolute -- no symlink needed):
-    lemalta.py --display :3 test --lua /home/nbee/dev/anita/phobos/scripts/probes/engine/bp_live_check.lua \
+    lemalta.py --display :3 test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/engine/bp_live_check.lua \
       --log bp_live_check.log --marker BP_LIVE_DONE --timeout 180
 ]]
 

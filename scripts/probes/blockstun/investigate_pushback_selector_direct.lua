@@ -8,6 +8,41 @@
   after the fetch, with a6 identity, for whichever player it fires on. This
   is the actual value the pushback-curve lookup uses, ground truth by
   construction rather than a guess about field identity.
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/blockstun/investigate_pushback_selector_direct.lua \
+      --log investigate_pushback_selector_direct.log \
+      --marker PUSHBACK_SELECTOR_DIRECT_DONE --timeout 400
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/blockstun/investigate_pushback_selector_direct.log.
+
+  ITS SUMMARY LINE CANNOT FAIL, SO DO NOT JUDGE THE RUN BY IT. The final
+  assertion is `Dev.check(run, true, "captured selector fetches for all
+  strengths")` -- literally the constant true, so it reports "1 passed, 0
+  failed" whether the exec-hook on 0x027DEA armed or not. That is the shape
+  CLAUDE.md gate 5 exists to catch, and it is a defect in the probe rather
+  than in this header; it is recorded rather than fixed here.
+
+  EXPECT, judged on the LOG BODY instead:
+    * one "# rep N (lp|mp|hp): ... selector=0x.." line per strength, three in
+      total -- a missing rep means that strength never connected;
+    * a selector value actually captured for each, not "NOT OBSERVED";
+    * the early-exit "no timeouts" line ABSENT (it is emitted as a failure).
+  A run whose log carries three "NOT OBSERVED" lines and still says "1 passed"
+  is the vacuous pass above, not a result.
+
+  `[OPEN]` -- no committed log sits beside this probe, so the selector values
+  themselves have no recorded baseline to compare against.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

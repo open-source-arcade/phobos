@@ -10,6 +10,41 @@
   from ROM afterward (dump_data -- below 0x100000 if the table lives there,
   correct view either way). No need to catch the rare renda-only
   accumulation code path at all for this.
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/moves/investigate_mp_move_record.lua \
+      --log investigate_mp_move_record.log \
+      --marker MP_MOVE_RECORD_DONE --timeout 300
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/moves/investigate_mp_move_record.log.
+
+  IT HAS A HAND-EDITED KNOB. docs/hit-interactions-handoff.md records it: the
+  probe "has a STRENGTH_ROLE local you edit per run" -- there is no env var, so
+  the command above always drives whatever strength is currently written into
+  the source. Change the local, do not invent a flag.
+
+  ITS SUMMARY LINE CANNOT FAIL -- the final assertion is `Dev.check(run, true,
+  "captured")`. The early exit fails honestly ("captured box id while
+  attacking") when the attack never comes out.
+
+  EXPECT, judged on the LOG BODY: a "# table_ptr (P1_BASE+0x8C) and box_id
+  over 30 ticks of MP:" header followed by one line per DISTINCT
+  table_ptr:box_id pair. A single line means the box id never changed across
+  the whole attack, which for a normal with startup/active/recovery is a
+  finding worth checking against tools/box_tables_from_rom.py --phases rather
+  than a pass. box_id = nil on every row means the read is not landing.
+
+  `[OPEN]` -- no committed log sits beside this probe.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

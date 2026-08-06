@@ -28,8 +28,59 @@
   speculation never happened. Together: speculation DID occur, and no script
   callback ever ran inside it.
 
-    lemalta test --lua scripts/probes/engine/investigate_runahead_engaged.lua \
+    lemalta test --alongside --lua scripts/probes/engine/investigate_runahead_engaged.lua \
       --log runahead_engaged.log --marker RUNAHEAD_DONE --timeout 120
+
+  Log lands at scripts/probes/engine/runahead_engaged.log.
+
+  EXPECT: `SUMMARY: 7 passed, 0 failed` -- two API-presence checks, the
+  question (resim_steps moved), the non-vacuity check, two gate assertions
+  and the confirmed-frame check. Committed run:
+  scripts/runahead_engaged.log, 2026-08-01 (the pre-move location; a fresh
+  run writes beside this file). `[MEASURED]`
+
+      # over 240 frameadvances:
+      #   emu.resim_steps      +458  (1.908 per frame)
+      #   emu.frame_confirmed  +240
+      #   emu.framecount       +240
+      #   exec hook 0x8E10     240 calls
+      #   is_resim seen TRUE   0 in hook, 0 in frame loop
+      # NOTE framecount-vs-confirmed drift: 0
+      SUMMARY: 7 passed, 0 failed
+
+  and the INTERPRETATION block ending "Run-ahead IS running and Lua never
+  sees it." The same +458 / 0-in-hook pair is cited in docs/harness.md §5
+  and docs/handoff-scenario-pipeline.md §2. `[MEASURED]`
+
+  THE NON-VACUITY CHECK is "the exec hook fired at all" (hook_calls > 0),
+  and it is load-bearing rather than decorative: if the registerexec on
+  0x008E10 never armed, hook_saw_resim stays 0 and the gate assertion passes
+  by observing nothing at all. 0 firings would satisfy every downstream
+  check by saying nothing -- which is precisely the shape this repo keeps
+  paying for.
+
+  DENOMINATOR: FRAMES. The loop calls emu.frameadvance() exactly 240 times,
+  so 1.908 is resim steps per FRAME, not per logic tick. The two coincide
+  here because the harness pins game_speed to 0 -- and the exec hook on
+  0x008E10, the instruction that increments the logic tick counter, reading
+  exactly 240 is what proves it rather than assumes it. At any other speed
+  they diverge and 1.908 stops being comparable to anything.
+
+  FAIL LOOKS LIKE:
+    * "emu.resim_steps +0" and `6 passed, 1 failed`. Run-ahead did NOT
+      engage in this configuration, so the 1.000/tick hook rate measured
+      elsewhere proves nothing about the gate and must not be generalised to
+      the desktop target. The check's own message says this.
+    * "is_resim seen TRUE N in hook" with N > 0. The !SpecIsResim gate is
+      leaking, speculation reaches Lua again, and every exec-hook-denominated
+      count in this repo is inflated -- historically by 2.000x.
+    * "exec hook 0x8E10 0 calls" while resim_steps still moves. The hook did
+      not arm; the two gate checks are vacuous passes. Check 4 is what turns
+      that into a visible failure.
+    * a nonzero "framecount-vs-confirmed drift". framecount is counting
+      speculative steps the confirmed clock did not, so any dedupe keyed on
+      emu.framecount() is dropping real ticks -- the 2026-07-31 regression
+      in verify_tick_stream_rate.lua.
 ]]
 local Dev = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

@@ -5,6 +5,41 @@
   by this field) and measure each curve's real length from the ROM, rather
   than assume the 0x00/0x02/0x04 Light/Medium/Heavy convention mentioned in
   guardCancel.lua's comments applies here without checking.
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/moves/investigate_move_strength_received.lua \
+      --log investigate_move_strength_received.log \
+      --marker MOVE_STRENGTH_RECEIVED_DONE --timeout 400
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/moves/investigate_move_strength_received.log.
+
+  SUPERSEDED -- read investigate_move_strength_received_v2.lua first.
+  docs/probe-inventory.md names this the only superseded pair in the tree. v2
+  exists because this version watched one base; v2 watches P1_BASE+0x059 and
+  P2_BASE+0x059 together, which is what distinguishes "the defender records the
+  strength it received" from "the attacker records the strength it threw".
+
+  EXPECT: SUMMARY: 1 passed, 0 failed -- "every strength rep completed"
+  (lp/mp/hp, savestate reloaded between reps). The early exit reports "no
+  timeouts" as a FAILURE when a rep runs out of window.
+
+  READ THE PER-STRENGTH VALUES, and be wary of the trap docs/move-record-
+  handoff.md names outright: a strength-ordered sample cannot distinguish a
+  strength-ordered field from a coincidence over three points. Three values
+  ascending with lp/mp/hp is the expected shape and is NOT by itself evidence
+  the field means "strength received".
+
+  `[OPEN]` -- no committed log sits beside this probe.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

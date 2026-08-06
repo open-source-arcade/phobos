@@ -16,6 +16,42 @@
   "Point blank range" per the user -- Demon Cradle is a 623 (down, down-
   forward, forward) motion + punch, should connect from adjacency without
   needing normal-attack spacing.
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/moves/investigate_demon_cradle_compare.lua \
+      --log investigate_demon_cradle_compare.log \
+      --marker DEMON_CRADLE_COMPARE_DONE --timeout 300
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/moves/investigate_demon_cradle_compare.log.
+
+  EXPECT: SUMMARY: 2 passed, 0 failed -- "Demon Cradle connected on P2" and
+  "P2 recovered (flag left blocking) within the window". Both early-exit
+  branches report failures that name the stage that broke: "scenario completed
+  before timeout" (the motion never came out) and "Demon Cradle connected"
+  (623P executed but whiffed).
+
+  A WHIFFED SPECIAL IS THE FAILURE TO WATCH FOR. 623P is a motion input, not a
+  button, so a rep that reports connected == false is usually the motion being
+  eaten rather than the move missing. investigate_special_record_probe.lua
+  asserts `sub_state == 0x0E` (Harness.SPECIAL) for exactly this reason --
+  proof that a SPECIAL came out rather than a mis-fired normal -- and this
+  probe does not, so read the log's sub-state line before trusting a
+  comparison drawn from it.
+
+  `[OPEN]` -- no committed log sits beside this probe, so the pushback/recovery
+  comparison against normals has no recorded baseline. Any duration from here
+  is also subject to the tick-vs-frame doubling that retracted the block-stun
+  gap table (docs/game-loop.md); sample on the TICK clock.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

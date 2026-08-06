@@ -51,8 +51,67 @@
   non-zero, so a CPU dummy ALWAYS rolls. That would make run A not a control,
   and the probe says so rather than reporting a clean pair.
 
-    lemalta test --lua scripts/probes/wakeup/verify_roll_timeline.lua \
+    lemalta test --alongside --lua scripts/probes/wakeup/verify_roll_timeline.lua \
       --log roll_timeline.log --marker ROLL_DONE --timeout 300
+
+  EXPECT, from the run sitting beside this file --
+  scripts/probes/wakeup/roll_timeline.log, dated 2026-08-02:
+
+    SUMMARY: 23 passed, 0 failed
+
+  and these figures, three rollouts from one savestate after an approach that
+  closed the gap 174 -> 36 in 47 ticks:
+
+    down-time (landing -> MOVE_SUBSTATE 10):  A 10   B 9   C 9
+    ROM tables for hit type 73:  no-roll 10   roll 9 / 9
+    ROLL_DIRECTION:  mash away -> 255    mash toward -> 1
+    roll animation:  away -> 0x47   toward -> 0x45   (run A -> 0x44, no roll)
+    slide:           away 23 ticks  toward 24 ticks  (ROM 0x18 = 24)
+    landing -> 0x02020400:  no-roll 36   away 55   toward 56
+
+  THE NON-VACUITY CHECKS ARE THE THREE `launched and landed` GATES, one per
+  run, plus `run A entered the no-roll getup block 0x44`. That last one is what
+  makes run A a control at all: had A entered 0x45/0x47 the dummy rolled by
+  itself and every A-versus-B comparison below is meaningless. A run where
+  nothing connected reports `never landed` and exits rather than reporting
+  three tidy zeroes.
+
+  TWO CLAIMS ABOVE THAT THE LOG CONTRADICTS. THE LOG WINS.
+
+  1. Status 1 (+0x004) returning to 0x00 "Normal" is described above as the
+     unambiguous back-to-neutral signal. IT NEVER FIRES. The run reports
+     `landing -> Status1 Normal: no-roll nil   away nil   toward nil`, and
+     docs/wakeup-decoded.md §11 confirms +0x004 stays 0x02 throughout all
+     three runs, so it is NOT a usable signal. The behavioural evidence
+     favours 0x02020400 instead: in B and C, Morrigan -- who is mashing --
+     acts (+0x006 -> 0x0A) 2-3 ticks after it and never before. Expect the
+     Status1 column to be nil; that is not a failure.
+
+  2. The opening line calls verify_knockdown_prediction's airborne phase
+     "verified 45 ticks". §12 retracts that -- 45 is the launch arc alone and
+     the real airborne total is 56. Nothing here depends on it (everything is
+     anchored on the landing), but do not carry the 45 forward.
+
+  AND THE 36 / 55 / 56 FIGURES ARE THE INSTRUMENT, NOT THE GAME. [MEASURED],
+  docs/wakeup-decoded.md, "The 36 / 55 figures were the instrument, and are
+  now 38 / 57": this probe samples once per DRAWN frame and stops at the end
+  of the recovery ANIMATION -- two separate one-tick under-counts in the same
+  direction, neither visible as a total that looks odd. On the tick clock
+  verify_actionable_total.lua measures 38 (no roll) and 57 (rolling), built as
+  `down timer + measured machine` (10 + 28, 9 + 48) rather than fitted to a
+  model. Every RELATIVE check in this file still holds -- rolling costs ~19-20
+  ticks, away and toward agree to within 1 -- so REPRODUCE 36/55/56 here, and
+  quote 38/57 anywhere the absolute number matters.
+
+  FAIL LOOKS LIKE: `run A ... did NOT enter block 0x44` -- the dummy rolled on
+  its own, and the first two log lines (+0x3B4, +0x11B) say which branch of
+  Set_Player_Roll_Data was reachable. Away and toward returning the SAME
+  ROLL_DIRECTION means the direction bits are not reaching 0x029896 and the
+  mash is not landing. A down-time of 10 in run B or C means the roll tables
+  are not being selected. An away-vs-toward delta above 1 tick is the one
+  result the ROM says cannot happen -- the two branches differ only in
+  animation id and the sign of X velocity -- so it is a real finding, not
+  sampling noise.
 ]]
 local Dev = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

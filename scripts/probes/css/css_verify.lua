@@ -7,8 +7,42 @@
   predicate, so the detector is confirmed rather than inferred.
 
   RUN:
-    lemalta test --lua /home/nbee/dev/anita/phobos/scripts/probes/css/css_verify.lua \
+    lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/css/css_verify.lua \
       --log css_verify.log --marker CSS_VERIFY_DONE --timeout 200
+
+  Log lands at scripts/probes/css/css_verify.log.
+
+  SEVEN Dev.checks, in two groups. Four run immediately, while the match is
+  still up: in_match(1), NOT on_css(), name() == "match", match_begun(). Three
+  run after the transition: on_css() became true, in_match(1) false, name() ==
+  "css". The first group is the CONTROL and it is what stops the second from
+  being vacuous -- a predicate that is simply always true would pass "on_css()
+  became true" on its own and tell you nothing. `saw_css` is sampled across
+  frames 421..600 rather than on one frame, so a detector that only holds for
+  a single frame does not count as a pass either.
+
+  EXPECT: SUMMARY: 7 passed, 0 failed, and the state line
+
+    # after the transition: phase=css  csTimer=0x17  charActive=false/false
+      animPtr=0x00000000
+
+  [MEASURED] dev-scripts/css_verify.log, 2026-07-26, P1=Demitri P2=Morrigan.
+  That log predates the move of these probes out of dev-scripts/ and is
+  gitignored, so it may not be on your disk.
+
+  csTimer is the per-player CHARSELECT_TIMER (+0x26), a live one-per-second
+  countdown from 0x1E sampled at frame 600 -- a different value there is NOT a
+  failure. charActive=false/false and animPtr=0x00000000 are the load-bearing
+  parts of that line.
+
+  FAIL LOOKS LIKE: "on_css() false during a match" failing -- the detector is
+  true on something that is not CSS, and every downstream use of it is wrong;
+  or `saw_css` false while "in_match() false" passes, which says the game left
+  the match but landed somewhere on_css() correctly refuses (title, attract,
+  continue) rather than on character select. A run where all four in-match
+  checks fail means the rig never started in a match at all, and the whole A/B
+  is meaningless -- Dev.begin's `require = { in_match = true }` should have
+  caught that first.
 ]]
 
 local MemoryMap = require 'scripts.state.memory-map'

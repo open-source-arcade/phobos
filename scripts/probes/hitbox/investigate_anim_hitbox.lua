@@ -38,7 +38,7 @@
   tools/anim_hitbox_report.py to correlate against ROM.
 
   RUN:
-    lemalta test --lua /home/nbee/dev/anita/phobos/scripts/probes/hitbox/investigate_anim_hitbox.lua \
+    lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/hitbox/investigate_anim_hitbox.lua \
       --log investigate_anim_hitbox.log --marker INVESTIGATE_ANIM_HITBOX_DONE --timeout 300
 ]]
 

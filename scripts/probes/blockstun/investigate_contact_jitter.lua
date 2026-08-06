@@ -14,6 +14,40 @@
   possible since there's no distance-closing step to repeat), wait 20
   frames, punch identically, measure. The only way results could differ
   between reps is genuine engine nondeterminism, not a scripting bug.
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/blockstun/investigate_contact_jitter.lua \
+      --log investigate_contact_jitter.log \
+      --marker CONTACT_JITTER_DONE --timeout 400
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/blockstun/investigate_contact_jitter.log.
+
+  EXPECT: SUMMARY: 1 passed, 0 failed -- "all reps completed" (#results == 5).
+  The three early-exit branches all report a FAILURE by design and each names
+  what went wrong: "point-blank distance reached" (the walk-in never closed),
+  "settled before timeout" (the neutral settle never quiesced), and
+  "savestate.save_mem succeeded" (the in-RAM snapshot the whole method rests on
+  did not take).
+
+  THE MEASUREMENT IS THE SPREAD ACROSS THE 5 REPS, not the pass line. The
+  method is: snapshot point-blank to RAM once, then restore and punch
+  identically five times. Identical inputs from an identical machine state must
+  give identical results -- so any variation between the five is the jitter
+  being hunted, and ZERO variation is the expected, informative outcome. Five
+  identical reps is the pass; a spread is the finding.
+
+  `[OPEN]` -- no committed log sits beside this probe, so there is no recorded
+  spread to compare against.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

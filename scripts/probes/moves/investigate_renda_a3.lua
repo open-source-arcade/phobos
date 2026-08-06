@@ -9,6 +9,39 @@
   confirmed shared with the ladder at 0x0224A0) hasn't expired. Every prior
   test used single, spaced-out pokes -- never real renda mashing. This
   mashes P2's LP rapidly (no gap) against P1 to actually trigger it.
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/moves/investigate_renda_a3.lua \
+      --log investigate_renda_a3.log \
+      --marker RENDA_A3_DONE --timeout 300
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/moves/investigate_renda_a3.log.
+
+  EXPECT: SUMMARY: 1 passed, 0 failed -- "captured at least one A3 event for
+  P1" (p1_events > 0). This is a genuine non-vacuity check, and it is the whole
+  assertion: zero events would otherwise read as a clean run.
+
+  WHY THIS ONE FIRES WHEN THE OTHER A3 PROBES DO NOT, which is the finding this
+  probe anchors. 0x0182B4's read is gated on +0x15E having accumulated, so an
+  isolated hit never reaches it -- docs/move-record-notes.md `[MEASURED]`:
+  0x0182B4 fired 0 times across isolated LP/MP/HP. This probe MASHES LP
+  deliberately to drive renda accumulation, so it is the one scenario where the
+  branch is taken. A run reporting 0 events therefore means the mash did not
+  register, not that the site is dead -- check the input driving before
+  concluding anything about 0x0182B4.
+
+  `[OPEN]` -- no committed log sits beside this probe, so there is no recorded
+  event count or A3 value to compare a re-run against.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

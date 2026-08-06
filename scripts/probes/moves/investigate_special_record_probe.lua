@@ -15,6 +15,47 @@
   Motion: 623P (forward, down, down-forward, punch) -- numpad notation,
   P1 assumed facing right (matches every other script in this repo).
   No opponent needed; this only needs to trigger and sample the record.
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/moves/investigate_special_record_probe.lua \
+      --log investigate_special_record_probe.log \
+      --marker SPECIAL_PROBE_DONE --timeout 300
+
+  Two env vars change what it drives, both with defaults, so the bare command
+  above runs Demitri's Demon Cradle at lp:
+
+    SPECIAL_PROBE_SAVESTATE=<path|slug>   default ../dev-scripts/savestates/vsavj_p1_demitri.fs
+    SPECIAL_PROBE_STRENGTH=lp|mp|hp       default lp
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/moves/investigate_special_record_probe.log.
+
+  EXPECT: SUMMARY: 1 passed, 0 failed -- "captured at least one nonzero box_id
+  for the special".
+
+  THE INSTRUMENT PROVES ITSELF WITH sub_state, AND THAT CHECK IS THE VALUABLE
+  PART. docs/move-record-notes.md Phase 6 `[ROM]`+`[MEASURED]`: the run logged
+  `sub_state=0x0E` (Harness.SPECIAL), which is what proves a real special came
+  out rather than a mis-fired normal, and found TWO records -- ids 0x25 and
+  0x26, same table base 0x093EF4. A re-run that reports a nonzero box_id but
+  no 0x0E sub_state has almost certainly captured a normal, and every byte
+  read from it is about the wrong move. docs/move-record-handoff.md says the
+  same: keep that check if you adapt this for supers/EX.
+
+  IT FAILED FOUR TIMES BEFORE IT EVER RAN, and the cause was not this probe.
+  docs/move-record-handoff.md: four consecutive "log never created" timeouts,
+  all before the savestate fix, then it succeeded first try afterwards
+  unchanged. A timeout with NO log file at all is that known intermittent, not
+  a defect here -- re-run before investigating.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

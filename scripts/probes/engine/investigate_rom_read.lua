@@ -1,7 +1,7 @@
 --[[
   INVESTIGATION: can Lua read the program ROM at all?
 
-      lemalta test --lua /home/nbee/dev/anita/phobos/scripts/probes/engine/investigate_rom_read.lua \
+      lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/engine/investigate_rom_read.lua \
         --log investigate_rom_read.log --marker ROM_READ_DONE --timeout 120
 
   THE ASSUMPTION UNDER EVERYTHING. rom-anim.lua walks animations by reading
@@ -31,6 +31,56 @@
   do not load while decoding perfectly offline against the corrected image.
   Either live memory diverges from that image up there, or there is a fourth
   region -- and those need different fixes.
+
+  Log lands at scripts/probes/engine/investigate_rom_read.log.
+
+  EXPECT: ONE check -- Dev.check(run, matched > 0). That is a floor, not a
+  result: 1 of 12 passes it. It exists only to fail on the design-deciding
+  case (nothing matches anywhere, so rom-anim.lua cannot walk ROM live and
+  the browser needs a generated database). THE SUMMARY IS NOT THE ANSWER.
+  Judge the "# N/12 readable, M/12 matched" line and the per-address column.
+
+  As of the committed run -- scripts/investigate_rom_read.log, 2026-07-28
+  (pre-move location; a fresh run writes beside this file): `[MEASURED]`
+
+      # 12/12 readable, 7/12 matched the Ghidra image
+      SUMMARY: 1 passed, 0 failed
+
+  and the split is the finding, not the total:
+
+      MATCH    all three Demitri addresses (0x12C362, 0x12C2FE, 0x134B0A)
+      MATCH    all four +0xF4 addresses (AU 0x1D9118, LE 0x217360,
+               LI 0x22FA58, JE 0x248D5C) -- so the +0xF4 correction is right
+               and Jedah/Lei-Lei not loading is a bug in the Lua walk, not
+               in the address
+      DIFFERS  0x18AFEC and 0x18B008, the +0x1C region. 0x18B008 is off in
+               its LAST BYTE ONLY (want ...19 7B A0, got ...19 7B BC), which
+               is a wrong sprite-list pointer rather than a wrong region
+      DIFFERS  0x0282D4 and 0x008E6C -- the only two probes below 0x100000
+
+  THE TWO BELOW 0x100000 ARE NOT A MAPPING FAILURE. At 0x008E6C the run got
+  `3E 1F B6 4E`, which is exactly the value docs/game-loop.md §0's `[ROM]`
+  table lists as the RAW image at that address (decrypted there is
+  0x00000000). So the read reaches ROM and returns a different VIEW than the
+  Ghidra image holds. Below 0x100000 the two views disagree in 1,044,428 of
+  1,048,576 bytes, so "DIFFERS" there is expected and carries no information
+  about reachability. `[MEASURED]` + `[OPEN]`: which view exactly, is not
+  settled -- docs/move-record-notes.md:3487 states the rule the other way
+  round ("memory.read* below 0x100000 returns the OPCODE view", citing
+  verify_threshold_rom_read.lua). Both agree the bytes are not the Ghidra
+  image's; they disagree on the label. Do not cite either as settled.
+
+  FAIL LOOKS LIKE:
+    * "# 0/12 readable" and `SUMMARY: 0 passed, 1 failed`, with every line
+      reading READ FAILED. ROM is unreachable from Lua and rom-anim.lua
+      cannot work as written. This is the case the single check exists for.
+    * a REGRESSION the check cannot see: any of the three Demitri addresses
+      or the four +0xF4 addresses flipping MATCH -> DIFFERS while the
+      SUMMARY still reports 1 passed. Compare the M/12 figure against 7/12
+      above, address by address, before concluding anything.
+    * 12/12 matched. That would mean the below-0x100000 view changed under
+      this repo -- possible, it has changed from fbneo-rr mid-session
+      before, but confirm against tools/ghidra_rom.py --data before acting.
 ]]
 
 local Dev = require 'scripts.dev.harness'

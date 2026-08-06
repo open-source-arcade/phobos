@@ -20,11 +20,22 @@
   must succeed cannot share a summary line. What is asserted is the CONTENT of
   the failure, and that assertion lives in the shell:
 
-    lemalta test vsavj --lua scripts/probes/engine/verify_impossible_gate.lua \
-      --log scripts/verify_impossible_gate.log --marker IMPOSSIBLE_GATE_DONE
+    lemalta test vsavj --alongside --lua scripts/probes/engine/verify_impossible_gate.lua \
+      --log verify_impossible_gate.log --marker IMPOSSIBLE_GATE_DONE --timeout 120
     grep -q "phase 'impossible' timed out after 20 ticks" \
-      scripts/verify_impossible_gate.log
-    grep -q "no distance is negative" scripts/verify_impossible_gate.log
+      scripts/probes/engine/verify_impossible_gate.log
+    grep -q "no distance is negative" scripts/probes/engine/verify_impossible_gate.log
+
+  THE TWO PATHS ABOVE ARE DIFFERENT ON PURPOSE, and getting that wrong is what
+  this header did until 2026-08-06. `--log` is passed to lemalta, which resolves
+  a BARE name beside the SCRIPT (lemalta.py:4887-4892) because FBNeo chdir()s
+  there. The `grep` runs in your shell, from the checkout root, so it needs the
+  full path. This header previously said `scripts/verify_impossible_gate.log` in
+  BOTH places -- so lemalta polled a file nothing writes and would have reported
+  a hang, and both greps ran against that same absent file and could never
+  match. A probe whose entire pass condition is two greps had a pass condition
+  that could not fire. `python3 tools/probe_headers.py --check` now covers
+  Timeline.run harnesses like this one, which is how it was found.
 
   Expected failure, in full:
 

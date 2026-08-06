@@ -20,8 +20,81 @@
   layered on top for extra box variety.
 
   RUN:
-    lemalta test --lua /home/nbee/dev/anita/phobos/scripts/probes/savestate/capture_motion_savestate.lua \
+    lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/savestate/capture_motion_savestate.lua \
       --log capture_motion.log --marker CAPTURE_MOTION_DONE --timeout 200
+
+  EXPECT: SUMMARY: 3 passed, 0 failed -- but THE SUMMARY IS NOT THE RESULT.
+  The deliverable is a FILE, and one of the three checks cannot fail.
+
+  Three Dev.check calls, plus one early-exit failure branch:
+
+    (early exit)  "P1 left the ground within 2s (input reached the game)",
+                  written as Dev.check(run, false, ...) and reached only when
+                  120 frames of up-forward produced no AIR_STATE. Seeing this
+                  line at all is the run failing.
+    1. "P1 was genuinely moving before capture (N distinct Y values)"  -- N > 3
+    2. "P1 is airborne at the capture point"
+    3. "saved savestates/<file>"
+
+  CHECK 1 IS THE NON-VACUITY CHECK and is the entire reason this fixture
+  exists. A savestate captured from a still character passes checks 2 and 3
+  and is useless to the hitbox delay-buffer test, which can only detect an
+  off-by-one against a scene that is actually moving.
+
+  CHECK 3 CANNOT FAIL, so it carries no information. pcall's first return is
+  "did it raise", and savestate.save never raises. Worse: its Lua binding
+  calls BurnStateSave(...) and returns 0 unconditionally, discarding the
+  error BurnStateSave returns when fopen fails because the parent directory
+  does not exist relative to the emulator's actual cwd. That is
+  docs/savestate-api-handoff.md "Mystery 1", root-caused by reading
+  fbneo-rr/src/burner/lua/lua_savestate.cpp. So "ok   saved
+  savestates/vsavj_p1_morrigan_midjump.fs" is exactly what a run that wrote
+  nothing at all prints.
+
+  JUDGE THIS PROBE ON THE FILE, NOT ON THE LOG:
+
+    ls -l <dir>/savestates/vsavj_p1_morrigan_midjump.fs   # mtime from THIS run
+    head -c 4 <that file>                                 # must read "FB1 "
+
+  "FB1 " is BurnStateSave's real header. A stale file from an earlier run
+  reads exactly like a successful capture, which is why the mtime is half the
+  check.
+
+  WHERE IT LANDS IS NOT SETTLED, AND THAT IS A LIVE HAZARD. OUT_FILE is saved
+  to the bare relative path "savestates/..." with no resolver, while
+  Dev.begin's INPUT savestate goes through Harness.state_path, which probes
+  dev-scripts/savestates/ at every depth and so resolves from anywhere. The
+  output does not. FBNeo chdir()s to the script's own directory, and this
+  probe has since MOVED from dev-scripts/ to scripts/probes/savestate/, where
+  no savestates/ subdirectory exists -- nor does one exist at the checkout
+  root. Combined with the swallowed error above, that is a silent no-op
+  wearing a green check. [OPEN] -- reported here, not fixed. If the file does
+  not appear, that is why; make_pointblank_savestate.lua already shows the
+  answer (resolve through devtools.script_path(), then reopen the file and
+  verify its header).
+
+  The last known-good run, from when this probe still lived in dev-scripts/
+  -- dev-scripts/capture_motion.log, 2026-07-27 [MEASURED]:
+
+    # loading savestate: savestates/vsavj_p1_morrigan.fs
+    # players: P1=Morrigan (MO)  P2=Morrigan (MO)
+    # airborne at frame 34 (y=40)
+    # capturing at y=112 x=611 air=1 (10 distinct Y so far)
+    SUMMARY: 3 passed, 0 failed
+
+  It produced dev-scripts/savestates/vsavj_p1_morrigan_midjump.fs, 22620
+  bytes, same date, catalogued in dev-scripts/savestate-library.json. Those
+  are the figures to compare against: Y climbing 40 -> 112 across the ~12
+  captured frames, air=1, and around 10 distinct Y values -- comfortably
+  above the 4 the check demands, not scraping it.
+
+  FAIL LOOKS LIKE: "P1 left the ground within 2s" appearing at all, meaning
+  the pad never reached the game (discover the key names through run.keys --
+  never invent them); "(4 distinct Y values)" or fewer, i.e. barely over the
+  threshold, which means the capture landed at the top of the arc where Y is
+  nearly stationary and the fixture is not much better than a still one;
+  air=0 in the capturing line; or three green checks with no new .fs file on
+  disk, which is check 3 lying.
 ]]
 
 local Dev       = require 'scripts.dev.harness'

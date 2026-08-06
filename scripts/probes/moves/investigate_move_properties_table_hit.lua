@@ -6,6 +6,40 @@
   with the branch structure skipping straight to the flag-write when
   A1+0x11F is set or A1+0x15E is already zero. Testing whether a genuine
   hit exercises it instead.
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/moves/investigate_move_properties_table_hit.lua \
+      --log investigate_move_properties_table_hit.log \
+      --marker MOVE_PROPERTIES_TABLE_HIT_DONE --timeout 400
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/moves/investigate_move_properties_table_hit.log.
+
+  THE HIT VARIANT of investigate_move_properties_table.lua: same three-strength
+  sweep, but the defender is not blocking, so A3 is read on a real HIT.
+
+  ITS SUMMARY LINE CANNOT FAIL -- the final assertion is `Dev.check(run, true,
+  "captured A3 for all strengths")`, the constant true. Judge the LOG BODY:
+    * three "# rep N (lp|mp|hp): ... A3=..." lines, one per strength;
+    * an address rather than "NOT OBSERVED" in each.
+
+  "NOT OBSERVED" IS A PLAUSIBLE CORRECT RESULT HERE, which is why this cannot
+  be scored automatically: docs/move-record-notes.md records `[MEASURED]` that
+  0x0182B4 fired 0 times across isolated LP/MP/HP hits, the hits being real and
+  correctly detected each time -- the read is gated on +0x15E accumulating,
+  which an isolated first hit never does. If this run DOES observe A3, that
+  contradicts the doc and is the finding; say which gate opened.
+
+  `[OPEN]` -- no committed log sits beside this probe.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

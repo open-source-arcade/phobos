@@ -20,6 +20,48 @@
   run: "saved" with no file ever appearing on disk. So this also verifies
   the write independently afterward (file exists, non-trivial size, real
   "FB1 " BurnStateSave header) instead of trusting the pcall result.
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/savestate/make_pointblank_savestate.lua \
+      --log make_pointblank_savestate.log \
+      --marker POINTBLANK_SAVESTATE_DONE --timeout 300
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/savestate/make_pointblank_savestate.log.
+
+  EXPECT: SUMMARY: 2 passed, 0 failed -- "savestate.save call did not error"
+  and "savestate.save actually wrote a valid file to <DEST>". The second is the
+  one worth having: it re-opens the file and checks for a real "FB1 "
+  BurnStateSave header, because the Lua binding discards BurnStateSave's return
+  value and pcall reports success on a save that never touched the disk.
+
+  ITS ARTEFACT IS NOT WHERE THE PROSE ABOVE SAYS, AND DOES NOT CURRENTLY
+  EXIST. `[MEASURED] 2026-08-06`: DEST is built as
+  `devtools.script_path() .. "../dev-scripts/savestates/..."`, and since the
+  probes moved to scripts/probes/<subject>/ that resolves to
+  scripts/probes/dev-scripts/savestates/ -- a directory that does not exist.
+  The canonical store is dev-scripts/savestates/ at the CHECKOUT ROOT, three
+  levels up, and `ls dev-scripts/savestates/ | grep pointblank` returns
+  nothing, so vsavj_p1_demitri_pointblank.fs has never landed there.
+
+  The SOURCE side survives the move only because Dev.begin routes it through
+  Harness.state_path, which falls back to the basename across every depth
+  (scripts/dev/harness.lua, build_state_roots). DEST goes straight to
+  savestate.save and gets no such help.
+
+  So the expected result today is the second check FAILING and naming the path
+  it could not verify. That is a CODE defect, not a header one, and it is
+  recorded rather than fixed here -- the fix is to resolve DEST through the
+  harness's savestate roots rather than a hand-built relative path.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

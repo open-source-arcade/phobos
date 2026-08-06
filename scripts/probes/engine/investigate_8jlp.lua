@@ -1,7 +1,7 @@
 --[[
   INVESTIGATION: one move, in full -- Demitri's jumping LP (8jLP).
 
-      lemalta test --needs-render \
+      lemalta test --alongside --needs-render \
         --lua /home/nbee/dev/anita/phobos/scripts/probes/engine/investigate_8jlp.lua \
         --log investigate_8jlp.log --marker EIGHT_JLP_DONE --timeout 300
 
@@ -29,6 +29,52 @@
   --needs-render is REQUIRED: Cps2ObjDraw only runs once pBurnDraw is set,
   which needs a mapped window. Without it every objtap capture is silently
   empty and this records nothing while appearing to work.
+
+  Output: the log at scripts/probes/engine/investigate_8jlp.log, and the
+  real artifact next to it as investigate_8jlp.ndjson -- one 8jlp.frame
+  record per drawn tick, carrying the ROM descriptor and every objtap
+  object. The log is a receipt; the ndjson is the finding.
+
+  EXPECT: ONE check -- Dev.check(run, captured > 0). It is the non-vacuity
+  check and it is the whole SUMMARY, so `1 passed, 0 failed` says only "the
+  move played at least once". Judge on the log body and the ndjson.
+
+  As of the committed run -- scripts/investigate_8jlp.log, 2026-07-27 (the
+  pre-move location; a fresh run writes beside this file now): `[MEASURED]`
+
+      # captured 56 drawn tick(s) of 8jLP
+      # frames seen (index:count): 1:6 2:10 3:4 4:4 5:6 6:26
+      # streams: 56 record(s) emitted
+      SUMMARY: 1 passed, 0 failed
+
+  All six block indices present, index 6 dominant because the move ends
+  there and the phase table keeps holding while Demitri falls. That capture
+  is what docs/animation-pipeline-decoded.md's flip-form result was checked
+  against: predicted vs hardware-handed positions over frames 1/2/3/5/6 with
+  5/10/10/10/13 pieces, 48/48 on both axes. `[MEASURED]`
+
+  DENOMINATOR. `captured` counts DRAWN ticks -- skipped ticks are filtered
+  out by data.last_frame_was_skipped before anything is recorded. The PHASES
+  table's `ticks` are stream emissions, i.e. LOGIC ticks. The harness pins
+  game_speed to 0, where every logic tick is drawn, so the two coincide here
+  and only here; unpin the speed and the 118 driving ticks stop equalling
+  118 drawn ones.
+
+  FAIL LOOKS LIKE, and there are two very different ones:
+
+    * `SUMMARY: 0 passed, 1 failed` with the "# NOTHING CAPTURED" block and
+      "# frames seen" reading `1:- 2:- 3:- 4:- 5:- 6:-`. The animation
+      pointer never entered the 8jLP block -- an INPUT failure. Check the
+      phase table against this savestate; Demitri must actually leave the
+      ground before "P1 Weak Punch" is held.
+    * `SUMMARY: 1 passed, 0 failed` with a healthy "# frames seen" line but
+      every ndjson record carrying `"object_count":0`. THE CHECK CANNOT SEE
+      THIS. objects() returns {} when objtap is absent, the record is still
+      emitted and `captured` still increments, so a run with --needs-render
+      omitted passes the SUMMARY while recording no drawn objects at all --
+      the exact silent failure the note above warns about. Confirm with
+      `grep -c '"object_count":0' investigate_8jlp.ndjson`; on a good run it
+      is 0.
 ]]
 
 local Dev       = require 'scripts.dev.harness'

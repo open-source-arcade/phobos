@@ -6,6 +6,42 @@
   versa") applies here too. Checks BOTH bases, for several ticks around
   impact, for one strength (lp) first to see which one actually carries a
   nonzero/varying value before repeating across strengths.
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/moves/investigate_move_strength_received_v2.lua \
+      --log investigate_move_strength_received_v2.log \
+      --marker MOVE_STRENGTH_V2_DONE --timeout 300
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/moves/investigate_move_strength_received_v2.log.
+
+  ITS SUMMARY LINE CANNOT FAIL -- the final assertion is `Dev.check(run, true,
+  "captured around impact")`. The early exit DOES fail honestly ("impact
+  observed"), so a run that never connects is caught; a run that connects and
+  captures nothing useful is not.
+
+  EXPECT, judged on the LOG BODY: an "# impact at tick N" line, then a nine-row
+  table (rel 0..8) with both columns present:
+
+      # rel  P1_BASE+0x59  P2_BASE+0x59
+
+  BOTH COLUMNS ARE THE POINT. This probe exists because reading one base cannot
+  tell the attacker's record from the defender's -- if only one column moves,
+  that identifies the owner, and if both move the field is not what the name
+  says. A table of eighteen zeroes is a null result, not a pass, and the
+  SUMMARY will call it a pass anyway.
+
+  `[OPEN]` -- no committed log sits beside this probe, and only lp is driven
+  (the header's own scope), so nothing here generalises across strengths.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

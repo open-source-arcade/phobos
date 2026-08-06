@@ -33,7 +33,7 @@
   by definition -- self-identifying rather than assumed.
 
   RUN:
-    lemalta test --lua /home/nbee/dev/anita/phobos/scripts/probes/anim/investigate_anim_tiles.lua \
+    lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/anim/investigate_anim_tiles.lua \
       --log investigate_anim_tiles.log --marker INVESTIGATE_ANIM_TILES_DONE --timeout 300
 ]]
 

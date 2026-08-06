@@ -24,7 +24,7 @@
   every frame (A) and hit-counting alone can never answer the variant question.
 
   RUN:
-    lemalta.py --display :3 test --lua /home/nbee/dev/anita/phobos/scripts/probes/engine/bp_isolate.lua \
+    lemalta.py --display :3 test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/engine/bp_isolate.lua \
       --log bp_isolate.log --marker BP_ISOLATE_DONE --timeout 200 --needs-render
 ]]
 

@@ -20,8 +20,81 @@
   palettes whose tiles track P1's animation are P1's sprite.
 
   RUN:
-    lemalta test --lua /home/nbee/dev/anita/phobos/scripts/probes/anim/investigate_named_anims.lua \
+    lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/anim/investigate_named_anims.lua \
       --log investigate_named_anims.log --marker NAMED_ANIMS_DONE --timeout 300
+
+  EXPECT, and read this before running it: THIS PROBE AS WRITTEN IS KNOWN TO
+  FAIL ITS SECOND CHECK. docs/animation-mapping-handoff.md records it as
+  `[OPEN]`: "investigate_named_anims.lua returns no palette group. It samples
+  from match start, through the round-start freeze, so P1's palette is
+  constant and sprite-map's 'must vary' guard correctly refuses it." That
+  guard is MIN_DISTINCT_SETS in scripts/state/sprite-map.lua -- a palette
+  whose tiles never change is a CONSTANT function of the animation pointer,
+  and would sail through a no-ambiguity test while carrying no information
+  about the character at all.
+
+  So the current expected result is SUMMARY: 2 passed, 1 failed, and the
+  failing line is:
+
+    # FAIL discovered a palette group (none -- P1 never animated?)
+
+  A run reporting 3 passed means either the sampling was fixed or the rig
+  differs -- say which, and update this header. The documented fix, if this
+  path is wanted again: gate sampling on the game's own state
+  (scripts/state/game-phase.lua; annotation 0x12D is "In-Match, No Active
+  Battle Indicator", precisely the round-start freeze) rather than on a tick
+  count -- wait for a live battle plus ~120 frames, then sample.
+
+  THE COMMAND ABOVE CARRIES NO --needs-render, AND objtap MAY THEREFORE SEE
+  NOTHING. The same doc's second, unruled-out hypothesis for the empty
+  palette group is that objtap harnesses need `lemalta test --needs-render`
+  AND a live Xvfb, or Cps2ObjDraw never runs and the harness silently
+  captures ZERO objects -- while `lemalta doctor` still reports "fully
+  provisioned" with no Xvfb installed. Confirm the run had render before
+  attributing an empty group to the round-start freeze. [OPEN]
+
+  THE NON-VACUITY QUANTITY IS NOT THE FIRST CHECK. `#obs > 0` counts TICKS,
+  not captures: a row is appended on every sampled tick whether or not objtap
+  returned a single object, so it passes at exactly the same rate on a run
+  that saw nothing. Judge on the line above it instead:
+
+    # observations: 390   palettes seen: N
+
+  390 is fixed by construction (510 phase ticks minus five 24-tick settles),
+  so it says only that the phase machine ran to the end. `palettes seen: 0`
+  is the signature of objtap capturing nothing at all, and is what an empty
+  palette group looks like when the cause is render rather than the freeze.
+  A healthy capture sees on the order of 18 palettes on screen
+  (investigate_anim_tiles.lua, same doc).
+
+  THE PART THAT WORKS, AND THE REASON TO RUN THIS AT ALL, IS THE POINTER
+  TABLE -- WHICH IS LOGGED AND NEVER ASSERTED. Morrigan, `[MEASURED]` in
+  docs/animation-mapping-handoff.md under "The animation pointer is at
+  player + 0x1C". The log prints one line per move,
+  "<name> <n> pointers (<new>): <first four in hex> ...", and these are the
+  counts and first pointers to match:
+
+    idle        9 pointers, first 0x17902E
+    walk_fwd   12 pointers, first 0x1791CA
+    walk_back  12 pointers, first 0x17940E
+    crouch      7 pointers, first 0x17965A
+    jump_up     9 pointers, first 0x1799C2
+    jump_fwd    9 pointers, first 0x179796
+
+  58 pointers, ZERO SHARED between moves -- so every move's "(N new)" figure
+  must equal its pointer count. Each move is a contiguous ascending block at
+  a 0x18 stride, i.e. an animation is an array of 24-byte frame records and
+  each move owns one run of them. The frame counts match intuition: a
+  9-frame idle, a 12-frame walk cycle.
+
+  FAIL LOOKS LIKE: a move reporting "1 pointers", which is P1 frozen and the
+  whole run measuring the round-start freeze; a "(0 new)" on anything after
+  idle, i.e. two moves sharing pointers, which means the 24-tick settle was
+  too short and the previous animation got attributed to the next move; a
+  nonzero conflict count, which means one animation pointer mapped to two
+  different tile sets and the table cannot be trusted; or pointers within a
+  move that do not ascend in 0x18 steps, which breaks the frame-record
+  reading rather than just this run.
 ]]
 
 local Dev       = require 'scripts.dev.harness'

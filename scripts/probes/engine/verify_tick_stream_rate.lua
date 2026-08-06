@@ -44,8 +44,64 @@
   one regime it is not needed for. A check that cannot fail reads as evidence
   and is worse than no check.
 
-    lemalta test --lua scripts/probes/engine/verify_tick_stream_rate.lua \
+    lemalta test --alongside --lua scripts/probes/engine/verify_tick_stream_rate.lua \
       --log verify_tick_stream_rate.log --marker TICK_RATE_DONE --timeout 120
+
+  Log lands at scripts/probes/engine/verify_tick_stream_rate.log.
+
+  EXPECT: `SUMMARY: 11 passed, 0 failed` -- five checks per regime, both
+  regimes, plus the a5 check. Committed run:
+  scripts/verify_tick_stream_rate.log, 2026-07-31 (the pre-move location; a
+  fresh run writes beside this file). `[MEASURED]`
+
+      # speed: NOT pinned (currently 6) -- rates may reflect frameskip
+      # speed 0: 400 emissions over 399 logical frames -> 1.003 per tick
+      #   (0 same-frame repeats, 0 skipped ticks, worst gap 0)
+      # speed 3: 400 emissions over 399 logical frames -> 1.003 per tick
+      #   (0 same-frame repeats, 0 skipped ticks, worst gap 0)
+      # a5 disagreed with SYSTEM_BASE 0 times at the sample point
+      SUMMARY: 11 passed, 0 failed
+
+  The "NOT pinned" line is `normal_speed = false` working as intended -- this
+  file sets the speed per phase, so the harness must not.
+
+  NOTE A DOC DISAGREEMENT: docs/move-record-notes.md and
+  docs/handoff-scenario-pipeline.md both cite this file as "1.003/tick at
+  game speed 0 and 3, 10/10". The log says 11. The a5 check was added after
+  those lines were written; the LOG WINS -- expect 11, and 10 means the a5
+  block did not run because frameskip.a5_mismatches is missing.
+
+  DENOMINATOR, AND THIS FILE IS WHERE IT IS DEFINED FOR THE WHOLE REPO. The
+  ratio is stream emissions per LOGIC TICK -- 400 emissions over 399
+  advances of LOGICAL_FRAME_COUNTER -- never per displayed frame. Every
+  duration elsewhere that is counted in stream emissions is only trustworthy
+  while this reads 1.00.
+
+  NON-VACUITY: "enough emissions to be worth a ratio" (> 100) and "the
+  logical frame counter advanced" (ticks > 0), asserted per regime. Without
+  them a stream that emitted nothing would divide by a zero span and report
+  -1 rather than fail, and a stalled game would score a perfect ratio over a
+  span of one.
+
+  FAIL LOOKS LIKE, and the first of these is the one this file exists for:
+    * speed 0 clean at 1.003 with 0 gaps, speed 3 at 0.909 with ~41 skipped
+      ticks and worst gap 2. The framecount dedupe is back and is dropping
+      one real tick every time a displayed frame advances the logic clock
+      twice. Speed 0 alone CANNOT show this -- it is the one regime where
+      nothing is ever skipped. Reproducible on purpose by re-instating that
+      dedupe, which is the only reason to trust the green result.
+    * ~1.94 or 2.00 per tick with a large same-frame-repeats count.
+      Speculative steps are reaching Lua again -- fbneo-rr's !SpecIsResim
+      gate regressed. Confirm with investigate_runahead_engaged.lua before
+      touching frameskip-service.lua.
+    * a ratio inside 0.95..1.05 with BOTH repeats and gaps nonzero. Firing
+      twice on one tick and not at all on the next averages correct and is
+      still wrong; that is why repeats and gaps are asserted separately from
+      the ratio, and why a passing ratio is not on its own a pass.
+    * "# a5 disagreed with SYSTEM_BASE N times" for N > 0. The sample point
+      at 0x8E26 is reading through a register that is no longer the
+      global-settings base, so every figure above it is plausible garbage
+      from a wrong base rather than a measurement.
 ]]
 local Dev = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

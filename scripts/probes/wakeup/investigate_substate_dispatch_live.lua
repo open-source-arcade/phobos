@@ -10,6 +10,37 @@
   was there before, not necessarily zero. Rather than keep guessing the
   arithmetic, this hooks 0x2FCD6 itself (exec) and reads d0/d1/a6 at the
   exact moment of the jump, computing the target FBNeo actually uses.
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/wakeup/investigate_substate_dispatch_live.lua \
+      --log investigate_substate_dispatch_live.log \
+      --marker SUBSTATE_DISPATCH_LIVE_DONE --timeout 300
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/wakeup/investigate_substate_dispatch_live.log.
+
+  EXPECT: SUMMARY: 2 passed, 0 failed -- "impact observed" and "dispatch hook
+  fired at least once". Zero firings is the failure this probe exists to
+  distinguish from health: an unarmed cpu.setbreak and a genuinely never-taken
+  branch produce the same empty log otherwise.
+
+  THE OUTPUT IS THE TARGET TABLE: for each observed player+0x006 value, the
+  real jump target read at 0x2FCD6. Cross-check any entry against the existing
+  RE before believing it -- `python3 tools/re_search.py <address>` and
+  tools/jump_tables.py cover this dispatcher, and gate 1 applies: a target this
+  probe "discovers" is very likely already labelled.
+
+  `[OPEN]` -- no committed log sits beside this probe, so no target table from
+  a previous run is recorded here to compare against.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

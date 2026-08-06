@@ -21,8 +21,61 @@
   the airborne window may not be what AIR_STATE marks. All of those show up as
   a mismatch rather than as a clean-looking number.
 
-    lemalta test --lua scripts/probes/wakeup/verify_knockdown_prediction.lua \
+    lemalta test --alongside --lua scripts/probes/wakeup/verify_knockdown_prediction.lua \
       --log knockdown_prediction.log --marker KDPRED_DONE --timeout 300
+
+  EXPECT: SUMMARY: 4 passed, 0 failed -- AND THAT PASS IS A KNOWN FALSE
+  CONFIRMATION. Read the retraction below before quoting anything from a run.
+
+    * the rollout restored the machine;
+    * THE NON-VACUITY CHECK: the defender was launched, i.e. AIR_STATE went
+      non-zero at all. Without it `first` is nil, the probe exits, and no
+      window exists to compare against anything;
+    * |measured - predicted TOTAL| <= 2;
+    * |measured - predicted LAUNCH| > 2, so a match cannot be explained by the
+      launch arc on its own.
+
+  [MEASURED] docs/wakeup-decoded.md §9, from this probe -- Demitri 2HK on
+  Morrigan, knockdown type +0x5A = 0:
+
+    launch record 0  ->  34 ticks
+    bounce record 1  ->  11 ticks
+    TOTAL                45 ticks
+    measured airborne window                                   45 ticks
+    delta                                                       0
+
+  [MEASURED] §12 CORRECTS §9, AND THEREFORE CORRECTS THIS FILE. That delta 0
+  is a FALSE CONFIRMATION. The window measured here ends at the FIRST landing
+  (`elseif first then break`), so 45 is the LAUNCH ARC ALONE -- and the launch
+  record integrates to 34, not 45. The per-tick recorder
+  (scripts/probes/wakeup/record_wakeup.lua) is the first instrument able to
+  separate the two arcs:
+
+    air run 1   tick 144..188   45 ticks    ROM integration predicts 34
+    air run 2   tick 196..206   11 ticks    ROM integration predicts 11   OK
+
+  with 7 ticks of ground contact between them. The real airborne total is 56,
+  not 45. A wrong decomposition matched a right-looking total: every guard
+  this file has was satisfied, including the `launch alone does not explain
+  it` check -- which was TRUE, and which is what made the coincidence read as
+  corroboration.
+
+  So the honest expectation is: 4 passed, 0 failed, reproducing 45 / 45 /
+  delta 0 -- and that result is EXPECTED TO BE WRONG. Until `[OPEN]` why the
+  launch integrates to 34 rather than 45 is closed, this probe shows only that
+  the ROM table reproduces its own earlier reading, not that it predicts the
+  airborne duration. Measure on the TICK clock with record_wakeup.lua before
+  quoting a figure from here.
+
+  FAIL LOOKS LIKE: a total delta of 11 -- which is the shape the FIRST version
+  of this check had (34 predicted against 45 measured) and, per §12, the more
+  honest one. `the defender was launched` failing means the sweep did not
+  connect. `knockdown type N has no row in the ROM-derived table` means the
+  sweep produced a class other than 0 and the whole comparison is against a
+  different record pair.
+
+  NO LOG IS COMMITTED BESIDE THIS PROBE (`knockdown_prediction.log` does not
+  exist here); the figures above come from the doc.
 ]]
 local Dev = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

@@ -27,6 +27,39 @@
   almost certainly the "many timers" mechanism directly: one generic
   decrement-if-nonzero routine serving many named fields, not a bespoke
   per-timer implementation each.
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/blockstun/investigate_blockstun_trace_v2.lua \
+      --log investigate_blockstun_trace_v2.log \
+      --marker BLOCKSTUN_TRACE_V2_DONE --timeout 300
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/blockstun/investigate_blockstun_trace_v2.log.
+
+  EXPECT: SUMMARY: 2 passed, 0 failed -- a real block-stun impact was observed,
+  and at least one event was recorded. The second check is the non-vacuity one:
+  this version replaces memory.registerwrite's post-write pc with cpu.setbreak
+  exec-hooks on the real write sites, so a run where no hook arms produces an
+  empty event list and still completes cleanly.
+
+  WHAT DISTINGUISHES IT FROM v1 IS THE a6 IDENTITY. Each event carries the a6
+  register, which is the player struct the write is acting on -- the whole
+  point of the correction, since v1 could not tell P1's writes from P2's. An
+  event stream where every a6 is identical, or where a6 matches neither
+  P1_BASE nor P2_BASE, means the identity read is wrong and no attribution in
+  the capture can be trusted.
+
+  `[OPEN]` -- no committed log sits beside this probe, so there is no measured
+  event count or site list to compare a re-run against.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

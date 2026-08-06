@@ -29,6 +29,46 @@
 
   This hooks all three real handler tails plus 0x11FA itself to attribute the
   11413 count by source, rather than guessing from wrapper cost alone.
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/engine/investigate_trap_family_hook.lua \
+      --log investigate_trap_family_hook.log \
+      --marker TRAP_FAMILY_DONE --timeout 300
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/engine/investigate_trap_family_hook.log.
+
+  EXPECT: SUMMARY: 2 passed, 0 failed -- "all hooks armed" (armed == #hooks,
+  so EVERY site, not merely one) and "the scheduler tail fired at all". An
+  attribution built from a partially-armed hook set is the failure mode here:
+  the missing site's traffic silently lands nowhere and the percentages still
+  add up to something plausible.
+
+  THE MEASURED RESULT, `[MEASURED]` in docs/game-loop.md (vsavj_p1_demitri.fs,
+  240 ticks, speed forced to 0) -- these three sites are 100.0% of 0x0011FA's
+  firings, 11,397 of 11,397, confirmed complete with no fourth path:
+
+    kill-task tail (0x0013E8):       0 firings    (0.00 / tick)
+    TRAP #3 tail   (0x001444):     480 firings    (2.00 / tick)
+    TRAP #4 tail   (0x001462):  10,917 firings   (45.49 / tick)
+    scheduler tail (0x0011FA):  11,397 firings   (47.49 / tick)
+
+  A PASS IS THAT DECOMPOSITION SUMMING TO 100.0%, not merely a nonzero total.
+  If the three tails no longer account for every scheduler-tail firing, there
+  IS a fourth path and that is the finding. TRAP #4 dominating TRAP #3 by ~23x
+  is the counter-intuitive part worth re-confirming rather than assuming.
+
+  MIND THE DENOMINATOR: those are per-TICK rates. A frame computes one to two
+  logic ticks (docs/harness.md 3-4).
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

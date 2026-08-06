@@ -29,8 +29,53 @@
   Driven with spec.rollout so the input is guaranteed to land; the previous
   attempt to observe a jump live failed because it never did (§5.1).
 
-    lemalta test --lua scripts/probes/engine/investigate_jump_table_verify.lua \
+    lemalta test --alongside --lua scripts/probes/engine/investigate_jump_table_verify.lua \
       --log jump_table_verify.log --marker JUMPTAB_DONE --timeout 150
+
+  Log lands at scripts/probes/engine/jump_table_verify.log.
+
+  EXPECT: `SUMMARY: 11 passed, 0 failed` -- one char-id check, then per
+  direction one "rollout restored" plus four value comparisons. Committed
+  run: scripts/jump_table_verify.log, 2026-07-31 (the pre-move location; a
+  fresh run writes beside this file). `[MEASURED]`
+
+      # P1 char_id = 1
+      # neutral (dir 8): airborne first at step 4
+      #   live  +0x40           0  +0x48        0  +0x44  507904  +0x4C  -24576
+      # forward (dir 9): airborne first at step 4
+      #   live  +0x40      262144  +0x48    -1280  +0x44  516096  +0x4C  -24576
+      SUMMARY: 11 passed, 0 failed
+
+  Every live column equals its ROM column. docs/character-move-data.md
+  records the same run as `[VERIFIED]`: 8 of 8 values matched, which
+  confirms the base 0x000BDB7A, the 48-byte stride, the 16-byte sub-entry,
+  the word->offset interleave and the char-id mapping at once.
+
+  THE NON-VACUITY CHECK is the takeoff search, not a counter: `t` is the
+  first rollout step where AIR_STATE goes non-zero, and if no step ever does,
+  the run fails on "the player left the ground" instead of comparing a
+  grounded row against the table. Without it a jump that never happened
+  would silently compare 0/0/0/0 and the ROM row would "disagree" for an
+  entirely uninteresting reason.
+
+  DENOMINATOR: rollout STEPS, not frames and not stream emissions. Step 4 is
+  four machine steps after the anchor, which is Demitri's prejump window --
+  the same figure docs/character-move-data.md's prejump table gives for
+  char_id 1. Nothing here is sampled on the frameskip clock, so the 1-to-2
+  tick ambiguity does not apply.
+
+  FAIL LOOKS LIKE:
+    * "airborne first at step nil" and `SUMMARY: 3 passed, 2 failed`. The
+      rollout ran, the input plan did not produce a jump, and the ROM
+      comparison never happened -- the §5.1 failure this file was built to
+      avoid, back again.
+    * a live column reading 4294942720 where the ROM says -24576. That is
+      the SIGN trap named above, not a decode error: a size=4 watch returns
+      signed on this 32-bit build. Do not "fix" it by converting to
+      unsigned; that is what produced two false failures on the first run.
+    * "# P1 char_id = 5" with four mismatches. The rig is Morrigan and EXPECT
+      holds Demitri's rows. The char-id check catches this at the top, which
+      is why it is asserted rather than assumed.
 ]]
 local Dev = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

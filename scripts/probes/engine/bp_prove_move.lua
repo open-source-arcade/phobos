@@ -19,7 +19,7 @@
   evidence about the game, not about the breakpoint.
 
   RUN:
-    lemalta.py --display :3 test --lua /home/nbee/dev/anita/phobos/scripts/probes/engine/bp_prove_move.lua \
+    lemalta.py --display :3 test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/engine/bp_prove_move.lua \
       --log bp_prove_move.log --marker BP_PROVE_DONE --timeout 220 --needs-render
 ]]
 

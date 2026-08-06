@@ -18,8 +18,41 @@
   constantly during a match -- and the run FAILS if that one is silent. Only
   then does a zero at 0x024996 mean anything.
 
-    lemalta test --lua scripts/probes/wakeup/investigate_wakeup_entry.lua \
+    lemalta test --alongside --lua scripts/probes/wakeup/investigate_wakeup_entry.lua \
       --log wakeup_entry.log --marker WAKEUP_ENTRY_DONE --timeout 300
+
+  EXPECT: SUMMARY: 2 passed, 0 failed -- and the result worth reading is in the
+  log body, not in that line.
+
+    * THE CONTROL, and the only check here that can actually fail: the
+      sub-state dispatch 0x0247FA fired MORE THAN 100 times. It doubles as the
+      non-vacuity check, in the awkward direction -- this probe's headline
+      result is a ZERO, so the control is the only thing separating "0x024996
+      is never entered" from "exec hooks are not wired in this rig".
+    * `recorded N Wake-Up Status firings` is `Dev.check(run, true, ...)` and
+      CANNOT FAIL. It is a log line wearing a check's clothes. Do not read it
+      as evidence; a run that pressed nothing passes it identically.
+
+  [MEASURED] docs/wakeup-decoded.md §7 ("What enters sub-state 48: nothing
+  does"), from this probe: 0 firings at 0x024996 across all five knockdown
+  candidates, while 0x0247FA fired 157 times in the same run.
+
+  So the expected body is:
+
+    # control hook 0x0247FA fired 157 times      (any count > 100 qualifies)
+    # 0x024996 Wake-Up Status fired 0 time(s)
+    # NOT REACHED by any attempt here. That is now a real negative ...
+
+  FAIL LOOKS LIKE: the control at or under 100 -- then the zero beneath it
+  means nothing and must not be reported as a negative. A NON-zero firing
+  count is not a failure of this probe, it is the finding §7 and §18 say
+  cannot happen: 0x024996 is gated on +0x17A, and nothing in the ROM writes
+  that byte non-zero, which is why sub-state 48 is called dead code. One
+  firing overturns both -- capture the per-hit table (tick, who, sub, landed,
+  hittype, foe_box) and say so loudly.
+
+  NO LOG IS COMMITTED BESIDE THIS PROBE (`wakeup_entry.log` does not exist
+  here); the two figures above come from the doc.
 ]]
 local Dev = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

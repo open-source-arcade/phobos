@@ -14,6 +14,37 @@
   the one that lands on 0, all of them, since intermediate writes (e.g. to
   the same value, or to other nonzero values first) would otherwise be
   invisible to a polling-only capture.
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/blockstun/investigate_blockflag_writer.lua \
+      --log investigate_blockflag_writer.log \
+      --marker BLOCKFLAG_WRITER_DONE --timeout 300
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/blockstun/investigate_blockflag_writer.log.
+
+  EXPECT: SUMMARY: 2 passed, 0 failed -- a real block-stun impact was observed,
+  and at least one write to BLOCKING_OR_HIT_FLAG was seen. Both are
+  non-vacuity checks and both matter: zero writes reads exactly like a clean
+  run, and is what an unarmed hook looks like. The line "# write-hook on
+  0x...  armed: false" in the log is the tell.
+
+  THE ANSWER IS THE PC COLUMN. `[MEASURED]`, docs/game-loop.md: the
+  recovery-complete write is 0x027138, and the field is written as part of a
+  4-byte MOVE.L rather than a lone byte -- so the log must also show the two
+  EARLIER writes at 0x024AE2 and 0x026D5C that leave the byte still reading 2
+  (they touch other fields packed into the same longword). A capture showing
+  only one write has lost those, which is the whole reason this probe hooks
+  every write instead of polling for the transition.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

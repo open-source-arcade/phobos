@@ -18,6 +18,44 @@
   Hooks the TRAP #4 VECTOR itself (0x00144C, before it overwrites the TCB's
   state -- reading 0xFF0460 there is exactly the same technique the TRAP #3
   capture already used and trusted).
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/engine/investigate_trap4_tcb_hook.lua \
+      --log investigate_trap4_tcb_hook.log \
+      --marker TRAP4_TCB_DONE --timeout 300
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/engine/investigate_trap4_tcb_hook.log.
+
+  EXPECT: SUMMARY: 2 passed, 0 failed -- "hook armed" (armed == 1) and
+  "TRAP #4 fired at all" (total > 0). The first is the check that matters:
+  cpu.setbreak failing silently and TRAP #4 genuinely never firing produce the
+  same empty capture otherwise.
+
+  THE MEASURED RESULT, `[MEASURED]` in docs/game-loop.md (vsavj_p1_demitri.fs,
+  240 ticks, speed forced to 0):
+
+    TRAP #4 is ONE SINGLE TASK -- TCB index 15 (0xFF043C) accounts for all
+    10,915 firings on its own, ~45 per tick.
+
+  A re-run under the same conditions should reproduce a single dominant TCB at
+  index 15 with a per-tick rate near 45. Several distinct TCBs sharing the
+  traffic would contradict "not a general per-object mechanism", which is the
+  claim this probe is the evidence for -- and would mean docs/game-loop.md
+  needs correcting, not this header.
+
+  MIND THE DENOMINATOR: the per-tick figures above are ticks, not frames. A
+  frame computes one to two logic ticks (docs/harness.md 3-4), so a rate
+  computed against emu frames comes out about half.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

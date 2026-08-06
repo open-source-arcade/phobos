@@ -23,9 +23,23 @@
      through the real deferred request queue, at the one caller that inspects
      the return value and acts on it.
 
-  Run:
-    lemalta test vsavj --lua scripts/probes/macro/verify_macro_anchor.lua \
-      --log scripts/verify_macro_anchor.log --marker MACRO_ANCHOR_DONE
+  Run (the rig must be EMPTY first -- `lemalta status`):
+    lemalta test vsavj --alongside --lua scripts/probes/macro/verify_macro_anchor.lua \
+      --log verify_macro_anchor.log --marker MACRO_ANCHOR_DONE --timeout 200
+
+  `--log` IS A BARE FILENAME ON PURPOSE -- lemalta resolves it beside this
+  script, which is where FBNeo's chdir() puts it. This header used to say
+  `--log scripts/verify_macro_anchor.log`, the same defect that made
+  verify_macro_playback read as a live failure for six days: the poller watches
+  a path nothing writes, times out, and reports a hang on a run that finished.
+
+  Log lands at scripts/probes/macro/verify_macro_anchor.log.
+
+  EXPECT: SUMMARY: 0 failed. The load of the corrupt anchor must return FALSE
+  and the machine must be unchanged afterwards -- a run where the corrupt load
+  reports success is the pre-fix behaviour and the whole point of the check.
+  `[OPEN]` -- no committed log sits beside this probe, so there is no measured
+  pass/count to cite; the pass condition above is structural.
 ]]
 
 local Dev = require 'scripts.dev.harness'

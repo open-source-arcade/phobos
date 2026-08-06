@@ -7,6 +7,41 @@
   then dumps the raw bytes there via dump_data (correct data-view read --
   this table is almost certainly below 0x100000 too) to see the actual
   per-move record, not guess its layout.
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/moves/investigate_move_properties_table.lua \
+      --log investigate_move_properties_table.log \
+      --marker MOVE_PROPERTIES_TABLE_DONE --timeout 400
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/moves/investigate_move_properties_table.log.
+
+  ITS SUMMARY LINE CANNOT FAIL. The final assertion is `Dev.check(run, true,
+  "captured A3 for all strengths")` -- the constant true, so "1 passed, 0
+  failed" is printed even when every rep recorded "A3=NOT OBSERVED". Gate 5
+  again; recorded here rather than fixed, because this is a header change.
+
+  EXPECT, judged on the LOG BODY:
+    * three "# rep N (lp|mp|hp): impact at tick T, A3=0x......" lines;
+    * an actual address in each, never "NOT OBSERVED";
+    * no "no timeouts" line (it is emitted as a failure by the early exit).
+
+  A3 is the per-move properties table pointer, read at 0x0182B4. Note what
+  docs/move-record-notes.md `[MEASURED]` says about that site before drawing
+  conclusions from an empty capture: on single, isolated LP/MP/HP hits
+  0x0182B4 fired ZERO times for all three, because the accumulation branch is
+  gated on +0x15E and a first isolated hit never takes it. So "NOT OBSERVED"
+  here may be the game's behaviour rather than a broken hook -- which is
+  precisely why the SUMMARY cannot be the judge.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

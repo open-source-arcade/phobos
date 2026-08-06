@@ -22,7 +22,7 @@
   storing it anywhere RAM watching could find.
 
   RUN:
-    lemalta test --lua /home/nbee/dev/anita/phobos/scripts/probes/anim/investigate_sprite_load.lua \
+    lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/anim/investigate_sprite_load.lua \
       --log investigate_sprite_load.log --marker INVESTIGATE_SPRITE_LOAD_DONE --timeout 300
 ]]
 

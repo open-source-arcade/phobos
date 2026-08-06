@@ -49,7 +49,7 @@
     0x8E6A -> >1 at every speed (a shared rts; 1.937 was measured at speed 0)
   A rate that COLLAPSES at higher speed for BOTH addresses is explanation (b).
 
-    lemalta --no-nuke test --lua scripts/probes/engine/investigate_exec_hook_rate.lua \
+    lemalta --no-nuke test --alongside --lua scripts/probes/engine/investigate_exec_hook_rate.lua \
       --log exec_hook_rate.log --marker EXEC_RATE_DONE --timeout 300
 ]]
 local Dev = require 'scripts.dev.harness'

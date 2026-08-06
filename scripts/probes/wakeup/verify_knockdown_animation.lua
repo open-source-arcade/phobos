@@ -26,8 +26,47 @@
 
   Both ROM tables below are generated, not transcribed.
 
-    lemalta test --lua scripts/probes/wakeup/verify_knockdown_animation.lua \
+    lemalta test --alongside --lua scripts/probes/wakeup/verify_knockdown_animation.lua \
       --log knockdown_animation.log --marker KDANIM_DONE --timeout 300
+
+  EXPECT: SUMMARY: 4 passed, 0 failed.
+
+    * the rollout restored the machine;
+    * the defender launched and then landed -- no landing tick, no branch to
+      read, and everything below would be reported off row nil;
+    * THE NON-VACUITY CHECK: the resolved animation block was actually
+      ENTERED. A span of 0 means the id or the hurt-table path is wrong, and
+      it would otherwise print a confident zero and a tidy delta;
+    * the span is a WHOLE NUMBER of animation cycles. That is the real claim
+      here -- the block loops, so it does not set the branch's duration, and
+      asserting the multiple rather than a length is what makes a future
+      change that makes the animation authoritative fail instead of pass.
+
+  [MEASURED] docs/wakeup-decoded.md §10, from this probe -- Demitri 2HK on
+  Morrigan:
+
+    +0x117 at the landing tick = 1     -> the NO-TECH branch 0x024BBE ran
+    +0x54 = 73  ->  HIT_TYPE_ANIM[73] = 9  ->  +1 = anim id 10
+                ->  hurt table 0x17AEA2 (0x0BCF7A[5*4])  ->  block 0x17BFF8
+    live +0x1C at the landing tick     = 0x17BFF8, exact
+    block is 2 frames / 6 ticks; the pointer stayed inside it 18 ticks
+    18 / 6 = 3.00 cycles exactly       (against 3.60 for the excl sum)
+
+  So the log's last line should read `TERMINATOR FRAME: COUNTS (incl matches)`:
+  flag 0x40 is a LOOP-BACK, not an end marker, and the terminator frame's
+  duration counts (6, not 5). The whole-cycle division is what settles that --
+  reasoning about Animate_Frame could not.
+
+  FAIL LOOKS LIKE: `the resolved block 0x17BFF8 was actually entered` failing,
+  i.e. span 0 -- the chain resolved to the wrong block, and the printed +0x54
+  is where to start. A cycle count that is not near-integral (3.60, say) would
+  mean the block does NOT loop and the animation really does time the branch,
+  reversing §10. `+0x117 = 0 -> recovery branch` in the log means the
+  scenario's premise did not hold and everything after it describes a
+  different code path.
+
+  NO LOG IS COMMITTED BESIDE THIS PROBE (`knockdown_animation.log` does not
+  exist here); the figures above come from the doc.
 ]]
 local Dev = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

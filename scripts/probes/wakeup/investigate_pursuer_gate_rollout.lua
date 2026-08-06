@@ -40,8 +40,46 @@
   Without it, a probe that made every field non-zero for an unrelated reason
   would look like success.
 
-    lemalta test --lua scripts/probes/wakeup/investigate_pursuer_gate_rollout.lua \
+    lemalta test --alongside --lua scripts/probes/wakeup/investigate_pursuer_gate_rollout.lua \
       --log pursuer_gate_rollout.log --marker PURSUER_GATE_DONE --timeout 150
+
+  EXPECT: SUMMARY: 7 passed, 0 failed.
+
+    * the control rollout restored the machine;
+    * the CONTROL itself: standing still leaves AIR_STATE non-zero on 0 of 90
+      ticks. A non-zero control means something other than the input is moving
+      the field, and no number below it is attributable to anything;
+    * the jump rollout restored the machine;
+    * THE NON-VACUITY CHECK, and the reason this file exists: AIR_STATE
+      non-zero on MORE THAN 0 of 90 ticks while up is held. Zero is exactly
+      what investigate_knockdown_sprites.lua:314 has always reported, and a
+      zero satisfies every downstream check by saying nothing;
+    * the first non-zero step lands in 4..16, against the ~9 measured by a
+      different method in investigate_jump_startup_baseline.lua;
+    * at least one of the seven pursuer-side conditions moved;
+    * two rollouts with the same input plan produce identical AIR_STATE
+      columns -- without which none of the above is a measurement.
+
+  [MEASURED] docs/handoff-scenario-pipeline.md §5.1, tagged
+  `[VERIFIED 2026-07-31]`, records this probe's run:
+
+    CONTROL (no input):  AIR_STATE non-zero on  0 of 90 ticks
+    HOLDING UP:          AIR_STATE non-zero on 81 of 90 ticks, first at step 4
+    same input plan twice: identical
+
+  READ THE STARTUP CHECK'S MARGIN BEFORE TRUSTING IT. 4 is the LOWER BOUND of
+  the 4..16 window, so the measured value sits exactly on the edge. A run
+  reporting first-at-3 fails that check without the model being wrong; treat
+  a failure there as a question about sampling phase, not as a refutation.
+
+  FAIL LOOKS LIKE: `AIR_STATE non-zero on 0 of 90 ticks` under held up -- the
+  input is still not landing, and §5.1 reverts to open. Or a NON-zero control,
+  which invalidates the other six checks whatever they say. Or the two
+  identical plans disagreeing, which means these are not measurements.
+
+  NO LOG IS COMMITTED BESIDE THIS PROBE (`pursuer_gate_rollout.log` does not
+  exist here), so the figures above come from the doc, not from a file a fresh
+  run can be diffed against.
 ]]
 local Dev = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

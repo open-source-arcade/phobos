@@ -22,6 +22,49 @@
   Dev.begin gives the savestate, normal speed, infinite time, key discovery and
   the preconditions in one call. Dev.hold keeps the speed and timer pinned
   while idling, which matters precisely because this script outlives a round.
+
+  RUN IT AS A LAUNCH, NOT A TEST -- this is the one place the two forms are not
+  interchangeable, and getting it wrong looks like the rig working:
+
+    lemalta launch --alongside \
+      --lua scripts/probes/wakeup/drive_knockdown_for_panel.lua
+
+  `launch` has no --log/--marker (they exist only on the `test` subparser,
+  lemalta.py:7431-2) and it does not poll, so the idle loop survives and the
+  panel can actually be looked at. Then Alt+L for the second window and find
+  the VSAV Timeline tab BY NAME -- the panels are ImGui docks the user can
+  rearrange, so no fixed position is worth quoting.
+
+  WHY NOT `lemalta test`: it polls the log and tears the run down the MOMENT
+  the marker appears, and this script emits PANEL_READY at Dev.finish and only
+  then starts idling. So `test --marker PANEL_READY` kills the very state the
+  script exists to hold, ~immediately, while reporting a clean pass. The other
+  hold rigs (playground_hold_knockdown, verify_defender_lanes) avoid this by
+  emitting the marker LAST, after the hold. This one does not, and that is a
+  code defect rather than a header one -- left alone deliberately here, since
+  moving Dev.finish would change what the script does.
+
+  If you want it scored rather than inspected, the marker ordering means the
+  hold is forfeit and only the checks are collected:
+
+    lemalta test --alongside \
+      --lua scripts/probes/wakeup/drive_knockdown_for_panel.lua \
+      --log drive_knockdown_for_panel.log --marker PANEL_READY --timeout 200
+
+  Log lands at scripts/probes/wakeup/drive_knockdown_for_panel.log.
+
+  EXPECT from the `test` form: SUMMARY: 2 passed, 0 failed -- the walk closed
+  to within spacing 36 + 4, and the defender's MOVE_SUBSTATE reached 4 during
+  the 180-frame window. Sub-state 10 is logged when seen but is not required.
+  FAIL LOOKS LIKE: "closed to sweeping range" failing (the walk ran out at 240
+  ticks and the sweep was thrown from out of range), or the sub-state 4 check
+  failing, which is a whiffed sweep -- a run that reports neither is recording
+  nothing happening. `[OPEN]` -- no committed log sits beside this probe, so
+  the 2/0 is structural (two Dev.check calls), not a measured figure.
+
+  EXPECT from the `launch` form: the game sits at normal speed with P1 downed
+  and the round timer frozen, indefinitely. If the players reset, the timer pin
+  is not holding.
 ]]
 local Dev = require 'scripts.dev.harness'
 local Situation = require 'scripts.dev.situation'

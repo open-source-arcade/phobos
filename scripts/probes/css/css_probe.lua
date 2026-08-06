@@ -16,8 +16,48 @@
   the state change with anything else that differs between launches.
 
   RUN:
-    lemalta test --lua /home/nbee/dev/anita/phobos/scripts/probes/css/css_probe.lua \
+    lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/css/css_probe.lua \
       --log css_probe.log --marker CSS_PROBE_DONE --timeout 200
+
+  Log lands at scripts/probes/css/css_probe.log.
+
+  ONE Dev.check, and it is also the NON-VACUITY check: "at least one address
+  separates in-match from character-select". It reads 0 as failure, so a run
+  that sampled nothing or never left the match fails instead of passing
+  silently. It says nothing about WHICH addresses, so the evidence is the
+  "--- separation ---" block, not the SUMMARY line.
+
+  EXPECT: SUMMARY: 1 passed, 0 failed, with TEN `SEPARATES` lines --
+  P1_CHAR_ACTIVE, P2_CHAR_ACTIVE, P1_CHAR_SEL_CURSOR, P2_CHAR_SEL_CURSOR,
+  P1_CHARSELECT_TIMER, P1_ANIM_FRAME_PTR, P2_ANIM_FRAME_PTR, P1_ACTION_STATE,
+  CURRENT_STAGE, ROUND_TIMER.
+
+  [MEASURED] dev-scripts/css_probe.log, 2026-07-26, P1=Demitri P2=Morrigan.
+  That log predates the move of these probes out of dev-scripts/ and is
+  gitignored, so it may not be on your disk; a fresh run writes beside this
+  script instead. The shape it recorded:
+
+    in match   CHAR_ACTIVE 0x01/0x01, cursors 0x00/0x00, ANIM_FRAME_PTR live
+               (12 and 14 distinct values), CURRENT_STAGE 0x08, ROUND_TIMER
+               0x60..0x63
+    on CSS     CHAR_ACTIVE 0x00/0x00, cursors 0x01/0x05, both ANIM_FRAME_PTRs
+               0x00000000, CURRENT_STAGE 0x00, ROUND_TIMER 0x00
+
+  P1_CHAR_ID and P2_CHAR_ID do NOT separate -- 0x01/0x05 in both states. That
+  is exactly why GamePhase.on_css() is built from CHAR_ACTIVE and the anim
+  pointer rather than from the character ids, and it is the phase-dependent
+  address rule in miniature: on CSS the id byte describes a highlight, in a
+  match it describes a fighter. (Same rule, sharper: cursor 0x0B is Random
+  Select here and Zabel as a mid-match char_id --
+  MemoryMap.CharSelect.RANDOM_SLOT.)
+
+  FAIL LOOKS LIKE: `usable = 0` -- nothing separates, which means the CSS
+  trigger did not fire and both windows sampled the same state; LOGICAL_FRAME
+  appearing among the separators (a free-running counter separating is an
+  artefact of the sampling windows, not a detector); ANIM_FRAME_PTR still
+  non-zero in the AFTER block, or CURRENT_STAGE non-zero there, both of which
+  mean the run never actually left the match and the ten SEPARATES lines are
+  measuring nothing.
 ]]
 
 local MemoryMap = require 'scripts.state.memory-map'

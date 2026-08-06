@@ -17,8 +17,56 @@
   on a menu usually auto-repeats and would skip several slots.
 
   RUN:
-    lemalta test --lua /home/nbee/dev/anita/phobos/scripts/probes/css/css_map_probe.lua \
+    lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/css/css_map_probe.lua \
       --log css_map_probe.log --marker CSS_MAP_DONE --timeout 260
+
+  Log lands at scripts/probes/css/css_map_probe.log.
+
+  TWO Dev.checks at the end. The first is the NON-VACUITY check: "the cursor
+  moved to more than one slot". A probe whose joypad.set landed nothing would
+  record 80 self-loops from the starting slot, reach `done`, and pass every
+  other reading -- #list == 1 is what catches that.
+
+  THE SUMMARY IS NOT THE RESULT. The evidence is the `slot 0xXX + dir -> 0xYY`
+  lines, and there are far fewer of them than MAX_PROBES: record() keeps only
+  the FIRST landing per (slot, direction) pair, so 80 taps collapse to a
+  handful of distinct edges. Seeing 11 lines after 80 probes is expected, not
+  a stall.
+
+  EXPECT: SUMMARY: 2 passed, 0 failed, starting slot 0x01, and edges that
+  agree with the ROM-extracted map in scripts/state/css-grid-map.lua.
+
+  [MEASURED] dev-scripts/css_map_probe.log, 2026-07-26, P1=Demitri
+  P2=Morrigan. That log predates the move of these probes out of dev-scripts/
+  and is gitignored, so it may not be on your disk. It recorded 11 edges and
+  6 slots reached (0x00, 0x01, 0x03, 0x06, 0x08, 0x0C):
+
+    0x01+right->0x03   0x03+left->0x01   0x01+down->0x06   0x06+up->0x03
+    0x03+right->0x00   0x00+left->0x06   0x06+down->0x08   0x08+up->0x00
+    0x00+right->0x0C   0x0C+left->0x00   0x00+down->0x08
+
+  ALL ELEVEN MATCH scripts/state/css-grid-map.lua (extracted from ROM
+  0x0211E4 character_select_neighbors; 64 edges). Re-checked 2026-08-06 with:
+
+    lua -e 'package.path="./?.lua;"..package.path
+            local m=require "scripts.state.css-grid-map"
+            print(m[0x01].down, m[0x06].up)'   -- 6  3
+
+  THE HEADLINE FINDING IS THAT DIRECTIONS ARE NOT INVERSES: 0x01+down lands on
+  0x06 but 0x06+up lands on 0x03, not back on 0x01. Every direction also wraps
+  -- there are no walls. That pair is quoted in scripts/state/css-grid.lua's
+  own header as the reason routing is done over a learned/extracted table
+  instead of an assumed topology, and it is why "the roster order on screen"
+  is not a usable model of this grid.
+
+  SUPERSEDED AS A SOURCE, still useful as a cross-check: css-grid-map.lua is
+  now the authority. A disagreement here is the interesting result.
+
+  FAIL LOOKS LIKE: `#list == 1` -- nothing moved, i.e. the taps pressed
+  nothing (check the discovered key names before blaming the grid); every
+  recorded line carrying the "(no movement)" suffix, same thing; or any edge
+  that disagrees with css-grid-map.lua, which is a GRID CHANGED-class finding
+  about the ROM table and must be reported, not smoothed over.
 ]]
 
 local MemoryMap = require 'scripts.state.memory-map'

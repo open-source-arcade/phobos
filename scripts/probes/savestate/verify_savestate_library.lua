@@ -22,8 +22,72 @@
   savestate.hash() before and after -- a load that silently did nothing would
   otherwise read exactly like a load that worked.
 
-    lemalta test --lua scripts/probes/savestate/verify_savestate_library.lua \
+    lemalta test --alongside --lua scripts/probes/savestate/verify_savestate_library.lua \
       --log verify_savestate_library.log --marker SSLIB_DONE --timeout 150
+
+  The log lands beside this script, at
+  scripts/probes/savestate/verify_savestate_library.log.
+
+  EXPECT: it depends entirely on whether the rig has a manifest, and the two
+  outcomes are five checks apart while BOTH read "0 failed". So read the
+  "# entries: N" line before anything else.
+
+    N == 0   SUMMARY: 3 passed, 0 failed, followed by "# NO ENTRIES."
+             That is a pass for the API and a NON-RESULT for the capability.
+             Only three things ran: savestate.library exists,
+             savestate.library_load exists, and library() returned a table.
+             Loading through the library -- the thing this probe is named
+             for -- did not happen.
+    N > 0    SUMMARY: 8 passed, 0 failed. The five extra checks are the load
+             succeeding, the hash changing, P1's char_id changing, an
+             out-of-range index being refused, and an unknown manifest key
+             being refused.
+
+  THERE IS NO NON-VACUITY CHECK, AND THAT IS THE DEFECT TO KNOW ABOUT.
+  Nothing asserts #lib > 0, so an empty library produces a clean green
+  SUMMARY. It is deliberate -- an empty library is a statement about the rig,
+  not about the API -- but it means "3 passed, 0 failed" must never be quoted
+  as "the savestate library works". [OPEN]
+
+  ON THIS WORKSTATION TODAY THE EMPTY BRANCH IS WHAT YOU GET.
+  fbneo-rr/savestates/vsavj/ holds zero files (checked 2026-08-06), and that
+  is the ./savestates/<rom> path the Savestates panel populates. The harness
+  savestates under dev-scripts/ are a separate, uncatalogued pile -- the
+  probe says so itself, and Harness.state_path reaches the library's copies
+  only through its LAST-RESORT root, "savestates/vsavj/savestates/", placed
+  after every dev-scripts/ spelling at every depth, an ordering pinned by a
+  spec so the canonical store always wins. Nothing in Lua fills the library;
+  it is filled by saving states through the panel. [OBSERVED]
+
+  SO THE RUN ACTUALLY WORTH MAKING is one against a populated rig, and its
+  pass condition is the two lines the load prints:
+
+    # library_load("<file>") -> true nil
+    # hash <A> -> <B>   P1 char_id <a> -> <b>
+
+  with A ~= B and a ~= b. Both halves are load-bearing: the hash alone says
+  only that the machine moved, char_id alone says only that it landed a
+  named state, and neither says both. The probe deliberately picks a
+  non-Demitri entry so the second is answerable at all.
+
+  Also read "# library dir: <path>". On the empty branch it is the only
+  evidence distinguishing "the API resolved a directory that happens to be
+  empty" from "the API is wired up wrong and returns nothing regardless",
+  which is the distinction this probe was written to be able to make.
+
+  FAIL LOOKS LIKE: a hash line whose two values are IDENTICAL with
+  "char_id 1 -> 1" under a green "library_load(...) -> true" -- that is
+  savestate.load's documented silent no-op (docs/savestate-api-handoff.md,
+  "Mystery 3") wearing a success; "library_load(out of range) -> true",
+  meaning an index was clamped and the caller loaded something arbitrary;
+  or the check "the library has a non-Demitri character to switch to"
+  failing, which is not the API breaking -- it is a manifest holding nothing
+  but Demitri and orphans, and everything below it proves nothing either way.
+
+  Orphans are expected and are not a failure. "# N of M entries have no
+  catalogued character" counts manifest rows whose blob was deleted; the
+  library reports those precisely ("blob missing on disk") rather than
+  pretending to load them, which is the behaviour worth having.
 ]]
 local Dev = require 'scripts.dev.harness'
 

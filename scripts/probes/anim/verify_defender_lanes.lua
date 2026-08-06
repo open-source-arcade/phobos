@@ -39,9 +39,18 @@
   strip's row packing (docs/attack-phases-decoded.md #6c). Worth photographing
   as well as scoring:
 
-    lemalta test --alongside --lua scripts/probes/anim/verify_defender_lanes.lua \
-      --setup 'sleep 18; lemalta --display :3 screenshot ~/Documents/screencaps4claude/strip-defender.png' \
-      ...
+    VSAV_ROLL_CHAR=morrigan VSAV_HOLD=1 lemalta test --alongside \
+      --lua scripts/probes/anim/verify_defender_lanes.lua \
+      --log defender_lanes-morrigan.log --marker DEFENDER_DONE --timeout 300 \
+      --setup 'sleep 18; lemalta --display :3 screenshot --which canvas ~/Documents/screencaps4claude/strip-defender.png'
+
+  That variant used to trail off in `...`, which is not a command: it carried
+  no --log and no --marker, so pasting it left lemalta with nothing to poll and
+  nothing to terminate on. `--which canvas` is also load-bearing -- the default
+  `--which game` does not composite the hires overlay, and returns a bare game
+  frame that reads exactly like a broken strip.
+
+  The scoring run, without the photograph:
 
     VSAV_ROLL_CHAR=morrigan lemalta test --alongside \
       --lua scripts/probes/anim/verify_defender_lanes.lua \

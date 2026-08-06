@@ -5,6 +5,45 @@
   for a1==P1_BASE. Before concluding anything about when this path is taken,
   check whether it fires for ANYONE (P2, projectiles, etc.) in the same
   window, to tell "rare/conditional" from "not modeled by my test at all."
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/engine/investigate_0182b4_ever_fires.lua \
+      --log investigate_0182b4_ever_fires.log \
+      --marker 0182B4_EVER_FIRES_DONE --timeout 300
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/engine/investigate_0182b4_ever_fires.log.
+
+  ITS SUMMARY LINE CANNOT FAIL -- the only assertion is `Dev.check(run, true,
+  "ran full window")`, which is true by construction. That is deliberate in
+  spirit (zero firings is the RESULT this probe is looking for, so it must not
+  be an error) but it means "1 passed, 0 failed" carries no information at all.
+  Judge the log body.
+
+  EXPECT, in the log body:
+    # <total> total firings of 0x0182B4 over <TICKS_MAX> ticks
+    #   a1=0x......  (P1|P2|OTHER): <count> firings      -- one per distinct a1
+    # <n> distinct a1 value(s) seen
+
+  BOTH OUTCOMES ARE INFORMATIVE, which is why the probe exists: total == 0
+  answers "it does not fire for ANYONE in this window", turning "rare and
+  conditional" into "not modelled by this test". total > 0 with only OTHER a1
+  values would mean the path belongs to projectiles or non-player objects, and
+  that reframes every earlier P1-filtered null result.
+
+  WHAT IS ALREADY KNOWN, so a re-run has something to contradict:
+  docs/move-record-notes.md `[MEASURED]` -- 0x0182B4 fired 0 times across
+  isolated LP/MP/HP hits, because the read is gated on +0x15E accumulating.
+  investigate_renda_a3.lua is the scenario that DOES open that gate.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

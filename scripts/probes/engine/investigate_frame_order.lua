@@ -1,7 +1,7 @@
 --[[
   INVESTIGATION: what actually runs, in what order, within one frame.
 
-      lemalta test --lua /home/nbee/dev/anita/phobos/scripts/probes/engine/investigate_frame_order.lua \
+      lemalta test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/engine/investigate_frame_order.lua \
         --log investigate_frame_order.log --marker FRAME_ORDER_DONE --timeout 300
 
   A static call graph says what CAN call what. It cannot say what runs first
@@ -36,6 +36,61 @@
   hardware agree, so no shift correction applies. Anything added above that
   MUST be passed through ghidra_rom's true_addr() first -- twelve characters'
   animation data was being read 28 or 244 bytes short until that was found.
+
+  Output: scripts/probes/engine/investigate_frame_order.log, plus one
+  frame_order.result record in investigate_frame_order.ndjson beside it.
+
+  EXPECT: TWO checks -- "hooks fired at all" (the non-vacuity one: if the
+  registerexec calls did not take, every rate below is a confident zero
+  rather than an absence) and "observed a useful number of frames". Both are
+  floors. `SUMMARY: 2 passed, 0 failed` carries almost nothing; the result
+  is the rate table and the modal sequence in the log body.
+
+  As of the committed run -- scripts/investigate_frame_order.log, 2026-07-28
+  (pre-move location; a fresh run writes beside this file), and the same
+  capture is tabulated in docs/frame-order-measured.md: `[MEASURED]`
+
+      # armed 20/20 hooks
+      # 240 frames observed
+      # 23 distinct orderings across 240 frames
+      # most common (83/240 frames):
+
+  and that modal order beginning DrawFrame_Rendering > Get_CPS2_Inputs >
+  determine_if_frameskip, 13 entries long, ending ?_LoadSpriteData. Rates
+  worth checking by eye, because they are the ones that are exact:
+
+      Get_CPS2_Inputs         1.00/frame     once per DRAWN frame
+      DrawFrame_Rendering     1.00/frame     the cut point, by definition
+      determine_if_frameskip  1.00/frame     tracks Get_CPS2_Inputs exactly
+      ?_LoadSpriteData       10.00/frame     per drawn object, exact integer
+      check_frameskip         3.00/frame     a per-object cull, NOT frameskip
+      Walking/Crouching       1.90/frame     once per player
+      Attack_Did_Hit_...      0.07/frame     18 in 240
+
+  Never fired in 240 frames: AnimationPrep, LoadHurtAnimation,
+  Animate_Frame(0x0248F6), SetPlayerGraphicsBank.
+
+  DENOMINATOR. `frames` is DrawFrame_Rendering firings, not stream emissions
+  and not logic ticks. The harness pins game_speed to 0, where every logic
+  tick is drawn, so frame == tick in this capture only. Unpinned, this is
+  the repo's standard 2x-family trap pointed sideways: the first capture ran
+  at speed 6 and reported Get_CPS2_Inputs at 0.81/frame, which read as an
+  open question about the game and was arithmetic -- 26/32 ticks are drawn
+  at speed 6, and 26/32 = 0.8125.
+
+  FAIL LOOKS LIKE:
+    * "# armed 3/20" or similar. The SUMMARY still says 2 passed as long as
+      ONE hook fired, so read the armed line first; the missing routines
+      show as 0.00/frame, indistinguishable from a routine that genuinely
+      never runs.
+    * Get_CPS2_Inputs or DrawFrame_Rendering at anything other than 1.00.
+      The speed was not pinned, so the cut point is not a frame boundary and
+      the modal sequence is ROTATED -- a plausible-looking order that is
+      wrong by a rotation, which is the specific failure the METHOD note
+      above was written for.
+    * ?_LoadSpriteData at a ragged 8.08 rather than exactly 10.00. Same
+      cause. A ragged number turning exact when the speed is pinned is the
+      signature of a measurement artefact, not a property of the game.
 ]]
 
 local Dev = require 'scripts.dev.harness'

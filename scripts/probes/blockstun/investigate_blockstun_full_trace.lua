@@ -39,6 +39,40 @@
     0x027130  the reset-to-neutral write itself (exec, to mark the instant
               precisely, distinct from the write-hook which already logged
               its dword)
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/blockstun/investigate_blockstun_full_trace.lua \
+      --log investigate_blockstun_full_trace.log \
+      --marker BLOCKSTUN_FULL_TRACE_DONE --timeout 300
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/blockstun/investigate_blockstun_full_trace.log.
+
+  EXPECT: SUMMARY: 2 passed, 0 failed -- a real block-stun impact was observed,
+  and at least one timer/exec event was recorded. The second is the non-vacuity
+  check: this probe arms eight write-hooks and five exec-hooks, and if none of
+  them arm the run still completes and says nothing, which reads as success.
+
+  READ THE EVENT STREAM, NOT THE COUNT. All five exec sites listed above
+  (0x0270DC, 0x0270EC, 0x026FB6, 0x02713E, 0x027130) should appear at least
+  once in a window that contains a real block; a site with zero firings is a
+  finding about that site, not a broken run, and 0x0270DC in particular is
+  expected to be ABSENT -- investigate_block_entry_singlestep already showed
+  the 0x026144 dispatch chain does not fire when the flag is set
+  (docs/game-loop.md).
+
+  `[OPEN]` -- no log from this probe is committed beside it, so there is no
+  measured per-site count to check a re-run against. The first run that
+  produces one should record the counts here.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'

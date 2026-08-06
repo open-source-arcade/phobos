@@ -19,8 +19,61 @@
   whatever was already happening. Armed against a permanently-true predicate,
   the trigger must run to its bound instead.
 
-    lemalta test --lua scripts/probes/macro/verify_macro_triggers.lua \
+    lemalta test --alongside --lua scripts/probes/macro/verify_macro_triggers.lua \
       --log verify_macro_triggers.log --marker TRIGGERS_DONE --timeout 150
+
+  The log lands beside this script, at
+  scripts/probes/macro/verify_macro_triggers.log.
+
+  EXPECT: SUMMARY: 8 passed, 0 failed. Eight Dev.check calls, every one of
+  them a real assertion -- there is no early-exit failure branch here and
+  none of them is a constant.
+
+  Measured, from that log as it stands on disk (2026-08-03):
+
+    # case 1: recording until the tick counter reads 111 (now 86), bound 180
+    #   ended: reason=condition ticks=26 rows=16
+    # case 2: recording until a predicate that is never true, bound 40
+    #   ended: reason=bound ticks=40
+    # case 3: arming against a predicate that is ALREADY true, bound 30
+    #   ended: reason=bound ticks=30
+    # triggers observed 96 ticks total
+    SUMMARY: 8 passed, 0 failed
+
+  The tick figures are the part worth reading, because they check against
+  each other rather than merely looking plausible:
+
+    * case 1 must end at 25 or 26 ticks and NOT at 180. The predicate is the
+      game's own counter reaching start+25, so the number is set by the
+      scenario, not by the trigger; 26 is the 25 plus the tick the arming
+      consumed.
+    * case 2 must end at EXACTLY its bound, 40.
+    * case 3 must end at EXACTLY its bound, 30. That is what "edge, not
+      level" means in practice.
+    * 26 + 40 + 30 = 96, the total line. If those do not add up, some trigger
+      was still counting ticks after it reported having ended.
+
+  CASES 2 AND 3 ARE THE NON-VACUITY CHECKS, and they take an unusual shape:
+  negative controls rather than an "it happened at least N times" count. A
+  trigger implementation that fired on every tick regardless of its predicate
+  passes case 1 perfectly. Only "never true -> bound" and "already true ->
+  bound" can catch it. If either ever reports reason=condition, case 1 proved
+  nothing, and neither did any macro ever recorded through a trigger.
+
+  Nothing asserts a nonzero tick total, so read "# triggers observed N ticks
+  total" yourself: 0 there alongside three "ended" lines would mean the
+  triggers ended without having run at all.
+
+  `rows=16` against `ticks=26` on case 1 is not asserted anywhere and is not
+  explained here -- recorded so that a change in the recorder's row policy
+  shows up as a change rather than as a surprise.
+
+  FAIL LOOKS LIKE: reason=condition on case 2 or case 3; case 1 ending at
+  ticks=180, meaning the condition never fired and it hit the bound instead
+  (a broken predicate or a frozen tick counter, not a trigger bug); "never
+  ended" appearing inside a check message, which means the 300/400-frame wait
+  loop gave up and fed nil into the assertion; or a nonzero Triggers.pending()
+  at the end, which leaves a recorder armed into whatever runs next.
 ]]
 local Dev = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'

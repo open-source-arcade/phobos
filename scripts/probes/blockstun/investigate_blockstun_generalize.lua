@@ -28,6 +28,45 @@
      is," not a separate multi-timer system. This logs player+0x382's value
      at exactly that moment, across strengths and across both characters, to
      check that directly.
+
+  Run (the rig must be EMPTY first -- `lemalta status`; a second instance
+  stalls inside Dev.begin's settle and looks exactly like a hang here):
+
+    lemalta test --alongside \
+      --lua scripts/probes/blockstun/investigate_blockstun_generalize.lua \
+      --log investigate_blockstun_generalize.log \
+      --marker BLOCKSTUN_GENERALIZE_DONE --timeout 600
+
+  `--log` is a BARE FILENAME on purpose: lemalta resolves a bare name
+  beside the script (lemalta.py:4887-4892), which is where FBNeo's chdir()
+  puts it. A --log carrying a directory is resolved against the checkout
+  root instead -- the poller then watches a file nothing writes, times out,
+  and reports a HANG on a run that finished.
+
+  Log lands at scripts/probes/blockstun/investigate_blockstun_generalize.log.
+
+  SIX REPS, so the timeout is large: three strengths x two defender roles (P1
+  Demitri blocking, then P2 Morrigan blocking), each reloading the savestate
+  for a fair start. A 300s budget is not enough and times out mid-sweep, which
+  looks like a hang.
+
+  EXPECT: SUMMARY: 2 passed, 0 failed -- "every rep completed (no timeouts)"
+  and "all reps were attempted" (#results == 6). A run reporting fewer than 6
+  results has silently dropped reps, and the per-strength comparison the probe
+  exists to make is then being drawn from an incomplete sample.
+
+  WHAT THE NUMBERS MAY NOT BE USED FOR. The recovery-gap table this family of
+  probes produced is `[RETRACTED 2026-08-04]` in docs/game-loop.md: every
+  figure in it is DOUBLED (a logic-tick vs frame-clock artifact) and the "gap"
+  it describes does not exist. The rig still works; what it must not be used
+  for is extending that table across characters, which would generalise an
+  artefact. Sample on the TICK clock before believing any duration from here.
+
+  `[OPEN]` -- the player+0x382 hypothesis in the header above (that it is an
+  animation-frame-relative sub-state counter, not a timer) is untested; the
+  sweep logs the value at the reset-to-neutral write so it can be checked, and
+  nothing has checked it.
+
 ]]
 
 local Dev = require 'scripts.dev.harness'
