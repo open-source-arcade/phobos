@@ -198,6 +198,16 @@ Two ways a search still fails, both cheap to avoid:
   like. A run whose pass condition was decided afterwards is not evidence.
 - **Some addresses are phase-dependent.** `char_id 0x0B` is Zabel mid-match and
   Random Select on the select screen. Qualify *when* a value is read.
+- **Suspect per-character variation in MECHANICS, not just in frame data.** The
+  default assumption should be that a rule measured on one character is that
+  character's rule until a second one agrees. Demitri is the richly-annotated
+  character, so he is the one everything gets measured on, and that is exactly
+  how a per-character rule gets published as a global one. Prejump is the cheap
+  example — 14 characters at 4 ticks and **Anakaris at 3**, which a single
+  capture would have missed entirely. Whole *movement systems* differ: **Q-Bee
+  hovers when up is held**, which no other character does, so any model of
+  "holding up means prejump then airborne" is wrong for her by construction.
+  When you state a rule, say which characters it was measured on.
 
 Deep reference: `docs/dasm/WORKFLOW.md` (ROM images, address conventions,
 disassembly), `docs/game-loop.md` (the game's own frame), `docs/harness.md`
