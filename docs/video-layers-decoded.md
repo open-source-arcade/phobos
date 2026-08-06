@@ -332,7 +332,7 @@ restriction timer on one screen and an attack-hit flag on the other, and cursor
 
 ## 8. Open, in the order worth chasing
 
-1. **Is the HUD on sprites or SCROLL1?** One photograph.
+1. **[ANSWERED 2026-08-06 — the HUD IS SPRITES.]** `verify_hud_is_sprites.lua`, by counting changed pixels rather than photographing: with sprites off the HUD band changed 56.9% while the fighter band (the control) changed 40.6%. It cannot be hidden with the scroll-layer shadow; `nSpriteEnable`'s per-priority-band bits are the route. The original question, for context: 1. **Is the HUD on sprites or SCROLL1?** One photograph.
    `VSAV_HOLD=1` + the probe. Everything in §5 turns on it.
 2. **Which shadow word is live** — `0xFF8032` or `0xFF8156`. The two commit
    sites branch on `0xFF8096` (monitor Y-flip) with **opposite polarity**, and
