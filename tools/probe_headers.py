@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit every probe's header command against the probe's own Dev.begin call.
+"""Audit every probe's header command against the probe's own harness call.
 
 A probe header carries the command that runs it. When that command and the
 script disagree, the run still happens -- and lemalta polls a file nobody
@@ -16,11 +16,16 @@ The four things that can disagree, all mechanical:
              `--log scripts/verify_macro_playback.log` while the probe wrote
              scripts/probes/macro/verify_macro_playback.log, and a stale file
              sat at the polled path for six days looking like a live failure.
-  --marker   must equal Dev.begin{marker=}. A mismatch never terminates.
+  --marker   must equal the harness's marker. A mismatch never terminates.
   --alongside  its absence tears down every instance of this checkout on any
              display, including a live session's game. 47 of 80 probe headers
              lacked it when this was written.
   --lua      must name the file it is written in.
+
+BOTH HARNESS ENTRY POINTS COUNT: `Dev.begin{}` and `Timeline.run{}`. Only the
+first was matched originally, which left three Timeline probes unaudited -- and
+`--log`/`--marker` are checked only on `test` commands, since `launch` has
+neither flag. `--alongside` is checked on every form.
 
 Run:
     python3 tools/probe_headers.py            # report
@@ -28,6 +33,12 @@ Run:
 
 A probe with no header command at all is reported separately: that is a
 different defect (a test nobody can run), not a disagreement.
+
+What this does NOT check: whether a header states an EXPECTATION. CLAUDE.md
+requires both halves ("a test you can run but cannot judge is worse, because it
+will be run and its output believed"), and as of 2026-08-06 roughly 30 probes
+still carry a command with no stated pass condition. That is a separate,
+larger backlog -- see docs/probe-inventory.md.
 """
 
 import argparse
@@ -40,9 +51,58 @@ PROBE_DIR = os.path.join(ROOT, "scripts", "probes")
 
 # Dev.begin{ ... log = "x.log" ... marker = "Y" ... } -- fields in any order,
 # so each is matched on its own rather than positionally.
-RE_BEGIN = re.compile(r"Dev\.begin\s*\{(.*?)\}", re.S)
-RE_LOG_FIELD = re.compile(r"""\blog\s*=\s*["']([^"']+)["']""")
+#
+# TWO harness entry points, not one. `Timeline.run{}` (scripts/dev/timeline.lua)
+# passes its log/marker straight through to Dev.begin, so a Timeline probe polls
+# and terminates exactly like a Dev.begin one -- but matching only Dev.begin made
+# three of them INVISIBLE to this checker, and two were defective:
+# verify_impossible_gate.lua carried the wrong-directory --log (in a probe whose
+# entire pass condition is two `grep -q` against that path, so the assertion
+# could never fire), and investigate_move_advantage_sweep.lua had no runnable
+# command at all. A checker that silently skips is the shape it exists to catch.
+RE_BEGIN = re.compile(r"(?:Dev\.begin|Timeline\.run)\s*\{(.*?)\}", re.S)
+RE_NAME_FIELD = re.compile(r"""\bname\s*=\s*["']([^"']+)["']""")
 RE_MARKER_FIELD = re.compile(r"""\bmarker\s*=\s*["']([^"']+)["']""")
+
+# `log =` is NOT always a bare literal. Seven probes name their log after the
+# character under test -- `log = "rollout_oracle-" .. slug .. ".log"` -- and a
+# regex that grabbed only the first string literal read that as the whole
+# filename, then flagged the CORRECT header `--log rollout_oracle-felicia.log`
+# as a mismatch. Seven false accusations of the repo's most expensive defect is
+# worse than none, because the fix they invite (writing `--log rollout_oracle-`)
+# would create the very hang the checker exists to prevent.
+#
+# So the expression is parsed instead: literals are matched exactly and each
+# interpolated name becomes a wildcard, giving `rollout_oracle-.+\.log`. A bare
+# literal yields a pattern with no wildcard, i.e. the old exact comparison, so
+# `--log oracle-felicia.log` or `--log rollout_oracle-felicia.txt` still fails.
+RE_LOG_EXPR = re.compile(
+    r"""\blog\s*=\s*((?:["'][^"']*["']|[A-Za-z_][\w.]*)(?:\s*\.\.\s*"""
+    r"""(?:["'][^"']*["']|[A-Za-z_][\w.]*))*)"""
+)
+RE_LOG_TERM = re.compile(r"""["']([^"']*)["']|([A-Za-z_][\w.]*)""")
+
+
+def parse_log_expr(body):
+    """Return (display, matcher) for Dev.begin's `log =`, or (None, None).
+
+    display  what to print, with interpolated parts shown as <...>
+    matcher  a compiled regex the header's --log basename must fullmatch
+    """
+    found = RE_LOG_EXPR.search(body)
+    if not found:
+        return None, None
+    display, pattern = [], []
+    for literal, name in RE_LOG_TERM.findall(found.group(1)):
+        if name:
+            display.append("<%s>" % name)
+            pattern.append(".+")
+        else:
+            display.append(literal)
+            pattern.append(re.escape(literal))
+    if not display:
+        return None, None
+    return "".join(display), re.compile("".join(pattern))
 
 # The header command. Backslash continuations are joined BEFORE matching --
 # trying to express "and any number of continuation lines" inside the same
@@ -50,10 +110,30 @@ RE_MARKER_FIELD = re.compile(r"""\bmarker\s*=\s*["']([^"']+)["']""")
 # "command has no --log" for a command whose --log was on line two. A checker
 # that misreads is worse than none, so the text is normalised first.
 RE_CONTINUATION = re.compile(r"\\\s*\n\s*")
-RE_LEMALTA = re.compile(r"lemalta[^\n]*")
+
+# A COMMAND, not every mention of the word. `lemalta` also appears mid-sentence
+# in probe prose -- drive_knockdown_for_panel explains a wrong guess "under
+# `lemalta launch --lua`" -- and matching that flagged an English sentence for
+# missing --alongside, which invites someone to edit prose to appease a checker.
+# A command starts its line, allowing a `--` comment prefix and any number of
+# leading ENV=value assignments (VSAV_ROLL_CHAR=morrigan lemalta test ...).
+RE_LEMALTA = re.compile(
+    r"""^[ \t]*(?:--[ \t]*)?"""
+    r"""(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S*)[ \t]+)*"""
+    r"""lemalta[^\n]*""",
+    re.M,
+)
 RE_OPT_LOG = re.compile(r"--log\s+(\S+)")
 RE_OPT_MARKER = re.compile(r"--marker\s+(\S+)")
 RE_OPT_LUA = re.compile(r"--lua\s+(\S+)")
+
+# `--log` and `--marker` exist ONLY on the `test` subparser (lemalta.py:7431-2).
+# `launch`/`play`/`training` take --lua and --alongside and nothing else, so a
+# hold rig whose header says `lemalta launch --alongside --lua ...` is correct
+# and demanding a --log of it would send someone to add a flag argparse rejects.
+# --alongside, by contrast, is checked on EVERY form: launch is where its
+# absence does the most damage.
+RE_TEST_CMD = re.compile(r"\btest\b")
 
 
 def probe_files():
@@ -71,13 +151,24 @@ def audit(path):
 
     begin = RE_BEGIN.search(text)
     if not begin:
-        return [], None  # not a Dev.begin harness; nothing to compare
+        return [], None  # not a harness; nothing to compare
     body = begin.group(1)
 
-    want_log_m = RE_LOG_FIELD.search(body)
+    want_log, want_log_re = parse_log_expr(body)
     want_marker_m = RE_MARKER_FIELD.search(body)
-    want_log = want_log_m.group(1) if want_log_m else None
     want_marker = want_marker_m.group(1) if want_marker_m else None
+
+    # Timeline.run DERIVES both from `name` when they are not given
+    # (scripts/dev/timeline.lua:263-264), so an omitted field is not an absent
+    # requirement -- the probe still writes a log and still emits a marker, and
+    # a header that names neither is exactly as unrunnable.
+    name_m = RE_NAME_FIELD.search(body)
+    if name_m and "Timeline.run" in begin.group(0):
+        if not want_log:
+            want_log = name_m.group(1) + ".log"
+            want_log_re = re.compile(re.escape(want_log))
+        if not want_marker:
+            want_marker = re.sub(r"[^0-9A-Za-z]", "_", name_m.group(1).upper()) + "_DONE"
 
     joined = RE_CONTINUATION.sub(" ", text)
     commands = [m.group(0) for m in RE_LEMALTA.finditer(joined)]
@@ -96,12 +187,14 @@ def audit(path):
                 "checkout on any display, including a live session's game"
             )
 
+        is_test = RE_TEST_CMD.search(flat) is not None
+
         got_log = RE_OPT_LOG.search(flat)
         if want_log and got_log:
             given = got_log.group(1)
-            if os.path.basename(given) != want_log:
+            if not want_log_re.fullmatch(os.path.basename(given)):
                 problems.append(
-                    "--log %s does not match Dev.begin{log=%r}; lemalta would "
+                    "--log %s does not match the harness's log %r; lemalta would "
                     "poll a file the probe never writes and report a hang"
                     % (given, want_log)
                 )
@@ -114,20 +207,20 @@ def audit(path):
                     "lands at %s/%s and the poller watches an empty file"
                     % (given, probe_dir, probe_dir, want_log)
                 )
-        elif want_log and not got_log:
-            problems.append("command has no --log, but Dev.begin writes %r" % want_log)
+        elif want_log and not got_log and is_test:
+            problems.append("command has no --log, but the harness writes %r" % want_log)
 
         got_marker = RE_OPT_MARKER.search(flat)
         if want_marker and got_marker:
             if got_marker.group(1) != want_marker:
                 problems.append(
-                    "--marker %s does not match Dev.begin{marker=%r}; the run "
+                    "--marker %s does not match the harness's marker %r; the run "
                     "never terminates and times out"
                     % (got_marker.group(1), want_marker)
                 )
-        elif want_marker and not got_marker:
+        elif want_marker and not got_marker and is_test:
             problems.append(
-                "command has no --marker, but Dev.begin emits %r" % want_marker
+                "command has no --marker, but the harness emits %r" % want_marker
             )
 
         got_lua = RE_OPT_LUA.search(flat)
