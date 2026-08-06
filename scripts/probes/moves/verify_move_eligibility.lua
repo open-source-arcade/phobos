@@ -46,6 +46,10 @@
   training mode already offers `p1_instant_meter_refill`, which writes the
   same bank. The original byte is put back before the run finishes.
 
+  MEASURED 2026-08-06, first run, clean rig: SUMMARY: 10 passed, 0 failed.
+  METER_STOCKS 0 -> 3 flips Big Banana ! -> * while Big Typhoon (no conditions)
+  stays unmarked throughout, and the byte is restored.
+
   A PASS IS EXACTLY THIS, in scripts/probes/moves/verify_move_eligibility.log:
 
       # ok   meter stocks read in range

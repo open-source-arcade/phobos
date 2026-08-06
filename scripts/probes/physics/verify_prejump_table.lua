@@ -31,6 +31,10 @@
 
   Output lands beside the script: scripts/probes/physics/verify_prejump_table.log
 
+  MEASURED 2026-08-06, first run, clean rig: SUMMARY: 17 passed, 0 failed --
+  "15 of 15 committed rows re-measured and matched", spread 3..4 ticks across
+  15 characters. The committed table is therefore re-derived, not transcribed.
+
   PASS looks like, exactly:
 
     * one `ok` line per character, of the form
