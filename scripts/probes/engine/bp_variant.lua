@@ -60,7 +60,33 @@
   eight run 0x02FF44, 0x02FF52, 0x02FF60 ... 14 bytes apart -- and the head
   entry is <XX>_Handle_Special_Attempt, i.e. a dispatcher.
 
-  [OPEN], and it is a counting problem worth someone's attention: there are only
+  RESOLVED 2026-08-06 -- and four claims in this header were WRONG. The real
+  structure is `Special_Attempt_Handlers` at 0x0BD57A, a per-character dispatch
+  table of 32 longwords indexed by CHAR_ID*4, decoding to 17 blocks and 159
+  entries. Generated, not transcribed: `python3 tools/attempt_tables_from_rom.py
+  --check`. Full writeup in docs/per-character-tables.md.
+
+    * SUPERS DO GET ENTRIES -- the counting problem below is answered. The EX
+      prefix lives on the BRANCH TARGET, not the recogniser: 6 `_Attempt` labels
+      carry EX but FIFTY handler labels do, 48 reached directly.
+    * `<XX>_Handle_Special_Attempt` IS NOT A DISPATCHER. It names the block and
+      sits on an ordinary recogniser -- Demitri's head is Midnight Bliss,
+      Bulleta's Beautiful Memory, Zabel's Hell Dunk, all supers. Reading it as a
+      dispatcher loses one super per character, which is most of why the EX
+      count looked impossible.
+    * THE STRIDE IS NOT FIXED AT 14. A taunt entry has no `lea` and is 10 bytes.
+      What looked like a stride was entries of differing length.
+    * "161 _Attempt labels" UNDERCOUNTS the table: 159 real entries, six of them
+      labelled `_Check` or otherwise, three stray `_Attempt` labels elsewhere.
+    * AU_EX_AquaSpread#1/#2 is NOT an artefact -- two entries with different
+      motions, 632+K and 632+P.
+
+  STILL OPEN, and it is this file's remaining question: where is button strength
+  resolved? One entry serves L/M/H, and the ROM decode does not say where the
+  button is read. The experiment below is unchanged and still the way to find
+  out.
+
+  The superseded counting problem, for the record: there are only
   SIX EX-labelled _Attempt entries in the whole cast -- AU_EX_AquaSpread#1 and
   #2, DE_CommaEX_MidnightPleasure, GA_EX_DragonCannon, LE_EX_Bomb,
   LE_EX_Swords. Fifteen characters with two or three supers each should be
