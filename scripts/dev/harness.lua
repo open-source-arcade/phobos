@@ -839,11 +839,34 @@ function Harness.qcf_program(button)
   }
 end
 
+--[[ 623 + button -- forward, down, down-forward, then the attack.
+
+  Same shape and the same guarantee as qcf_program, and it exists for the same
+  reason: a probe that needs TWO distinct motions to tell them apart needs the
+  second one defined once, not copied. The pattern table in ROM
+  (`623P_input` at 0x02A636, words `0002 0004 0016`) is forward, down,
+  down-forward -- which is what this presses, in that order.
+
+  Like qcf_program this assumes the player is facing RIGHT. Directions are
+  facing-normalised inside the game (see 0x0221C8) but joypad roles are not.
+]]
+function Harness.dp_program(button)
+  assert(PUNCH_KICK_ROLES[button],
+    "dp_program needs an attack role (lp/mp/hp/lk/mk/hk), got " ..
+    tostring(button))
+  return {
+    {4, {"right"}}, {4, {"down"}}, {4, {"down", "right"}},
+    {4, {"down", "right", button}},
+    {30, {}},
+  }
+end
+
 Harness.PROGRAMS = {
   -- quarter-circle-forward + punch, with a gap so each repetition is a fresh
   -- motion rather than one long held input. Expressed through qcf_program so
   -- there is exactly one definition of the motion.
   qcf_punch = Harness.qcf_program("lp"),
+  dp_punch = Harness.dp_program("lp"),
   idle = { {60, {}} },
 }
 

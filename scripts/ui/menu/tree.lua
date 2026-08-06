@@ -12,6 +12,7 @@ local charSelect = require 'scripts.state.char-select'
 local gameMemory = require 'scripts.utilities.game_memory'
 local MoveConditions = require 'scripts.state.move-conditions'
 local MoveEligibility = require 'scripts.state.move-eligibility'
+local InputChecks = require 'scripts.state.input-checks'
 
 -- The selectable roster for the Matchup menu: the 15 CSS fighters in id
 -- order, from the authoritative table. Random Select (0x0B) is excluded
@@ -130,11 +131,24 @@ local function refresh_reversal_lists()
   for _, side in ipairs(sides) do
     local moves = lists[side.key] or {}
     local ok, ctx = pcall(MoveConditions.context, side.self_base, side.opp_base)
+    -- The motion each reversal needs, from input-checks.lua's ROM decode.
+    -- Keyed on CHAR_ID and the move's own `value` -- the byte the game writes
+    -- to +0x106 -- because that pair is what the decode joins on. Read here
+    -- rather than inside MoveEligibility so that module stays pure, and in
+    -- the same pass as the context so the id, the move list and the marks are
+    -- all one frame. A read that fails leaves char_id nil and every lookup
+    -- returns nil, which is the pre-existing display.
+    local ok_id, char_id = pcall(memory.readbyte,
+      side.self_base + MemoryMap.Player.CHAR_ID)
+    local motion_of = ok_id and function(move)
+      return InputChecks.motion_text(char_id, move.value)
+    end or nil
     if ok and ctx then
       out[side.key] = { MoveEligibility.annotate(moves.reversals, moves.reversal_names, ctx, {
         budget = value_budget(side.label),
         width = DESCRIPTION_CHARS,
         side = side.key,
+        motion_of = motion_of,
       }) }
     else
       out[side.key] = { moves.reversal_names or {}, {} }

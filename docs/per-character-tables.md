@@ -313,10 +313,143 @@ through to the next on a miss:
 ```
 
 So the index is **the motion**, and the branch target is the move. The
-recognisers themselves are the shared run at `0x029DC2..0x029F42` — the 48
-`INPUT_*_Check` routines `fbneo-rr/TODO.md` lists as an unbuilt
-`input-checks.lua`. Tracker slots are player-struct `+0x300` upward, 8 bytes
+recognisers themselves are the shared run at `0x029DC2..0x029F49`, decoded
+below. Tracker slots are player-struct `+0x300` upward, 8 bytes
 apart, allocated per move; Bishamon and Oboro reach `+0x348`, Victor `+0x358`.
+
+## The motion recognisers themselves `[ROM]`
+
+```bash
+python3 tools/input_checks_from_rom.py            # all 50, with callers
+python3 tools/input_checks_from_rom.py --write    # scripts/state/input-checks.lua
+python3 tools/input_checks_from_rom.py --check    # gates; audits the committed file
+```
+
+A pass is `OK  50 recognisers, 8 engines, 4 dead, 273 move rows` with all
+eleven gates `ok`. Any other numbers mean the decode moved.
+
+**Fifty, not forty-eight.** 48 sit in one contiguous run
+`0x029DC2..0x029F49`; two more (`0x02A5F0`, `0x02A606`) are self-contained
+`rts` routines past the engines. `scripts/state/input-checks.lua` used to say
+48 because it was generated from a `grep INPUT_` over the labels, and **two of
+the run's recognisers carry no Ghidra label at all** — `0x029F26` and
+`0x029F30`, now named `INPUT_88_Check` / `INPUT_22_Check` in
+`annotations-overlay.json`. Their absence read as byte "gaps" of 22 and 30 in
+the generated header, described there as entries sitting "well away from the
+main run". They are not: the run is contiguous, and the tool's first gate sums
+every recogniser's size against its span to say so.
+
+### A recogniser is a stub, not a routine
+
+```
+0x029DCA  47 FA 08 4A     lea.l  0x2A616(pc), a3    236P_input, the PATTERN
+0x029DCE  60 00 01 7A     bra.w  0x029F4A           CheckArcInput, the ENGINE
+```
+
+**Eight engines carry all fifty.** `CheckArcInput` (`0x029F4A`, the quarter-
+and half-circles), `Check2SpecialInput` (`0x02A030`), `CheckCommandEXInput`
+(`0x02A0C8`, the button sequences), `Check41236StartInput` (`0x02A128`, newly
+named — one caller), `Check360720Input` (`0x02A1B4`), `Check4628Input`
+(`0x02A2EA`, the charge motions), `CheckMashInput` (`0x02A42E`) and
+`Check6644Input` (`0x02A4C8`, the dashes). Two recognisers have no engine at
+all and inline their own test.
+
+### The recognisers are GLOBAL `[ROM]`
+
+Verified by **absence**, the same shape the chain-table decode used: zero
+occurrences of the `CHAR_ID` displacement `0x0382` anywhere in
+`0x029DC2..0x02A610`, which spans every stub and all eight engines. Everything
+per-character lives in `Special_Attempt_Handlers` instead. The claim rests on
+the whole cast, not on a sampled character, because the region is one shared
+body of code.
+
+### Four of the fifty are dead `[ROM]`
+
+Nothing in the 4MB decrypted image `jsr`s or `jmp`s `0x029EAA`
+(`INPUT_HK-LP-2-LK-HP_Check`), `0x029F26`, `0x029F30`, or `0x029F3A`
+(`INPUT_P-x5_Check` — while `INPUT_K-x5_Check` one entry down has a caller).
+Ghidra had already noticed one from the other end: it named that stub's
+pattern `HK-LP-2-LK-HP_input_unused`. **A hook on a dead address is
+indistinguishable from a hook on a live one that is not being exercised**,
+which is why the count is carried in the generated module rather than dropped.
+
+Six further call sites are live but are **not** attempt-block entries: the two
+dashes from `AnimationPrep` (`0x0223EC`, `0x0223F8`), two from Victor's Dark
+Force region (`0x033E86`, `0x033EE0`), and one each at `0x03DD54` and
+`0x035632`. In-block sites total **159**, which re-derives
+`attempt_tables_from_rom.py`'s entry count from a raw byte scan — two
+independent routes to one number.
+
+### `INPUT_2+KK_Check` tests three KICKS and no direction `[ROM]`
+
+`0x02A5F0` is `move.w 0x1AC(a6),d0 / andi.w #0x7000,d0 / cmpi.w #0x7000,d0` —
+all three kick bits, no down test, no direction test. Its three callers are
+Gallon's **Quick Move**, Victor's **Minimum Step** and Bulleta's **Tell Me
+Why**; `char-moves` annotates all three with the wiki's "player is holding
+towards", and none is a down input. `0x02A5DA` is the byte-identical punch-side
+twin (mask `0x0700`) and is dead. The motion is **KKK**.
+
+The Ghidra label is left alone deliberately — `input-checks.lua` keys its
+motion token off it, so a rename reshuffles a generated file as a side effect.
+The correction lives in the overlay comment and in the module's `display`
+field. **Renaming it `INPUT_KKK_Check` is the right next change**, and it is
+one line in `annotations-overlay.json` plus a regenerate.
+
+### The pattern tables decode `[ROM]`
+
+`0x02A610..0x02A780`, read from the **data view** (below `0x100000`, a table
+reached through `a3` is not an instruction fetch). Ghidra names most of them
+(`236P_input`, `4123K_input`, …); `0x02A610` is unnamed.
+
+One word per step, then a button word:
+
+| field | meaning |
+|---|---|
+| low nibble | direction bits, `INPUT_HELD` layout — 1 back, 2 forward, 4 down, 8 up |
+| `0x0080` | match **any** of the masked bits; clear means an **exact** nibble compare (`Check4628Input` case_1 does `btst #7,d6` then `and.w` vs `cmp.w`) |
+| `0x0010` | set on the **last** step of every pattern. `[OPEN]` — case_1 masks it off |
+| `0x0100/0200/0400` | LP / MP / HP |
+| `0x1000/2000/4000` | LK / MK / HK |
+
+Which reads straight off:
+
+```
+236+P   0004 0006 0012 0F00     2, 3, 6(final), any punch
+623+P   0002 0004 0016 0F00     6, 2, 3(final), any punch
+6324+P  0002 0006 0004 0011 0F00
+LP-MP-Towards-MK-MK
+        0100 0200 0002 2000 2010    LP, MP, 6, MK, MK(final)
+```
+
+— which independently confirms every command-sequence name in the run.
+
+**Charge is 60 ticks, uniformly `[ROM]`.** On `Check4628Input` the pattern's
+**first** word is a hold counter: case_0 does `move.w (a3),d0 / move.b d0,
+0x4(a4)` and case_1 `subq.b #1, 0x4(a4)` once per tick while the direction
+holds, advancing on zero. All four `Charge*` patterns declare `0x003C` = **60**;
+the three non-charge motions on the same engine (`28+K`, `64+PP`, `46+P`)
+declare `0x0001`.
+
+`+0x1AC`, the button word the two standalone recognisers read, has one writer
+(`0x022212`) and no annotation. What the field IS is `[OPEN]`; its bit
+positions are not — every mask in the family falls on the `0x770F` layout
+`memory-map.lua` documents for `+0x122`.
+
+### Hooking a recogniser does not tell you what MATCHED
+
+The block `jsr`s every entry in turn until one branches away, so on an
+actionable tick most recognisers run, and they are **shared** — one firing does
+not even say which move was under test.
+`scripts/playground_sprite_explorer.lua` armed all of them and reported "the
+motion the game recognised"; that was poll order, and it has been replaced.
+
+The match is the **branch**, and the branch target is the move's handler —
+which the game publishes as the move id it writes to `+0x106`. So
+`input-checks.lua` emits `MOVE_MOTION[char_id][move_value]`, joined at
+generation time through the handler address each `char-moves` entry cites in
+its own `notes`. **273 rows; 127 of the cast's 145 reversal moves resolve.** No
+hook required. `scripts/ui/menu/tree.lua` draws it as an `input <motion>` line
+under the selected reversal.
 
 ### Four things a label survey gets wrong
 

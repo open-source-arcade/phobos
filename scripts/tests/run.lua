@@ -49,6 +49,7 @@ local specs = {
   "move_conditions_spec",
   "char_moves_ex_spec",
   "move_eligibility_spec",
+  "input_checks_spec",
   "chain_renda_spec",
   "breakpoints_spec",
   "harness_spec",

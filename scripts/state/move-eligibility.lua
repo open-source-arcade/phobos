@@ -78,6 +78,12 @@ MoveEligibility.MARK_UNMET       = "!"   -- a standing requirement is unmet at t
 MoveEligibility.MARK_SITUATIONAL = "*"   -- comes out only in a particular situation
 MoveEligibility.ELLIPSIS         = ".."
 
+-- The motion line's prefix. A WORD rather than a third one-character mark,
+-- because `!` and `*` are verdicts about this reading and a motion is not one
+-- -- it is the same every frame of every round. Giving it a mark would put it
+-- in a vocabulary where the reader expects it to mean something changed.
+MoveEligibility.MOTION_PREFIX = "input "
+
 -- Short phrases, one per predicate name. A predicate with no phrase here is
 -- a gap that a spec fails on rather than something that silently prints a raw
 -- key name at the user.
@@ -219,18 +225,37 @@ function MoveEligibility.label(move_name, conditions, ctx, budget)
 end
 
 --[[ The description shown under the selected entry, or nil for a move that
-  declares nothing (so the widget falls through to the list's existing default
-  description instead of blanking it).
+  declares nothing and has no known motion (so the widget falls through to the
+  list's existing default description instead of blanking it).
 
   At most two lines, each clamped to `width`, because the description sits a
   fixed distance above the legend and a third line collides with it.
 
     ! Big Banana: needs 1 meter (has 0 now)
     * only on the ground
+
+  `motion` is optional and comes from scripts/state/input-checks.lua -- the
+  motion the ROM matches to produce this move, decoded from the character's
+  special-attempt block. It is the answer to "why did nothing come out" that
+  no surface in this repo has ever shown: the reversal list has always named
+  the move and never said what it is.
+
+    input 236+P
+    * only on the ground
+
+  IT TAKES THE SPARE LINE, AND ONLY THE SPARE LINE. A move with both a
+  blocker and a situational requirement already fills the two-line budget, and
+  dropping either of those for a motion would replace a fact about THIS
+  reading with one that is true every frame. 54 of the cast's 145 reversal
+  moves declare no conditions at all and so described as nil until now; those
+  are the ones this is for. Where the motion cannot be shown the `*`/`!` mark
+  on the label still says a requirement exists, and the motion is unchanged by
+  waiting, so nothing is lost that the next selection does not show.
 ]]
-function MoveEligibility.describe(move_name, conditions, ctx, width, side)
+function MoveEligibility.describe(move_name, conditions, ctx, width, side, motion)
 	local c = MoveEligibility.classify(conditions, ctx)
-	if #c.unknown == 0 and #c.unmet_standing == 0 and #c.situational == 0 then
+	if #c.unknown == 0 and #c.unmet_standing == 0 and #c.situational == 0
+		and not motion then
 		return nil
 	end
 
@@ -260,6 +285,12 @@ function MoveEligibility.describe(move_name, conditions, ctx, width, side)
 			MoveEligibility.MARK_SITUATIONAL, table.concat(notes, "; ")), width)
 	end
 
+	if motion and #lines < 2 then
+		table.insert(lines, 1, MoveEligibility.clamp(
+			MoveEligibility.MOTION_PREFIX .. tostring(motion), width))
+	end
+
+	if #lines == 0 then return nil end
 	return table.concat(lines, "\n")
 end
 
@@ -313,6 +344,13 @@ end
   disagree, the plain name is emitted with no mark and no description -- an
   undecorated entry, never a wrongly decorated one.
 
+  `opts.motion_of` is optional: a function taking the move entry and returning
+  a motion string or nil. A FUNCTION rather than a table so this module keeps
+  its "no memory, no globals" property -- resolving a motion needs the live
+  CHAR_ID, and the caller is the one already holding it. A `motion_of` that
+  throws would take the whole menu down, so it is called through pcall and a
+  failure degrades to no motion line, which is exactly what shipped before.
+
   Returns two tables:
     labels        a dense array, same length and order as `names`
     descriptions  sparse, index-keyed -- exactly the shape
@@ -329,9 +367,14 @@ function MoveEligibility.annotate(moves, names, ctx, opts)
 		local name = names[i]
 		local move = moves[i]
 		if move and move.name == name then
+			local motion
+			if type(opts.motion_of) == "function" then
+				local ok, got = pcall(opts.motion_of, move)
+				motion = ok and got or nil
+			end
 			labels[i] = MoveEligibility.label(name, move.conditions, ctx, opts.budget)
 			descriptions[i] = MoveEligibility.describe(
-				name, move.conditions, ctx, opts.width, opts.side)
+				name, move.conditions, ctx, opts.width, opts.side, motion)
 		else
 			labels[i] = MoveEligibility.clamp(name, opts.budget)
 		end

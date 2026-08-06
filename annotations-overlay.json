@@ -1884,6 +1884,81 @@
    "view": "code"
   }
  },
+ "0x029EAA": {
+  "comment": "DEAD. Nothing in the 4MB image `jsr`s or `jmp`s 0x00029EAA -- this recogniser has no caller at all, and Ghidra already noticed from the other end: it named the pattern this stub points A3 at, 0x02A700, `HK-LP-2-LK-HP_input_unused`. The name on the recogniser gave no such hint, so arming it and waiting is indistinguishable from arming a live one that is simply not being exercised. Three others in the run are also unreferenced: 0x029F26, 0x029F30 and 0x029F3A (INPUT_P-x5_Check).",
+  "label": "INPUT_HK-LP-2-LK-HP_Check",
+  "override": true,
+  "source": "phobos tools/input_checks_from_rom.py (--check) + docs/per-character-tables.md -- ROM walk of the recogniser run 0x029DC2..0x029F49, plus a jsr scan of the whole true image for callers",
+  "verify": {
+   "bytes": "47fa085460000218",
+   "view": "code"
+  }
+ },
+ "0x029F26": {
+  "comment": "UNLABELLED motion recogniser, inside the run at 0x029DC2..0x029F49 and in the same three-instruction shape as INPUT_66_Check (0x029F12) and INPUT_44_Check (0x029F1C) either side of it: `lea 0x1F0(a6), a4 / moveq #8, d1 / bra.w 0x02A4C8 (Check6644Input)`. d1 is a DIRECTION MASK, not an index -- Check6644Input's case_0 does `move.w 0x126(a6) (INPUT_PRESSED), d0 / and.w d1, d0`, and its case_1 masks INPUT_HELD with 0x000F first, so d1 indexes the low four direction bits (0 back, 1 forward, 2 down, 3 up -- see 0x0221B4 (Input_StorePressedEdge)). 66 passes 2 (forward), 44 passes 1 (back); this passes 8, which is UP. So it is the double-tap-up member of the same family. NOTHING CALLS IT: a scan of all 4MB of the decrypted image for `jsr 0x00029F26` and `jmp` finds zero sites, so it is dead code and a hook here can never fire -- which is exactly what a hook on a live address that happens not to be exercised also looks like. Ghidra had no name at all, which is why a `grep INPUT_` survey reported the run as 46 entries with a 22-byte gap.",
+  "label": "INPUT_88_Check",
+  "source": "phobos tools/input_checks_from_rom.py (--check) + docs/per-character-tables.md -- ROM walk of the recogniser run 0x029DC2..0x029F49, plus a jsr scan of the whole true image for callers",
+  "verify": {
+   "bytes": "49ee01f072086000059a",
+   "view": "code"
+  }
+ },
+ "0x029F30": {
+  "comment": "UNLABELLED motion recogniser, the twin of 0x029F26 (INPUT_88_Check): `lea 0x1F8(a6), a4 / moveq #4, d1 / bra.w 0x02A4C8 (Check6644Input)`. d1 = 4 is the DOWN bit, so this is double-tap-down on the dash engine -- a different mechanism from INPUT_22+P_Check (0x029E52), which runs on Check2SpecialInput and requires a button. It shares its tracker slot 0x1F8(a6) with INPUT_44_Check exactly as 0x029F26 shares 0x1F0(a6) with INPUT_66_Check. NOTHING CALLS IT: zero `jsr`/`jmp` sites in the whole image. Dead, like its twin.",
+  "label": "INPUT_22_Check",
+  "source": "phobos tools/input_checks_from_rom.py (--check) + docs/per-character-tables.md -- ROM walk of the recogniser run 0x029DC2..0x029F49, plus a jsr scan of the whole true image for callers",
+  "verify": {
+   "bytes": "49ee01f8720460000590",
+   "view": "code"
+  }
+ },
+ "0x029F3A": {
+  "comment": "DEAD, while its twin is live. Zero `jsr`/`jmp` sites reach 0x00029F3A anywhere in the image, but INPUT_K-x5_Check (0x029F42), the identical stub one entry down, has one. Both branch to 0x02A42E (CheckMashInput); the patterns differ only in the button mask (0x02A770 `0F00 1004 0D04 0A04` punches, 0x02A778 `F000 ...` kicks). So the mash-any-punch motion is implemented and unreachable.",
+  "label": "INPUT_P-x5_Check",
+  "override": true,
+  "source": "phobos tools/input_checks_from_rom.py (--check) + docs/per-character-tables.md -- ROM walk of the recogniser run 0x029DC2..0x029F49, plus a jsr scan of the whole true image for callers",
+  "verify": {
+   "bytes": "47fa0834600004ee",
+   "view": "code"
+  }
+ },
+ "0x02A128": {
+  "comment": "The eighth and last MOTION ENGINE, and the only one Ghidra left unnamed. Reached by `bra.w` from exactly one recogniser stub, INPUT_41236+Start_Check (0x029EBA), whose pattern at 0x02A722 is `0001 0005 0004 0006 0012` -- back, down-back, down, down-forward, forward+final. Same jump-table-on-(a4) shape as its seven siblings 0x029F4A (CheckArcInput), 0x02A030 (Check2SpecialInput), 0x02A0C8 (CheckCommandEXInput), 0x02A1B4 (Check360720Input), 0x02A2EA (Check4628Input), 0x02A42E (CheckMashInput) and 0x02A4C8 (Check6644Input). Named for its one caller; why a half-circle needs an engine of its own when CheckArcInput handles 4123 and 63214 is [OPEN].",
+  "label": "Check41236StartInput",
+  "source": "phobos tools/input_checks_from_rom.py (--check) + docs/per-character-tables.md -- ROM walk of the recogniser run 0x029DC2..0x029F49, plus a jsr scan of the whole true image for callers",
+  "verify": {
+   "bytes": "70001014323b0006",
+   "view": "code"
+  }
+ },
+ "0x02A58C": {
+  "comment": "`move.w 0x1AC(a6), d0 / move.w d0, d1 / lsr.w #4, d1 / and.w d1, d0 / andi.w #0x0700, d0 / rts`. Shifts the KICK nibble down onto the PUNCH nibble and ANDs, so the result has bit N set iff punch N and kick N of the SAME STRENGTH are both held. Returns the mask, not a flag. One caller, 0x0223D0. Sits in the family of small button tests at 0x02A58C..0x02A60E that includes 0x02A5DA (INPUT_PPP_Check), 0x02A5F0 (INPUT_2+KK_Check) and 0x02A606 (INPUT_Taunts_Check), all reading the same word. WHAT +0x1AC IS remains [OPEN] -- it has a single writer (0x022212) and no annotation -- but its bit positions are not: every mask in this family (0x0700, 0x7000, bit 15) falls on the 0x770F layout memory-map.lua documents for +0x122 (INPUT_HELD).",
+  "label": "INPUT_SameStrengthPK_Check",
+  "source": "phobos tools/input_checks_from_rom.py (--check) + docs/per-character-tables.md -- ROM walk of the recogniser run 0x029DC2..0x029F49, plus a jsr scan of the whole true image for callers",
+  "verify": {
+   "bytes": "302e01ac3200",
+   "view": "code"
+  }
+ },
+ "0x02A5DA": {
+  "comment": "`move.w 0x1AC(a6), d0 / andi.w #0x0700, d0 / cmpi.w #0x0700, d0 / bne / moveq #0xFF, d0 / rts`. ALL THREE PUNCH bits held, no direction tested. Byte-for-byte the twin of 0x02A5F0 (INPUT_2+KK_Check) with the punch mask instead of the kick mask, which is the strongest evidence that that routine's name is wrong -- see its own comment. NOTHING CALLS THIS ONE: zero `jsr`/`jmp` sites in the image, so the punch-side twin is dead while the kick-side twin has three callers.",
+  "label": "INPUT_PPP_Check",
+  "source": "phobos tools/input_checks_from_rom.py (--check) + docs/per-character-tables.md -- ROM walk of the recogniser run 0x029DC2..0x029F49, plus a jsr scan of the whole true image for callers",
+  "verify": {
+   "bytes": "302e01ac02400700",
+   "view": "code"
+  }
+ },
+ "0x02A5F0": {
+  "comment": "*** THE NAME DISAGREES WITH THE INSTRUCTIONS AND THE INSTRUCTIONS WIN. *** `move.w 0x1AC(a6), d0 / andi.w #0x7000, d0 / cmpi.w #0x7000, d0 / bne / moveq #0xFF, d0 / rts`. That is ALL THREE KICK bits held simultaneously -- KKK -- and there is NO down test and no direction test anywhere in the routine. Its three callers are Gallon's Quick Move (0x031EC2), Victor's Minimum Step (0x0345C8) and Bulleta's Tell Me Why (0x02E0C0); char-moves annotates all three with the wiki's 'player is holding towards', and none of the three is a down input. 0x02A5DA is the punch-side twin, byte-identical but for the mask. NAME LEFT UNCHANGED DELIBERATELY: phobos scripts/state/input-checks.lua keys its motion token off this label and renaming it silently reshuffles a generated file, so the correction is carried here and in that module's `display` field ('KKK') instead. Renaming it to INPUT_KKK_Check is a good idea and a separate change. Same shape as 0x008E5E, whose comment says '% 31' against an ANDI.W #$001F.",
+  "label": "INPUT_2+KK_Check",
+  "override": true,
+  "source": "phobos tools/input_checks_from_rom.py (--check) + docs/per-character-tables.md -- ROM walk of the recogniser run 0x029DC2..0x029F49, plus a jsr scan of the whole true image for callers",
+  "verify": {
+   "bytes": "302e01ac02407000",
+   "view": "code"
+  }
+ },
  "0x02CFD2": {
   "comment": "ADDS 5 to REVERSAL (+0x174), then copies +0x120 into FACING (+0x0B). Ghidra called it 'Unknown Timer'; the field is REVERSAL and the sibling sites are 0x025FCA and 0x04A77C. See 0x022478 for why the ladder does not tell you what this field means.",
   "label": "Reversal_Window_Add5_Facing",

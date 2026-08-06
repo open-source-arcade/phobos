@@ -106,28 +106,30 @@ do
   end)
 end
 
---[[ Which motion the GAME recognised, rather than which buttons were held.
+--[[ Which motion the GAME matched, rather than which buttons were held.
 
   anim-observations already tallies held inputs, but holding HP while 5HP
-  plays is correlation and can be coincidence. These hooks are the game's own
-  answer, so a hit is causal evidence. The most recent one is remembered for a
-  few ticks and attributed to whatever animation starts next -- a motion is
-  recognised slightly before the animation it triggers, never after.
+  plays is correlation and can be coincidence. This is the game's own answer.
 
-  Unverified: none of these addresses has been observed firing. A hook that
-  never fires records nothing, which is indistinguishable from a move with no
-  motion, so the fired-count is shown in the panel to tell those apart.
+  THIS USED TO ARM ALL 48 RECOGNISERS AND REPORT THE LAST ONE TO FIRE, AND
+  THAT WAS POLL ORDER, NOT A MATCH. [ROM] A character's special-attempt block
+  is straight-line code that `jsr`s a recogniser per move until one branches
+  away, so on an actionable tick most of them run -- the same objection this
+  file already states two blocks up about the per-character `_Attempt` sites
+  (HANDLERS_ARE_POLLED, measured at 0.51 fires per handler per tick). The
+  recognisers are worse, not better: they are SHARED, so one firing does not
+  even say which move was under test.
+
+  The match is the BRANCH being taken, and the branch target is the move's
+  handler -- which the game publishes as the move id it writes to +0x106, the
+  witness this file already calls the trustworthy one. So the motion is read
+  off that instead, through the ROM join in input-checks.lua. No hooks: the
+  panel now reports whatever motion the ROM says produced the live move id,
+  and "-" for a move (or a character) the decode has no row for.
 ]]
 local TRIGGER_WINDOW = 8      -- ticks a recognised motion stays attributable
 local CATCHUP_TICKS  = 4      -- ticks the screen may keep updating after a break
-local trigger = { motion = nil, age = 99, fired = 0 }
-
-for _, e in ipairs(InputChecks.ENTRIES) do
-  pcall(memory.registerexec, e.addr, function()
-    trigger.motion, trigger.age = e.motion, 0
-    trigger.fired = trigger.fired + 1
-  end)
-end
+local trigger = { motion = nil, age = 99, resolved = 0 }
 
 -- Evidence accumulates ACROSS sessions. A single sitting rarely exercises a
 -- character's whole move list, so starting blind each time would mean the
@@ -218,14 +220,15 @@ local function objects()
 end
 
 -- What gets written. The motion attributions ride alongside the observation
--- summary rather than inside it, because they come from a different and so far
--- UNVERIFIED source (the INPUT_* exec hooks). Keeping them separate means a
--- hook that never fires shows up as an empty section, not as a move with no
--- trigger -- those are different facts.
+-- summary rather than inside it, because they come from a different source --
+-- input-checks.lua's ROM join off the move id, not this session's sightings.
+-- Keeping them separate means a character the join has no rows for shows up
+-- as an empty section, not as a move with no motion; those are different
+-- facts, and the resolved count is what tells them apart.
 local function snapshot()
   local snap = Obs.summary(store)
   snap.triggers = ui.triggers
-  snap.motion_hooks_fired = trigger.fired
+  snap.motions_resolved = trigger.resolved
   -- Handler-tagged evidence is the strong kind: the game named the move.
   snap.tags = ui.tags
   -- The strong evidence, kept apart from the polled-handler noise.
@@ -320,6 +323,11 @@ local function sample(data)
     for _, m in ipairs(MoveIds or {}) do
       if m.value == id then move_id.name = m.name break end
     end
+    -- The motion the ROM matched to produce this move id, same event.
+    local ok_char, char_id = pcall(memory.readbyte, base + MemoryMap.Player.CHAR_ID)
+    local motion = ok_char and InputChecks.motion_text(char_id, id) or nil
+    trigger.motion, trigger.age = motion, 0
+    if motion then trigger.resolved = trigger.resolved + 1 end
   end
 
   -- BREAK ON MOVE. Freezing the moment a chosen move goes live is the only
@@ -580,8 +588,8 @@ imgui.register(function()
   end
 
   imgui.TextColored(150, 155, 160, 255,
-    ("motion hooks fired: %d   last: %s"):format(
-      trigger.fired, state.trigger or "-"))
+    ("motions resolved: %d   last: %s"):format(
+      trigger.resolved, state.trigger or "-"))
   imgui.TextColored(150, 155, 160, 255,
     ("move handlers: %d armed (%d data, dropped)   fired: %d")
       :format(tagger.armed, tagger.dropped, tagger.count))
