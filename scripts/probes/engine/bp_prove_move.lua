@@ -1,175 +1,164 @@
 --[[
-  Prove the driven input actually produces a special move -- independently of
-  the breakpoint being tested.
+  Does the driven input actually produce a special move -- independently of any
+  breakpoint?
 
-  bp_isolate.lua showed MO_SoulFist_Attempt fires at 2.55/frame while idle and
-  2.56/frame while driving qcf+punch. That establishes the label is the TEST
-  (runs every frame), not the trigger. But it does NOT establish that a Soul
-  Fist ever came out -- an input program that did nothing at all would produce
-  exactly the same two numbers. The breakpoint can't be its own witness.
+      lemalta test --alongside \
+        --lua scripts/probes/engine/bp_prove_move.lua \
+        --log bp_prove_move.log --marker BP_PROVE_DONE --timeout 200
 
-  So this watches game state that only changes when a special actually executes,
-  with no reference to the hook:
+  ------------------------------------------------------------------------
+  THIS PROBE'S OWN COMMITTED RESULT WAS WRONG, AND THE CAUSE WAS IN THIS FILE
+  ------------------------------------------------------------------------
 
-    ACTION_SUB_STATE (P+0x006) == 0x0E  -> special move, per memory-map.lua
-    ANIM_FRAME_PTR   (P+0x01C)          -> changes as animation advances
-    METER            (P+0x10A)          -> a special spends/builds meter
+  The run preserved at `dev-scripts/bp_prove_move.log` (2026-07-26) reported:
 
-  Idle phase and input phase are compared on those, so "the input worked" is
-  evidence about the game, not about the breakpoint.
+      # phase 1 (IDLE):  special_entries=0 ... anim_changes=165 hook_hits=2291
+      # phase 2 (qcf+P): special_entries=0 ... anim_changes=164 hook_hits=2301
+      # INPUT NOT CONFIRMED: no special ever activated, in either phase.
 
-  RUN:
-    lemalta.py --display :3 test --alongside --lua /home/nbee/dev/anita/phobos/scripts/probes/engine/bp_prove_move.lua \
-      --log bp_prove_move.log --marker BP_PROVE_DONE --timeout 220 --needs-render
+  and that negative was then read as a fact about the qcf program, and used to
+  void phase 2 of `bp_isolate.lua`. IT WAS A FACT ABOUT THIS PROBE'S KEY
+  DISCOVERY. [MEASURED 2026-08-06, from source and from the sibling logs]
 
-  EXPECT, IN THE VERDICT BANNER -- THERE IS NO SUMMARY LINE. Bare `io.open`, no
-  `Dev.check`, no `SUMMARY: N passed`, no audit by `tools/probe_headers.py`.
-  The result is one of three banners, read against the two phase lines:
+  The version that produced it resolved its own joypad names:
 
-    # phase 1 (IDLE):  special_entries=N special_frames=N anim_changes=N meter=lo..hi
-    # phase 2 (qcf+P): special_entries=N ...
-    # INPUT CONFIRMED: N special activations while driving vs M idle.
-    # INPUT NOT CONFIRMED: no special ever activated, in either phase.
-    # AMBIGUOUS: specials seen in both phases at similar rates.
+      if n:sub(-#suffix) == suffix and n:find("p1") then KEYS[role] = n end
 
-  `special_entries` IN PHASE 2, GREATER THAN PHASE 1, IS THE PASS. This probe
-  exists to be the non-vacuity check for its two siblings: it watches GAME
-  STATE (`ACTION_SUB_STATE == 0x0E`, the animation pointer, the meter) rather
-  than the breakpoint, so "the input worked" becomes evidence about the game
-  instead of about the hook. An input program that did nothing at all produces
-  the same two hook counts as one that works.
+  and had NO fallback. FBNeo names the keys "P1 Weak Punch" -- capital P -- so
+  `("P1 Weak Punch"):find("p1")` is nil, every role went unresolved, KEYS came
+  out EMPTY, and `drive()` built `set = {}` and called `joypad.set({})` for all
+  900 frames of phase 2. The probe pressed NOTHING. That is CLAUDE.md's
+  named failure mode ("a probe that pressed `hp P2` ... `joypad.set` had pressed
+  nothing for 180 frames"), and `scripts/utilities/joypad-keys.lua` documents
+  the same case-sensitivity trap in its own header.
 
-  `[OPEN]` -- NO LOG SITS BESIDE THIS PROBE. `bp_prove_move.log` does not exist
-  in `scripts/probes/engine/`.
+  THREE PIECES OF EVIDENCE, none of which needs a new run:
 
-  THE 2026-07-26 RUN THAT SURVIVES AT THE PRE-MOVE PATH
-  `dev-scripts/bp_prove_move.log` IS A NEGATIVE RESULT, and it is worth more
-  than a pass would have been:
+  1. `bp_isolate.lua` carries the SAME lowercase test but ALSO a fallback loop,
+     and its log records what the fallback found:
+     `# resolved input keys: P1 Down / P1 Right / P1 Weak Punch`. So the names
+     really are capital-P and the primary match really does fail.
+  2. `scripts/probes/engine/bp_variant.log` drives the SAME motion at the SAME
+     4-frames-per-step timing -- `Dev.PROGRAMS.qcf_punch` -- but through keys
+     from `Dev.begin`, and reports `# idle phase: specials=0 (0 frames)` against
+     `# input phase: specials=9 (474 frames) meter=0..135`. Same program, keys
+     resolved, nine specials.
+  3. This file had no harness at all: bare `io.open`, no savestate, no
+     character precondition. It ran against whatever savestate lemalta loads by
+     default, so even the character was unknown.
 
-    # phase 1 (IDLE):  special_entries=0 special_frames=0 anim_changes=165 meter=0..0 hook_hits=2291
-    # phase 2 (qcf+P): special_entries=0 special_frames=0 anim_changes=164 meter=0..0 hook_hits=2301
-    # INPUT NOT CONFIRMED: no special ever activated, in either phase.
+  WHAT FOLLOWS FROM THAT. The qcf program is not broken. `bp_isolate.lua`'s
+  phase 2 was NOT pressing nothing, so its idle-vs-driven comparison is not void
+  for the reason recorded -- and its actual finding stands on its own: an
+  `_Attempt` address fires at the same rate idle and driven because it is a
+  RECOGNISER that the game polls every actionable tick, not an event. See
+  `scripts/state/breakpoint-catalog.lua`'s header and
+  `scripts/probes/moves/verify_move_breakpoints.lua`.
 
-  The qcf program never produced a special, so phase 2 of `bp_isolate.lua`
-  drove nothing and its idle-vs-active comparison is void (its verdict survives
-  on phase 1 alone -- see that file). `anim_changes` at 165 vs 164 across the
-  two phases is the same fact from the other side: the input changed nothing.
+  ------------------------------------------------------------------------
+  WHAT THIS VERSION DOES
+  ------------------------------------------------------------------------
 
-  A RUN REPORTING `INPUT CONFIRMED` WOULD THEREFORE BE THE SURPRISING RESULT
-  and needs explaining before it is believed -- most likely a fixed input
-  program, which would also mean the sibling probes need re-running.
+  The same comparison, on the harness: a savestate, a character precondition,
+  `require.inputs = true` so an empty key table STOPS the run in `Dev.begin`
+  instead of quietly producing this probe's original answer, keys from
+  `run.keys`, the motion from `Dev.qcf_program`, and real `Dev.check`s ending in
+  a `SUMMARY` line that `lemalta` and `tools/probe_headers.py` can both see.
 
-  `anim_changes=0` or `meter=-1..-1` would mean the state reads themselves were
-  dead, and the run measured nothing at all.
+  The witness is still game state, never the hook: `ACTION_SUB_STATE == 0x0E`
+  plus the meter, via `Dev.new_move_watch` -- harness.lua's own note says why
+  ("a breakpoint hit count cannot tell you that, because it counts the check,
+  not the move").
 
+  EXPECT, in scripts/probes/engine/bp_prove_move.log:
+
+      # ok   the recogniser hook fired at all (idle hits > 0)
+      # ok   the IDLE phase produced no special
+      # ok   the DRIVEN phase produced at least one special
+      # ok   driven produced strictly more specials than idle
+      SUMMARY: 4 passed, 0 failed
+      BP_PROVE_DONE
+
+  `[OPEN]` -- no log sits beside this file yet at this path; the numbers quoted
+  above from `bp_variant.log` and `dev-scripts/bp_prove_move.log` are what the
+  expectation is derived from.
+
+  A FAILURE ON "the DRIVEN phase produced at least one special" IS NOW THE
+  INTERESTING RESULT, and it is no longer explainable as dead keys -- Dev.begin
+  refuses to start without them. It would mean the motion timing itself does not
+  latch, which nothing in this repo has decoded: the 4-frames-per-step figure in
+  `Dev.qcf_program` is a guess, and VSAV's input buffer depth is undecoded.
+
+  The hook count is reported but NOT asserted beyond "> 0": this probe is about
+  the input, and `verify_move_breakpoints.lua` is where hook behaviour is scored.
 ]]
 
-local MemoryMap = require 'scripts.state.memory-map'
+local Dev       = require 'scripts.dev.harness'
 local BP        = require 'scripts.core.breakpoints'
 
-local PHASE = 900
-local P1 = MemoryMap.P1_BASE
-local SUB  = MemoryMap.Player.ACTION_SUB_STATE
-local APTR = MemoryMap.Player.ANIM_FRAME_PTR
-local METER = MemoryMap.Player.METER
-
-local log = io.open("bp_prove_move.log", "w")
-local function L(s)
-  if log then log:write(s .. "\n"); log:flush() end
-  print(s)
-end
-
-local SPECIAL = 0x0E
-
-local stat = {
-  [1] = {special_frames = 0, special_entries = 0, anim_changes = 0, meter_lo = nil, meter_hi = nil},
-  [2] = {special_frames = 0, special_entries = 0, anim_changes = 0, meter_lo = nil, meter_hi = nil},
+local run = Dev.begin{
+  title = "the driven qcf input really produces a special, watched via game state",
+  log = "bp_prove_move.log",
+  marker = "BP_PROVE_DONE",
+  savestate = "morrigan",
+  require = { in_match = true, inputs = true, character = {[1] = "MO"} },
 }
-local hook_hits = {0, 0}
-local frame, prev_sub, prev_ptr = 0, nil, nil
+if not run then return end
+local log = run.log
 
-L("# proving the driven input actually produces a special move")
-L("# phase 1 = no input, phase 2 = qcf+punch; both watched via GAME STATE,")
-L("# independently of the breakpoint.")
+-- Armed only so its hit count can be reported next to the move counts. This
+-- address is EXPECTED to fire constantly whether or not a move comes out --
+-- that is the finding, not a defect.
+local TARGET = "MO_SoulFist_Attempt"
+local phase = "idle"
+local hits = {idle = 0, driven = 0}
+local ok, err = BP.on(TARGET, function() hits[phase] = hits[phase] + 1 end)
+if not ok then log("# WARNING could not arm " .. TARGET .. ": " .. tostring(err)) end
 
-BP.on("MO_SoulFist_Attempt", function()
-  local ph = (frame <= PHASE) and 1 or 2
-  hook_hits[ph] = hook_hits[ph] + 1
-end)
+local PHASE_TICKS = 600
 
-local KEYS = {}
-do
-  local ok, t = pcall(joypad.get, 1)
-  if ok and type(t) == "table" then
-    local names = {}
-    for k in pairs(t) do names[#names + 1] = k end
-    table.sort(names)
-    for role, suffix in pairs({down = "Down", right = "Right", lp = "Weak Punch"}) do
-      for _, n in ipairs(names) do
-        if n:sub(-#suffix) == suffix and n:find("p1") then KEYS[role] = n; break end
-      end
-    end
+local function run_phase(name, program)
+  phase = name
+  local watch = Dev.new_move_watch(1)
+  local driver = Dev.new_driver(run.keys, program)
+  for _ = 1, PHASE_TICKS do
+    Dev.drive(driver)
+    Dev.hold(run)
+    emu.frameadvance()
+    Dev.move_watch_tick(watch)
   end
+  Dev.release_all()
+  log(("# %-6s phase: %s  hook_hits=%d")
+      :format(name, Dev.move_watch_summary(watch), hits[name]))
+  return watch
 end
 
-local QCF = {
-  {4, {"down"}}, {4, {"down", "right"}}, {4, {"right"}}, {4, {"right", "lp"}},
-  {30, {}},
-}
-local step, step_frame = 1, 0
-local function drive()
-  local s = QCF[step]
-  if not s then step, step_frame = 1, 0; s = QCF[1] end
-  local set = {}
-  for _, r in ipairs(s[2]) do if KEYS[r] then set[KEYS[r]] = true end end
-  pcall(joypad.set, set)
-  step_frame = step_frame + 1
-  if step_frame >= s[1] then step, step_frame = step + 1, 0 end
-end
+local idle   = run_phase("idle",   Dev.PROGRAMS.idle)
+local driven = run_phase("driven", Dev.qcf_program("lp"))
 
-emu.registerafter(function()
-  frame = frame + 1
-  local ph = (frame <= PHASE) and 1 or 2
-  if ph == 1 then pcall(joypad.set, {}) else drive() end
+BP.disarm_all()
 
-  local s = stat[ph]
-  local sub = memory.readbyte(P1 + SUB)
-  local ptr = memory.readdword(P1 + APTR)
-  local meter = memory.readword(P1 + METER)
+-- NON-VACUITY. If the hook never fired, the rig is not hooking anything and the
+-- phase comparison is between two silences.
+Dev.check(run, hits.idle > 0,
+  ("the recogniser hook fired at all (%d idle hits) -- 0 means memory.registerexec "
+   .. "did nothing and neither phase measured anything"):format(hits.idle))
 
-  if sub == SPECIAL then
-    s.special_frames = s.special_frames + 1
-    if prev_sub ~= SPECIAL then s.special_entries = s.special_entries + 1 end
-  end
-  if prev_ptr and ptr ~= prev_ptr then s.anim_changes = s.anim_changes + 1 end
-  if not s.meter_lo or meter < s.meter_lo then s.meter_lo = meter end
-  if not s.meter_hi or meter > s.meter_hi then s.meter_hi = meter end
-  prev_sub, prev_ptr = sub, ptr
+Dev.check(run, idle.entries == 0,
+  ("the IDLE phase produced no special (%d entries) -- if it does, the savestate "
+   .. "is not neutral and the comparison below is meaningless"):format(idle.entries))
 
-  if frame == PHASE or frame >= PHASE * 2 then
-    local tag = (frame == PHASE) and "phase 1 (IDLE)" or "phase 2 (qcf+P)"
-    L(string.format("# %s: special_entries=%d special_frames=%d anim_changes=%d meter=%d..%d hook_hits=%d",
-      tag, s.special_entries, s.special_frames, s.anim_changes,
-      s.meter_lo or -1, s.meter_hi or -1, hook_hits[ph]))
-  end
+Dev.check(run, driven.entries > 0,
+  ("the DRIVEN phase produced at least one special (%d entries, meter %d..%d) -- "
+   .. "this is the check the original version of this probe failed, by pressing "
+   .. "nothing"):format(driven.entries, driven.meter_lo or -1, driven.meter_hi or -1))
 
-  if frame >= PHASE * 2 then
-    L("# ---- VERDICT ----")
-    local idle, act = stat[1], stat[2]
-    if act.special_entries > idle.special_entries then
-      L(string.format("# INPUT CONFIRMED: %d special activations while driving vs %d idle.",
-        act.special_entries, idle.special_entries))
-      L("# So phase 2 really did perform specials, and the hook firing at the")
-      L("# SAME rate in both phases is a property of the address, not a dead input.")
-    elseif act.special_entries == 0 and idle.special_entries == 0 then
-      L("# INPUT NOT CONFIRMED: no special ever activated, in either phase.")
-      L("# The qcf program did nothing -- so nothing about the hook's behaviour")
-      L("# during phase 2 can be concluded. Earlier verdicts stand only for idle.")
-    else
-      L("# AMBIGUOUS: specials seen in both phases at similar rates.")
-    end
-    L("BP_PROVE_DONE")
-    BP.disarm_all()
-    emu.registerafter(nil)
-  end
-end)
+Dev.check(run, driven.entries > idle.entries,
+  ("driven produced strictly more specials than idle (%d vs %d)")
+    :format(driven.entries, idle.entries))
+
+log(("# hook hits idle=%d driven=%d -- expected to be SIMILAR, because %s is a "
+     .. "per-tick recogniser rather than an event")
+    :format(hits.idle, hits.driven, TARGET))
+
+Dev.finish(run)

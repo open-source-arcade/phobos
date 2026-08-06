@@ -37,8 +37,53 @@ from annotations_xref import find_annotations, load_annotations  # noqa: E402
 from addr_lint import MAP_PATH, RAM_LO, REPO  # noqa: E402
 
 OUT = REPO / "scripts" / "state" / "breakpoint-catalog.lua"
+VERIFIED = REPO / "breakpoint-verified.json"
 
 PREFIXED = re.compile(r"^([A-Z]{2})[_-]")
+
+RESULTS = {"verified", "disproved", "ambiguous", "unreached"}
+
+
+def load_verified() -> tuple[dict[int, dict], list[str]]:
+    """The verification overlay, address -> entry, plus any problems found.
+
+    Kept OUT of the generated catalogue's source of truth on purpose: the
+    catalogue is regenerated wholesale from the annotation export, so a
+    `verified = true` typed into it survives until the next regeneration and
+    then disappears with no error. This file is where a result that cost a live
+    run gets to persist.
+    """
+    problems: list[str] = []
+    if not VERIFIED.exists():
+        return {}, problems
+    try:
+        doc = json.loads(VERIFIED.read_text())
+    except (OSError, json.JSONDecodeError) as e:
+        return {}, [f"{VERIFIED.name} could not be read: {e}"]
+    out: dict[int, dict] = {}
+    for i, e in enumerate(doc.get("entries", [])):
+        raw = e.get("address")
+        if not isinstance(raw, str):
+            problems.append(f"entry {i}: address must be a hex string, got {raw!r}")
+            continue
+        try:
+            addr = int(raw, 16)
+        except ValueError:
+            problems.append(f"entry {i}: address {raw!r} is not hex")
+            continue
+        result = e.get("result")
+        if result not in RESULTS:
+            problems.append(
+                f"{raw}: result {result!r} is not one of {sorted(RESULTS)}")
+            continue
+        if addr in out:
+            # Two rows for one address is a merge that lost, and silently
+            # picking one would hide it -- which is the exact failure mode the
+            # overlay's own readme warns about.
+            problems.append(f"{raw}: appears twice in the overlay")
+            continue
+        out[addr] = e
+    return out, problems
 
 
 def find_wiki_dir() -> Path | None:
@@ -153,6 +198,7 @@ def render(rows: list[dict], src: Path, prefixes: dict[str, str]) -> str:
     for r in rows:
         by_kind[r["kind"]] = by_kind.get(r["kind"], 0) + 1
     kinds = ", ".join(f"{k}={v}" for k, v in sorted(by_kind.items()))
+    n_verified = sum(1 for r in rows if r.get("verified"))
 
     out = [
         "--[[",
@@ -162,12 +208,22 @@ def render(rows: list[dict], src: Path, prefixes: dict[str, str]) -> str:
         f"  Source: {src.name} (Ghidra annotation export), {len(rows)} character-scoped",
         f"  code addresses. Kinds: {kinds}.",
         "",
-        "  Every entry here is verified = false. These addresses are inferred from",
-        "  their labels, NOT confirmed by watching a hook fire. Flip an entry to",
-        "  verified only after observing it live -- and note that",
-        "  MemoryMap.ExecHooks is the separate, hand-verified set. The two are",
-        "  deliberately not merged: five proven addresses should not become",
-        "  indistinguishable from several hundred inferred ones.",
+        f"  VERIFIED: {n_verified} of {len(rows)}. Everything else is inferred from its",
+        "  label, NOT confirmed by watching a hook fire. `verified = true` is set",
+        "  ONLY from breakpoint-verified.json, which the generator merges by",
+        "  address -- editing this file by hand loses the edit at the next",
+        "  regeneration, silently. Entries carrying result = \"disproved\" /",
+        "  \"ambiguous\" were checked and FAILED, which is different from unchecked.",
+        "  MemoryMap.ExecHooks remains the separate, hand-verified set; the two are",
+        "  deliberately not merged.",
+        "",
+        "  A `<XX>_..._Attempt` ENTRY IS NOT AN INITIATION BREAKPOINT. [ROM] It is",
+        "  one recogniser in the character's straight-line special-attempt block,",
+        "  walked top to bottom on every actionable tick, so it fires constantly",
+        "  whether or not a move comes out (measured at ~2.55 hits/frame while",
+        "  idle). The initiation event is the recogniser's BRANCH TARGET -- the",
+        "  move's handler, kind = \"handler\" here, and carried per character per",
+        "  move id as `handler` in scripts/state/input-checks.lua's MOVE_MOTION.",
         "",
         "  Character codes come from the wiki JSONs' own `prefix` fields, the same",
         "  key char-moves headers use (\"-- PL1 (MO) FF8506\").",
@@ -190,11 +246,22 @@ def render(rows: list[dict], src: Path, prefixes: dict[str, str]) -> str:
             f'address = 0x{r["address"]:06X}',
             f'char = "{r["char"]}"',
             f'kind = "{r["kind"]}"',
-            "verified = false",
+            "verified = true" if r.get("verified") else "verified = false",
         ]
+        # A result other than `verified` is carried through rather than dropped:
+        # an address nobody has checked and one that FAILED its check must not
+        # look identical in the catalogue.
+        if r.get("result") and r["result"] != "verified":
+            parts.append(f'result = "{lua_escape(r["result"])}"')
+        if r.get("evidence"):
+            parts.append(f'evidence = "{lua_escape(r["evidence"])}"')
         line = "    {" + ", ".join(parts) + "}"
-        if r["comment"]:
-            line += ",  -- " + r["comment"][:70]
+        comment = r["comment"]
+        if r.get("result"):
+            stamp = f'{r["result"]} {r.get("date", "")}'.strip()
+            comment = (comment + "  " if comment else "") + f"[{stamp}]"
+        if comment:
+            line += ",  -- " + comment[:100]
         else:
             line += ","
         out.append(line)
@@ -220,6 +287,30 @@ def main() -> int:
 
     ann = load_annotations(src)
     rows = collect(ann, prefixes)
+
+    # ------------------------------------------------------------------
+    # Merge the verification overlay
+    # ------------------------------------------------------------------
+    verified, problems = load_verified()
+    by_addr = {r["address"]: r for r in rows}
+    unmatched = []
+    for addr, e in verified.items():
+        row = by_addr.get(addr)
+        if row is None:
+            # Allowed only when the entry SAYS it is off-catalogue. Otherwise a
+            # typo'd address would sit here forever looking like a result.
+            if e.get("catalogued") is False:
+                unmatched.append((addr, e, True))
+            else:
+                unmatched.append((addr, e, False))
+                problems.append(
+                    f"0x{addr:06X} ({e.get('name')}) matches no catalogue row. "
+                    f"If that is deliberate, set \"catalogued\": false.")
+            continue
+        row["verified"] = e["result"] == "verified"
+        row["result"] = e["result"]
+        row["evidence"] = e.get("evidence")
+        row["date"] = e.get("date")
 
     # Cross-check against the FULL annotation set, not just the generated rows.
     # Checking only the generated set would be vacuous: ExecHooks addresses are
@@ -260,8 +351,36 @@ def main() -> int:
     print(f"  -> {known}/{len(hooks)} of the hand-verified hooks appear in the "
           f"annotations at all.")
 
+    # ------------------------------------------------------------------
+    # Verification coverage -- printed with its DENOMINATOR, always
+    # ------------------------------------------------------------------
+    counts: dict[str, int] = {}
+    for r in rows:
+        if r.get("result"):
+            counts[r["result"]] = counts.get(r["result"], 0) + 1
+    attempts = sum(1 for r in rows if r["kind"] == "attempt")
+    handlers = sum(1 for r in rows if r["kind"] == "handler")
+    print(f"\nverification overlay ({VERIFIED.name}): {len(verified)} entr"
+          f"{'y' if len(verified) == 1 else 'ies'}")
+    for k in sorted(counts):
+        print(f"  {k:12} {counts[k]}")
+    for addr, e, deliberate in unmatched:
+        tag = "off-catalogue, declared" if deliberate else "NO CATALOGUE ROW"
+        print(f"  0x{addr:06X}  {e.get('name', '?'):32} {tag}")
+    done = counts.get("verified", 0)
+    print(f"  -> {done} of {len(rows)} catalogue entries are verified "
+          f"({handlers} handlers and {attempts} attempt/recogniser entries in "
+          f"the file).")
+    if problems:
+        print("\noverlay PROBLEMS:")
+        for p in problems:
+            print(f"  FAIL {p}")
+
     if a.check:
-        return 0
+        return 1 if problems else 0
+    if problems:
+        print("\nrefusing to write with a broken overlay.", file=sys.stderr)
+        return 1
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(render(rows, src, prefixes))

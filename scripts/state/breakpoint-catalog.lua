@@ -5,12 +5,22 @@
   Source: vsavj.json (Ghidra annotation export), 585 character-scoped
   code addresses. Kinds: anim_table=15, attempt=155, chance_table=21, handler=388, table=6.
 
-  Every entry here is verified = false. These addresses are inferred from
-  their labels, NOT confirmed by watching a hook fire. Flip an entry to
-  verified only after observing it live -- and note that
-  MemoryMap.ExecHooks is the separate, hand-verified set. The two are
-  deliberately not merged: five proven addresses should not become
-  indistinguishable from several hundred inferred ones.
+  VERIFIED: 4 of 585. Everything else is inferred from its
+  label, NOT confirmed by watching a hook fire. `verified = true` is set
+  ONLY from breakpoint-verified.json, which the generator merges by
+  address -- editing this file by hand loses the edit at the next
+  regeneration, silently. Entries carrying result = "disproved" /
+  "ambiguous" were checked and FAILED, which is different from unchecked.
+  MemoryMap.ExecHooks remains the separate, hand-verified set; the two are
+  deliberately not merged.
+
+  A `<XX>_..._Attempt` ENTRY IS NOT AN INITIATION BREAKPOINT. [ROM] It is
+  one recogniser in the character's straight-line special-attempt block,
+  walked top to bottom on every actionable tick, so it fires constantly
+  whether or not a move comes out (measured at ~2.55 hits/frame while
+  idle). The initiation event is the recogniser's BRANCH TARGET -- the
+  move's handler, kind = "handler" here, and carried per character per
+  move id as `handler` in scripts/state/input-checks.lua's MOVE_MOTION.
 
   Character codes come from the wiki JSONs' own `prefix` fields, the same
   key char-moves headers use ("-- PL1 (MO) FF8506").
@@ -83,15 +93,15 @@ return {
     {name = "AU_Taunt_Attempt", address = 0x044B62, char = "AU", kind = "attempt", verified = false},
     {name = "AU_Taunt", address = 0x044B70, char = "AU", kind = "handler", verified = false},  -- check if remaining-taunts, 0xFF8579 = 0x00
     {name = "AU_SPCL_JumpOnStingRay", address = 0x044B92, char = "AU", kind = "handler", verified = false},  -- Check player is in Dark-Force, 0xFF8510
-    {name = "AU_SPCL_TrickyFish", address = 0x044BC4, char = "AU", kind = "handler", verified = false},  -- Check if (AU) is on the StingRay Dark Force Properties Aulbath - Sting
-    {name = "AU_SPCL_CrystalLancer", address = 0x044C04, char = "AU", kind = "handler", verified = false},  -- Check if (AU) is on the StingRay Dark Force Properties Aulbath - Sting
+    {name = "AU_SPCL_TrickyFish", address = 0x044BC4, char = "AU", kind = "handler", verified = false},  -- Check if (AU) is on the StingRay Dark Force Properties Aulbath - Sting Ray state
+    {name = "AU_SPCL_CrystalLancer", address = 0x044C04, char = "AU", kind = "handler", verified = false},  -- Check if (AU) is on the StingRay Dark Force Properties Aulbath - Sting Ray state
     {name = "AU_SPCL_SonicWave", address = 0x044C44, char = "AU", kind = "handler", verified = false},  -- Check if Socin-Wave is on-screen, 0xFF8549
     {name = "AU_SPCL_PoisonGas", address = 0x044C70, char = "AU", kind = "handler", verified = false},  -- AU - Gas hitbox is active
     {name = "AU_EX_AquaSpread", address = 0x044CA4, char = "AU", kind = "handler", verified = false},  -- Projectile Counter
     {name = "AU_EX_AquaSpread#2", address = 0x044CD8, char = "AU", kind = "handler", verified = false},  -- Projectile Counter
     {name = "AU_EX_SeaRage", address = 0x044D0C, char = "AU", kind = "handler", verified = false},  -- Projectile Counter
     {name = "AU_EX_WaterJail", address = 0x044D52, char = "AU", kind = "handler", verified = false},  -- Check if Water-Jail is on-screen, 0xFF854C
-    {name = "AU_SPCL_GemsAnger", address = 0x044D7E, char = "AU", kind = "handler", verified = false},  -- Check if (AU) is on the StingRay Dark Force Properties Aulbath - Sting
+    {name = "AU_SPCL_GemsAnger", address = 0x044D7E, char = "AU", kind = "handler", verified = false},  -- Check if (AU) is on the StingRay Dark Force Properties Aulbath - Sting Ray state
     {name = "AU_EX_DirectScissors", address = 0x044DBE, char = "AU", kind = "handler", verified = false},  -- Check if (AU) is in a dash-state, 0xFF8515
     {name = "AU_DarkForce_Execute", address = 0x045D8A, char = "AU", kind = "handler", verified = false},
     {name = "AU_Slapchop_Deathblow", address = 0x07332A, char = "AU", kind = "handler", verified = false},
@@ -185,10 +195,10 @@ return {
     {name = "DE_CommaEX_MidnightPleasure_Attempt", address = 0x02FF98, char = "DE", kind = "attempt", verified = false},
     {name = "DE_Taunt_Attempt", address = 0x02FFA6, char = "DE", kind = "attempt", verified = false},
     {name = "DE_SPCL_NegativeStolen", address = 0x02FFB2, char = "DE", kind = "handler", verified = false},  -- Mash-to-Escape button indicator
-    {name = "DE_SPCL_DemonCradle", address = 0x02FFE2, char = "DE", kind = "handler", verified = false},  -- confirm player is in block-stun, 0xFF8558
+    {name = "DE_SPCL_DemonCradle", address = 0x02FFE2, char = "DE", kind = "handler", verified = true, evidence = "verify_move_breakpoints-demitri.log"},  -- confirm player is in block-stun, 0xFF8558  [verified 2026-08-06]
     {name = "DE_NotBlockState_Branch_DP", address = 0x02FFFE, char = "DE", kind = "table", verified = false},
     {name = "DE_SPCL_DemonCradle", address = 0x03001A, char = "DE", kind = "handler", verified = false},
-    {name = "DE_SPCL_ChaosFlare", address = 0x030026, char = "DE", kind = "handler", verified = false},
+    {name = "DE_SPCL_ChaosFlare", address = 0x030026, char = "DE", kind = "handler", verified = true, evidence = "verify_move_breakpoints-demitri.log"},  -- [verified 2026-08-06]
     {name = "DE_SPCL_ChaosFlare_Air", address = 0x030060, char = "DE", kind = "handler", verified = false},
     {name = "DE_SPCL_BatSpin", address = 0x03008C, char = "DE", kind = "handler", verified = false},
     {name = "DE_EX_DemonBillion", address = 0x0300A8, char = "DE", kind = "handler", verified = false},
@@ -363,10 +373,10 @@ return {
     {name = "MO_SPCL_Taunt", address = 0x03984E, char = "MO", kind = "handler", verified = false},  -- check if remaining-taunts, 0xFF8579 = 0x00
     {name = "MO_SPCL_V-Dash", address = 0x039870, char = "MO", kind = "handler", verified = false},
     {name = "MO_CommaEX_FinishingShower", address = 0x0398B8, char = "MO", kind = "handler", verified = false},  -- Check if F-Shower projectiles are on-screen
-    {name = "MO_SPCL_ShadowBlade", address = 0x0398EE, char = "MO", kind = "handler", verified = false},  -- confirm player is in block-stun, 0xFF8558
+    {name = "MO_SPCL_ShadowBlade", address = 0x0398EE, char = "MO", kind = "handler", verified = true, evidence = "verify_move_breakpoints-morrigan.log"},  -- confirm player is in block-stun, 0xFF8558  [verified 2026-08-06]
     {name = "MO_NotBlockState_Branch_DP", address = 0x039904, char = "MO", kind = "table", verified = false},
-    {name = "MO_SPCL_SoulFist", address = 0x039920, char = "MO", kind = "handler", verified = false},  -- MO/LI specific - Projectile on-screen check
-    {name = "MO_SoulFist_Air", address = 0x039944, char = "MO", kind = "handler", verified = false},  -- MO/LI specific - Projectile on-screen check
+    {name = "MO_SPCL_SoulFist", address = 0x039920, char = "MO", kind = "handler", verified = true, evidence = "verify_move_breakpoints-morrigan.log"},  -- MO/LI specific - Projectile on-screen check  [verified 2026-08-06]
+    {name = "MO_SoulFist_Air", address = 0x039944, char = "MO", kind = "handler", verified = false, result = "ambiguous", evidence = "verify_move_breakpoints-morrigan.log"},  -- MO/LI specific - Projectile on-screen check  [ambiguous 2026-08-06]
     {name = "MO_CommaEX_DarknessIllusion", address = 0x03997E, char = "MO", kind = "handler", verified = false},  -- Check if meter-gauge = 0x00
     {name = "MO_CommaEX_CrypticNeedle", address = 0x0399A4, char = "MO", kind = "handler", verified = false},  -- Check if meter-gauge = 0x00
     {name = "MO_EX_ValkyrieTurn", address = 0x0399D2, char = "MO", kind = "handler", verified = false},  -- Check if meter-gauge = 0x00

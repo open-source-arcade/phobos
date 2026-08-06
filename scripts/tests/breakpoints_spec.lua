@@ -35,14 +35,39 @@ H.test("breakpoints: catalogue loaded and non-empty", function()
   eq(#BP.all(), Catalog.meta.count, "meta.count must match the real entry count")
 end)
 
-H.test("breakpoints: every entry is generated unverified", function()
-  -- The whole catalogue is inferred from labels. If something ships as
-  -- verified without a live confirmation, that distinction is gone.
-  local verified = 0
+--[[ A verified entry must CITE something.
+
+  This used to assert `verified == 0` for the whole catalogue, which was right
+  while nothing could ever be verified and became wrong the moment
+  breakpoint-verified.json existed -- it would have failed on the first real
+  result, i.e. on success.
+
+  The property actually worth pinning is the one that assertion was protecting:
+  an entry may only be verified through the overlay, which stamps `evidence`
+  (the log it came from). A `verified = true` typed straight into the generated
+  file has no evidence field and is caught here -- and it would be lost at the
+  next regeneration anyway, silently, which is the failure this guards.
+]]
+H.test("breakpoints: nothing is verified without evidence", function()
+  local bare = {}
   for _, e in ipairs(BP.all()) do
-    if e.verified then verified = verified + 1 end
+    if e.verified and not e.evidence then bare[#bare + 1] = e.name end
   end
-  eq(verified, 0, "generated entries must all be verified = false")
+  eq(#bare, 0,
+    "verified entries must carry evidence (came via breakpoint-verified.json); "
+    .. "offenders: " .. table.concat(bare, ", "))
+end)
+
+H.test("breakpoints: a disproved entry is not silently absent", function()
+  -- An address that was CHECKED AND FAILED must not look like one nobody
+  -- checked. The generator carries `result` through for exactly that.
+  for _, e in ipairs(BP.all()) do
+    if e.result and e.result ~= "verified" then
+      ok(e.verified ~= true,
+        e.name .. " has result " .. tostring(e.result) .. " but verified = true")
+    end
+  end
+  ok(true)
 end)
 
 H.test("breakpoints: find filters by character and does not leak others", function()
@@ -143,4 +168,64 @@ H.test("breakpoints: known Morrigan variant pair are distinct addresses", functi
   local air = BP.get("MO_SPCL_SoulFist_Air_Attempt")
   ok(ground ~= nil and air ~= nil)
   ok(ground.address ~= air.address, "ground and air Soul Fist must be distinct entries")
+end)
+
+--[[ Arming by raw ADDRESS.
+
+  MOVE_MOTION (scripts/state/input-checks.lua) carries handler addresses as
+  NUMBERS, and several of them are not in this catalogue at all --
+  LoadAttackAnimation (0x027EB8) has no character prefix, so gen_breakpoints.py
+  never emits a row for it. Without this path a probe would have to reach past
+  this module to memory.registerexec, which is the per-caller workaround the
+  catalogue exists to prevent.
+]]
+H.test("breakpoints: at() maps an address back to its catalogue entry", function()
+  local soul = BP.get("MO_SPCL_SoulFist")
+  ok(soul ~= nil, "MO_SPCL_SoulFist must be catalogued")
+  local found = BP.at(soul.address)
+  ok(found ~= nil)
+  eq(found.name, "MO_SPCL_SoulFist")
+  -- And an address nobody named is a real answer, not an error.
+  eq(BP.at(0x000002), nil, "an uncatalogued address must return nil, not raise")
+end)
+
+H.test("breakpoints: on() accepts a number and arms an uncatalogued address", function()
+  reset_hooks()
+  local LOAD_ATTACK_ANIM = 0x027EB8
+  eq(BP.at(LOAD_ATTACK_ANIM), nil,
+    "this test is only meaningful while 0x027EB8 is NOT catalogued")
+
+  local fired = 0
+  local okArm = BP.on(LOAD_ATTACK_ANIM, function() fired = fired + 1 end)
+  ok(okArm, "arming by address must succeed")
+  ok(hooks[LOAD_ATTACK_ANIM] ~= nil, "registerexec must have been called")
+  ok(BP.is_armed(LOAD_ATTACK_ANIM))
+
+  hooks[LOAD_ATTACK_ANIM]()
+  eq(fired, 1, "the callback must actually run")
+
+  -- The synthetic name is what a log line will show.
+  local names = BP.armed_names()
+  eq(#names, 1)
+  eq(names[1], "0x027EB8")
+
+  ok(BP.off(LOAD_ATTACK_ANIM))
+  eq(hooks[LOAD_ATTACK_ANIM], nil, "off() by address must unregister")
+  ok(not BP.is_armed(LOAD_ATTACK_ANIM))
+end)
+
+H.test("breakpoints: arming a CATALOGUED address by number uses its real name", function()
+  reset_hooks()
+  local soul = BP.get("MO_SPCL_SoulFist")
+  ok(BP.on(soul.address, function() end))
+  local names = BP.armed_names()
+  eq(#names, 1)
+  eq(names[1], "MO_SPCL_SoulFist",
+    "a catalogued address armed by number must report its label, not 0x...")
+  -- armed_names() sorts, and a mixed number/string key list would raise there.
+  BP.on(0x027EB8, function() end)
+  local mixed = BP.armed_names()
+  eq(#mixed, 2, "a mixed catalogued/uncatalogued armed set must sort, not raise")
+  BP.disarm_all()
+  eq(#BP.armed_names(), 0)
 end)
