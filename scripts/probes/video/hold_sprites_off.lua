@@ -62,10 +62,20 @@
   sufficient, because the region the HUD occupies is partly covered and the
   window layout differs from the baseline shot.
 
-  TO ACTUALLY SETTLE IT, the next attempt needs a capture with no second window
-  in it -- launch with the panels disabled, or capture the game's client area
-  by geometry rather than by window id. The blocker is the instrument, and
-  CLAUDE.md's "anything DRAWN needs a photograph" is harder here than it reads.
+  THE MECHANISM, found on the second attempt and worth more than the attempt:
+  THE PANELS ARE FOLDED INTO THE MAIN WINDOW BY DEFAULT and composited over the
+  game view. They are NOT a separate window sitting on top. On :3, xdotool shows
+  exactly two windows -- the game at 0,0 (1041x791) and the FBNeo Debugger
+  parked at 3000,2000, NOT OVERLAPPING -- and the capture still contains panels.
+  So this is not an occlusion problem and no amount of raising, moving or
+  choosing a window id will fix it. Alt+L makes it worse: it opens a large panel
+  over the game.
+
+  THE CHEAP WORKAROUND, untested: the panels appear DURING a run, not at its
+  start -- captures/video/hud_layer_baseline.png is a clean full-window game
+  frame taken at the very beginning of one. Capturing in the first moments, or
+  finding what toggles them (or a launch flag that suppresses them), is the
+  route. That is the next thing to try, not another window-management trick.
 ]]
 
 local Dev = require 'scripts.dev.harness'
