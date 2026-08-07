@@ -724,22 +724,27 @@ mistake for a shipped feature.
 
 The Lua half is done and crosses the seam: `margin.publishtape` carries a
 `scrub` key — deliberately a *key* rather than a new argument, so an older shell
-ignores it instead of failing. What remains, all in the `fbneo-rr` checkout:
+ignores it instead of failing. The C++ half is what does not exist.
 
-- the array on the publish struct — `MarginTapeScrub` fields exist in
-  `src/burner/margin_publish.h` but were **uncommitted working-tree changes**
-  when this was checked, so a fresh clone does not have them;
-- the read in `src/burner/lua/lua_margin.cpp` — **zero** mentions of `scrub`;
-- `DrawTape` rendering it in `src/intf/video/win32/margin_panels.cpp` — **zero**
-  mentions of `scrub`.
+**Measured 2026-08-07 with `grep -c --binary-files=text scrub` in the `fbneo-rr`
+checkout** (the `--binary-files=text` is not decoration — see `CLAUDE.md`
+gate 1, where a stray byte made `grep` silently suppress every match in a file):
 
-Verified with `grep -c --binary-files=text scrub` over those files; the
-`--binary-files=text` is not decoration, see `CLAUDE.md` gate 1. Another agent
-is actively working that side, so re-run the grep rather than trusting this
-list.
+| file | at `HEAD` | working tree |
+|---|---|---|
+| `src/burner/lua/lua_margin.cpp` (the read) | **0** | 36 |
+| `src/burner/margin_publish.cpp` (the store) | **0** | 7 |
+| `src/intf/video/win32/margin_panels.cpp` (`DrawTape`) | **0** | 20 |
+
+So **no committed binary carries it**, and a fresh clone renders nothing. The
+working-tree numbers are another session actively landing that half while this
+was written; they were all 0 an hour earlier. **Re-run the grep rather than
+trusting either column** — and check `git status` before concluding anything
+from the second one, because uncommitted is also unbuilt.
 
 **Nothing in phobos compiles C++**, so no phobos gate can see that half — only
-`lemalta build` can.
+`lemalta build` can. Until it is built and photographed, treat the scrub as a
+model with a wire format and no picture.
 
 Two more that are open for the same reason:
 
