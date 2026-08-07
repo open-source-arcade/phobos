@@ -943,11 +943,22 @@ guard, `MarginTapeBegin` memsets, and `MarginPublishTape` copies the whole
 struct. The probe now judges the STORE on its own synchronous clock and the
 DRAWING against `drew_from`, the publication it actually came from.
 
-**`[OPEN]` the corrected probe has not been observed to pass.** Nine live runs
-were attempted; the emulator's documented spin took eight of them, and the
-unmodified probe stalled too (1 pass / 1 stall), so the stalls are the spin and
-not the change. The fix is reasoned from the passing run's own log and from the
-C++, and is **not** yet confirmed by a green run.
+**`[MEASURED 2026-08-07]` GREEN, TWICE, WITH IDENTICAL OUTPUT.**
+`SUMMARY: 20 passed, 0 failed` — `withheld on 15, drawn on 0`, the store clean on
+every withheld frame, and `publications whose STORED row differed: 0`.
+
+**A SECOND OFF-BY-ONE, SAME CAUSE, CAUGHT BY THE FIX'S OWN FIRST RUN.** That run
+went 19/1: the ghost was gone but the round-trip check reported one differing
+publication. It was not the store. The check read `stored` (synchronous, this
+frame) while gated on `drew_from` (the previous frame's publication), so on the
+boundary frame the gate was true and the store legitimately held nothing —
+because that frame published nothing. **An operand read on one clock and judged
+on another**, exactly like the ghost, one layer up. A store defect and a
+mis-gated comparison are indistinguishable from a count, so the check now names
+the frame and the first differing index instead of tallying.
+
+The `24 / 14 / 15` split is the DRAW clock and sits one frame later than the
+publishing loop's `24 / 13 / 16`. That shift is the correction working.
 
 ```bash
 cd ~/dev/anita/phobos
@@ -1173,10 +1184,9 @@ distinguish "overlaps" from "overlaps by 0.4px".
 
 ## What is still open
 
-- **`[MEASURED 2026-08-07]` the scrub ribbon draws, and every pinned number
-  matched.** Still `[OPEN]`: no PHOTOGRAPH, and the probe's corrected
-  boundary-frame check has not been observed green — the spin took eight of nine
-  runs. Detail in "The scrub row" above.
+- **`[MEASURED 2026-08-07]` the scrub ribbon draws, every pinned number matched,
+  and the probe is green twice over with identical output** (`20 passed, 0
+  failed`). Still `[OPEN]`: no PHOTOGRAPH of it. Detail in "The scrub row" above.
 - **`[OPEN]` no live run has seen a non-`landable` cell**, because harnesses pin
   `game_speed` to 0. Same section.
 - **`[OPEN]` a clickable tape over the game needs a mouse-button binding** that

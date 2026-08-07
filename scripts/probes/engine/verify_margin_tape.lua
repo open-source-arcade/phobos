@@ -36,10 +36,22 @@
     the STORE  `margin.publishedtape` read synchronously right after the
                publish, judged against THIS frame's `sent_scrub`. No draw can
                intervene, so a row here on a frame that published none accuses
-               `MarginTapeSetScrub` and nothing else.
+               `MarginTapeSetScrub` and nothing else. BOTH of its checks -- the
+               round trip and the withheld-must-be-empty -- live on this clock.
     the DRAW   `margin.layout().tape.bottom.scrub`, judged against
                `drew_from` -- the PREVIOUS frame's publication, which is the one
                that drawing came from.
+
+  AND THE SAME OFF-BY-ONE CAUGHT THE FIX ITSELF, one layer up. `[MEASURED
+  2026-08-07]` The corrected run went 19/1: the ghost was gone and every pinned
+  number matched again, but `publications whose stored row differed` came back 1.
+  The round-trip check was reading `stored` (synchronous, THIS frame) while
+  gated on `drew_from` (the PREVIOUS frame's publication) -- so on the boundary
+  frame `drew_from` was truthy and the store legitimately held nothing, because
+  that frame published nothing. A store defect and a mis-gated comparison look
+  identical from a count, which is why the check now NAMES the frame and the
+  first differing index instead of tallying. Two off-by-ones, one cause: an
+  operand read on one clock and judged on another.
 
   DO NOT "FIX" THIS BY READING AGAIN AFTER THE ADVANCE. That is the obvious
   version and it was tried: it lines the two up directly, and it hung the
@@ -137,6 +149,7 @@
     # mirror: 29 tick(s) compared, 0 field(s) disagreeing
     # scrub: published on N frame(s), drawn on N; withheld on M, drawn on 0
     # scrub: withheld frames whose STORE still held a row: 0
+    # scrub: publications whose STORED row differed from the one sent: 0
     # scrub: from=-24 count=25 runs=3  [pinned]
     #        ticks gone=8 unknown=4 near=8 landable=5  [pinned]
     # scrub: first painted run off=-24 state=gone width=40.0px  [pinned]
@@ -175,6 +188,14 @@
       published one, so it is painting a default. There must be no default.
       NAMES THE FRAMES, and read them before blaming the renderer: a single
       ghost on the FIRST withheld frame is the read-skew above, not a leak.
+    - "whose STORED row differed" NAMES the frame and the first differing
+      index, e.g. `states[9] = 1 (landable), sent 0 (unknown), at tick offset
+      -16`. Read it before blaming the store: both operands must be on the
+      SYNCHRONOUS clock, and a difference reported on the boundary frame alone
+      is the comparison being mis-gated rather than MarginTapeSetScrub failing.
+    - the published/drawn/withheld split is counted on the DRAW clock, so it sits
+      one frame later than the publishing loop: 24/14/15, not 24/13/16. That
+      shift is the correction working, not a defect.
     - "whose STORE still held a row" is the half that can attribute the fault.
       It is read before any advance, so drawing cannot reach it -- non-zero
       means `MarginTapeSetScrub` is not clearing and no renderer change will
@@ -726,36 +747,61 @@ Dev.check(run, compared > 0 and whole_px == compared,
 
 local sc_sent, sc_drawn, sc_withheld, sc_ghost = 0, 0, 0, 0
 local sc_roundtrip_bad, sc_first_bad = 0, nil
+local sc_rt_at, sc_rt_why = {}, nil
 local sc_shape, sc_first, sc_pad = nil, nil, 0
 local sc_ticks_bad, sc_geom_bad, sc_store_bad = 0, 0, 0
 local sc_ghost_at, sc_store_at = {}, {}
 for _, s in ipairs(drawn) do
   local d = s.drawn
-  -- THE STORE, on its own clock. `sent_scrub` is this frame's publication and
-  -- `stored` was read synchronously right after it, so this half needs no
-  -- allowance for the draw lag at all. A row here on a frame that published
-  -- none accuses MarginTapeSetScrub and nothing else.
-  if not s.sent_scrub and s.stored and s.stored.scrub then
+  -- THE STORE, ON ITS OWN CLOCK, AND BOTH OF ITS CHECKS BELONG HERE. Both
+  -- operands are synchronous: `sent_scrub` is what this frame published and
+  -- `stored` was read immediately after it, before any advance. So this half
+  -- needs no allowance for the draw lag -- and it must NOT borrow the drawing's
+  -- gate. It did, for one revision, and produced exactly one spurious failure on
+  -- the boundary frame: `drew_from` is truthy there (the previous frame
+  -- published) while the store legitimately holds nothing (this frame did not).
+  -- Same off-by-one as the ghost, one layer up.
+  if s.sent_scrub then
+    -- THE ROUND TRIP, in the model's own codes, and it NAMES the difference.
+    -- A count with no identity cannot be acted on cold, and this is the check
+    -- that is supposed to accuse MarginTapeSetScrub specifically.
+    local st = s.stored and s.stored.scrub or nil
+    local why = nil
+    if st == nil then
+      why = "the store held no scrub row at all"
+    elseif st.from ~= SCRUB_FROM then
+      why = ("from = %d, sent %d"):format(st.from, SCRUB_FROM)
+    elseif #(st.states or {}) ~= #SCRUB_STATES then
+      why = ("%d state(s), sent %d"):format(#(st.states or {}), #SCRUB_STATES)
+    else
+      for i = 1, #SCRUB_STATES do
+        if st.states[i] ~= SCRUB_STATES[i] then
+          why = ("states[%d] = %d (%s), sent %d (%s), at tick offset %d")
+                :format(i, st.states[i], Margin.SCRUB_NAME[st.states[i]] or "?",
+                        SCRUB_STATES[i], Margin.SCRUB_NAME[SCRUB_STATES[i]] or "?",
+                        SCRUB_FROM + i - 1)
+          break
+        end
+      end
+    end
+    if why then
+      sc_roundtrip_bad = sc_roundtrip_bad + 1
+      sc_rt_at[#sc_rt_at + 1] = s.frame
+      sc_rt_why = sc_rt_why or ("frame %d: %s"):format(s.frame, why)
+    end
+  elseif s.stored and s.stored.scrub then
+    -- A row on a frame that published none accuses MarginTapeSetScrub and
+    -- nothing else -- no draw pass can have run between the two reads.
     sc_store_bad = sc_store_bad + 1
     sc_store_at[#sc_store_at + 1] = s.frame
   end
+
   -- THE DRAWING, on ITS clock: what is on screen now came from the PREVIOUS
   -- publication, so it is judged against `drew_from`.
   if s.drew_from then
     sc_sent = sc_sent + 1
 
-    -- (a) THE ROUND TRIP through the publish struct, in the model's own codes.
-    local st = s.stored and s.stored.scrub or nil
-    local ok_rt = st ~= nil and st.from == SCRUB_FROM
-                  and #(st.states or {}) == #SCRUB_STATES
-    if ok_rt then
-      for i = 1, #SCRUB_STATES do
-        if st.states[i] ~= SCRUB_STATES[i] then ok_rt = false; break end
-      end
-    end
-    if not ok_rt then sc_roundtrip_bad = sc_roundtrip_bad + 1 end
-
-    -- (b) WHAT WAS DRAWN FROM IT.
+    -- WHAT WAS DRAWN FROM IT.
     local g = d and d.scrub or nil
     if g then
       sc_drawn = sc_drawn + 1
@@ -825,6 +871,10 @@ log(("# scrub: withheld frames whose STORE still held a row: %d%s (read before "
      .. "any advance, so this accuses the store and not the renderer)")
     :format(sc_store_bad,
             #sc_store_at > 0 and (" at frame " .. table.concat(sc_store_at, ",")) or ""))
+log(("# scrub: publications whose STORED row differed from the one sent: %d%s")
+    :format(sc_roundtrip_bad,
+            #sc_rt_at > 0 and (" at frame " .. table.concat(sc_rt_at, ",")) or ""))
+if sc_rt_why then log("  " .. sc_rt_why) end
 if sc_shape then
   log(("# scrub: %s  [pinned from=%d count=%d runs=%d]")
       :format(sc_shape, SCRUB_FROM, #SCRUB_STATES, SCRUB_WANT_RUNS))
