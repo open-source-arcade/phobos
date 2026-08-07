@@ -358,8 +358,33 @@ MemoryMap.Player = {
   -- reader will look for them.
   --
   --   frame+0x0A  attack-box slot id      (MoveRecord selector; long known)
+  --   frame+0x0B  GUARD KIND -- see below
   --   frame+0x12  throw-position record id
   --   frame+0x16  attack-sound id
+  --
+  -- +0x0B IS THE GUARD PREDICATE OF THE WHOLE GAME. [ROM 2026-08-07] A player
+  -- blocks IF AND ONLY IF the animation frame they are currently DISPLAYING is
+  -- a guard frame -- the block/hit decision is not a function of any state
+  -- byte. `?_Get-Hit` (0x018230) reads it off the DEFENDER (a1) and branches:
+  --
+  --     0x0182F2  movea.l $1C(a1),a0     ; the defender's ANIM_FRAME_PTR
+  --     0x0182F6  move.b  $0B(a0),d0
+  --     0x0182FA  ble.w   $01840C        ; <= 0 (SIGNED) -> HIT
+  --
+  --     0 not a guard frame   1 standing   2 crouching   3 air
+  --
+  -- THE TEST IS SIGNED, so 0x80..0xFF are NOT guard frames -- Demitri's
+  -- `Knocked_Down?` entry (0x130D1C) holds 0xFE, and a `~= 0` predicate would
+  -- report a knocked-down player as guarding. Use `0 < v < 0x80`.
+  --
+  -- DO NOT let a disassembler name this one: +0x0B is FACING in the PLAYER
+  -- struct, so a tool that assumes A0 holds a player base renders it as FACING.
+  -- A0 is an animation frame entry here.
+  --
+  -- Every character's table holds one contiguous 4/4/1 run of guard frames
+  -- (Demitri 0x12CC5A, Anakaris 0x18C054, Q-Bee 0x204066), whose four-frame
+  -- halves are sprite-pointer palindromes. Predicate:
+  -- scripts/state/guard.lua. Full decode: docs/guardability-decoded.md.
   --
   -- +0x12 indexes CharDirectories.THROW_POSITION[attacker] then that block's
   -- u16 header by the VICTIM's char id, reaching an 8-byte record of
