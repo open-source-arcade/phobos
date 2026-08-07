@@ -20,18 +20,44 @@
   still cannot show jitter.
 
     lemalta test --alongside --lua scripts/probes/engine/playground_scrolling_tape.lua \
-      --setup 'sleep 14; for i in 1 2 3 4; do lemalta --display :3 screenshot --which canvas ~/Documents/screencaps4claude/tape-$i.png; sleep 1; done' \
+      --setup 'sleep 14; for i in 1 2 3 4; do DISPLAY=:3 import -window root ~/Documents/screencaps4claude/tape-$i.png; sleep 1; done' \
       --log scrolling_tape.log --marker TAPE_READY --timeout 300
 
-  `--which canvas` IS NOT OPTIONAL. `--which game` is the default and does not
-  composite the hires overlay, so it returns a bare game frame -- which reads
-  exactly like a strip that failed to draw.
+  `import -window root` RATHER THAN A LEMALTA SCREENSHOT, AND DO NOT "FIX" IT
+  BACK TO `--which canvas`. Two true facts pull in opposite directions here:
+
+    * `--which game` is lemalta's DEFAULT and does NOT composite the hires
+      overlay, so it returns a bare game frame -- which reads exactly like a
+      strip that failed to draw. `--which any` resolves back to the game window
+      and is no better. Never use either for this probe.
+    * `--which canvas` does composite the overlay -- and it also CROPS SILENTLY
+      at some rig sizes. `[MEASURED 2026-08-06]` it returned 712x806 against a
+      1041x791 shell, cutting a whole margin off. THIS TAPE LIVES IN THE BOTTOM
+      MARGIN BAND, which is precisely what that crop takes, so a canvas shot of
+      a perfectly healthy tape can come back with no tape in it -- and the
+      photograph is the entire deliverable of a playground.
+
+  `DISPLAY=:3 import -window root <path>` returns the full frame, bands
+  included, which is why it is the one in the command above. ImageMagick is an
+  OPTIONAL dependency (`python3 tools/deps.py --check`), so if `import` is
+  missing, fall back to canvas:
+
+      lemalta --display :3 screenshot --which canvas ~/Documents/screencaps4claude/tape-$i.png
+
+  and when you do, check the PNG's pixel dimensions against the shell window
+  BEFORE reading anything into a band that is not in the shot.
 
   EXPECT: `SUMMARY: 8 passed, 0 failed`, and four PNGs in which
 
   THE TAPE IS IN THE BOTTOM MARGIN BAND, not over the game: `draw_on_game` is
   false, so `Strip.last` is nil by design and the evidence is `# band tape:` and
   `# tape payload:`. Photograph the BAND at the bottom of the shell window.
+
+  BOTH EVIDENCE LINES NOW COME FROM THE LIVE PUBLISHER, not from a second
+  derivation next to it -- `# band tape:` is `margin.layout().tape.bottom`
+  (what the shell DREW) and `# tape payload:` is `margin.publishedtape` (what
+  the shell was HANDED). See the note above the payload block for why that
+  matters and what the old parallel copy was quietly hiding.
 
     * the white playhead sits at the horizontal CENTRE of each lane and does
       not move between shots -- it is the current frame, and the tape moves
@@ -52,16 +78,35 @@
   here. `# ring:` should show a few hundred frames held; 0 means the ring is not
   being captured into, and every cell would then read `gone`.
 
-  READ THE `# tape:` LINE, because it is what makes a wrong photograph
-  recognisable: `events` and `past` must both be non-zero by the end. A tape
+  READ THE `# tape payload:` LINE, because it is what makes a wrong photograph
+  recognisable: its `past` and `events` must BOTH be non-zero by the end. A tape
   with zero past segments is the `forget`-every-frame failure above, and it
-  looks like a working tool that simply has nothing to show yet.
+  looks like a working tool that simply has nothing to show yet. (This used to
+  point at a `# tape:` line, which the probe has never written -- the numbers
+  are and were on `# tape payload:`.)
 
-  FAIL LOOKS LIKE: `# tape: ... past 0` -- the history ring is being cleared, so
-  something is moving the machine. `# lanes published: -1` -- publishedlanes
-  returned nothing. A playhead that MOVES between shots -- position is being
-  accumulated per draw instead of computed from the tick distance, which is the
-  jitter this design exists to prevent.
+  FAIL LOOKS LIKE: `# tape payload: ... past 0` -- the history ring is being
+  cleared, so something is moving the machine. `# tape payload: none (stale)` --
+  a tape was published once and then the ticks stopped. `# lanes published: -1`
+  -- publishedlanes returned nothing. A playhead that MOVES between shots --
+  position is being accumulated per draw instead of computed from the tick
+  distance, which is the jitter this design exists to prevent.
+
+  AND `# band tape: none` -- NOTHING PUBLISHED A TAPE, which is the defect this
+  probe shipped with from f09d4d0 until 2026-08-07 and is worth naming because
+  it did not look like one. `Strip.attach()` alone is not enough: the layer it
+  registers only fills `Margin.set_tape`'s slot, and `Margin.tick` is the ONLY
+  Lua caller of `margin.publishtape` (scripts/ui/margin.lua). Without a tick
+  the shell is handed no tape, `MarginTapeGrid.valid` stays 0, lua_margin.cpp
+  skips the region, and `margin.layout().tape.bottom` is nil forever. The live
+  stack gets its ticks from `Margin.attach` (scripts/hooks/register-start.lua);
+  a bare probe has no register-start, so it calls `Margin.tick(nil)` itself --
+  see `step()`.
+
+  A LOG THAT STOPS AT `# preconditions ok` IS NOT THIS. That is the run never
+  reaching the measurement at all, and the `# cycle N/M` lines exist to tell
+  the two apart -- if they stop mid-count, the emulator did not come back (the
+  intermittent spin in CLAUDE.md), not the tape.
 ]]
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'
@@ -86,6 +131,22 @@ local P = MemoryMap.Player
 -- The strip normally rides on register-start's hooks; a bare probe has none.
 -- Publish must run every frame or the panel's staleness window closes and the
 -- strip stops being drawn at all.
+--
+-- THIS IS ONLY HALF OF WHAT register-start DOES, and the missing half is what
+-- made this probe unpassable from f09d4d0 until 2026-08-07. `Strip.attach`
+-- registers the gui layer, and `PhaseStrip.draw` fills the tape slot via
+-- `Margin.set_tape` (scripts/ui/phase-strip.lua) -- but a slot is not a
+-- publication. `Margin.tick` is the only Lua caller of `margin.publishtape`,
+-- and register-start reaches it through `Margin.attach` (line 103 there), off
+-- the frameskip service.
+--
+-- `Margin.attach` is deliberately NOT used here. It publishes from a frameskip
+-- subscription while everything else in this probe -- `Feed.publish`, the
+-- inputs, the frame advance -- is hand-driven from `step()`, and one publisher
+-- on each clock is how the two cadences drift apart. It also returns nil and
+-- says nothing on a build with no margin seam, which would reproduce exactly
+-- the bug above in silence. `step()` calls `Margin.tick(nil)` instead, which is
+-- the pattern verify_margin_tape.lua uses to pass 12/0.
 Strip.attach()
 
 local toward = (memory.readword(P2 + P.X_POS) > memory.readword(P1 + P.X_POS))
@@ -94,6 +155,15 @@ local toward = (memory.readword(P2 + P.X_POS) > memory.readword(P1 + P.X_POS))
 local function step(set)
   pcall(joypad.set, set or {})
   Feed.publish()
+  -- THE PUBLICATION, once per frame. Ordering: the gui layer runs during
+  -- `emu.frameadvance()`, so the payload this tick hands the shell is the one
+  -- the PREVIOUS frame's draw left in the slot. That one-frame lag is inherent
+  -- to a hand-driven probe and harmless over ~756 frames; it is written down so
+  -- nobody reads a one-tick offset here as the jitter defect.
+  --
+  -- `nil` options, deliberately: a bare probe loads no globals.config, so this
+  -- resolves MarginLayout's defaults rather than a half-initialised table.
+  Margin.tick(nil)
   emu.frameadvance()
 end
 
@@ -113,7 +183,18 @@ end
 -- apart -- so every shot lands inside live action rather than in the gap
 -- between two.
 local CYCLES = tonumber(os.getenv("VSAV_TAPE_CYCLES") or "") or 6
-for _ = 1, CYCLES do cycle() end
+for c = 1, CYCLES do
+  cycle()
+  -- ONE LINE PER CYCLE, AFTER THE FRAMES AND BEFORE THE NEXT ONES. Borrowed
+  -- from verify_margin_tape.lua, which pays for it the same way: the log
+  -- between `# preconditions ok` and `# lanes published:` used to be EMPTY, so
+  -- a run that stopped in here was indistinguishable from one that never
+  -- started -- and the observed log (stops at line 8, no SUMMARY, ever)
+  -- carried no way to tell which. A count that stops mid-way says the emulator
+  -- did not come back; a count that completes and then nothing says the
+  -- measurement below is where to look.
+  log(("# cycle %d/%d done"):format(c, CYCLES))
+end
 
 local pub = vsav and vsav.publishedlanes and vsav.publishedlanes(0, 8) or nil
 log(("# lanes published: %d"):format(pub and #(pub.lanes or {}) or -1))
@@ -121,31 +202,60 @@ log(("# lanes published: %d"):format(pub and #(pub.lanes or {}) or -1))
 -- THE BAND IS THE HOME NOW, so the evidence comes from the publication rather
 -- than from `Strip.last` -- which is nil by design, because the tape no longer
 -- draws over the game (`PhaseStrip.draw_on_game` is false).
+--
+-- WHAT THE SHELL DREW: the bottom region's tape grid, not the container. The
+-- `tape` table itself is written unconditionally by lua_margin.cpp and only its
+-- per-region entries are skipped when `MarginTapeGrid.valid` is 0 -- so
+-- `geom.tape ~= nil` is a check that CANNOT FAIL, and asserting it was reading
+-- as evidence while saying nothing. `geom.tape.bottom` is the falsifiable one:
+-- it is absent exactly when nothing published a tape.
 local geom = (type(margin) == "table" and type(margin.layout) == "function")
              and select(2, pcall(margin.layout)) or nil
-local band = type(geom) == "table" and geom.tape or nil
-if band then
-  log(("# band tape: bottom=%s cells drawn by the shell")
-      :format(tostring(band.bottom)))
+local band = type(geom) == "table" and type(geom.tape) == "table"
+             and geom.tape.bottom or nil
+log(band
+    and ("# band tape: %d cells drawn (%d unfiltered), track %.1f+%.1f at y=%.1f")
+        :format(band.cells or -1, band.unfiltered or -1,
+                band.track_x or -1, band.track_w or -1, band.tape_y or -1)
+    or "# band tape: none -- the shell laid out no tape in the bottom band")
+
+-- WHAT THE SHELL WAS HANDED, read back from the live publisher rather than
+-- re-derived beside it.
+--
+-- THIS USED TO CALL `Margin.tape_from_layouts` HERE and count its own result,
+-- on the stated grounds that this made the count "the publication's rather than
+-- a second derivation of it". It was the second derivation: the payload the
+-- stack actually publishes is built at scripts/ui/phase-strip.lua:1606, and it
+-- passes `labels` and `scrub` that this block did not -- so the two copies were
+-- not even the same shape, and only the copy was ever asserted on. A count
+-- rebuilt from the same inputs also passes whether or not `margin.publishtape`
+-- was ever reached, which is exactly the defect this probe shipped with.
+--
+-- `margin.publishedtape` is documented as reading back "exactly what a band's
+-- tape would draw", so it goes through set_tape -> Margin.tick ->
+-- margin.publishtape -> C++. It returns nil plus a reason ("none", "stale",
+-- "nodriver") when there is nothing, which is a real failure rather than a
+-- zero. `8` is the staleness window, matching every other read-back here.
+local pubtape, pubwhy = nil, "no margin seam in this build"
+if type(margin) == "table" and type(margin.publishedtape) == "function" then
+  local ok, t, why = pcall(margin.publishedtape, "bottom", 8)
+  if ok then pubtape, pubwhy = t, why end
 end
-local pubcells = 0
-do
-  -- Rebuild what draw() publishes, from the same inputs, so the count is the
-  -- publication's rather than a second derivation of it.
-  local g0 = Strip.layout(vsav.publishedlanes(0, 8), Strip.filters,
-                          Feed.recent(0), Feed.recent_events(0))
-  local g1 = Strip.layout(vsav.publishedlanes(1, 8), Strip.filters,
-                          Feed.recent(1), Feed.recent_events(1))
-  local payload = Margin.tape_from_layouts{
-    layouts = { [0] = g0, [1] = g1 },
-    entries = Strip.legend_entries(), key_of = Strip.key_for,
-    hidden_set = Margin.hidden_kinds(),
-  }
-  pubcells = #payload.cells
-  log(("# tape payload: %d cells, %d hidden, P1 past %d events %d")
-      :format(pubcells, payload.hidden or 0,
-              g0 and #g0.past or -1, g0 and #g0.events or -1))
-end
+local pubcells = pubtape and (pubtape.count or #(pubtape.cells or {})) or 0
+
+-- The model side, computed ONCE and reused by the payload line and the two
+-- non-vacuity checks below -- these are a fact about phase-feed, which is a
+-- different question from whether the publication reached the band.
+local g0 = Strip.layout(vsav.publishedlanes(0, 8), Strip.filters,
+                        Feed.recent(0), Feed.recent_events(0))
+log(pubtape
+    and ("# tape payload: %d cells, %d hidden, %d dropped, age %s -- P1 past %d events %d")
+        :format(pubcells, pubtape.hidden or 0, pubtape.dropped or 0,
+                tostring(pubtape.age), g0 and #g0.past or -1,
+                g0 and #g0.events or -1)
+    or ("# tape payload: none (%s) -- P1 past %d events %d")
+        :format(tostring(pubwhy), g0 and #g0.past or -1,
+                g0 and #g0.events or -1))
 
 -- THE SCRUB, live. At `game_speed 0` the harness pins one tick per frame, so
 -- EVERY cell should be landable -- which is the honest best case and the one
@@ -170,13 +280,14 @@ Dev.check(run, (cov and cov.landable or 0) > 0,
     :format(cov and cov.landable or 0))
 
 Dev.check(run, pub ~= nil, "the publication reached the strip")
-Dev.check(run, band ~= nil, "the shell laid out a tape band")
+Dev.check(run, band ~= nil,
+  ("the shell laid out a tape band in the bottom region (%s)")
+    :format(band and ("%d cells"):format(band.cells or -1) or "absent"))
 Dev.check(run, pubcells > 0,
-  ("the tape publishes cells (%d) -- the non-vacuity check"):format(pubcells))
+  ("the live publisher put cells on the tape (%d) -- the non-vacuity check")
+    :format(pubcells))
 -- THE NON-VACUITY CHECK. A tape with no history is the `forget`-every-frame
 -- failure, and it looks exactly like a healthy tool with nothing to say yet.
-local g0 = Strip.layout(vsav.publishedlanes(0, 8), Strip.filters,
-                        Feed.recent(0), Feed.recent_events(0))
 Dev.check(run, g0 ~= nil and #g0.past > 0,
   ("the past half has something on it (%d segments)")
     :format(g0 and #g0.past or -1))
