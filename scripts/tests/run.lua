@@ -102,6 +102,7 @@ local specs = {
   "phase_reason_spec",
   "move_index_spec",
   "scrub_spec",
+  "binding_contract_spec",
 }
 
 for _, s in ipairs(specs) do
