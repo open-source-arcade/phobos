@@ -40,6 +40,103 @@ local PhaseFeed = {}
 -- something to say this tick. See the write site in `publish`.
 PhaseFeed.reason = { [0] = nil, [1] = nil }
 
+-- ---------------------------------------------------------------------
+-- WHAT ACTUALLY HAPPENED -- the past half of the strip
+-- ---------------------------------------------------------------------
+--
+-- THE LEFT OF THE STRIP IS FACT AND THE RIGHT IS CLAIM, and that distinction is
+-- the entire reason this ring exists rather than the renderer extrapolating
+-- backwards from the current projection. A past tick is what the machine DID; a
+-- future tick is what the model says it will do, and the model has been wrong
+-- today -- the airborne `actionable` said 45 against a true ~117. Deriving the
+-- past from the projection would draw the model's belief twice and call half of
+-- it history.
+--
+-- IT LIVES HERE, NOT IN THE STRIP, for the reason `reason` does: this is the
+-- module that already runs once per logic TICK. A ring filled from a draw
+-- callback would sample once per FRAME and miss one tick in two at turbo, which
+-- is most of what a knockdown is made of.
+--
+-- PREALLOCATED AND OVERWRITTEN IN PLACE. This runs on every logic tick, twice,
+-- forever; allocating a table per tick per player is 120 tables a second that
+-- the GC then has to walk. The entries are plain fields, reused.
+PhaseFeed.HISTORY_TICKS = 100
+
+local function new_ring(n)
+  local r = { n = n, count = 0, cursor = 0, seq = 0, slot = {} }
+  for i = 1, n do
+    r.slot[i] = { seq = nil, frame = nil, label = nil, kind = nil,
+                  reason = nil, actionable = nil }
+  end
+  return r
+end
+
+PhaseFeed.history = { [0] = new_ring(PhaseFeed.HISTORY_TICKS),
+                      [1] = new_ring(PhaseFeed.HISTORY_TICKS) }
+
+-- The lane a player is actually IN this tick: the first one already running.
+-- The model emits lanes in time order, so the first with `start == 0` is the
+-- current phase. nil when nothing is running, which is a real answer.
+local function running_lane(m)
+  for _, l in ipairs(m.lanes) do
+    if (l.start or 0) == 0 then return l end
+  end
+  return nil
+end
+
+-- Append one observed tick.
+--
+-- TWO COUNTERS, AND THEY ANSWER DIFFERENT QUESTIONS.
+--
+--   `seq`   ours, monotonic, one per recorded tick. This is the ORDERING and
+--           the adjacency: entries differing by 1 in seq are adjacent ticks.
+--   `frame` the game's own counter (Frameskip.COUNTER_ADDR). Recorded because
+--           ours cannot see a savestate load or a rollout -- it just carries on
+--           counting, describing a history that never happened.
+--
+-- IT IS A FRAME COUNTER, NOT A TICK COUNTER, and that is why it is not used for
+-- adjacency. VSAV computes one to two logic ticks per emulated frame, so at
+-- speed > 0 two consecutive ticks can carry the SAME value. Using it to order
+-- or de-duplicate would silently merge those two ticks into one -- the ~2x
+-- error this repo keeps paying for, arriving through the back door. It is used
+-- only for the one thing it is reliable for: a BACKWARDS jump means the machine
+-- was moved under us, so everything older is no longer history that led to now.
+function PhaseFeed.record(player, frame, m)
+  local r = PhaseFeed.history[player]
+  if not r then return end
+  r.cursor = (r.cursor % r.n) + 1
+  local e = r.slot[r.cursor]
+  local l = running_lane(m)
+  r.seq = (r.seq or 0) + 1
+  e.seq    = r.seq
+  e.frame  = frame
+  e.label  = l and l.label or nil
+  e.kind   = l and l.kind or nil
+  e.reason = m.reason and m.reason.code or nil
+  -- WHAT THE MODEL CLAIMED AT THIS TICK, kept deliberately. It is one field and
+  -- it is what would let the strip show a prediction DISAGREEING with what
+  -- happened as it slides left -- "at tick T we said free in N" against when
+  -- the player actually became free. Not built; recording it is what stops the
+  -- data structure foreclosing it.
+  e.actionable = m.actionable and m.actionable.exact and m.actionable.frames or nil
+  if r.count < r.n then r.count = r.count + 1 end
+end
+
+-- Oldest-first, as a plain array of at most `count` entries. Pure read; the
+-- entries are the ring's own tables, so a caller must not hold them past the
+-- next tick.
+function PhaseFeed.recent(player)
+  local r = PhaseFeed.history[player]
+  local out = {}
+  if not r then return out end
+  for i = 1, r.count do
+    -- cursor points at the NEWEST, so walk back and emit forwards.
+    local idx = ((r.cursor - r.count + i - 1) % r.n) + 1
+    out[i] = r.slot[idx]
+  end
+  return out
+end
+
 -- The panel's lane-kind enum is about COLOUR, not meaning: it has four bands
 -- and the two models between them emit thirteen kinds. So this maps intent
 -- onto the nearest available band rather than inventing a fifth.
@@ -174,6 +271,7 @@ function PhaseFeed.publish()
     -- the frozen-projection hazard the top of this file expires publications to
     -- avoid.
     PhaseFeed.reason[player - 1] = m.reason
+    PhaseFeed.record(player - 1, memory.readbyte(Frameskip.COUNTER_ADDR), m)
     local lanes = {}
     for i, l in ipairs(m.lanes) do
       lanes[i] = {

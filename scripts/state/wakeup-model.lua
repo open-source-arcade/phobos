@@ -108,6 +108,18 @@ WakeupModel.SUBSTATE = { block = 2, knockdown = 4, downed = 10 }
 --   clipped    the claim runs PAST the axis, so what is drawn is incomplete.
 --              A truncated projection that looks complete is the failure this
 --              repo keeps paying for, so it is a word rather than a silence.
+--
+-- AND TWO MORE FOR THE LEFT OF THE PLAYHEAD, because `unclaimed` means
+-- something different on each side of `now` and one word for both would be the
+-- exact collapse this table exists to prevent. On the right it is "we did not
+-- project this far". On the left:
+--
+--   nohistory  we have not been running long enough to have these ticks -- the
+--              first seconds of a match. NOT "nothing happened": that is
+--              `free`, which is an observation.
+--   unrecorded history exists but does not lead to NOW. A savestate load or a
+--              rollout moved the machine, so the older ticks belong to a
+--              timeline that was abandoned.
 WakeupModel.REASON = {
   committed  = "committed",
   projected  = "projected",
@@ -119,6 +131,8 @@ WakeupModel.REASON = {
   no_block   = "no_block",
   unclaimed  = "unclaimed",
   clipped    = "clipped",
+  nohistory  = "nohistory",
+  unrecorded = "unrecorded",
 }
 
 -- Build one. `at` is a stable short name for the SITE, never shown to a player

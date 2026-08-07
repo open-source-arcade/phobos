@@ -10,6 +10,7 @@
 
 local H = require("harness")
 local S = require("scripts.ui.phase-strip")
+local PhaseModel = require("scripts.state.phase-model")
 
 local function pub(over)
   local p = {
@@ -46,7 +47,7 @@ H.test("strip: the axis reaches the ACTIONABLE moment, not just the last segment
   -- a lot" complaint. The axis is now a fixed horizon in ticks, so the marker
   -- lands at 46/200 and needs no headroom to stay visible.
   local g = S.layout(pub(), allFilters())
-  H.assert.eq(g.total, S.HORIZON_TICKS, "the axis is the horizon, not the span")
+  H.assert.eq(g.total, S.axis_ticks(), "the axis is the whole horizon, not the span")
   H.assert.ok(g.actionable < 1.0, "so the marker is inside the strip")
   H.assert.eq(g.reach, 46, "reach is where the claim ends -- actionable, not span")
 
@@ -62,7 +63,7 @@ end)
 H.test("strip: segments keep their order and do not overlap", function()
   local g = S.layout(pub(), allFilters())
   H.assert.eq(#g.bars, 2)
-  H.assert.eq(g.bars[1].x0, 0)
+  H.assert.eq(g.bars[1].x0, S.now_x(), "the running phase begins at NOW")
   H.assert.ok(g.bars[1].x1 <= g.bars[2].x0 + 1e-9,
     "the recovery starts where the slide ends")
   H.assert.ok(g.bars[2].x1 <= 1.0, "and nothing runs off the end")
@@ -207,9 +208,9 @@ H.test("phase-strip: an ATTACK publication lays out as a chain", function()
   }, allFilters())
 
   H.assert.eq(#g.bars, 3, "all three phases drawn")
-  H.assert.eq(g.total, S.HORIZON_TICKS, "the axis is the horizon")
+  H.assert.eq(g.total, S.axis_ticks(), "the axis is the whole horizon")
   H.assert.eq(g.reach, 35, "and the claim reaches 35 of it")
-  H.assert.ok(g.bars[1].x0 == 0, "startup begins now")
+  H.assert.ok(g.bars[1].x0 == S.now_x(), "startup begins at NOW, the centre")
   H.assert.ok(g.bars[2].x0 > g.bars[1].x0,
     "the active window opens AFTER the startup, not from the left edge -- "
     .. "drawing a chain from a common origin is the bug `start` exists to fix")
@@ -254,12 +255,14 @@ H.test("phase-strip: concurrent defender lanes share an origin", function()
     },
     span = 20, skips = {}, skip_span = 0, dropped = 0,
   }, allFilters())
-  H.assert.eq(g.bars[1].x0, 0, "both begin now")
-  H.assert.eq(g.bars[2].x0, 0, "both begin now")
+  -- "Now" is the CENTRE of the axis since the past half arrived, so a lane
+  -- starting this tick begins at now_x rather than at the left edge.
+  H.assert.eq(g.bars[1].x0, S.now_x(), "both begin now")
+  H.assert.eq(g.bars[2].x0, S.now_x(), "both begin now")
   -- The EXTENT rule still holds; it just lives on `reach` now that the axis is
   -- a constant. 20 and 9 concurrent is a reach of 20, never 29.
   H.assert.eq(g.reach, 20, "the reach is the LONGER of them, not the sum")
-  H.assert.eq(g.total, S.HORIZON_TICKS, "and the axis is the horizon")
+  H.assert.eq(g.total, S.axis_ticks(), "and the axis is the whole horizon")
 end)
 
 H.test("phase-strip: a capped multi-hit move keeps its i/n labels", function()
@@ -545,18 +548,36 @@ H.test("phase-strip: the bar grows with the surface", function()
       :format(small, big))
   H.assert.ok(big >= 12, ("...and readable at a glance (%d)"):format(big))
   -- Still bounded: the block must not eat the play area on a huge window.
-  H.assert.ok(S.block_height(1400, 1) < math.floor(1400 * 0.09) + 2,
-    "the budget still caps it")
+  -- The cap belongs to the SHARED-SCREEN mode. Full height is the default now
+  -- and its whole point is that there is no cap -- so both are asserted, and
+  -- the pair is what stops "full height" quietly becoming "no layout rules".
+  H.assert.ok(S.block_height(1400, 1, false) < math.floor(1400 * 0.09) + 2,
+    "sharing the screen, the budget still caps it")
+  H.assert.ok(S.block_height(1400, 1, true) > math.floor(1400 * 0.09),
+    "full height spends more than that budget -- that is what it is for")
+  -- ...but never through the top of the surface. Three text lines and two
+  -- blocks have to fit above the baseline.
+  local st = S.stack(1400, { [0] = 1, [1] = 1 }, true)
+  H.assert.ok(not st.overflow, "and the full-height stack still fits (1400)")
+  H.assert.ok(st.top >= 0, "with the advantage line on the surface")
 end)
 
 H.test("phase-strip: more rows never means a taller block than the budget",
   function()
     -- Otherwise a defender with three concurrent lanes grows through the game's
     -- own HUD, which is the bug the 14% margin exists to prevent.
-    local one   = S.block_height(222, 1)
-    local three = S.block_height(222, 3)
+    -- Asserted in the SHARED-SCREEN mode: full height deliberately gives every
+    -- row a share of one fixed budget, so its block height does not grow with
+    -- the row count -- a different rule, checked just below.
+    local one   = S.block_height(222, 1, false)
+    local three = S.block_height(222, 3, false)
     H.assert.ok(three <= one * 3, "three rows is not three times the height")
     H.assert.ok(three > one, "but it IS taller -- the rows are really there")
+
+    -- Full height divides a FIXED budget among the rows instead of growing.
+    local f1 = S.block_height(222, 1, true)
+    local f3 = S.block_height(222, 3, true)
+    H.assert.ok(f3 <= f1 + 3, "full height shares one budget rather than growing")
   end)
 
 -- ---------------------------------------------------------------------
@@ -1174,7 +1195,8 @@ H.test("unclaimed: the axis past the claim is DRAWN, not left blank", function()
   -- made. Same failure as the reason vocabulary's, one axis over.
   local g = S.layout(pub(), allFilters())
   H.assert.ok(g.unclaimed, "there is an unclaimed region")
-  H.assert.eq(g.unclaimed.x0, 46 / S.HORIZON_TICKS, "it begins where the claim ends")
+  H.assert.eq(g.unclaimed.x0, (S.HISTORY_TICKS + 46) / S.axis_ticks(),
+    "it begins where the claim ends, measured rightward from NOW")
   H.assert.eq(g.unclaimed.x1, 1, "and runs to the right edge")
 end)
 
@@ -1244,4 +1266,179 @@ function()
   H.assert.eq(want, 400, "the horizon wants 400px")
   H.assert.eq(vis, 168, "and 168 ticks of it fit in 336px")
   H.assert.ok(want > 336, "so the caller can see it did not all fit")
+end)
+
+-- ---------------------------------------------------------------------
+-- THE CENTRE ORIGIN -- fact on the left, claim on the right
+-- ---------------------------------------------------------------------
+--
+-- The distinction this section exists to protect: a past tick is what the
+-- machine DID and a future tick is what the model SAYS IT WILL DO, and the
+-- model has been wrong -- the airborne `actionable` claimed 45 against a true
+-- ~117. A strip that renders the two alike at the moment of crossing is the
+-- most dangerous version of this feature, so `side` is asserted structurally
+-- rather than trusted to a colour a spec cannot see.
+
+local function hist(...)
+  -- Oldest first, contiguous, one tick each. `label` nil means "nothing
+  -- running", which is a real recorded state.
+  local out = {}
+  for i, label in ipairs({ ... }) do
+    out[i] = { seq = i, frame = i, label = label ~= "" and label or nil,
+               reason = (label == "" ) and "free" or "committed" }
+  end
+  return out
+end
+
+H.test("now sits at the CENTRE, and the axis stays constant", function()
+  H.assert.eq(S.now_x(), 0.5, "the halves are equal, so now is the middle")
+  H.assert.eq(S.axis_ticks(), S.HISTORY_TICKS + S.HORIZON_TICKS,
+    "and the axis is both halves, read from one place so they cannot drift")
+  -- The constancy property, restated on the new axis: history length must not
+  -- move the denominator, or the jumping comes back on the other side.
+  local a = S.layout(pub(), allFilters(), hist("roll slide"))
+  local b = S.layout(pub(), allFilters(),
+                     hist("roll slide", "roll slide", "roll slide"))
+  H.assert.eq(a.total, b.total, "more history does not stretch the axis")
+  H.assert.eq(a.bars[1].x0, b.bars[1].x0, "and does not move the future")
+  H.assert.eq(a.now, b.now, "nor the playhead")
+end)
+
+H.test("fact_and_claim_never_mix: every bar is wholly on one side of now",
+function()
+  -- THE LOAD-BEARING TEST OF THIS SECTION. A bar straddling the playhead would
+  -- be a segment that is half observed and half predicted, drawn as one thing.
+  local g = S.layout(pub(), allFilters(),
+                     hist("down", "down", "roll slide", "roll slide"))
+  H.assert.ok(#g.past > 0, "there is history to check -- not a vacuous pass")
+  H.assert.ok(#g.bars > 0, "and a projection")
+  for _, b in ipairs(g.past) do
+    H.assert.eq(b.side, "past", ("'%s' is fact"):format(tostring(b.label)))
+    H.assert.ok(b.x1 <= g.now + 1e-9,
+      ("past '%s' ends at or before now"):format(tostring(b.label)))
+  end
+  for _, b in ipairs(g.bars) do
+    H.assert.eq(b.side, "future", ("'%s' is claim"):format(tostring(b.label)))
+    H.assert.ok(b.x0 >= g.now - 1e-9,
+      ("future '%s' starts at or after now"):format(tostring(b.label)))
+  end
+end)
+
+H.test("past: adjacent ticks with one label become one segment", function()
+  -- A 100-cell past drawn as 100 boxes reads as noise; "three ticks of down"
+  -- reads as the thing that happened.
+  local segs = S.past_segments(hist("a", "a", "a", "b", "b"))
+  H.assert.eq(#segs, 2, "two runs, not five cells")
+  H.assert.eq(segs[1].label, "b", "newest first")
+  H.assert.eq(segs[1].to, 0, "and the newest tick abuts the playhead")
+  H.assert.eq(segs[1].from, -2, "two ticks of it")
+  H.assert.eq(segs[2].from, -5, "then three of the older label")
+  H.assert.eq(segs[2].to, -2, "meeting the newer run exactly")
+end)
+
+H.test("past: a gap in seq BREAKS the run rather than inventing a duration",
+function()
+  -- Two entries whose seq differs by more than one are not adjacent ticks.
+  -- Merging them would draw a 4-tick run over what was really 2 ticks, a gap,
+  -- and 2 more -- a duration nobody observed.
+  local h = { { seq = 1, frame = 1, label = "a" },
+              { seq = 2, frame = 2, label = "a" },
+              { seq = 9, frame = 9, label = "a" },
+              { seq = 10, frame = 10, label = "a" } }
+  local segs, reach, cut = S.past_segments(h)
+  H.assert.eq(#segs, 1, "only the contiguous run nearest now is drawn")
+  H.assert.eq(segs[1].from, -2, "which is two ticks, not four")
+  H.assert.eq(cut, -2, "and the break is reported")
+  H.assert.eq(reach, 2, "history reaches exactly as far as the run does")
+end)
+
+H.test("nohistory is not unrecorded, and neither is 'free'", function()
+  -- Three different facts that all look like an empty left half:
+  --   nohistory   we have not been running long enough
+  --   unrecorded  history exists but does not lead to now
+  --   free        we recorded these ticks and nothing was happening
+  -- The first two are regions; the third is a segment. Collapsing any pair
+  -- would put "the tool has not warmed up" and "you were idle" on one pixel.
+  local young = S.layout(pub(), allFilters(), hist("down", "down"))
+  H.assert.ok(young.nohistory, "a short ring reads as nohistory")
+  H.assert.eq(young.unrecorded, nil, "and NOT as a discontinuity")
+
+  local cuth = { { seq = 1, frame = 1, label = "a" },
+                 { seq = 8, frame = 8, label = "a" } }
+  local moved = S.layout(pub(), allFilters(), cuth)
+  H.assert.ok(moved.unrecorded, "a discontinuity reads as unrecorded")
+  H.assert.eq(moved.nohistory, nil, "and NOT as a young ring")
+
+  H.assert.ok(PhaseModel.reason_short("nohistory")
+              ~= PhaseModel.reason_short("unrecorded"),
+    "and the two never render alike")
+  H.assert.ok(PhaseModel.reason_short("nohistory")
+              ~= PhaseModel.reason_short("unclaimed"),
+    "nor does the LEFT emptiness read as the RIGHT one")
+end)
+
+H.test("retained predictions: a claim that did not come true is marked",
+function()
+  -- The crossing point is where a wrong projection becomes visible: a claim
+  -- drawn at x > 0.5 slides left and resolves, and the disagreement is a
+  -- MEASURED model error surfaced by the tool rather than by a probe.
+  local h = {}
+  for i = 1, 6 do
+    h[i] = { seq = i, frame = i, label = "down",
+             actionable = (i == 1) and 3 or nil }
+  end
+  h[5].reason = "free"              -- actually free 4 ticks after tick 1
+  local errs, judged, wrong = S.prediction_errors(h)
+  H.assert.eq(judged, 1, "one claim could be judged")
+  H.assert.eq(wrong, 1, "and it was wrong")
+  H.assert.eq(errs[1].claimed, 3)
+  H.assert.eq(errs[1].actual, 4)
+end)
+
+H.test("retained predictions: a claim that CAME TRUE is not marked", function()
+  -- The other half, and without it the check cannot fail in the useful
+  -- direction: a scorer that flagged everything would pass the test above.
+  local h = {}
+  for i = 1, 6 do
+    h[i] = { seq = i, frame = i, label = "down",
+             actionable = (i == 1) and 4 or nil }
+  end
+  h[5].reason = "free"
+  local errs, judged, wrong = S.prediction_errors(h)
+  H.assert.eq(judged, 1, "still judged")
+  H.assert.eq(wrong, 0, "and correct, so unmarked")
+  H.assert.eq(errs[1], nil)
+end)
+
+H.test("retained predictions: an unresolved claim is NOT scored as correct",
+function()
+  -- Vacuity is the hazard. A claim whose outcome is not in the ring cannot be
+  -- judged, and counting it as agreed would make an empty ring look like a
+  -- perfect model -- which is exactly how a scorer comes to report 0 errors
+  -- forever.
+  local h = {}
+  for i = 1, 6 do
+    h[i] = { seq = i, frame = i, label = "down",
+             actionable = (i == 1) and 3 or nil }
+  end
+  local _, judged, wrong = S.prediction_errors(h)   -- nobody ever goes free
+  H.assert.eq(judged, 0, "nothing could be judged")
+  H.assert.eq(wrong, 0, "so nothing is claimed either way")
+end)
+
+H.test("full height: the block spends the surface, and still fits on it",
+function()
+  -- `full_height` is the default now. Read from the surface rather than from a
+  -- height anyone saw once -- CLAUDE.md, and it has been paid for.
+  for _, H_px in ipairs({ 222, 312, 662, 1080 }) do
+    local st = S.stack(H_px, { [0] = 1, [1] = 1 }, true)
+    H.assert.ok(not st.overflow,
+      ("the full-height stack fits at H=%d"):format(H_px))
+    H.assert.ok(st.top >= 0, ("...with the advantage line on it (H=%d)"):format(H_px))
+    H.assert.ok(st.blocks[0].y >= 0, ("...and P1's block (H=%d)"):format(H_px))
+    H.assert.ok(st.blocks[1].y + st.blocks[1].h <= H_px,
+      ("...and P2's inside the bottom (H=%d)"):format(H_px))
+    H.assert.ok(S.block_height(H_px, 1, true) > S.block_height(H_px, 1, false),
+      ("full is taller than shared-screen at H=%d"):format(H_px))
+  end
 end)

@@ -98,6 +98,8 @@ local REASON_TEXT = {
   no_block   = "animation block unreadable",
   unclaimed  = "no claim about this time",
   clipped    = "runs past the axis",
+  nohistory  = "not running long enough yet",
+  unrecorded = "history does not lead to now",
 }
 
 -- TOKENS, and the width is a hard constraint rather than a style. The overlay
@@ -124,6 +126,11 @@ local REASON_SHORT = {
   -- known, it simply does not fit, which is a fact and not a gap.
   unclaimed  = "?PAST",
   clipped    = "MORE",
+  -- Left of the playhead. Both admissions, both about history rather than about
+  -- the player, and distinct from each other because one is fixed by waiting
+  -- and the other never will be.
+  nohistory  = "?NEW",
+  unrecorded = "?CUT",
 }
 
 -- `r` is a `lanes()` result's `.reason`, or a bare code string. Returns nil for
@@ -144,7 +151,7 @@ end
 function PhaseModel.reason_codes()
   return { "committed", "projected", "pending", "no_record",
            "no_handler", "unmapped", "free", "no_block",
-           "unclaimed", "clipped" }
+           "unclaimed", "clipped", "nohistory", "unrecorded" }
 end
 
 PhaseModel.ROLE = {
