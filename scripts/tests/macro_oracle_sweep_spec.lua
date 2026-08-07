@@ -436,3 +436,206 @@ H.test("sweep: describe_answer names the winner, the step and the tallies", func
   H.assert.ok(line:find("landed 2", 1, true) ~= nil, "and the tallies")
   H.assert.eq(MO.describe_answer(nil), "NO ANSWER: not a verdict")
 end)
+
+-- ------------------------------------------------- breaking a six-way tie ----
+--
+-- These reproduce, offline, the thing verify_button_oracle.lua measures live:
+-- a watch set that CANNOT tell six buttons apart, the same six once a column
+-- that differs per button is added, and -- the half that matters -- that a
+-- genuine tie is still reported as a tie afterwards.
+--
+-- THE TRAP THESE EXIST FOR. Adding any column that merely VARIES breaks the
+-- tie, and the sweep then produces a confident ranking off noise. So the cases
+-- below never assert "the tie broke"; they assert WHICH column broke it, that
+-- two runs of the same candidate stay tied on the wider set, and that a column
+-- already differing before the varied step ranks nothing at all.
+--
+-- Column order is verify_button_oracle.lua's, and it is the contract between
+-- these cases and that probe:
+--
+--   1 tick   2 atk   3 x   4 p2sub   5 p1anim   6 p2hp
+--            ^--------- the four the 2026-08-06 run watched ---------^
+--                                              ^ added 2026-08-07 ^
+--
+-- MADE TO FAIL, three ways, and the counts are MEASURED rather than predicted
+-- [2026-08-07]. Each perturbation is one edit inside this section; run
+-- `lua scripts/tests/run.lua` and grep "FAIL sweep:".
+--
+--   perturbation                                          cases that went red
+--   A  every arm given the SAME animation address                  1
+--      (the added column exists but carries no button identity)
+--   B  connect steps shuffled so HP lands before LP                1
+--      (a real ranking that contradicts the ROM startup order)
+--   C  the replica arm given a different connect step              1
+--      (one candidate separated from ITSELF -- the noise signature)
+--
+-- A is the tie-break case, B is the ROM-order case and C is the tie control.
+-- Three separate cases went red, one per perturbation, which is what says they
+-- are checking three different things and not one thing three times.
+
+local WALK_ANIM = 0x12C5AA          -- DE_walk_forward, the take's own animation
+local FULL_LIFE = 288
+
+-- One arm's trace, in the shape spec.rollout returns: rows[step][watch].
+local function trace(o)
+  local rows = {}
+  for s = 1, (o.steps or 24) do
+    local attacking = o.atk_from and s >= o.atk_from
+    local hit       = o.hit_from and s >= o.hit_from
+    rows[s] = {
+      s,                                            -- tick
+      attacking and 1 or 0,                         -- atk
+      100,                                          -- x
+      hit and 2 or 0,                               -- p2sub
+      attacking and o.anim or WALK_ANIM,             -- p1anim
+      hit and (FULL_LIFE - (o.dmg or 10)) or FULL_LIFE, -- p2hp
+    }
+  end
+  return { rows = rows }
+end
+
+-- The trace as the OLD watch set saw it: the first `n` columns and no more.
+local function only(t, n)
+  local rows = {}
+  for s, r in ipairs(t.rows) do
+    local o = {}
+    for w = 1, n do o[w] = r[w] end
+    rows[s] = o
+  end
+  return { rows = rows }
+end
+
+local WNAMES  = { "tick", "atk", "x", "p2sub", "p1anim", "p2hp" }
+local BUTTONS = { "LP", "MP", "HP", "LK", "MK", "HK" }
+-- Demitri's six standing normals, from tools/anim_names_from_rom.py --char DE.
+-- The addresses are here as SIX DISTINCT VALUES, not as a claim about which
+-- move is which -- that claim is the probe's, checked against the live pointer.
+local ANIM    = { LP = 0x12D272, MP = 0x12D302, HP = 0x12D40A,
+                  LK = 0x12D55A, MK = 0x12D61A, HK = 0x12D752 }
+
+local function arms(hits)
+  local out = {}
+  for _, b in ipairs(BUTTONS) do
+    out[b] = trace{ atk_from = 13, anim = ANIM[b], hit_from = hits and hits[b] }
+  end
+  return out
+end
+
+H.test("sweep: on the P1-side columns alone six buttons are ONE signature", function()
+  -- The 2026-08-06 live result, reproduced with no emulator: nothing connects,
+  -- so p2sub never moves, and tick/atk/x/p2sub are byte-identical across all
+  -- six. The oracle is RIGHT to report a tie here -- that is the result being
+  -- preserved, not a bug being kept.
+  local a, pairs_equal = arms(nil), 0
+  for i = 1, #BUTTONS do
+    for j = i + 1, #BUTTONS do
+      local v = MO.diverge(only(a[BUTTONS[i]], 4), only(a[BUTTONS[j]], 4),
+                           { names = WNAMES })
+      H.assert.eq(v.ok, true)
+      H.assert.eq(v.equal, true, BUTTONS[i] .. " vs " .. BUTTONS[j])
+      pairs_equal = pairs_equal + 1
+    end
+  end
+  H.assert.eq(pairs_equal, 15, "every pair compared, not an empty loop")
+
+  local entries = {}
+  for _, b in ipairs(BUTTONS) do
+    local o = MO.outcome(a[b], { names = WNAMES, key = "atk",
+                                 test = MO.becomes_nonzero, from = 12 })
+    entries[#entries + 1] = { label = b, ok = o.ok, landed = o.landed,
+                              step = o.step, diverge_step = 13 }
+  end
+  local ans = MO.answer(entries)
+  H.assert.eq(ans.signatures, 1, "one signature between six candidates")
+  H.assert.eq(ans.vacuous, true, "and the sweep says so rather than naming a winner")
+end)
+
+H.test("sweep: the ANIMATION column is what separates the six, at the attack's first step", function()
+  -- The same six arms, same step, nothing connected yet -- so this is the
+  -- tie-break in isolation, before any hit exists to rank by. Column 5 is the
+  -- only one that differs, which is the claim the probe checks live.
+  local a, seen = arms(nil), {}
+  for _, b in ipairs(BUTTONS) do
+    local row = a[b].rows[13]
+    H.assert.eq(row[1] .. "/" .. row[2] .. "/" .. row[3] .. "/" .. row[4],
+      "13/1/100/0", b .. ": the four old columns agree at the attack's first step")
+    H.assert.eq(seen[row[5]], nil, b .. ": its animation is not another button's")
+    seen[row[5]] = b
+  end
+  for i = 1, #BUTTONS do
+    for j = i + 1, #BUTTONS do
+      local v = MO.diverge(a[BUTTONS[i]], a[BUTTONS[j]], { names = WNAMES })
+      H.assert.eq(v.equal, false, BUTTONS[i] .. " vs " .. BUTTONS[j])
+      H.assert.eq(v.first.name, "p1anim", "and the column that splits them is named")
+      H.assert.eq(v.first.step, 13)
+    end
+  end
+end)
+
+H.test("sweep: the HIT predicate ranks the six, and a genuine tie inside it stays tied", function()
+  -- Connect steps ordered by ROM startup (Demitri: LP 3, LK 4, MP 5-6, MK 5-6,
+  -- HP 7-8, HK 9 -- tools/box_tables_from_rom.py --phases --char demitri).
+  -- MP and MK are given the SAME step on purpose: two buttons that genuinely
+  -- land together must come back tied, not ordered by array position.
+  local hits = { LP = 16, LK = 17, MP = 19, MK = 19, HP = 21, HK = 22 }
+  local a, entries = arms(hits), {}
+  for _, b in ipairs(BUTTONS) do
+    local o = MO.outcome(a[b], { names = WNAMES, key = "p2hp",
+                                 test = function(v) return v < FULL_LIFE end,
+                                 from = 12 })
+    entries[#entries + 1] = { label = b, ok = o.ok, landed = o.landed,
+                              step = o.step, diverge_step = 13 }
+  end
+  local ans = MO.answer(entries)
+  H.assert.eq(ans.ok, true)
+  H.assert.eq(ans.vacuous, false)
+  H.assert.eq(ans.signatures, 5, "six arms, five distinct outcomes -- MP and MK share one")
+  H.assert.eq(ans.best.label, "LP")
+  H.assert.eq(ans.best.step, 16)
+  H.assert.eq(table.concat(ans.tied, ","), "LP", "nothing else landed on step 16")
+
+  -- The ROM ordering, which is the check that makes this a measurement rather
+  -- than a ranking of whatever varied: lighter buttons connect strictly first
+  -- within a chain.
+  local step = {}
+  for _, e in ipairs(entries) do step[e.label] = e.step end
+  H.assert.ok(step.LP < step.MP and step.MP < step.HP, "punch chain by startup")
+  H.assert.ok(step.LK < step.MK and step.MK < step.HK, "kick chain by startup")
+end)
+
+H.test("sweep: two runs of the SAME candidate stay tied on the wider watch set", function()
+  -- THE HALF THAT PROVES SIGNAL RATHER THAN NOISE. A column that separates six
+  -- different buttons must NOT separate one button from itself; if it does, the
+  -- ranking is reading something that is not a consequence of the input.
+  local one = trace{ atk_from = 13, anim = ANIM.HP, hit_from = 21 }
+  local two = trace{ atk_from = 13, anim = ANIM.HP, hit_from = 21 }
+  local v = MO.diverge(one, two, { names = WNAMES })
+  H.assert.eq(v.ok, true)
+  H.assert.eq(v.equal, true, "identical input, identical trace, all six columns")
+
+  local e = {}
+  for i, t in ipairs{ one, two } do
+    local o = MO.outcome(t, { names = WNAMES, key = "p2hp",
+                              test = function(x) return x < FULL_LIFE end,
+                              from = 12 })
+    e[i] = { label = "HP#" .. i, ok = o.ok, landed = o.landed, step = o.step,
+             diverge_step = 13 }
+  end
+  local ans = MO.answer(e)
+  H.assert.eq(ans.signatures, 1, "one signature -- the pair is a tie")
+  H.assert.eq(ans.vacuous, true, "and it is reported as one, not ranked")
+  H.assert.eq(#ans.tied, 2)
+end)
+
+H.test("sweep: a column already differing BEFORE the varied step ranks nothing", function()
+  -- The other way a wider watch set goes wrong: a column that is already moving
+  -- for reasons that pre-date the button. The causality guard refuses it rather
+  -- than reporting the earliest mover as the winner.
+  local t = trace{ atk_from = 13, anim = ANIM.LP, hit_from = 4 }
+  local o = MO.outcome(t, { names = WNAMES, key = "p2hp",
+                            test = function(v) return v < FULL_LIFE end,
+                            from = 12 })
+  H.assert.eq(o.ok, false)
+  H.assert.eq(o.before, 4, "and it names the step, so the fix is choosable")
+  H.assert.eq(o.landed, nil, "not 'it landed at step 4'")
+end)
