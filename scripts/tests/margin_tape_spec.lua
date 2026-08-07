@@ -475,3 +475,87 @@ H.test("gate: the no-denominator check can actually fail", function()
   local rb = ML.tape_cell_rect({ from = -10, to = -5 }, tr, 0)
   A.eq(ra.x1, rb.x1, "the shipped rule cannot move: there is no span in it")
 end)
+
+-- ---------------------------------------------------------------------
+-- The scrub row: reachability over the shared time axis.
+--
+-- These exist because the answer "can I rewind to this tick" was computed
+-- every frame and carried across no seam at all, so nothing downstream could
+-- be wrong about it -- and nothing could be right either. Now that it crosses,
+-- the encoding is the thing that can silently lie: a wrong offset shifts every
+-- verdict by a tick, and a collapsed `unknown` turns "cannot say" into a claim.
+
+H.test("tape scrub: scrub_row packs a sparse map into a dense row, oldest first", function()
+  local row = MG.scrub_row{ [-3] = "landable", [-2] = "near",
+                                [-1] = "gone",     [0]  = "landable" }
+  A.eq(row.from, -3, "from is the OLDEST offset, not the newest")
+  A.eq(#row.states, 4, "one entry per tick in the closed range")
+  A.eq(row.states[1], MG.SCRUB_CODE.landable, "states[1] is the state AT from")
+  A.eq(row.states[4], MG.SCRUB_CODE.landable, "the last entry is offset 0")
+end)
+
+H.test("tape scrub: scrub_at is the exact inverse, in the model's own vocabulary", function()
+  local src = { [-3] = "landable", [-2] = "near", [-1] = "gone", [0] = "landable" }
+  local row = MG.scrub_row(src)
+  for off, want in pairs(src) do
+    A.eq(MG.scrub_at(row, off), want,
+         "offset " .. off .. " round-trips through the wire encoding")
+  end
+end)
+
+H.test("tape scrub: a hole in the sparse map reads unknown, not landable", function()
+  -- The failure this whole module exists to prevent, one layer out: a tick the
+  -- model said nothing about must not arrive as a promise that a seek works.
+  local row = MG.scrub_row{ [-2] = "landable", [0] = "landable" }
+  A.eq(MG.scrub_at(row, -1), "unknown", "the gap is unknown")
+  A.eq(row.states[2], 0, "and unknown is 0 -- what an unset byte already is")
+end)
+
+H.test("tape scrub: unknown and gone stay distinguishable on the wire", function()
+  local row = MG.scrub_row{ [-1] = "unknown", [0] = "gone" }
+  A.ok(MG.SCRUB_CODE.unknown ~= MG.SCRUB_CODE.gone,
+       "cannot-say and aged-out are different facts")
+  A.eq(MG.scrub_at(row, -1), "unknown")
+  A.eq(MG.scrub_at(row, 0), "gone")
+end)
+
+H.test("tape scrub: outside the row is unknown, never nil", function()
+  local row = MG.scrub_row{ [0] = "landable" }
+  A.eq(MG.scrub_at(row, -99), "unknown", "before the row")
+  A.eq(MG.scrub_at(row, 99), "unknown", "after the row")
+  A.eq(MG.scrub_at(nil, 0), "unknown", "no row at all")
+  -- nil would be falsey, and a caller branching on it would read "no
+  -- information" as "not landable" -- a refusal the model never issued.
+end)
+
+H.test("tape scrub: nothing to say publishes nothing, which is not all-landable", function()
+  A.eq(MG.scrub_row(nil), nil, "no scrub table")
+  A.eq(MG.scrub_row({}), nil, "an empty one")
+end)
+
+H.test("tape scrub: a long past truncates from the OLDEST end and stays bounded", function()
+  local src = {}
+  for off = -(MG.SCRUB_MAX + 60), 0 do src[off] = "landable" end
+  local row = MG.scrub_row(src)
+  A.eq(#row.states, MG.SCRUB_MAX, "clamped to the far side's array")
+  A.eq(row.from, -MG.SCRUB_MAX + 1, "the ticks nearest the playhead survive")
+  A.eq(MG.scrub_at(row, 0), "landable", "including the playhead itself")
+end)
+
+H.test("tape scrub: tape_from_layouts carries the row onto the payload", function()
+  local p = MG.tape_from_layouts{
+    layouts = { [0] = { past = {}, bars = {}, events = {}, skips = {} } },
+    entries = {}, scrub = { [-1] = "near", [0] = "landable" },
+  }
+  A.ok(p.scrub ~= nil, "the payload has a scrub row")
+  A.eq(MG.scrub_at(p.scrub, 0), "landable", "and it survived the transform")
+end)
+
+H.test("tape scrub: a payload without scrub is still a valid payload", function()
+  local p = MG.tape_from_layouts{
+    layouts = { [0] = { past = {}, bars = {}, events = {}, skips = {} } },
+    entries = {},
+  }
+  A.eq(p.scrub, nil, "absent, not an empty row that would read as unknown-everywhere")
+  A.ok(p.cells ~= nil, "the rest of the tape is unaffected")
+end)

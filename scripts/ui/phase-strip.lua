@@ -1615,6 +1615,12 @@ function PhaseStrip.draw()
       -- omission, which is the one thing this number exists to prevent.
       hidden     = ((gs[0] and gs[0].hidden) or 0)
                    + ((gs[1] and gs[1].hidden) or 0),
+      -- ONE LANE'S, DELIBERATELY, and either will do: reachability is a fact
+      -- about the machine at a tick, not about a player, so gs[0] and gs[1]
+      -- carry the same answers over the same offsets. Passing both and merging
+      -- would invent a case where they can differ. Falls back to P2's only
+      -- because P1's layout can be absent, not because they disagree.
+      scrub      = (gs[0] and gs[0].scrub) or (gs[1] and gs[1].scrub),
     })
     -- `last_legend` no longer reports how many chips were DRAWN, and with a
     -- fixed set there is nothing left to observe -- the content is known in

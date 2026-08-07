@@ -345,7 +345,69 @@ function Margin.tape_from_layouts(opts)
   -- removed before this saw it, plus what the pass above removed. One number,
   -- because the tape draws one number and a partial count is worse than none.
   return { cells = cells, lanes = lanes, kinds = kinds,
+           scrub = Margin.scrub_row(opts.scrub),
            hidden = (opts.hidden or 0) + dropped, dropped_here = dropped }
+end
+
+-- ---------------------------------------------------------------------
+-- The scrub row: can the machine be put back on this tick?
+--
+-- NOT A PROPERTY OF A CELL, and that is the whole design decision. Reachability
+-- is a fact about the MACHINE at a tick -- whether the rewind ring holds a
+-- state for it -- so it is the same answer for P1 and P2 at that tick. Hanging
+-- it on `MarginTapeCell` would store it once per lane per overlapping row, i.e.
+-- up to six copies of one fact that CANNOT legitimately disagree, and the first
+-- time they did the tape would be lying somewhere and right somewhere else.
+-- One row over the shared time axis, published beside the cells.
+--
+-- FOUR STATES, NOT THREE. `scripts/state/scrub.lua` returns `unknown` when a
+-- cell carries no frame stamp, and that is deliberately different from `gone`:
+-- gone means the ring aged it out, unknown means we cannot say. Collapsing them
+-- would turn "I don't know" into a claim, which is the exact failure that
+-- module exists to prevent -- so the wire carries all four and 0 is `unknown`,
+-- the value an unset byte already has.
+Margin.SCRUB_CODE = { unknown = 0, landable = 1, near = 2, gone = 3 }
+Margin.SCRUB_NAME = { [0] = "unknown", [1] = "landable", [2] = "near", [3] = "gone" }
+-- Bounded for the same reason MARGIN_MAX_TAPE_CELLS is: a fixed-size array on
+-- the far side. 256 covers the 200-tick horizon PhaseStrip.visible_ticks clamps
+-- to, with room, and a longer past is truncated rather than silently wrapped.
+Margin.SCRUB_MAX = 256
+
+-- `scrub` is PhaseStrip.layout()'s `out.scrub`: a SPARSE map of tick offset ->
+-- state name, covering the past only (offsets <= 0). Returns a DENSE row the
+-- far side can index without a search: { from = <lowest offset>, states = {…} },
+-- states[1] being the state at `from`. nil when there is nothing to say, which
+-- a reader must treat as "no scrub information" and NOT as "all landable".
+function Margin.scrub_row(scrub)
+  if type(scrub) ~= "table" then return nil end
+  local lo, hi
+  for off in pairs(scrub) do
+    if type(off) == "number" then
+      if not lo or off < lo then lo = off end
+      if not hi or off > hi then hi = off end
+    end
+  end
+  if not lo then return nil end
+  -- Truncate from the OLDEST end: the ticks nearest the playhead are the ones a
+  -- user is most likely to reach for, so a bounded row keeps those.
+  if (hi - lo + 1) > Margin.SCRUB_MAX then lo = hi - Margin.SCRUB_MAX + 1 end
+  local states = {}
+  for off = lo, hi do
+    local name = scrub[off]
+    states[#states + 1] = Margin.SCRUB_CODE[name] or Margin.SCRUB_CODE.unknown
+  end
+  return { from = lo, states = states }
+end
+
+-- What the row says about one tick offset, by name. The inverse of the packing
+-- above, so a probe reads the tape back in the same vocabulary the model used
+-- rather than comparing integers -- and an offset outside the row answers
+-- "unknown" rather than nil, because a caller that treats nil as false would
+-- read "no information" as "not landable".
+function Margin.scrub_at(row, off)
+  if type(row) ~= "table" or type(row.states) ~= "table" then return "unknown" end
+  local i = off - (row.from or 0) + 1
+  return Margin.SCRUB_NAME[row.states[i]] or "unknown"
 end
 
 -- Which region, if any, the legend was placed in by the current config.
@@ -477,6 +539,9 @@ function Margin.tick(options)
         lanes  = tape_payload.lanes,
         kinds  = tape_payload.kinds,
         hidden = tape_payload.hidden,
+        -- nil until the shell carries it; an older binary ignores the key
+        -- rather than failing, which is why this is a key and not a new arg.
+        scrub  = tape_payload.scrub,
       }
     end
   end
