@@ -16,6 +16,39 @@
     4. THE SCRUB    -- the reachability ribbon: does it draw what was published,
                        and does publishing NOTHING draw nothing?
 
+  THE DRAWING YOU CAN READ IS ONE FRAME OLD, AND TWO CHECKS HERE RUN ON
+  DIFFERENT CLOCKS BECAUSE OF IT. `[MEASURED 2026-08-07]` `margin.layout()`
+  reports the last COMPLETED draw pass, and those run inside
+  `emu.frameadvance()` -- so what it returns describes the draw made from the
+  PREVIOUS iteration's publication. A check comparing "what I just published"
+  against "what is drawn" is therefore off by one frame. On a CONSTANT fixture
+  that is invisible: it passes for the same reason it would pass if it compared
+  nothing. It shows up on the single frame the fixture CHANGES, and the first
+  run of question 4 duly reported `withheld on 16, drawn on 1` and accused the
+  shell of inventing reachability. IT HAD NOT. Every number fell out of the skew
+  exactly -- 24 published, 13 drawn (frames 1-11 logged `bottom=0.0`, no band
+  yet), 1 ghost at the boundary frame. The mirror check has always had the same
+  exposure and never showed it, for the same constant-fixture reason.
+
+  So the two halves are judged on their own clocks rather than the reads being
+  moved:
+
+    the STORE  `margin.publishedtape` read synchronously right after the
+               publish, judged against THIS frame's `sent_scrub`. No draw can
+               intervene, so a row here on a frame that published none accuses
+               `MarginTapeSetScrub` and nothing else.
+    the DRAW   `margin.layout().tape.bottom.scrub`, judged against
+               `drew_from` -- the PREVIOUS frame's publication, which is the one
+               that drawing came from.
+
+  DO NOT "FIX" THIS BY READING AGAIN AFTER THE ADVANCE. That is the obvious
+  version and it was tried: it lines the two up directly, and it hung the
+  emulator at frame 23-24 on FOUR straight runs, while the unmodified probe ran
+  to completion on the same cleared rig -- `[MEASURED 2026-08-07]`, control at
+  16:08:52. An extra `margin.layout()` immediately after `frameadvance()` is not
+  free. The loop keeps the original call pattern exactly and carries one extra
+  local instead.
+
   WHY QUESTION 4 IS TWO HALVES AND BOTH ARE REQUIRED. The scrub row answers "can
   the machine be put back on this tick", and its four states are landable / near
   / gone / unknown, where 0 is unknown so an unwritten row promises nothing. The
@@ -93,7 +126,7 @@
   `lemalta screenshot --which canvas` was measured to crop at this rig size;
   `import -window root` returns the full frame.
 
-  A PASS looks like `SUMMARY: 19 passed, 0 failed`, with these lines. The
+  A PASS looks like `SUMMARY: 20 passed, 0 failed`, with these lines. The
   numbers marked [pinned] are stated in advance and MUST come out exactly; the
   rest are from the run below and only their SHAPE is what to check.
 
@@ -103,6 +136,7 @@
     # overlap: deepest shown-region intrusion into the game rect 0.000031px (right)
     # mirror: 29 tick(s) compared, 0 field(s) disagreeing
     # scrub: published on N frame(s), drawn on N; withheld on M, drawn on 0
+    # scrub: withheld frames whose STORE still held a row: 0
     # scrub: from=-24 count=25 runs=3  [pinned]
     #        ticks gone=8 unknown=4 near=8 landable=5  [pinned]
     # scrub: first painted run off=-24 state=gone width=40.0px  [pinned]
@@ -139,6 +173,18 @@
     - "withheld on M, drawn on K" with K > 0 is THE failure this feature exists
       to prevent: the shell drew a reachability ribbon on frames where nothing
       published one, so it is painting a default. There must be no default.
+      NAMES THE FRAMES, and read them before blaming the renderer: a single
+      ghost on the FIRST withheld frame is the read-skew above, not a leak.
+    - "whose STORE still held a row" is the half that can attribute the fault.
+      It is read before any advance, so drawing cannot reach it -- non-zero
+      means `MarginTapeSetScrub` is not clearing and no renderer change will
+      help. Zero there with a non-zero ghost above means the fault is in the
+      draw path or in this probe's timing, in that order of suspicion.
+    - a run that stops mid-loop at `# frame N/40 drawn, advancing` did not
+      come back from `emu.frameadvance()`. Before blaming the emulator's
+      documented spin, check `lemalta status` for a SECOND instance: another
+      agent's probe on the same rig stalls this one inside Dev.begin and looks
+      identical. Four timeouts here were once split between the two causes.
     - "published on 0 frame(s)" means the scrub half went vacuous -- the build
       has no scrub seam, or Margin.tick stopped forwarding the key -- and every
       pinned number below it would be checking nothing.
@@ -404,6 +450,10 @@ end
 local drawn = {}
 do
   local DRAW_FRAMES = tonumber(os.getenv("VSAV_HOLD") or "") or 40
+  -- What the PREVIOUS iteration published, carried forward because that is the
+  -- publication the drawing read this iteration describes. See the note at the
+  -- margin.layout() call below.
+  local prev_sent_scrub = nil
   for frame_i = 1, DRAW_FRAMES do
     Dev.hold(run)                -- re-assert the speed pin / round timer
     pcall(joypad.set, {})
@@ -434,28 +484,50 @@ do
       sent_scrub = payload.scrub
     end
     Margin.tick(nil)
+
+    -- THE STORE, READ SYNCHRONOUSLY -- immediately after the publish and BEFORE
+    -- any advance, so no draw pass can have run in between. This is the lag-free
+    -- half of the scrub check and the reason it can attribute a fault: if the
+    -- C++ store ever retained a scrub row across a publication that carried
+    -- none, it shows HERE, whatever the renderer did with it.
+    local stored = margin.publishedtape("bottom", 8)
+
+    -- WHAT THE SHELL LAST DREW. `margin.layout()` reports the last COMPLETED
+    -- draw pass, and those run inside emu.frameadvance() -- so this describes
+    -- the draw made from the PREVIOUS iteration's publication, one frame behind.
+    --
+    -- THE SKEW IS CORRECTED BY ALIGNING THE COMPARISON, NOT BY MOVING THE READ.
+    -- Reading again AFTER the advance would line the two up directly, and that
+    -- version hung the emulator at frame 23-24 on four straight runs while the
+    -- unmodified probe ran to completion on the same cleared rig -- an extra
+    -- margin.layout() immediately after frameadvance() is evidently not free.
+    -- So the loop keeps the ORIGINAL call pattern exactly, and `drew_from`
+    -- carries the previous frame's publication forward to be compared against
+    -- the drawing it actually produced.
     local geom = margin.layout()
-    if geom then
-      drawn[#drawn + 1] = { geom = geom,
-                            drawn = geom.tape and geom.tape.bottom or nil,
-                            -- the STORE's copy, so the round trip through the
-                            -- publish struct is checked separately from what was
-                            -- drawn from it
-                            stored = margin.publishedtape("bottom", 8),
-                            sent_scrub = sent_scrub,
-                            first_cell = payload.cells[1], filtered = filtered }
-    end
     -- ONE LINE PER FRAME, IMMEDIATELY BEFORE THE ADVANCE. Everything measured
     -- for this frame happens above it, so a log that ENDS here says the
     -- emulator did not come back -- which separates "the emulation halted"
     -- from "the probe is broken". Borrowed from verify_margin_geometry, where
     -- not having it cost three rebuilds.
+    if geom then
+      drawn[#drawn + 1] = { geom = geom,
+                            drawn = geom.tape and geom.tape.bottom or nil,
+                            stored = stored,
+                            -- SYNCHRONOUS, so the STORE check is exactly aligned
+                            sent_scrub = sent_scrub,
+                            -- ONE FRAME BEHIND, so the DRAW check is aligned too
+                            drew_from  = prev_sent_scrub,
+                            frame = frame_i,
+                            first_cell = payload.cells[1], filtered = filtered }
+    end
     run.log(("# frame %d/%d drawn, advancing  avail=%.1fx%.1f bottom=%.1f game=%.1fx%.1f")
             :format(frame_i, DRAW_FRAMES,
                     geom and geom.avail.w or -1, geom and geom.avail.h or -1,
                     geom and geom.regions.bottom.h or -1,
                     geom and geom.game.w or -1, geom and geom.game.h or -1))
     emu.frameadvance()
+    prev_sent_scrub = sent_scrub
   end
 end
 log(("# drawn: %d frame(s) with a published layout"):format(#drawn))
@@ -655,10 +727,21 @@ Dev.check(run, compared > 0 and whole_px == compared,
 local sc_sent, sc_drawn, sc_withheld, sc_ghost = 0, 0, 0, 0
 local sc_roundtrip_bad, sc_first_bad = 0, nil
 local sc_shape, sc_first, sc_pad = nil, nil, 0
-local sc_ticks_bad, sc_geom_bad = 0, 0
+local sc_ticks_bad, sc_geom_bad, sc_store_bad = 0, 0, 0
+local sc_ghost_at, sc_store_at = {}, {}
 for _, s in ipairs(drawn) do
   local d = s.drawn
-  if s.sent_scrub then
+  -- THE STORE, on its own clock. `sent_scrub` is this frame's publication and
+  -- `stored` was read synchronously right after it, so this half needs no
+  -- allowance for the draw lag at all. A row here on a frame that published
+  -- none accuses MarginTapeSetScrub and nothing else.
+  if not s.sent_scrub and s.stored and s.stored.scrub then
+    sc_store_bad = sc_store_bad + 1
+    sc_store_at[#sc_store_at + 1] = s.frame
+  end
+  -- THE DRAWING, on ITS clock: what is on screen now came from the PREVIOUS
+  -- publication, so it is judged against `drew_from`.
+  if s.drew_from then
     sc_sent = sc_sent + 1
 
     -- (a) THE ROUND TRIP through the publish struct, in the model's own codes.
@@ -725,14 +808,23 @@ for _, s in ipairs(drawn) do
       end
     end
   elseif d then
-    -- THE CONTROL: a tape was drawn this frame and no scrub row was sent.
+    -- THE CONTROL: the publication this drawing came from carried no scrub row,
+    -- so there must be no ribbon on screen.
     sc_withheld = sc_withheld + 1
-    if d.scrub then sc_ghost = sc_ghost + 1 end
+    if d.scrub then
+      sc_ghost = sc_ghost + 1
+      sc_ghost_at[#sc_ghost_at + 1] = s.frame
+    end
   end
 end
 
-log(("# scrub: published on %d frame(s), drawn on %d; withheld on %d, drawn on %d")
-    :format(sc_sent, sc_drawn, sc_withheld, sc_ghost))
+log(("# scrub: published on %d frame(s), drawn on %d; withheld on %d, drawn on %d%s")
+    :format(sc_sent, sc_drawn, sc_withheld, sc_ghost,
+            #sc_ghost_at > 0 and (" at frame " .. table.concat(sc_ghost_at, ",")) or ""))
+log(("# scrub: withheld frames whose STORE still held a row: %d%s (read before "
+     .. "any advance, so this accuses the store and not the renderer)")
+    :format(sc_store_bad,
+            #sc_store_at > 0 and (" at frame " .. table.concat(sc_store_at, ",")) or ""))
 if sc_shape then
   log(("# scrub: %s  [pinned from=%d count=%d runs=%d]")
       :format(sc_shape, SCRUB_FROM, #SCRUB_STATES, SCRUB_WANT_RUNS))
@@ -758,6 +850,10 @@ else
   log(("# scrub: TAPE_MODE=%s publishes no scrub row, so the scrub half is not "
        .. "checked this run"):format(TAPE_MODE))
 end
+Dev.check(run, sc_store_bad == 0,
+  ("scrub: withheld frames whose STORE still held a row (%d) -- non-zero means "
+   .. "MarginTapeSetScrub is not clearing, which is a fault no renderer can fix")
+  :format(sc_store_bad))
 Dev.check(run, sc_ghost == 0,
   ("scrub: frames that drew a ribbon with NOTHING published (%d) -- non-zero "
    .. "means the shell invents reachability"):format(sc_ghost))

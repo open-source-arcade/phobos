@@ -916,10 +916,38 @@ the draw call sites, and it comes back as `margin.layout().tape.bottom.scrub`;
 the stored row comes back as `margin.publishedtape("bottom").scrub` in the same
 integer codes `Margin.SCRUB_CODE` packs.
 
-**`[OPEN]` — what a run has not yet confirmed.** `scripts/probes/engine/verify_margin_tape.lua`
-was extended with the checks and their pass conditions are pinned in its header,
-but **it has not been run against the new binary**: nothing below is `[MEASURED]`
-yet.
+**`[MEASURED 2026-08-07]` IT DRAWS, AND EVERY PINNED NUMBER MATCHED.** The first
+live run returned `from=-24 count=25 runs=3`, `ticks gone=8 unknown=4 near=8
+landable=5`, the first painted run `gone@-24` 40px wide, and the ribbon reaching
+3.0px into the tape's 4px top pad. The encoding, the run-coalescing, the
+placement rule and the costs-no-height constraint are all confirmed on screen.
+
+**`[MEASURED 2026-08-07]` THE ONE RED LINE WAS THE PROBE, NOT THE SHELL.** That
+run reported `withheld on 16, drawn on 1` — a ribbon drawn on a frame that
+published no scrub row, which is exactly the lie this feature exists to prevent.
+It was not happening. `margin.layout()` reports the last COMPLETED draw pass and
+those run inside `emu.frameadvance()`, so a read taken before the advance
+describes the PREVIOUS publication. The run's own numbers decompose with no
+remainder, each term bound to a boundary visible in the same log:
+
+| number | what it actually was |
+|---|---|
+| 24 published | frames 1–24, the fixture phase |
+| 13 drawn | frames 12–24 — frames 1–11 logged `bottom=0.0`, no band yet |
+| 16 withheld | frames 25–40 |
+| **1 ghost** | frame 25, reading the draw made from frame 24's publication |
+
+The C++ cannot retain a row independently of that: `DrawTape` memsets its
+`MarginTapeGrid` on entry and sets `has_scrub` only inside the `scrub_count > 0`
+guard, `MarginTapeBegin` memsets, and `MarginPublishTape` copies the whole
+struct. The probe now judges the STORE on its own synchronous clock and the
+DRAWING against `drew_from`, the publication it actually came from.
+
+**`[OPEN]` the corrected probe has not been observed to pass.** Nine live runs
+were attempted; the emulator's documented spin took eight of them, and the
+unmodified probe stalled too (1 pass / 1 stall), so the stalls are the spin and
+not the change. The fix is reasoned from the passing run's own log and from the
+C++, and is **not** yet confirmed by a green run.
 
 ```bash
 cd ~/dev/anita/phobos
@@ -929,7 +957,7 @@ lemalta test vsavj --alongside \
   --marker VERIFY_MARGIN_TAPE_DONE --timeout 240
 ```
 
-A pass is `SUMMARY: 19 passed, 0 failed` with
+A pass is `SUMMARY: 20 passed, 0 failed` with
 `# scrub: from=-24 count=25 runs=3` and
 `ticks gone=8 unknown=4 near=8 landable=5`, and — the half that matters —
 `withheld on M, drawn on 0`: frames where nothing published a scrub row must
@@ -1071,10 +1099,10 @@ distinguish "overlaps" from "overlaps by 0.4px".
 
 ## What is still open
 
-- **`[OPEN]` the scrub ribbon is built but unphotographed.** The C++ half landed
-  2026-08-07 and `lemalta build` compiles it; no live run and no capture has seen
-  it. The command that would settle it, and the pinned numbers a pass must
-  produce, are in "The scrub row" above.
+- **`[MEASURED 2026-08-07]` the scrub ribbon draws, and every pinned number
+  matched.** Still `[OPEN]`: no PHOTOGRAPH, and the probe's corrected
+  boundary-frame check has not been observed green — the spin took eight of nine
+  runs. Detail in "The scrub row" above.
 - **`[OPEN]` no live run has seen a non-`landable` cell**, because harnesses pin
   `game_speed` to 0. Same section.
 - **`[OPEN]` a clickable tape over the game needs a mouse-button binding** that
