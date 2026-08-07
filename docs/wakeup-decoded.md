@@ -1165,6 +1165,19 @@ internal branches are not attributed; that is the next layer down, not this one.
 `[OPEN]` What `+0x156` (the second guard) holds, and what `0x00D680` does
 immediately before the dispatch.
 
+### Confirmed a second time, from the other image
+
+`[ROM]` 2026-08-07. The map above was derived **offline** with
+`tools/dispatch_map.py` / `tools/jump_tables.py` against the ROM image. It was
+re-derived independently, **at runtime from the emulator's decrypted image**, by
+the (now deleted) VSAV Flow panel: it scanned each of the 80 case bodies for
+`MOVE_SUBSTATE` immediate writes and grouped the hit types by the sub-state
+*set* their case can assign. It found **25 groups**, and the counts agree with
+this table exactly — 23 hit types to sub-state 4 (including 73), 11 to 0, 9 to
+`0/18/2`, 9 to 32, 3 to `14/4`, 3 to 6. Two derivations, two images, one answer.
+The group table and the caveat on reading its case column are in
+[panel-cannibalisation.md](panel-cannibalisation.md) §3.
+
 ### The mid-slide countdown, for all fifteen `[MEASURED]`
 
 `[MEASURED]` 2026-08-02, `scripts/probes/wakeup/verify_wakeup_countdown.lua`.
