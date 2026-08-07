@@ -3789,6 +3789,42 @@
    "view": "data"
   }
  },
+ "0x0BD97A": {
+  "comment": "OVERRIDES Ghidra's 'Hurtboxes', which names three of the five tables this directory carries. loadPlayerBoxes (0x028DD4) does `movea.l #0x0BD97A,a0 / movea.l (a0,d0.w),a0` with d0 = CHAR_ID*4, then splits that block through five u16 self-relative offsets into player +0x80 (head), +0x84 (body), +0x88 (foot), +0x90 (PUSH) and +0x8C (ATTACK) -- push and attack boxes are NOT hurtboxes, and SLOT ORDER IS NOT STRUCT ORDER for those two. The directory is THIRTY-TWO entries, not 16: [0x10..0x1F] mirror the base ids for the transformed CHAR_ID (CHAR_ID | 0x10), and only index 0x18 (Oboro Bishamon) actually differs from its base. [ROM]",
+  "label": "Box_Table_Directory",
+  "override": true,
+  "source": "phobos tools/box_tables_from_rom.py (BOX_DIRECTORY_TABLE, SLOTS) + scripts/state/memory-map.lua MemoryMap.CharDirectories; instructions re-read 2026-08-07",
+  "table": {
+   "count": 32,
+   "element": "u32 pointer to a 5-offset box block",
+   "index_by": "CHAR_ID (+0x382) * 4",
+   "note": "[0x10..0x1F] mirror the base ids for the transformed CHAR_ID; only 0x18 differs",
+   "stride": 4,
+   "view": "data"
+  },
+  "verify": {
+   "bytes": "00091f9800093b6a",
+   "view": "data"
+  }
+ },
+ "0x0BDB7A": {
+  "comment": "KEEPS Ghidra's name; this entry only adds the SHAPE, which nothing recorded. Loaded by `movea.l #0x0BDB7A,a0` at 0x027A74. 48 bytes per character = three 16-byte entries selected by direction (neutral / forward / back, d1 = 0x00 / 0x10 / 0x20). THE WORD ORDER IS NOT THE MEMORY ORDER: the reader takes {X vel, X accel, Y vel, Y accel} and stores them to +0x40 / +0x48 / +0x44 / +0x4C. Both X fields are negated when FACING (+0x00B) is clear; neither Y field is. Signed longwords, 65536 = one pixel. Demitri neutral {0, 0, 507904, -24576}, forward {262144, -1280, 516096, -24576} -- verified against the running game, 8 of 8 fields. [ROM][MEASURED]",
+  "label": "CHAR-Jump_DataTable",
+  "override": true,
+  "source": "phobos scripts/state/memory-map.lua (X_VELOCITY..Y_ACCELERATION) + docs/character-move-data.md; [VERIFIED] live by scripts/probes/engine/investigate_jump_table_verify.lua, 8 of 8 fields matched on Demitri",
+  "table": {
+   "count": 48,
+   "element": "4 x s32 {X vel, X accel, Y vel, Y accel}",
+   "index_by": "CHAR_ID*48 + direction*16",
+   "note": "three entries per character: neutral / forward / back",
+   "stride": 16,
+   "view": "data"
+  },
+  "verify": {
+   "bytes": "00000000000000000006c000ffffb000",
+   "view": "data"
+  }
+ },
  "0x0BE89A": {
   "comment": "RENAMED FROM chain_cancel_timers, which sends anyone asking 'how long is the chain window' to the wrong byte. Read at 0x027EA2 as base + CHAR_ID*30, byte [anim_id] -> Player.CANCEL_TIMER (+0x167). That byte has exactly FIVE references in the image and exactly ONE reader: 0x02915A, inside canPlayerDoSpecialMove. The chain routine (0x028E6E) never touches it; the chain's own window is CHAIN_TIMER (+0x169), loaded nowhere near here. Companion table 0x0BEC5A -> +0x168 is EX cancels (read 0x0292EA). [OPEN] the index domain: the per-character stride is 30 but animation ids reach at least 0x54, so character slices OVERLAP -- do not publish a per-character row until the 82 call sites of 0x027E86 are enumerated. DATA view. Inspect with tools/chain_tables_from_rom.py --cancel-timers.",
   "label": "special_cancel_timers",
