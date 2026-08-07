@@ -103,6 +103,7 @@ local specs = {
   "move_index_spec",
   "scrub_spec",
   "binding_contract_spec",
+  "margin_tape_spec",
 }
 
 for _, s in ipairs(specs) do

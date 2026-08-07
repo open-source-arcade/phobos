@@ -73,6 +73,281 @@ function Margin.legend_chips(rows)
   return chips
 end
 
+-- ------------------------------------------------------------- the tape ----
+--
+-- The scrolling timeline that shares the legend's band. Held here for the same
+-- reason `legend_rows` is: the strip PUSHES, and this module never has to know
+-- when the strip recomputes.
+--
+-- nil and an empty cell list are DIFFERENT. nil is "no tape at all", and the
+-- band is exactly what it was before this existed. An empty list is "I am
+-- running and there is nothing on the tape right now", which reserves the room
+-- so the tape does not appear and disappear as a round starts and ends -- the
+-- band's height comes out of the game's, and a height that flickers moves the
+-- game image while you are playing.
+local tape_payload = nil
+
+--[[
+  set_tape(payload)
+
+  Called by whoever owns the phase model (today scripts/ui/phase-strip.lua) with
+  the cells it would otherwise have drawn on the game. `payload` is what
+  `tape_from_layouts` returns, or nil to stop publishing a tape.
+]]
+function Margin.set_tape(payload)
+  tape_payload = payload
+end
+
+--[[
+  hidden_kinds() -> { [key] = true }
+
+  WHICH LANES THE USER SWITCHED OFF, read back from the shell. The Input Viewer
+  panel's checkboxes are the only writer; this is the read side, and it is
+  read-only by design -- the same contract `viewer_mode` and `input_lane` keep.
+
+  Returns an EMPTY SET, never nil, on a build with no margin seam or before the
+  shell has laid out once. That default is the safe one: nothing hidden. A nil
+  here would have every caller writing `or {}` and one of them would forget.
+]]
+function Margin.hidden_kinds()
+  local out = {}
+  if type(margin) ~= "table" or type(margin.layout) ~= "function" then return out end
+  local ok, geom = pcall(margin.layout)
+  if not ok or type(geom) ~= "table" then return out end
+  for _, k in ipairs(geom.hidden_kinds or {}) do out[k] = true end
+  return out
+end
+
+--[[
+  hide_filter(hidden, key_of) -> a table for PhaseStrip.filters.hide
+
+  DRIVES THE FILTER THAT ALREADY EXISTS RATHER THAN ADDING ONE. phase-strip's
+  `visible()` asks `f.hide[l.label]`, and the checkbox names a legend KEY --
+  "slide" -- while a label is a phrase -- "roll slide", "active 3/7". Those do
+  not compare, and the obvious fix, a second key-based branch in the strip,
+  would be a second filter: the strip drawn over the game and the tape in the
+  band would each have their own, and they would come to disagree.
+
+  So this returns a table whose __index resolves a LABEL through `key_of` and
+  answers from the hidden set. Assign it to `PhaseStrip.filters.hide` and every
+  existing caller -- the strip, the tape, `verify_ingame_strip`'s label-based
+  hide -- goes on working unchanged, against one filter.
+
+  Explicit label entries still win: they are stored in the table itself, and
+  __index is only consulted on a miss. So `filters.hide["reversal"] = true`
+  keeps meaning what it meant.
+]]
+function Margin.hide_filter(hidden, key_of)
+  hidden = hidden or {}
+  return setmetatable({}, { __index = function(_, label)
+    if type(label) ~= "string" or type(key_of) ~= "function" then return nil end
+    local ok, k = pcall(key_of, label)
+    if not ok or k == nil then return nil end
+    return hidden[k] or nil
+  end })
+end
+
+--[[
+  hidden_count(labels, hidden, key_of) -> n
+
+  HOW MANY OF THE THINGS THE MODEL PUBLISHED ARE BEING HIDDEN, counted from the
+  publication rather than from the drawing -- because the drawing no longer has
+  them, and a count taken after the fact is always zero.
+
+  This is the number the tape puts on its own face. It is also the property
+  `verify_ingame_strip` already asserts one level down ("the filtered label was
+  actually present to be hidden"): a filter matching nothing gives 0 here, and 0
+  is exactly what a checkbox that hides something it was never showing looks
+  like. Pure, so a spec can perturb it.
+]]
+function Margin.hidden_count(labels, hidden, key_of)
+  if not hidden or type(key_of) ~= "function" then return 0 end
+  local n = 0
+  for _, label in ipairs(labels or {}) do
+    local ok, k = pcall(key_of, label)
+    if ok and k ~= nil and hidden[k] then n = n + 1 end
+  end
+  return n
+end
+
+--[[
+  key_resolver(entries, colour_of) -> f(label) -> key, info
+
+  A BRIDGE, AND IT SHOULD NOT SURVIVE. `key_for` in phase-strip.lua is the one
+  mapping from a model label to a legend key ("roll slide" -> "slide", "active
+  3/7" -> "active"); it is local to that module, and this module cannot require
+  phase-strip anyway -- phase-strip requires THIS one, so the dependency would
+  be a cycle.
+
+  Rather than write a second copy of that prefix table -- which is the mistake
+  this repo pays for most often -- this INVERTS the palette. `colours_for` and
+  `legend_entries` are both exported, one palette is read by both, so
+  colour(label) -> key is the same mapping read backwards.
+
+  IT CAN GO AMBIGUOUS AND IT SAYS SO. Two legend keys sharing a hue would make
+  the inversion pick one arbitrarily, so those keys are dropped and named in
+  `info.ambiguous`; a caller that finds a non-empty list must not trust the
+  resolver. [MEASURED 2026-08-07] all 17 entries are distinct hues today, so it
+  is empty -- but "today" is the whole reason it is checked rather than assumed.
+
+  THE FIX IS ONE LINE IN phase-strip.lua: `PhaseStrip.key_for = key_for`, then
+  callers pass that directly and this function deletes.
+]]
+function Margin.key_resolver(entries, colour_of)
+  local by_col, dup = {}, {}
+  for _, e in ipairs(entries or {}) do
+    if e.col ~= nil then
+      if by_col[e.col] ~= nil and by_col[e.col] ~= e.key then
+        dup[#dup + 1] = e.key
+        by_col[e.col] = false
+      elseif by_col[e.col] == nil then
+        by_col[e.col] = e.key
+      end
+    end
+  end
+  local info = { ambiguous = dup }
+  local f = function(label)
+    if type(colour_of) ~= "function" then return nil end
+    local ok, c = pcall(colour_of, label)
+    if not ok then return nil end
+    local k = by_col[c]
+    if k == false then return nil end
+    return k
+  end
+  return f, info
+end
+
+-- The colour a legend key is drawn in, from the strip's own palette. One
+-- lookup, so the tape's cells and the legend's chips cannot end up different
+-- colours for the same phase.
+function Margin.colour_index(entries)
+  local out = {}
+  for _, e in ipairs(entries or {}) do out[e.key] = e.col end
+  return out
+end
+
+-- HOW FAR BACK A LANE'S HISTORY IS CARRIED. The publication is capped at 128
+-- cells across BOTH players (MARGIN_MAX_TAPE_CELLS), and past segments are the
+-- only unbounded producer -- so without a per-lane bound a player with a busy
+-- history would spend the whole budget and the other player's tape would be
+-- empty, which reads as "P2 did nothing" rather than as "we ran out of room".
+-- past_segments() walks NEWEST FIRST, so a cap here keeps the recent end.
+Margin.TAPE_PAST_PER_LANE = 40
+
+--[[
+  tape_from_layouts(opts) -> payload for set_tape()
+
+  PURE, and that is the whole reason it is in this file rather than in the
+  strip: it is the transform a spec can sweep. `PhaseStrip.layout()` already
+  returns everything in TICK OFFSETS FROM NOW -- bars, past, events and skips --
+  so this changes no coordinate. It flattens four lists into one cell list and
+  attaches the colour and the legend key.
+
+  NOTHING HERE DIVIDES BY A SPAN, and nothing may be added that does. The
+  publication is in ticks and the renderer multiplies by a constant; a
+  normalisation at this seam would re-introduce the sliding-cell defect that
+  three rounds of work removed from phase-strip.lua.
+
+  opts:
+    layouts   { [0] = g, [1] = g } -- PhaseStrip.layout() results; nil is fine
+    labels    { [0] = "P1 23", [1] = "P2" }
+    entries   PhaseStrip.legend_entries() -- the palette AND the hide vocabulary
+    key_of    label -> legend key (PhaseStrip.key_for, or key_resolver's f)
+    hidden    how many published lanes the STRIP's filter already removed
+    hidden_set { [key] = true } -- see below
+
+  `hidden_set` IS COMPENSATING FOR A GAP, AND IT SHOULD NOT HAVE TO.
+
+  `[MEASURED 2026-08-07]` `PhaseStrip.layout()` applies `visible()` -- and so
+  `filters.hide` -- to `pub.lanes` ONLY. `out.past` is copied straight out of
+  `past_segments()` (phase-strip.lua:387) and `out.events` straight out of the
+  feed (:405); neither is filtered. So unticking a lane hides it from the CLAIM
+  and leaves it in the HISTORY.
+
+  On the strip drawn over the game that was easy to miss. On a tape, where the
+  past is half the picture, it is the whole complaint: verify_margin_tape saw
+  'slide' hidden on 14 of the 42 ticks it was present, and the other 28 were
+  past segments. So this applies the SAME set to the cells the strip's filter
+  never reached, and counts what it removed into `hidden`.
+
+  IT IS NOT A SECOND FILTER -- it is the same policy applied to the rows the
+  first one does not cover, which is why it takes the set rather than deciding
+  anything. THE FIX BELONGS IN phase-strip.lua: run `visible()` over `past` and
+  `events` too, and this argument deletes along with the extra pass.
+]]
+function Margin.tape_from_layouts(opts)
+  opts = opts or {}
+  local entries = opts.entries or {}
+  local colour  = Margin.colour_index(entries)
+  local key_of  = opts.key_of
+  local hidden_set = opts.hidden_set or {}
+  local cells, lanes = {}, {}
+  local dropped = 0
+
+  -- Every cell goes through here, so a kind cannot reach the tape by being
+  -- appended in a branch that forgot to check.
+  local function emit(c)
+    if hidden_set[c.kind] then dropped = dropped + 1; return end
+    cells[#cells + 1] = c
+  end
+
+  local function key_for_label(label)
+    if type(key_of) ~= "function" then return "fallback" end
+    local ok, k = pcall(key_of, label)
+    if ok and k then return k end
+    return "fallback"
+  end
+
+  for lane = 0, 1 do
+    local g = opts.layouts and opts.layouts[lane] or nil
+    lanes[lane + 1] = {
+      label = (opts.labels and opts.labels[lane]) or ("P" .. (lane + 1)),
+      actionable = g and g.actionable or nil,
+    }
+    if g then
+      -- THE PAST first, so everything else is drawn over it -- the same order
+      -- draw_one uses, and the reason a span and its history read as one strip.
+      local n = 0
+      for _, p in ipairs(g.past or {}) do
+        n = n + 1
+        if n > Margin.TAPE_PAST_PER_LANE then break end
+        local k = key_for_label(p.label)
+        emit{ from = p.from, to = p.to, lane = lane, row = 0,
+              shape = "full", kind = k, col = colour[k],
+              disagreed = p.disagreed or false }
+      end
+      for _, sk in ipairs(g.skips or {}) do
+        emit{ from = sk.from, to = sk.to, lane = lane, row = 0,
+              shape = "full", kind = "skipped", col = colour.skipped }
+      end
+      -- The claim: one row per concurrent segment, as the model packed them.
+      for _, b in ipairs(g.bars or {}) do
+        local k = key_for_label(b.label)
+        emit{ from = b.from, to = b.to, lane = lane, row = b.row or 0,
+              shape = "span", kind = k, col = colour[k],
+              pending = not b.known }
+      end
+      -- Events LAST, so a one-tick mark is on top of the spans it happened
+      -- during. A span and an event are different things and the tape has to
+      -- keep them so.
+      for _, e in ipairs(g.events or {}) do
+        local k = e.kind or "event"
+        emit{ from = e.at or 0, to = (e.at or 0) + 1, lane = lane, row = 0,
+              shape = "event", kind = k, col = colour[k] or colour.fallback }
+      end
+    end
+  end
+
+  local kinds = {}
+  for _, e in ipairs(entries) do kinds[#kinds + 1] = e.key end
+
+  -- `hidden` is the WHOLE loss, from both halves: what the strip's own filter
+  -- removed before this saw it, plus what the pass above removed. One number,
+  -- because the tape draws one number and a partial count is worse than none.
+  return { cells = cells, lanes = lanes, kinds = kinds,
+           hidden = (opts.hidden or 0) + dropped, dropped_here = dropped }
+end
+
 -- Which region, if any, the legend was placed in by the current config.
 local function legend_region(cfg)
   for _, key in ipairs({ "top", "bottom", "left", "right" }) do
@@ -142,9 +417,29 @@ function Margin.tick(options)
   -- own floor (MarginLayout.DEFAULT_BAND_PX) is 52 -- so BOTH cases sit inside
   -- the height the band already had. The band does not grow, which matters
   -- because the band's height comes out of the game's.
+  --
+  -- THE TAPE DOES GROW THE BAND, and here is the arithmetic and what it costs.
+  --
+  -- `MarginLayout.tape_px()` is 82px: 4px of pad, two 34px player blocks (three
+  -- 10px rows and two 2px gaps each) and a 6px gap between them, and 4px of pad.
+  -- It is CONSTANT -- it does not depend on how many lanes are live -- because a
+  -- band that grew when a third lane appeared would move the game image
+  -- mid-round. That constant is also the answer to "why is it so huge": drawn
+  -- over the game the strip sized itself against the whole play area, and in a
+  -- band it gets 82px whatever else is happening.
+  --
+  -- WHAT IT COSTS THE GAME RECT: at the training window's proportions, NOTHING.
+  -- With input columns at MarginLayout.FIXED_INPUT_COLUMN_PX a side, the game is
+  -- WIDTH-limited -- ComputeLayout's FitW picks `w = innerW` and derives the
+  -- height -- so there is vertical letterbox slack the bands are spending rather
+  -- than the game's pixels. That holds until the band grows past that slack, at
+  -- which point the game starts shrinking like any other margin; it is not a
+  -- promise, it is a property of the current window, so
+  -- scripts/probes/engine/verify_margin_tape.lua MEASURES it live rather than
+  -- restating this paragraph.
   local chips = Margin.legend_chips(legend_rows)
   local band_wants = {}
-  local need = MarginLayout.chips_height_for(band_w, chips)
+  local need = MarginLayout.band_height_for(band_w, chips, tape_payload ~= nil)
   band_wants.top, band_wants.bottom = need, need
 
   local cfg = MarginLayout.resolve(options, band_wants, viewer_mode)
@@ -171,6 +466,19 @@ function Margin.tick(options)
     -- only when title[0] is non-empty, so "" is "no heading" rather than an
     -- empty line reserved for one.
     margin.publish{ region = lr, title = "", chips = chips }
+    -- THE SAME REGION, deliberately. The tape is not a second band: the bottom
+    -- band already exists and already carries the legend, a timeline beside its
+    -- own key is the arrangement worth having, and a second band would take a
+    -- second bite out of the game's height to say related things twice.
+    if tape_payload and type(margin.publishtape) == "function" then
+      margin.publishtape{
+        region = lr,
+        cells  = tape_payload.cells,
+        lanes  = tape_payload.lanes,
+        kinds  = tape_payload.kinds,
+        hidden = tape_payload.hidden,
+      }
+    end
   end
 
   return cfg

@@ -1,0 +1,603 @@
+--[[
+  verify_margin_tape -- the phase tape in the bottom margin band: does the
+  SHELL draw what MarginLayout says, and does a hidden lane actually vanish?
+
+  WHAT MOVED, AND WHY THIS EXISTS. The phase strip used to be drawn over the
+  play area, where it sized itself against the whole game view and took
+  everything ("why is it so huge"). It now also publishes into the bottom
+  margin band, beside the legend it already had, through a new payload:
+  margin.publishtape (fbneo-rr src/burner/margin_publish.h, "the tape").
+
+  THREE QUESTIONS, ONE RUN:
+
+    1. THE MIRROR   -- DrawTape (C++) vs MarginLayout.tape_cell_rect (Lua)
+    2. THE COST     -- how much height the tape takes and what the game loses
+    3. THE FILTER   -- unticking a lane removes its cells AND says how many
+
+  WHY QUESTION 1 CAN FAIL. Every x and y it compares is the literal float handed
+  to an ImGui draw call, captured AT the call site (margin_panels.cpp, the
+  `grid.first_*` writes; the struct is MarginTapeGrid). Nothing recomputes the
+  rectangle for publication -- had it, the two copies would agree forever while
+  the drawing did whatever it liked, which is the failure mode phobos/CLAUDE.md
+  opens with. This side predicts the same rectangle from the pure module and
+  compares. Two languages, two code paths.
+
+  WHY QUESTION 3 IS THE ONE TO READ. The tape is a surface that can drop rows,
+  and "a surface that looks complete while quietly dropping rows" is this repo's
+  standing failure mode. So the filter is checked in BOTH directions on the same
+  tick, against the same published model:
+
+      cells of kind K present with the lane shown   (the non-vacuity half)
+      zero cells of kind K with the lane hidden     (the filter half)
+      `hidden` > 0 on the tape                      (it is SAID, not silent)
+
+  A filter that matches nothing passes the second alone. That is exactly what a
+  checkbox hiding something it was never showing looks like, and it is the
+  failure verify_ingame_strip already guards one level down ("the filtered label
+  was actually present to be hidden").
+
+  IT DRIVES THE FILTER THAT ALREADY EXISTS. `Margin.hide_filter` is handed to
+  `PhaseStrip.layout` as `filters.hide` -- the strip's own filter, unchanged --
+  rather than a second one added for the band. Two filters would give the tape
+  and the strip-over-the-game two answers.
+
+  WHAT THIS RUN CANNOT CHECK, said plainly rather than left as a gap: that the
+  Input Viewer's CHECKBOX writes the hidden set. `margin.layout().hidden_kinds`
+  is READ-ONLY from Lua by design -- the panel is that setting's only writer,
+  the same contract `viewer_mode` keeps (margin_publish.h, "One fact, one
+  writer") -- so a probe cannot tick a box, and adding a Lua setter to make this
+  prettier would break the property the design rests on. What it does instead:
+  if a lane IS hidden in the shell when the run starts, it asserts the shell's
+  own cross-check (`tape.unfiltered == 0`, the renderer counting cells of a
+  hidden kind that were published anyway); if none is, it SAYS SO in the output
+  rather than passing quietly. The checkbox itself is verified by photograph.
+
+  RUN IT (the whole line; --alongside is not optional -- without it the harness
+  tears down every instance of this checkout on every display, including the
+  game you have open, see phobos/CLAUDE.md gate 4):
+
+    lemalta test vsavj --alongside \
+      --lua scripts/probes/engine/verify_margin_tape.lua \
+      --log verify_margin_tape.log \
+      --marker VERIFY_MARGIN_TAPE_DONE --timeout 240
+
+  The --log is a BARE filename on purpose: lemalta resolves it beside the
+  script, which is where FBNeo's chdir() puts it. A --log carrying any other
+  directory points the poller at a file nothing writes and reports a HANG on a
+  run that succeeded.
+
+  TO PHOTOGRAPH IT, set VSAV_HOLD to lengthen the run so a capture lands on a
+  live moment rather than in the gap between two:
+
+    VSAV_HOLD=240 lemalta test vsavj --alongside \
+      --lua scripts/probes/engine/verify_margin_tape.lua \
+      --log verify_margin_tape.log \
+      --marker VERIFY_MARGIN_TAPE_DONE --timeout 400
+    DISPLAY=:3 import -window root ~/Documents/screencaps4claude/tape.png
+
+  VSAV_HOLD is a FRAME COUNT for the drawn phase (default 40). The last 40% of
+  those frames leave the FILTERED tape up, so a late capture shows the "N
+  hidden" note -- which is the state worth a picture.
+
+  `lemalta screenshot --which canvas` was measured to crop at this rig size;
+  `import -window root` returns the full frame.
+
+  A PASS looks like `SUMMARY: 12 passed, 0 failed`, with these lines. The
+  numbers are from the run below; the SHAPE is what to check.
+
+    # band: bottom true h=82.0, tape reserves 82.0 (chips 0.0)
+    # game: 394.3x230.0 in avail 1041.0x312.0
+    # cost: the tape's 82px of band cost the game 0.0px of height (230.0 -> 230.0)
+    # overlap: deepest shown-region intrusion into the game rect 0.000031px (right)
+    # mirror: 29 tick(s) compared, 0 field(s) disagreeing
+    # filter: 'slide' was on the tape on 63 tick(s); removed on 63; counted on 63
+    VERIFY_MARGIN_TAPE_DONE ok=true
+
+  A WRONG result is recognisable as one:
+    - "N drawn cells disagreeing" NAMES the field and both numbers, e.g.
+      `first.y1: drawn 611.0 vs tape_cell_rect() 601.0`. That is DrawTape and
+      MarginLayout.tape_cell_rect having drifted. Fix the C++ to match the
+      module; the module is the one with the spec.
+    - "0 ticks with a published tape carrying cells" is a FAILURE, not a pass:
+      nothing was published, the band never got a tape, and every comparison
+      above would be vacuous.
+    - "0 frames with both a drawn cell and its payload" means nothing was DRAWN
+      -- the layout never published, or the tape never reached the band. Every
+      mirror comparison would then be vacuous, which is why it is a separate
+      check from the disagreement count.
+    - "'slide' was present on 0 ticks" means the filter half went vacuous --
+      the run never produced the lane it was going to hide, so it proved
+      nothing. Re-run on a character whose knockdown has a roll slide.
+    - "removed on N" < "was on the tape on M" means the filter is leaking. That
+      is how the past-segment gap below was found.
+    - "the band cost Npx of height" with N > 0 is the number to read rather
+      than a failure: the tape is spending the game's pixels rather than the
+      letterbox slack.
+
+  `[MEASURED 2026-08-07]` SUMMARY: 12 passed, 0 failed, morrigan, on the headless
+  rig. So the C++ DrawTape and MarginLayout.tape_cell_rect agree on what is
+  actually drawn (29 frames, 0 fields over 0.5px), and unticking a lane removes
+  it and says so (63/63, 63/63). Photographs:
+  ~/Documents/screencaps4claude/tape-shown-crop.png and tape-hidden-crop.png --
+  the same tape with `slide` shown and hidden, the green segment gone and
+  "1 hidden" in amber on the band.
+
+  `[MEASURED 2026-08-07]` THREE THINGS THIS RUN FOUND, recorded because each
+  looked like a different failure first:
+
+    1. THE STRIP'S FILTER NEVER TOUCHED THE PAST. `PhaseStrip.layout()` applies
+       `visible()` to `pub.lanes` only; `out.past` and `out.events` are copied
+       unfiltered. First run: 'slide' present on 42 ticks, removed on 14. The
+       other 28 were history. Compensated in Margin.tape_from_layouts and the
+       real fix belongs in phase-strip.lua -- see that function's comment.
+    2. A ROLLOUT NEVER DRAWS, so margin.layout() is nil on every tick of one
+       (measured: nil on all 190). The drawn phase is therefore FIRST and uses
+       ordinary frames. A version that sampled inside the rollout reported "the
+       shell published a layout to measure: FAIL" and looked like a broken seam.
+    3. THE OVERLAP PREDICATE'S TOLERANCE IS FOR A DIFFERENT COMPARISON.
+       ML.overlaps carries EPS = 1e-6, sized for double-vs-double; the shell's
+       rects are 32-bit floats and float spacing at ~718px is ~6e-5. It reported
+       the right column overlapping the game by 0.000031px. This probe measures
+       the DEPTH instead. verify_margin_geometry still uses the predicate and
+       has the same exposure at other window sizes.
+
+  `[MEASURED 2026-08-07]` THE 82px BAND RESIZES THE GAME VIEW ON THIS RIG, and
+  a control says it is not the tape. On the headless window the shell sizes
+  itself to the game, so publishing ANY bottom band collapses the content region
+  (avail 1041x791 -> 1041x312) at the frame the band first appears. Run
+  `VSAV_TAPE_MODE=off` (band 52px, no tape) and it happens identically, at the
+  same frame, with the game at 445.7x260.0 instead of 394.3x230.0. So the tape's
+  share of that is 30px of band, and the pre-existing legend band is the rest.
+  On the real training window (1041x791 with ~184px of vertical letterbox slack)
+  the offline model puts the cost at 0px -- see MarginLayout.band_height_for.
+
+  THE CONTROL LADDER, and use it before blaming this feature for a hang:
+
+    VSAV_TAPE_MODE=off    no tape at all; the band is 52px, DrawTape never runs
+    VSAV_TAPE_MODE=empty  a tape with NO cells; the band is 82px, DrawTape runs
+    VSAV_TAPE_MODE=full   the fixture (default)
+
+  `off` and `empty` both completed 40 drawn frames, which is how "the cells hang
+  the renderer" was ruled out after three consecutive stalls made it look
+  certain. It was the spin below. Do not skip this ladder and do not trust a
+  single stall.
+
+  `[MEASURED 2026-08-06]` THE EMULATION SOMETIMES HALTS MID-RUN and it is not
+  this probe. See verify_margin_geometry's header for the bisection and
+  scripts/probes/engine/investigate_savestate_stall.lua for the cheap control.
+  Only a PASS is trustworthy; a timeout is not evidence about the change.
+]]
+
+local Dev       = require 'scripts.dev.harness'
+local MemoryMap = require 'scripts.state.memory-map'
+local Observers = require 'scripts.state.observers'
+local Recorder  = require 'scripts.dev.recorder'
+local Scenario  = require 'scripts.dev.scenario'
+local Feed      = require 'scripts.state.phase-feed'
+local Strip     = require 'scripts.ui.phase-strip'
+local Margin    = require 'scripts.ui.margin'
+local ML        = require 'scripts.ui.margin-layout'
+
+local want = (os.getenv("VSAV_ROLL_CHAR") or "morrigan"):lower()
+local slug = want:gsub("[^%w_]", "")
+if slug == "" then slug = "unknown" end
+-- THE CONTROL LADDER. Three runs that differ by one thing each, because "the
+-- tape hangs the emulator" and "an 82px bottom band hangs it" look identical
+-- from one run:
+--   off    no tape published at all -- the band is 52px and DrawTape never runs
+--   empty  a tape with NO cells -- the band is 82px and DrawTape runs
+--   full   the fixture (default)
+local TAPE_MODE = (os.getenv("VSAV_TAPE_MODE") or "full"):lower()
+-- VSAV_HOLD is a FRAME COUNT for the drawn phase, the same meaning it has in
+-- verify_margin_geometry -- so `VSAV_HOLD=240` is long enough to photograph.
+-- It does NOT lengthen the rollout: the rollout draws nothing, so extra ticks
+-- there buy no picture and only add exposure to the stall.
+
+local run = Dev.begin{
+  title = "the margin band's phase tape: geometry, cost and the lane filter",
+  log = "verify_margin_tape.log", marker = "VERIFY_MARGIN_TAPE_DONE",
+  savestate = want,
+  streams = true,
+  require = { in_match = true },
+}
+if not run then return end
+local log = run.log
+
+if type(margin) ~= "table" or type(margin.publishtape) ~= "function" then
+  Dev.check(run, false, "this build has margin.publishtape")
+  Margin.set_tape(nil)
+Dev.finish(run); return
+end
+if type(vsav) ~= "table" or not vsav.publishedlanes then
+  Dev.check(run, false, "this build exposes vsav.publishedlanes")
+  Margin.set_tape(nil)
+Dev.finish(run); return
+end
+
+-- The label -> legend key mapping, and the palette, from the strip's OWN
+-- exports. A second copy of either here is the mistake this whole arrangement
+-- exists to avoid. `info.ambiguous` is checked because the resolver inverts the
+-- palette and two keys sharing a hue would make it guess.
+local ENTRIES = Strip.legend_entries()
+local KEY_OF, KEYINFO = Margin.key_resolver(ENTRIES, Strip.colours_for)
+Dev.check(run, #KEYINFO.ambiguous == 0,
+  ("the label->lane resolver is unambiguous (%d clash(es))"):format(#KEYINFO.ambiguous))
+
+-- WHICH LANE THE FILTER HALF HIDES. `slide` is the roll slide, which a driven
+-- knockdown reliably produces and which verify_ingame_strip already hides one
+-- level down -- so a run where it never appears is a run whose scenario went
+-- wrong, and that is worth failing on rather than papering over.
+local HIDE_KIND = "slide"
+local HIDDEN_SET = { [HIDE_KIND] = true }
+
+-- WHAT THE SHELL HAS HIDDEN, read before anything else so the run can say which
+-- half of question 3 it was able to check. Read-only: the Input Viewer panel is
+-- the only writer.
+local shell_hidden = Margin.hidden_kinds()
+local shell_hidden_n = 0
+for _ in pairs(shell_hidden) do shell_hidden_n = shell_hidden_n + 1 end
+
+local P1, P2 = MemoryMap.P1_BASE, MemoryMap.P2_BASE
+local P = MemoryMap.Player
+
+local p2_toward = (memory.readword(P2 + P.X_POS) > memory.readword(P1 + P.X_POS))
+                  and 4 or 6
+local APPROACH, HORIZON = 60, 130
+local plan = {}
+for i = 1, APPROACH do plan[i] = Scenario.row{ p2 = { dir = p2_toward } } end
+for i = 1, HORIZON do
+  local p1 = (i > 12) and { dir = p2_toward, lp = (i % 2 == 0) } or nil
+  plan[APPROACH + i] = Scenario.row{
+    p1 = p1, p2 = { dir = i < 4 and 2 or 5, hk = i < 4 },
+  }
+end
+
+local rec = Recorder.open{ run = run, base = P1,
+                           observers = Observers.WAKEUP, name = slug }
+
+-- Build a tape payload from both players' layouts under `filters`.
+-- `hidden_set`, when given, is applied to the cells the strip's filter does not
+-- reach (past segments and events -- see Margin.tape_from_layouts).
+local function build(filters, hidden_n, hidden_set)
+  local layouts, labels, labels_seen = {}, {}, {}
+  for player = 0, 1 do
+    local pub = vsav.publishedlanes(player, 8)
+    local g = Strip.layout(pub, filters, Feed.recent(player),
+                           Feed.recent_events(player))
+    layouts[player] = g
+    labels[player] = ("P%d"):format(player + 1)
+    for _, l in ipairs((pub and pub.lanes) or {}) do
+      labels_seen[#labels_seen + 1] = l.label
+    end
+  end
+  return Margin.tape_from_layouts{
+    layouts = layouts, labels = labels, entries = ENTRIES, key_of = KEY_OF,
+    hidden = hidden_n or 0, hidden_set = hidden_set,
+  }, labels_seen
+end
+
+-- ---------------------------------------------------- the DRAWN phase ------
+--
+-- FIRST, AND NOT AFTER THE ROLLOUT. Two things force the order, and the second
+-- was paid for:
+--
+--   * A ROLLOUT NEVER DRAWS. `MarginPanelsLayout` runs in the shell's draw
+--     pass, so margin.layout() is nil on every tick of a rollout -- measured
+--     2026-08-07, nil on all 190. The publications were real; there was no
+--     frame to place them on.
+--   * `emu.frameadvance()` AFTER A ROLLOUT DID NOT RETURN. Twice, at the same
+--     line, on a rig whose control run was clean -- so this is not the
+--     intermittent spin documented in verify_margin_geometry, it is
+--     reproducible. Not diagnosed here; avoided, and recorded so the next
+--     reader does not spend the same two runs on it.
+--
+-- A FIXED PAYLOAD, WHICH IS BETTER THAN A CAPTURED ONE FOR THIS CHECK. The
+-- mirror is about GEOMETRY -- does DrawTape place a cell where
+-- MarginLayout.tape_cell_rect says -- and the expected rectangle for a cell at
+-- a known tick can be stated BEFORE the run, which is what gate 5 asks for. A
+-- captured payload would make the pass condition whatever the run happened to
+-- produce. Every shape, both lanes and every row are covered, so no branch of
+-- the rule goes unvisited.
+local FIXTURE = {
+  cells = {
+    { from = -24, to = -8, lane = 0, row = 0, shape = "full",  kind = "airborne",  col = 0x2FB4D8FF },
+    { from = -8,  to = 0,  lane = 0, row = 0, shape = "full",  kind = "slide",     col = 0x2FC15EFF },
+    { from = 0,   to = 6,  lane = 0, row = 0, shape = "span",  kind = "startup",   col = 0x3C7FD0FF },
+    { from = 6,   to = 9,  lane = 0, row = 1, shape = "span",  kind = "active",    col = 0xFF3B1FFF },
+    { from = 9,   to = 30, lane = 0, row = 2, shape = "span",  kind = "recovery",  col = 0xA855D8FF },
+    { from = -8,  to = -7, lane = 0, row = 0, shape = "event", kind = "knockdown", col = 0xFFD02DFF },
+    { from = -16, to = 4,  lane = 1, row = 0, shape = "full",  kind = "blockstun", col = 0x5C8AA8FF },
+    { from = 4,   to = 12, lane = 1, row = 1, shape = "span",  kind = "pushback",  col = 0x1FB9A0FF },
+    { from = -16, to = -15, lane = 1, row = 0, shape = "event", kind = "blocked",  col = 0x2D9BFFFF },
+  },
+  lanes = { { label = "P1 30", actionable = 30 }, { label = "P2" } },
+  kinds = (function() local k = {} for _, e in ipairs(ENTRIES) do k[#k+1] = e.key end return k end)(),
+  hidden = 0,
+}
+-- The same fixture with one lane unticked, built through the SAME transform the
+-- live publisher uses, so the "N hidden" note on screen is produced by the code
+-- under test rather than by this file.
+local FIXTURE_HIDDEN = { cells = {}, lanes = FIXTURE.lanes, kinds = FIXTURE.kinds,
+                         hidden = 0 }
+for _, c in ipairs(FIXTURE.cells) do
+  if HIDDEN_SET[c.kind] then FIXTURE_HIDDEN.hidden = FIXTURE_HIDDEN.hidden + 1
+  else FIXTURE_HIDDEN.cells[#FIXTURE_HIDDEN.cells + 1] = c end
+end
+
+local drawn = {}
+do
+  local DRAW_FRAMES = tonumber(os.getenv("VSAV_HOLD") or "") or 40
+  for frame_i = 1, DRAW_FRAMES do
+    Dev.hold(run)                -- re-assert the speed pin / round timer
+    pcall(joypad.set, {})
+    -- The last 40% leaves the FILTERED tape up, so a photograph catches the
+    -- "N hidden" note -- the state that could be lying is the one worth a
+    -- picture.
+    local filtered = frame_i > DRAW_FRAMES * 0.6
+    local payload = filtered and FIXTURE_HIDDEN or FIXTURE
+    -- THE CONTROL. VSAV_TAPE_OFF publishes the band WITHOUT a tape, which is
+    -- exactly what this rig did before the tape existed. It exists because the
+    -- first runs showed the game view collapsing (avail 791 -> 312) as soon as
+    -- a bottom band appeared, and "the tape did that" and "publishing any band
+    -- on a window sized to the game does that" are different findings that look
+    -- identical from one run.
+    if TAPE_MODE == "off" then
+      -- nothing published: the band falls back to its legend-only height
+    elseif TAPE_MODE == "empty" then
+      Margin.set_tape{ cells = {}, lanes = payload.lanes, kinds = payload.kinds,
+                       hidden = 0 }
+    else
+      Margin.set_tape(payload)
+    end
+    Margin.tick(nil)
+    local geom = margin.layout()
+    if geom then
+      drawn[#drawn + 1] = { geom = geom,
+                            drawn = geom.tape and geom.tape.bottom or nil,
+                            first_cell = payload.cells[1], filtered = filtered }
+    end
+    -- ONE LINE PER FRAME, IMMEDIATELY BEFORE THE ADVANCE. Everything measured
+    -- for this frame happens above it, so a log that ENDS here says the
+    -- emulator did not come back -- which separates "the emulation halted"
+    -- from "the probe is broken". Borrowed from verify_margin_geometry, where
+    -- not having it cost three rebuilds.
+    run.log(("# frame %d/%d drawn, advancing  avail=%.1fx%.1f bottom=%.1f game=%.1fx%.1f")
+            :format(frame_i, DRAW_FRAMES,
+                    geom and geom.avail.w or -1, geom and geom.avail.h or -1,
+                    geom and geom.regions.bottom.h or -1,
+                    geom and geom.game.w or -1, geom and geom.game.h or -1))
+    emu.frameadvance()
+  end
+end
+log(("# drawn: %d frame(s) with a published layout"):format(#drawn))
+
+local samples = {}
+local frameskip = require 'scripts.core.frameskip-service'
+if frameskip.registerStart then frameskip.registerStart() end
+local tick = 0
+local unsub = frameskip.get_current_frame_frameskip_data():subscribe(function()
+  Feed.publish()
+  tick = tick + 1
+
+  -- A: everything shown. This is the non-vacuity half -- it establishes that the
+  -- lane about to be hidden was there to hide.
+  local shown_payload, labels_seen = build(Strip.filters, 0)
+  Margin.set_tape(shown_payload)
+  Margin.tick(nil)
+  local shown_tape = margin.publishedtape("bottom", 8)
+
+  -- B: the SAME tick with one lane unticked, through the strip's own filter.
+  local n_hidden = Margin.hidden_count(labels_seen, HIDDEN_SET, KEY_OF)
+  local hide_payload = build({ hide = Margin.hide_filter(HIDDEN_SET, KEY_OF),
+                               hide_empty = true }, n_hidden, HIDDEN_SET)
+  Margin.set_tape(hide_payload)
+  Margin.tick(nil)
+  local hide_tape = margin.publishedtape("bottom", 8)
+
+  -- Leave the unfiltered tape published, so the band shows the fuller picture
+  -- if anything looks at it. NOTHING IS DRAWN DURING A ROLLOUT (see the DRAWN
+  -- phase above), so this is bookkeeping rather than a display decision.
+  Margin.set_tape(shown_payload)
+  Margin.tick(nil)
+
+  local function count_kind(t, kind)
+    local n = 0
+    for _, c in ipairs((t and t.cells) or {}) do
+      if c.kind == kind then n = n + 1 end
+    end
+    return n
+  end
+  local shapes = {}
+  for _, c in ipairs((shown_tape and shown_tape.cells) or {}) do
+    shapes[c.shape] = (shapes[c.shape] or 0) + 1
+  end
+
+  samples[#samples + 1] = {
+    cells        = shown_tape and shown_tape.count or 0,
+    dropped      = shown_tape and shown_tape.dropped or 0,
+    shape_span   = shapes.span or 0,
+    shape_full   = shapes["full"] or 0,
+    shape_event  = shapes.event or 0,
+    kind_shown   = count_kind(shown_tape, HIDE_KIND),
+    kind_hidden  = count_kind(hide_tape, HIDE_KIND),
+    hidden_said  = hide_tape and hide_tape.hidden or 0,
+    n_hidden     = n_hidden,
+  }
+end)
+
+rec:start()
+local r = rec:rollout{ steps = APPROACH + HORIZON, inputs = plan }
+rec:stop()
+if unsub then unsub() end
+
+log(("# rollout: %s, %d tick(s) sampled"):format(tostring(r and r.ok), #samples))
+
+
+-- ------------------------------------------------------------ non-vacuity --
+
+local with_cells, with_both, with_events = 0, 0, 0
+for _, s in ipairs(samples) do
+  if s.cells > 0 then with_cells = with_cells + 1 end
+  if s.shape_span > 0 and s.shape_full > 0 then with_both = with_both + 1 end
+  if s.shape_event > 0 then with_events = with_events + 1 end
+end
+log(("# tape: %d tick(s) with cells, %d with a span AND a full, %d with an event")
+    :format(with_cells, with_both, with_events))
+Dev.check(run, with_cells >= 30,
+  ("non-vacuity: ticks with a published tape carrying cells (%d)"):format(with_cells))
+Dev.check(run, with_both >= 20,
+  ("non-vacuity: ticks carrying a `span` AND a `full` cell (%d)"):format(with_both))
+
+-- --------------------------------------------------------- the band's cost --
+
+local geom = nil
+for i = #drawn, 1, -1 do if drawn[i].geom then geom = drawn[i].geom; break end end
+Dev.check(run, geom ~= nil, "the shell published a layout to measure")
+if geom then
+  local band = geom.regions and geom.regions.bottom or nil
+  local av, gm = geom.avail, geom.game
+  log(("# band: bottom %s h=%.1f, tape reserves %.1f (chips %.1f)")
+      :format(tostring(band and band.shown), band and band.h or -1,
+              ML.tape_px(), (band and band.h or 0) - ML.tape_px()))
+  log(("# game: %.1fx%.1f in avail %.1fx%.1f"):format(gm.w, gm.h, av.w, av.h))
+
+  -- WHAT THE TAPE COST THE GAME, measured rather than asserted. The same
+  -- layout is recomputed through the pure module with the tape's height removed
+  -- from the bottom band; the difference in the game rect IS the cost.
+  local aspect = ML.GAME_W / ML.GAME_H
+  local function game_h_with(bottom_px)
+    local L = ML.compute{
+      avail_w = av.w, avail_h = av.h, aspect = aspect,
+      want = { left = geom.regions.left.w, right = geom.regions.right.w,
+               top = geom.regions.top.h, bottom = bottom_px },
+      allow_shrink = true,
+    }
+    return L.game.h, L.game.w
+  end
+  local h_with = game_h_with(band and band.h or 0)
+  local h_without = game_h_with(math.max((band and band.h or 0) - ML.tape_px(), 0))
+  local cost = h_without - h_with
+  log(("# cost: the tape's %.0fpx of band cost the game %.1fpx of height "
+       .. "(%.1f -> %.1f)"):format(ML.tape_px(), cost, h_without, h_with))
+  Dev.check(run, cost >= -0.5,
+    ("cost: removing the tape never SHRINKS the game (%.1fpx)"):format(cost))
+
+  -- No shown region may touch the game rect -- MEASURED BY HOW MUCH, not by
+  -- ML.overlaps.
+  --
+  -- `[MEASURED 2026-08-07]` ML.overlaps reported the RIGHT column overlapping
+  -- here, and it is an artefact rather than a defect. That predicate carries
+  -- ML.EPS = 1e-6, sized for the double-vs-double case its comment describes
+  -- (a shared edge reached by two routes, 5.7e-14 out). These numbers arrive
+  -- from the SHELL as 32-bit floats: `right.x` is `float(gx + gw)` while this
+  -- side recomputes `game.x + game.w` in double, and float spacing at ~718px is
+  -- about 6e-5 -- thirty times ML.EPS. So the predicate is right and its
+  -- tolerance is for a different comparison.
+  --
+  -- Measuring the depth instead keeps the check able to fail on anything that
+  -- matters: 0.5px is the same tolerance the mirror comparison uses, it is half
+  -- a pixel of a HUD, and a real overlap is whole columns.
+  local overlaps, worst, worst_key = 0, 0, nil
+  for _, key in ipairs({ "top", "bottom", "left", "right" }) do
+    local rg = geom.regions[key]
+    if rg and rg.shown then
+      local dx = math.min(rg.x + rg.w, gm.x + gm.w) - math.max(rg.x, gm.x)
+      local dy = math.min(rg.y + rg.h, gm.y + gm.h) - math.max(rg.y, gm.y)
+      local depth = (dx > 0 and dy > 0) and math.min(dx, dy) or 0
+      if depth > worst then worst, worst_key = depth, key end
+      if depth > 0.5 then
+        overlaps = overlaps + 1
+        log(("  %s overlaps the game rect by %.4fpx"):format(key, depth))
+      end
+    end
+  end
+  log(("# overlap: deepest shown-region intrusion into the game rect %.6fpx (%s)")
+      :format(worst, worst_key or "none"))
+  Dev.check(run, overlaps == 0,
+    ("overlap: shown regions intersecting the game rect by more than 0.5px (%d)")
+    :format(overlaps))
+end
+
+-- ------------------------------------------------------------- the mirror --
+
+local compared, bad, whole_px = 0, 0, 0
+local first_bad = nil
+for _, s in ipairs(drawn) do
+  local d, c = s.drawn, s.first_cell
+  if d and d.first and c then
+    compared = compared + 1
+    if d.centre_x == math.floor(d.centre_x) then whole_px = whole_px + 1 end
+    -- Predict the SAME rectangle from the pure module. The track is derived
+    -- from the region's width, not from what the renderer reported, so the two
+    -- sides are independent -- reusing d.track_x would compare the drawing
+    -- against itself.
+    local band = s.geom.regions.bottom
+    local tr = ML.tape_track(band.w)
+    local want_rect = ML.tape_cell_rect(c, tr, d.tape_y)
+    local got = { x1 = d.first.x1 - d.origin_x, y1 = d.first.y1 - d.origin_y,
+                  x2 = d.first.x2 - d.origin_x, y2 = d.first.y2 - d.origin_y }
+    for _, f in ipairs({ "x1", "y1", "x2", "y2" }) do
+      if math.abs(got[f] - want_rect[f]) > 0.5 then
+        bad = bad + 1
+        first_bad = first_bad or ("first.%s: drawn %.1f vs tape_cell_rect() %.1f "
+          .. "(from=%d to=%d row=%d shape=%s)")
+          :format(f, got[f], want_rect[f], c.from, c.to, c.row or 0, c.shape)
+      end
+    end
+  end
+end
+log(("# mirror: %d tick(s) compared, %d field(s) disagreeing"):format(compared, bad))
+if first_bad then log("  " .. first_bad) end
+Dev.check(run, compared >= 20,
+  ("non-vacuity: frames with both a drawn cell and its payload (%d)"):format(compared))
+Dev.check(run, bad == 0,
+  ("mirror: drawn cells disagreeing with tape_cell_rect() by >0.5px (%d)"):format(bad))
+Dev.check(run, compared > 0 and whole_px == compared,
+  ("mirror: the playhead sat on a whole pixel on every tick (%d/%d)")
+  :format(whole_px, compared))
+
+-- ------------------------------------------------------------- the filter --
+
+local had_kind, removed, said = 0, 0, 0
+for _, s in ipairs(samples) do
+  if s.kind_shown > 0 then
+    had_kind = had_kind + 1
+    if s.kind_hidden == 0 then removed = removed + 1 end
+    if s.hidden_said > 0 then said = said + 1 end
+  end
+end
+log(("# filter: '%s' was on the tape on %d tick(s); removed on %d; counted on %d")
+    :format(HIDE_KIND, had_kind, removed, said))
+Dev.check(run, had_kind >= 10,
+  ("non-vacuity: '%s' was actually present to be hidden (%d tick(s))")
+  :format(HIDE_KIND, had_kind))
+Dev.check(run, had_kind > 0 and removed == had_kind,
+  ("filter: every tick that had '%s' lost it when the lane was unticked (%d/%d)")
+  :format(HIDE_KIND, removed, had_kind))
+Dev.check(run, had_kind > 0 and said == had_kind,
+  ("filter: the tape SAID what it hid on every such tick (%d/%d) -- a silent "
+   .. "omission is the failure this whole check is for"):format(said, had_kind))
+
+-- The renderer's own cross-check on the publisher. Only meaningful when a lane
+-- is hidden in the shell, and it says which case it was rather than passing
+-- quietly either way.
+local unfiltered = 0
+for _, s in ipairs(drawn) do
+  if s.drawn then unfiltered = unfiltered + (s.drawn.unfiltered or 0) end
+end
+if shell_hidden_n > 0 then
+  local names = {}
+  for k in pairs(shell_hidden) do names[#names + 1] = k end
+  table.sort(names)
+  log(("# shell: %d lane(s) hidden in the Input Viewer (%s)")
+      :format(shell_hidden_n, table.concat(names, ", ")))
+  Dev.check(run, unfiltered == 0,
+    ("shell: cells of a hidden kind published anyway (%d) -- non-zero means the "
+     .. "checkbox is not reaching the strip"):format(unfiltered))
+else
+  log("# shell: no lane hidden in the Input Viewer, so the checkbox half is "
+      .. "photograph-only this run (see the header)")
+end
+
+Margin.set_tape(nil)
+Dev.finish(run)
