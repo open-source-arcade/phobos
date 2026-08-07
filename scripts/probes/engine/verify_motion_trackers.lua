@@ -34,10 +34,36 @@
   Harness.qcf_program / dp_program, which are the definitions the strength
   probes already land hits with -- not a hand-built table.
 
-  ONE FRAME IS ONE TICK HERE. Dev.begin pins game_speed 0, so there is no
-  frameskip and frameadvance is the tick clock. That is an assumption of this
-  probe and not a general fact -- at raised speed a frame is one to two ticks
-  and this cadence would undercount.
+  !! THREE DEFECTS, FOUND STATICALLY AFTER THIS PROBE'S ONLY COMPLETED RUN.
+  !! Its 2026-08-07 result (3 passed, 3 failed) IS NOT EVIDENCE ABOUT THE GAME
+  !! until all three are fixed. Design for the replacement:
+  !! docs/input-shape-measurement-plan.md. [MEASURED 2026-08-07, static]
+  !!
+  !! 1. WRONG SLOT SET. The loop below scans twelve slots (+0x300..+0x358) for
+  !!    every character. Demitri's attempt block has SEVEN -- 0x300, 0x308,
+  !!    0x310, 0x318, 0x320, 0x328, 0x330 (`tools/attempt_tables_from_rom.py
+  !!    --char DE`). The other five belong to other characters, so five of the
+  !!    twelve sampled bytes are not trackers at all here. Read the slot set
+  !!    from the ROM per char_id; memory-map.lua says so and this ignored it.
+  !! 2. WRONG RULE PER SLOT. Of Demitri's seven, 0x310 is Check360720Input and
+  !!    0x330 is CheckCommandEXInput. Only the other five are CheckArcInput.
+  !!    The {0,2,4,6} state assertion and the 14..19 assertion are the ARC
+  !!    engine's rules and were applied to all twelve. Check360720Input also
+  !!    enters the arm tail four bytes in (0x02A528) WITHOUT advancing the
+  !!    pattern index, per the annotation at 0x02A524.
+  !! 3. WRONG CLOCK. The paragraph that stood here said "ONE FRAME IS ONE TICK
+  !!    HERE -- Dev.begin pins game_speed 0, so there is no frameskip and
+  !!    frameadvance is the tick clock". THAT IS FALSE. game_speed 0 pins the
+  !!    EMULATOR's frameskip; VSAV's own skipped tick is a separate mechanism
+  !!    it does not touch, and MainGameLoop runs a second logic tick inside the
+  !!    same video frame on a skip (docs/game-loop.md, and recorder.lua's own
+  !!    header measured a 24-tick slide as 23 for exactly this reason). So on a
+  !!    doubled-tick frame the window is armed AND decremented before this
+  !!    per-frame poll ever reads it, and the recorded "armed value" is the
+  !!    roll minus one or two. That fits the two largest outliers: 13 x20 where
+  !!    the floor should be 14, and dash 11 x10 where the constant should be 12.
+  !!    Sample the tick stream (scripts/dev/recorder.lua), or better, hook the
+  !!    WRITE (0x02A532 / 0x02A548 / 0x02A552) and read the slot from a4.
 
     lemalta test --alongside \
       --lua scripts/probes/engine/verify_motion_trackers.lua \

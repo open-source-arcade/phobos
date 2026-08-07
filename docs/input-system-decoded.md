@@ -539,13 +539,64 @@ Costs and cautions, in order of how likely they are to bite:
 been observed running.** The addresses are `[ROM]`; that they are readable and
 meaningful mid-match is not established.
 
-The probe that would establish it is written and shipped —
-`scripts/probes/engine/verify_motion_trackers.lua` — and it has **not passed.**
-Two runs on 2026-08-07 both stalled after `# loading savestate` and timed out,
-the signature CLAUDE.md records for a second instance holding the rig; another
-session's instance (started before both runs) was live on `:1` throughout and
-was deliberately left alone. So the timeouts say nothing about the probe. Run
-it on a clear rig:
+### The probe ran. It returned 3/6, and the instrument is the suspect
+
+`scripts/probes/engine/verify_motion_trackers.lua`, clear rig, Demitri, one run
+`[MEASURED 2026-08-07]`:
+
+```
+armed on the 0x300 slots : 1 x1, 2 x1, 3 x1, 12 x2, 13 x20, 14 x29, 15 x14,
+                           16 x7, 17 x13, 18 x6, 19 x1, 240 x1, 241 x6
+armed on the dash slots  : 11 x10, 12 x19
+state bytes observed     : 0 x7414, 1 x66, 2 x975, 4 x225, 51 x62, 240 x15, 241 x63
+
+FAIL every state byte is 0/2/4/6           (offender: 51)
+FAIL every armed special window is 14..19  (offender: 241)
+FAIL every armed dash window is exactly 12 (offender: 11)
+```
+
+**Do not read this as a refutation of sections 1 and 6.** Three defects in the
+probe were found statically afterwards, each sufficient on its own to produce
+outliers, and none of them a fact about the game. `[MEASURED 2026-08-07, static]`
+
+1. **It scans twelve slots (`+0x300`..`+0x358`) for every character. Demitri has
+   seven.** `0x338`/`0x340`/`0x348`/`0x350`/`0x358` belong to other characters
+   (`python3 tools/attempt_tables_from_rom.py --char DE`), so five of the twelve
+   sampled bytes are not Demitri's trackers at all. This section's own caution —
+   *"The slots are per character … do not hardcode 0x300"* — is the one the
+   probe ignored.
+2. **It scores all slots against the arc engine's rule.** Of Demitri's seven,
+   `0x310` is `Check360720Input` and `0x330` is `CheckCommandEXInput`. This
+   section already says *"A slot's meaning at +2 and +4 differs by engine"*, and
+   the annotation at `0x02A524` adds that `Check360720Input` enters the arm tail
+   four bytes in, at `0x02A528`, **without advancing the pattern index**. There
+   is no reason its state byte stops at 6.
+3. **Its stated clock assumption is false.** The header says *"ONE FRAME IS ONE
+   TICK HERE… `game_speed` 0, so there is no frameskip"*. That is the emulator's
+   frameskip; the game's own skipped tick is separate and `game_speed` does not
+   touch it (`docs/game-loop.md` §427–436 `[ROM]`; `scripts/dev/recorder.lua`'s
+   header `[MEASURED]`). On a doubled-tick frame the window is armed **and
+   decremented** before a per-frame poll sees it. That fits the two largest
+   outliers exactly: `13 x20` where the floor should be 14, and dash `11 x10`
+   where the constant should be 12.
+
+So the standing of this document is unchanged, not worsened: sections 1 and 6
+remain a **ROM decode awaiting confirmation**, and the 14–19 figure still must
+not be published as measured. What has changed is that the confirmation needs a
+different instrument.
+
+The design for that instrument is **`docs/input-shape-measurement-plan.md`**:
+hook the window **write** (`0x02A532` / `0x02A548` for the RNG draw,
+`0x02A552` for the dash's literal 12 — bytes confirmed with
+`python3 tools/m68k_english.py --max-insns 10 0x02A524`) and read the slot from
+`a4` and the RNG index from `d0`, instead of polling bytes on a clock that
+cannot see the arm. It also proposes the boundary sweeps that measure the window
+from **outside**, and a ROM reader — named and specced in §2 of that plan, and
+not written yet — that emits the per-character slot→engine map so no consumer
+hardcodes a stride again.
+
+The probe as written can still be re-run, but its histogram is not evidence
+until points 1–3 are fixed:
 
 ```bash
 lemalta status          # must list no instance of this checkout first
@@ -554,11 +605,6 @@ lemalta test --alongside \
   --log verify_motion_trackers.log --marker MOTION_TRACKERS_DONE \
   --timeout 300
 ```
-
-It scores six checks; the two that would actually move this document are
-"every armed special window is in 14..19" and "every armed dash window is
-exactly 12". Until it passes, treat sections 1 and 6 as a ROM decode awaiting
-confirmation, and do not publish the 14–19 figure as measured.
 
 ---
 
