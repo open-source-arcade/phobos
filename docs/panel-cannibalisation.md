@@ -170,7 +170,37 @@ takes an anchor savestate, which must happen *between* frames, so the macro's
 row 0 lands some frames after the caller asked. **Measured at 4 frames on one
 run and 2 on another.** Anything correlating a macro row with a state recording
 must latch the base on the recording edge (`nowRec && !s_wasRecording`), never
-assume a fixed offset. Macro row `r` is ring index `base + r`.
+assume a fixed offset.
+
+**CORRECTION 2026-08-07 — "macro row `r` is ring index `base + r`" is wrong, and
+it was wrong in the panel too.** That sentence stood here and in the panel's own
+comment, and it is only true while the recording ring stores one sample per
+emulated frame. It stopped being true on 2026-08-02, five days before the panel
+was deleted: `fbneo-rr 5b72e0994` put the recorder on the game's own tick clock
+(`VsavTimelineNoteTick`, `vsav_timeline_record.h:73-85`, deduping on `0xFF8081`),
+so **above `game_speed` 0 the ring gains one to two samples per frame while the
+macro gains exactly one row.** `s_takeRingBase` was written 2026-07-31
+(`4c69f83be`), before that change, and nobody revisited it — the drift is
+invisible at `game_speed` 0, which is the regime every harness pins, so the
+claim tested clean everywhere it was tested. `[ROM/source, read 2026-08-07]`
+
+The two counters are also **not the same clock**, which no fixed offset can
+absorb either. `RewindCapture` and `VsavTimelineRecordUpdate` are both stamped
+`SpecConfirmedFrame()` (`src/burner/win32/run.cpp:253,266` and `:312,325`);
+`MacroUpdate` is stamped `nCurrentFrame` (`run.cpp:407`). `SpecConfirmedFrame`
+stands still through run-ahead speculation and rollback re-advances and
+`nCurrentFrame` does not, so they diverge under exactly the conditions a
+re-record feature creates.
+
+**The correlation that does hold:** join on the FRAME NUMBER, not on an index.
+Latch `emu.frame_confirmed()` at the recording edge as `base_cframe`; macro row
+`r` is then every ring sample whose `frame == base_cframe + r` — one sample at
+`game_speed` 0, one or two above it, and that plurality is the truth of the
+matter rather than an inconvenience. `vsav.recordget(i).frame` exposes it. The
+join is then also robust to the ring wrapping, which an index-space base is not.
+The divergence is detectable and should be asserted rather than assumed:
+`macro.frame() - macro.base_frame()` against
+`emu.frame_confirmed() - base_cframe`. `[OPEN]` not yet measured live.
 
 ### 4.3 A published model must be matched to the sample, not merely be fresh
 
@@ -279,6 +309,26 @@ wiki's "56 has no writer" note describes, not a table entry.
   gone is carrying a run **across sessions** as a file. Left in place rather
   than deleted, because it is a store API rather than an errant option, and
   because a Lua binding is the obvious next home for it.
+
+  **RESOLVED 2026-08-07 — bound, not deleted.** `vsav.recordsave()`,
+  `vsav.recordload()`, `vsav.loadedcount()` and `vsav.loadedget(i)` in
+  `fbneo-rr/src/burner/lua/lua_vsav.cpp`, beside the four that already reach the
+  live ring. `loadedget` returns the identical table shape `recordget` does, so
+  one reducer walks either buffer. Lua API docs regenerated: **375 bindings**, up
+  4. The check is
+  `scripts/probes/engine/verify_record_store_roundtrip.lua` — **not yet run**,
+  and its header carries the command.
+
+  **The trap the binding exposes, and it is silent.** `LastRunPath()` is the
+  RELATIVE path `logs/vsav-timeline-lastrun.bin`
+  (`vsav_timeline_record.cpp:126`), resolved against the process working
+  directory — which during a Lua callback is the running SCRIPT's directory,
+  because FBNeo `chdir()`s there (`src/burner/lua/lua_callback.cpp:113`). So the
+  file lands beside whichever script called it, `logs/` must already exist or
+  `fopen` fails, and `logs/` is gitignored so it never survives a clone.
+  `vsav.recordsave()` returns a bare `false` for that and for an empty ring
+  alike; check `vsav.recordcount()` first to tell them apart. `[ROM/source, read
+  2026-08-07]`
 - **The per-launch ROM-anchor check** that VSAV Flow ran on every start.
   `scripts/probes/engine/verify_rom_tables_live.lua` asserts the same three
   anchors and the same addressing rule, but it is a live probe someone must

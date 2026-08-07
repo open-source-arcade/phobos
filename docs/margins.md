@@ -981,6 +981,80 @@ Two more that are open for the same reason:
   `game_speed` 8 or 14/15 asserting `near > 0` in `Scrub.coverage`, which no
   probe does today.
 
+## Which store the playhead addresses — and why "scrub a recording" is two questions
+
+Asked 2026-08-07, when the retired VSAV Timeline panel's **Puppet** feature was
+wanted back: *"we need to be able to start a recording, and scrub using
+recordings."* The obvious reading is that the playhead should be able to address
+a recording instead of the rewind ring, and that reading sets up an arbitration
+question — two stores, one playhead, who wins. **It does not arise, because the
+two stores cannot answer the same question.** Sources read 2026-08-07.
+
+| | rewind ring | timeline recording |
+|---|---|---|
+| reached by | `rewind.*` (22 bindings) | `vsav.record*` / `vsav.loaded*` |
+| holds | the whole machine, ~349 KB a snapshot | 25 bytes a side of observed state |
+| granularity | one per emulated **frame** — `RewindCapture(SpecConfirmedFrame())`, `run.cpp:266`/`:325`, at the top of `RunFrame` before `SpecStep` | one per game **tick** — `VsavTimelineNoteTick` off the exec hook, deduped on `0xFF8081` (`vsav_timeline_record.cpp:552`) |
+| depth | ~900 frames ≈ **15 s** (`RewindConfigureSeconds(15.0, 384 MB)`) | 18,000 samples ≈ **5 min**, ~660 KB (`VSAV_TIMELINE_CAPACITY`) |
+| lifetime | RAM, FIFO, dies with the process | RAM, plus a file: `vsav.recordsave()` / `vsav.recordload()` |
+| can it move the machine | **yes** — `rewind.seek` | **no.** There is no state in it |
+
+The last row settles it. **The playhead's job is to move the machine, and a
+recording has nothing to move it with** — it is a readout, not a state store. So
+the playhead keeps addressing the rewind ring, and it is the only thing that ever
+could. `Scrub.classify`'s `landable`/`near`/`gone` are statements about the
+rewind ring and stay that way.
+
+**What the recording is for is the other question, and it is a better fit for the
+tape than the ring is.** The tape is tick-granular; so is the recording, exactly
+one sample per tape cell. The rewind ring is frame-granular, which is the entire
+reason `Scrub` needs a `near` state at all. And the recording is 20× deeper.
+
+So the two stores answer a cell's two different questions, and neither ever
+overrules the other:
+
+- **"what was true here"** → the recording. Answerable for ~5 minutes.
+- **"can the machine go here"** → the rewind ring. Answerable for ~15 seconds.
+
+Today a cell older than the ring is `gone` and carries nothing. With the
+recording joined in, a `gone` cell still has **content** — you can read it, you
+just cannot land on it. That is strictly additive, needs no arbiter, and is the
+honest shape of the thing: *readable* and *landable* are different properties of
+a cell and the tape should say both.
+
+### Where an arbiter WOULD be needed, and why this stops short of it
+
+Puppet had two halves and only one of them is arbitration-free.
+
+- **Recording** an interaction only reads. Arming the macro (`macro.record_frames(n)`)
+  and resetting the state ring is two writes to two stores and nothing contends.
+- **Replaying** it drives the pad. That is `input arbitration` — a thread in
+  `fbneo-rr/TODO.md` deliberately **not started**, deferring to
+  `.planning/ROADMAP.md`'s eight evidence-first phases, because running two plans
+  produces two arbiters. It is not hypothetical here: `scripts/hooks/register-before.lua:132`
+  already makes MacroLua playback mutually exclusive with **every** dummy trainer
+  by `if`/`else`, and a C++ macro replay is a third writer that hook knows
+  nothing about.
+
+**So: build the record half, stop before the replay half.** A recording you can
+start from the band and read back on the tape is deliverable without touching
+who writes the pad.
+
+### The correlation that makes the bridge work — join on frames, not indices
+
+Puppet's point was one action arming *both* recorders over the same window, and
+the hard part is lining the two up afterwards. `docs/panel-cannibalisation.md`
+§4.2 is the authority and it was **corrected on 2026-08-07**: the rule "macro row
+`r` is ring index `base + r`" is wrong above `game_speed` 0, because the state
+ring went tick-clocked on 2026-08-02 (`fbneo-rr 5b72e0994`) while a macro row is
+still one per frame. It is also wrong across a rollback, because the macro is
+stamped `nCurrentFrame` (`run.cpp:407`) and both rings are stamped
+`SpecConfirmedFrame()` — two counters that diverge under speculation.
+
+Latch `emu.frame_confirmed()` at the recording edge and join on
+`sample.frame == base_cframe + r`. One sample at `game_speed` 0, one or two above
+it. `[OPEN]` unmeasured live.
+
 ## The old Lua input overlay is gone
 
 The old `ui/inputHistory.lua` was deleted on 2026-08-06 (see `git log`). It did
@@ -1141,7 +1215,24 @@ distinguish "overlaps" from "overlaps by 0.4px".
 - **`[OPEN]` the compact group has never been photographed.** The button-field
   fill, the new gutters and the 152px width are verified by arithmetic against
   the drawing, not by eye.
-- **`[OPEN]` the `fbneo-rr` checkout's generated Lua API reference needs
-  regenerating** for the `margin.*` entries — now including `rows` and
-  `viewer_mode` on `margin.layout()`. It is built from the `@luadoc` comments,
-  which are written; the generator was not run.
+- **CLOSED 2026-08-07 — and the item was already stale when it was written.**
+  Re-running `fbneo-rr`'s own `gen-lua-api-docs.py` produced **no `margin.*`
+  diff at all**: `margin.layout`, including `rows` and `viewer_mode`, was already
+  in the committed reference, so somebody had run it and the bullet was never
+  updated. The run was not wasted — it picked up four `vsav.*` bindings added the
+  same day — but the lesson is the one this file keeps paying for: *an
+  unretracted `[OPEN]` is read and acted on.* 29 namespaces, **375 bindings**.
+  One real leftover: the generator warns that `margin` is not in its
+  `namespace_order` list and appends it at the end, so the namespace sorts last
+  in the reference. Cosmetic, and it belongs in that generator rather than here.
+- **`[OPEN]` the durable half of the recording store is bound but unrun.**
+  `vsav.recordsave()` / `vsav.recordload()` / `vsav.loadedcount()` /
+  `vsav.loadedget(i)`, `fbneo-rr/src/burner/lua/lua_vsav.cpp`; the check is
+  `scripts/probes/engine/verify_record_store_roundtrip.lua` and its header
+  carries the command. Note the prerequisite in it: the save path is **relative**
+  and needs a `logs/` directory beside the calling script or it returns a bare
+  `false`.
+- **`[OPEN]` nothing joins a macro take to a state recording yet.** The rule is
+  in "Which store the playhead addresses" above and in
+  `docs/panel-cannibalisation.md` §4.2, corrected. No code implements it and no
+  probe measures the join.
