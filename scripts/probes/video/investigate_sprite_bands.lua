@@ -30,10 +30,11 @@
 
   Log lands beside this script.
 
-  PASS is SUMMARY: 4 passed, 0 failed, which means only that the SWEEP WAS
+  PASS is SUMMARY: 6 passed, 0 failed, which means only that the SWEEP WAS
   VALID -- eight bands were each actually cleared, the frames were comparable,
-  and the mask was restored. THE ANSWER is the per-band table in the log and the
-  BANDS: line that names which bands moved the HUD.
+  the mask was restored, the confirmation was decisive, and the table did not
+  over-claim. THE ANSWER is the per-band table in the log and the BANDS: line
+  that names which bands moved the HUD.
 
   This is an `investigate_` probe: it answers a question rather than asserting a
   known result. What it finds becomes a constant in the HUD toggle, and THAT
@@ -44,9 +45,9 @@
   resolution change; or a mask left un-restored, which would leave the operator
   with sprites missing.
 
-  MEASURED 2026-08-06: ALL VSAV OBJECTS APPEAR TO BE IN PRIORITY BAND 7, so
-  nSpriteEnable cannot separate the HUD from the fighters and a HUD-ONLY TOGGLE
-  IS NOT POSSIBLE this way.
+  MEASURED 2026-08-06, REPRODUCED 2026-08-07: ALL VSAV OBJECTS APPEAR TO BE IN
+  PRIORITY BAND 7, so nSpriteEnable cannot separate the HUD from the fighters
+  and a HUD-ONLY TOGGLE IS NOT POSSIBLE this way.
 
   The decisive line is the confirmation, not the per-band table:
 
@@ -57,6 +58,23 @@
   Clearing band 7 alone produces a frame IDENTICAL to clearing every sprite.
   Bands 0-6 move nothing above the drift floor because nothing uses them; band 7
   looks like "the HUD band" only because it is the entire sprite plane.
+
+  THE VERDICT LINE USED TO CONTRADICT THE CONFIRMATION TWO LINES ABOVE IT, and
+  that is fixed here rather than left as a caveat in prose. Measured 2026-08-07,
+  the run that produced the table above ALSO printed:
+
+    VERDICT: a HUD-ONLY toggle IS possible -- band(s) 7 carry the HUD and not
+    the fighters. sprite_mask 0x7F hides the HUD alone.
+
+  which is false, and it is the line a reader copies. The cause is a threshold,
+  not the data: a band must beat 3x the animation drift floor to "count", the
+  fighter drift floor measured 21.2% so the bar was 63.7%, and band 7's real
+  fighter reading was 32.7% -- ABOVE THE NOISE AND BELOW THE BAR. The classifier
+  read that as "the fighters did not move", which is not what a reading between
+  the two means. A reading in that gap is INCONCLUSIVE, and it is now labelled
+  and excluded from the HUD-only set, so the verdict falls through to the same
+  answer the confirmation gives. A new check asserts the two cannot disagree
+  again, and it FAILS on the pre-fix classifier.
 
   TWO THINGS THIS RUN TAUGHT ABOUT MEASURING IT, both of which invalidated an
   earlier answer:
@@ -174,6 +192,11 @@ log("# band  sprite_mask   HUD%    FIGHTER%   reads as")
 
 local cleared, sized_ok = 0, 0
 local hud_bands, fig_bands = {}, {}
+-- Bands whose FIGHTER reading landed in the gap between the drift floor and
+-- the 3x threshold. That is "above the noise, below proof", and reading it as
+-- "the fighters did not move" is what made this probe print a false verdict on
+-- 2026-08-07. Such a band cannot be called HUD-only by the table alone.
+local fig_unclear = {}
 
 for bit = 0, 7 do
   local want = 0xFF - (2 ^ bit)
@@ -200,10 +223,14 @@ for bit = 0, 7 do
     -- than three times the measured animation drift.
     if hud > THRESH_HUD then hud_bands[#hud_bands + 1] = bit end
     if fig > THRESH_FIG then fig_bands[#fig_bands + 1] = bit end
+    local fig_gap = (fig > drift_fig) and (fig <= THRESH_FIG)
+    if fig_gap then fig_unclear[#fig_unclear + 1] = bit end
     local reads = "-"
     if hud > THRESH_HUD and fig > THRESH_FIG then reads = "BOTH"
+    elseif hud > THRESH_HUD and fig_gap then reads = "HUD + fighters UNCLEAR"
     elseif hud > THRESH_HUD then reads = "HUD ONLY"
-    elseif fig > THRESH_FIG then reads = "fighters only" end
+    elseif fig > THRESH_FIG then reads = "fighters only"
+    elseif fig_gap then reads = "fighters UNCLEAR" end
     log(("#   %d    0x%02X        %5.1f   %5.1f      %s")
         :format(bit, want, hud, fig, reads))
   else
@@ -255,11 +282,29 @@ log(("BANDS: HUD moves on band(s) %s | fighters move on band(s) %s")
     :format(list(hud_bands), list(fig_bands)))
 
 -- The finding this probe exists to produce, stated so it cannot be misread.
+--
+-- THREE WAYS A BAND FAILS TO BE HUD-ONLY, and only the first was checked
+-- before 2026-08-07:
+--   1. its fighter reading beat the threshold  -> the fighters moved
+--   2. its fighter reading landed in the GAP   -> we do not know
+--   3. the direct 0x7F-vs-0x00 confirmation says the fighters did not
+--      survive it -> the band took them, whatever the table read
+-- 2 and 3 are why the verdict used to contradict the confirmation printed two
+-- lines above it. A verdict that outranks a direct measurement is worse than
+-- no verdict.
 local hud_only = {}
 for _, b in ipairs(hud_bands) do
-  local shared = false
-  for _, f in ipairs(fig_bands) do if f == b then shared = true end end
-  if not shared then hud_only[#hud_only + 1] = b end
+  local disqualified = false
+  for _, f in ipairs(fig_bands) do if f == b then disqualified = true end end
+  for _, u in ipairs(fig_unclear) do if u == b then disqualified = true end end
+  -- The confirmation is run for band 7 only, so it can only speak about 7.
+  if b == 7 and not fighters_survive then disqualified = true end
+  if not disqualified then hud_only[#hud_only + 1] = b end
+end
+if #fig_unclear > 0 then
+  log(("# NOTE band(s) %s read between the fighter drift floor (%.1f%%) and the "
+       .. "%.1f%% bar -- above the noise, below proof. Not counted either way.")
+      :format(list(fig_unclear), drift_fig, THRESH_FIG))
 end
 if #hud_only > 0 then
   local m = 0xFF
@@ -272,6 +317,32 @@ else
       .. "HUD-only toggle is NOT expressible as a sprite_mask value. The HUD "
       .. "would have to be hidden some other way, or not at all.")
 end
+
+-- THE CONFIRMATION MUST BE DECISIVE, or the verdict rests on noise. surv_fig
+-- and surv_hud have to be clearly on one side of the drift floor: a 0.0% says
+-- "identical" and a reading well above the floor says "different", but a
+-- reading sitting ON the floor says nothing at all, and that is the state in
+-- which this probe would silently invent an answer.
+local confirm_decisive =
+  (surv_fig < drift_fig * 0.5 or surv_fig > drift_fig * 2.0) and
+  (surv_hud < drift_hud * 0.5 or surv_hud > drift_hud * 2.0)
+Dev.check(run, confirm_decisive,
+  ("the 0x7F-vs-0x00 confirmation is decisive, not noise-limited "
+   .. "(fighters %.1f%% and HUD %.1f%% against drift floors %.1f%% / %.1f%%)")
+  :format(surv_fig, surv_hud, drift_fig, drift_hud))
+
+-- THE TABLE MAY NOT OVER-CLAIM AGAINST THE DIRECT MEASUREMENT. This is the
+-- check that would have caught the false VERDICT of 2026-08-07: the table read
+-- band 7 as "HUD ONLY" while the confirmation showed the fighters did not
+-- survive it. Run against the pre-fix classifier it FAILS -- band 7 is in
+-- hud_only, fighters_survive is false.
+local overclaims = false
+for _, b in ipairs(hud_only) do
+  if b == 7 and not fighters_survive then overclaims = true end
+end
+Dev.check(run, not overclaims,
+  "the per-band table does not report a band as HUD-only that the direct "
+  .. "confirmation says took the fighters with it")
 
 Dev.check(run, cleared == 8,
   ("all eight bands were actually cleared (%d of 8) -- a band that did not "

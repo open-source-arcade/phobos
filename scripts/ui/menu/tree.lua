@@ -11,6 +11,7 @@ local Render = require 'scripts.ui.menu.render'
 local charSelect = require 'scripts.state.char-select'
 local gameMemory = require 'scripts.utilities.game_memory'
 local MoveConditions = require 'scripts.state.move-conditions'
+local VideoLayers = require 'scripts.trainers.vsav-video-layers'
 local MoveEligibility = require 'scripts.state.move-eligibility'
 local InputChecks = require 'scripts.state.input-checks'
 
@@ -400,23 +401,30 @@ return {
         Widgets.list_menu_item(S.menu.labels.TEST_Y_FLIP, training_settings, "test_y_flip", S.menu.choices.TEST_ON_OFF, 1, S.menu.descriptions.TEST_Y_FLIP_DESC),
       }
     },
-    -- Layer hiding, asserted by scripts/trainers/vsav-video-layers.lua. Both
-    -- lists start at "Game Default", which writes nothing, and Game Default
+    -- Layer hiding, asserted by scripts/trainers/vsav-video-layers.lua. Every
+    -- list starts at "Game Default", which writes nothing, and Game Default
     -- also PUTS BACK exactly what was there rather than an assumed 0xFF.
     --
-    -- These reach the EMULATOR's nBurnLayer, not the game's layer-control
-    -- shadow, so nothing here is emulated memory: it cannot travel inside a
-    -- savestate or reach a rollout. That module's header has the whole
-    -- argument for the choice, and for why the second entry is named for the
-    -- fighters as well as the HUD -- nSpriteEnable cannot separate them in
-    -- this game, and the label may not promise what the hardware will not do.
-    {
-      name = S.menu.categories.VIDEO,
-      entries = {
-        Widgets.list_menu_item(S.menu.labels.VIDEO_HIDE_BACKGROUND, training_settings, "video_hide_background", S.menu.choices.VIDEO_HIDE, 1, S.menu.descriptions.VIDEO_HIDE_BACKGROUND_DESC),
-        Widgets.list_menu_item(S.menu.labels.VIDEO_HIDE_SPRITES, training_settings, "video_hide_sprites", S.menu.choices.VIDEO_HIDE, 1, S.menu.descriptions.VIDEO_HIDE_SPRITES_DESC),
-      }
-    },
+    -- These reach the EMULATOR's nBurnLayer and nSpriteEnable, not the game's
+    -- layer-control shadow, so nothing here is emulated memory: it cannot
+    -- travel inside a savestate or reach a rollout. That module's header has
+    -- the whole argument for the choice, for why the second entry is named
+    -- for the fighters as well as the HUD, and for why seven of the eight
+    -- sprite-band rows say "(empty)".
+    --
+    -- BUILT FROM VideoLayers.MENU_ITEMS RATHER THAN LISTED HERE, which is the
+    -- same reason the module owns the list at all: thirteen rows restated in
+    -- two places is thirteen chances for a row to point at a bit it is not
+    -- named for. The module already had to know the option key, the register
+    -- and the bits; the label and the description now travel with them.
+    --
+    -- LABELS COME FROM THE CATALOG WHEN IT HAS THEM AND FROM THE MODULE WHEN
+    -- IT DOES NOT. Only VIDEO_HIDE_BACKGROUND and VIDEO_HIDE_SPRITES are in
+    -- scripts/i18n today; the eleven new rows carry English fallbacks in the
+    -- module and pick the catalog up automatically once its keys land. A nil
+    -- label is not cosmetic here -- the list widget concatenates it, so it
+    -- would take the whole menu down on the frame this category is opened.
+    Tree.video_category(),
     -- THE MARGINS AROUND THE GAME. Resolved by scripts/ui/margin-layout.lua
     -- and published to the shell once per logic tick by scripts/ui/margin.lua.
     --
@@ -490,6 +498,48 @@ end
 function Tree.refresh_move_lists()
   p1_reversal_names, p1_reversal_descs,
   p2_reversal_names, p2_reversal_descs = refresh_reversal_lists()
+end
+
+--[[ The "Video" category, built from VideoLayers.MENU_ITEMS.
+
+  Thirteen list rows -- four nBurnLayer bits and eight nSpriteEnable bands,
+  each independently switchable, plus the one grouped row ("Hide Background")
+  that covers three of the layer bits at once -- and then the button that puts
+  all thirteen back.
+
+  ORDER IS THE MODULE'S, and it is load-bearing rather than cosmetic:
+  render.lua sends the 12th VISIBLE entry onward into a second column, so the
+  order decides which rows have to fit the narrower budget. The spec sizes
+  every row this builds against Render.LAYOUT and fails on one that would
+  overlap. None of these rows has an `is_disabled`, so "12th visible" is
+  simply "12th", and the column each row lands in is decidable offline.
+
+  "SHOW EVERYTHING" WRITES THE SETTINGS, NOT THE MACHINE. It resets the
+  options; the next per-frame tick does the restore through exactly the path
+  Game Default uses. A second restore route here would be a second thing that
+  could disagree with the first, and this one is the way out of a black screen
+  -- it has to be the boring one.
+
+  It does not save the file itself: navigation.lua calls
+  `util.save_training_data()` immediately after any `validate()`, so a save
+  here would write training_settings.json twice in the same frame.
+]]
+function Tree.video_category()
+  local entries = {}
+  for i = 1, #VideoLayers.MENU_ITEMS do
+    local item = VideoLayers.MENU_ITEMS[i]
+    entries[#entries + 1] = Widgets.list_menu_item(
+      VideoLayers.menu_label(S, item),
+      training_settings, item.option,
+      S.menu.choices.VIDEO_HIDE, VideoLayers.CHOICE_DEFAULT,
+      VideoLayers.menu_description(S, item))
+  end
+  local reset = Widgets.button_menu_item(VideoLayers.reset_label(S), function()
+    VideoLayers.reset_options(training_settings)
+  end)
+  reset.description = function() return VideoLayers.reset_description(S) end
+  entries[#entries + 1] = reset
+  return { name = S.menu.categories.VIDEO, entries = entries }
 end
 
 function Tree.build()

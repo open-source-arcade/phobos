@@ -19,7 +19,9 @@ converts the load-bearing claims, and it has not been run either.
 | the stage background | **yes** | clear bits 2+3 of the layer-control shadow at `0xFF8032` (and `0xFF8156`). `scripts/state/video/layers.lua` |
 | the 8x8 tile layer | **yes** | clear bit 1 of the same word |
 | **sprites** (fighters AND the HUD, together) | **not from the game**, but YES from the emulator | there is no enable bit in the register file. `emu.setlayers{sprites = false}` binds `nBurnLayer` bit 0 (landed 2026-08-06) |
-| **the HUD on its own** | **NO.** Measured, not assumed | `[MEASURED 2026-08-06]` the HUD is sprites, and `nSpriteEnable`'s per-priority-band bits cannot cut the plane any finer in this game — every VSAV object sits in one band. See §8.1 |
+| **the HUD on its own** | **NO.** Measured, not assumed | `[MEASURED 2026-08-06, reproduced 2026-08-07]` the HUD is sprites, and `nSpriteEnable`'s per-priority-band bits cannot cut the plane any finer in this game — every VSAV object sits in one band. See §8.1 |
+| **one sprite priority band** | **yes, and 7 of the 8 do nothing** | all 8 `nSpriteEnable` bits are individually togglable from the Video menu; `[MEASURED 2026-08-07]` only band 7 has anything in it, and the menu labels the rest `(empty)` rather than offering a silent no-op. See §8.1 |
+| **one scroll layer at a time** | **yes** | `nBurnLayer` bits 1–3, one row each in the Video menu — or the game-side shadow via `scripts/state/video/layers.lua` if you want it inside a savestate |
 | an individual HUD element | **not safely** | the candidates are object slots reused across phases and unmeasured — see §5 |
 
 The one-line reason the background toggle is safe: **the game does not write
@@ -345,23 +347,79 @@ SCROLL3 X. The gloss is confident and wrong; the byte column is not.
 | `scripts/probes/video/verify_video_shadow_live.lua` | the live check. **Not run** |
 | `scripts/probes/video/verify_hud_is_sprites.lua` | the HUD is sprites. **Run** |
 | `scripts/probes/video/investigate_sprite_bands.lua` | the band sweep. **Run** — §8.1 |
+| `scripts/probes/video/verify_video_menu_layers.lua` | the Video menu's 13 rows against the real registers. **Run** — 33/33 twice |
 | `docs/dasm/video-commit.asm` | 66 byte-verified lines |
 
 ### The Video menu
 
-Open the training menu (Coin/Select) and go to **Video**. Two entries, both
-starting on **Game Default**, which asserts nothing at all:
+Open the training menu (Coin/Select) and go to **Video**. Fourteen rows, and
+every list starts on **Game Default**, which asserts nothing at all. Both
+masks the emulator filters drawing with are exposed bit by bit:
 
-| entry | what it clears | note |
-|---|---|---|
-| **Hide Background** | `nBurnLayer` bits 1–3 (all three scroll layers) | the fighters and the life bars stay — those are sprites |
-| **Hide Fighters + HUD** | `nBurnLayer` bit 0 | named for what it does; there is no HUD-only option (§8.1) |
+| entry | register | what it clears | note |
+|---|---|---|---|
+| **Hide Background** | `nBurnLayer` | bits 1–3 (all three scroll layers) | the fighters and the life bars stay — those are sprites |
+| **Hide Fighters + HUD** | `nBurnLayer` | bit 0 | this **is** the individual bit-0 row; named for what it does, and there is no HUD-only option (§8.1) |
+| **Scroll 1 / 2 / 3** | `nBurnLayer` | bit 1 / 2 / 3 | one layer at a time |
+| **Band 0 … 6 (empty)** | `nSpriteEnable` | bit 0 … 6 | `[MEASURED 2026-08-07]` **nothing draws in these.** The switch reaches the renderer; the picture does not change |
+| **Band 7 (all objects)** | `nSpriteEnable` | bit 7 | every VSAV object is here, so this is the same picture as *Hide Fighters + HUD* |
+| **Show Everything** | — | — | button: puts all thirteen rows back to Game Default in one press |
+
+Only three of the four `nBurnLayer` bits get a new row, because bit 0 already
+had one — a second row for it would be the same switch under a second name.
+*Hide Background* is the only grouped entry; it covers the same three bits as
+the three *Scroll* rows, and the two **compose by union**: a layer is hidden
+if any row asks for it, and comes back when the last row asking goes back to
+Game Default. Nothing is order-dependent (`plan()` computes the union before
+it restores anything — it was single-pass and order-dependent until
+2026-08-07, when a second claimant for a bit first existed).
+
+**Seven of the eight band rows are dead switches, and the menu says so in the
+label rather than offering them silently.** A toggle that appears to work and
+changes nothing is worse than an absent one. The `(empty)` / `(all objects)`
+suffix is generated from `VideoLayers.SPRITE_BAND_IN_USE`, which is the
+measurement, so a re-measurement that moves a band moves the label with it —
+that is asserted by a spec that perturbs the table and requires the labels to
+follow.
 
 "Game Default" puts back **exactly** what was there, from the previous-value
 return, and only the bits the toggle actually cleared — so it composes with
 the Win32 layer dialog instead of clobbering it. The exit hook does the same
 on script reload or quit, which matters because `nBurnLayer` does not restore
 itself when the Lua goes away.
+
+**You cannot be stranded in a hidden picture.** With all thirteen rows Hidden
+the emulated hardware draws nothing (`nBurnLayer 0xF0`, `nSpriteEnable 0x00`,
+`[MEASURED 2026-08-07]`), and the training menu is **still on screen** — it is
+drawn by the Lua GUI layer (`gui.text`), which runs downstream of both masks
+and reads neither. *Show Everything* is one press back. Note the asymmetry the
+band rows introduce: `[SOURCE]` `DrvInit` resets `nBurnLayer` to `0xFF` but
+**not** `nSpriteEnable`, so a game load no longer doubles as a way out — the
+button and the exit hook are what that role falls to. Both globals are process
+globals initialised to `0xFF`, so nothing survives an emulator restart either
+way.
+
+Checked live by `scripts/probes/video/verify_video_menu_layers.lua`
+(33 passed, 0 failed, twice with identical output): every row moves its own
+register's bits and **leaves the other register alone**. That second half is
+not decoration — `nBurnLayer` bit 0 and `nSpriteEnable` bit 0 are both `0x01`,
+so a module keying on the bit value rather than on (value, register) hides the
+whole object plane when you ask for one empty band. Dropping the register tag
+from `plan()` takes that probe to **19 failed**.
+
+`[OPEN]` **the category has not been photographed.** Under `VSAV_HOLD=1` the
+probe builds the real category through `Tree.video_category()` and the log
+names all fourteen rows in menu order — so the wiring is confirmed — but three
+captures taken while it was drawing came back with the game frame and no
+overlay, and the probe's once-only draw-error line stayed silent. So
+`draw_menu` is being called and is not throwing, and nothing yet separates
+"the callback never fired" from "gui drawing does not reach this capture" from
+"it drew nothing visible". **The empty capture is not evidence about the rows.**
+What currently backs the row widths is the offline spec, which sizes every row
+against `render.lua`'s own `LAYOUT` numbers and fails on one that would overlap
+the second column — a 55-character label takes it red. Next step is a bare
+`gui.box`/`gui.text` canary in the same callback; that splits the three cases
+in one run.
 
 The panel contract, produced by `Readout.rows()`:
 
@@ -417,10 +475,44 @@ restriction timer on one screen and an attack-hit flag on the other, and cursor
    is `fbneo-rr`'s lane. **Nothing depends on the answer** — either way there
    is no HUD-only mask.
 
+   **Reproduced 2026-08-07**, independently, on a fresh boot:
+   `CONFIRM 0x7F vs 0x00` came back **0.0% / 0.0%** again, and every band 0–6
+   sat at or below the drift floor. The premise holds.
+
+   **But only that line reproduces, and the per-band table does not.** The
+   sweep's null control is a SINGLE sample of the animation drift, and across
+   the runs of 2026-08-07 the fighter-region floor measured anywhere from
+   **5.7% to 22.8%** — a 4× spread. Because the "does this band count"
+   threshold is 3× that floor, the bar itself moves between 17% and 68%, and
+   on the low-floor run a pure-noise reading of **22.4% on band 0** was
+   classified `fighters only`. Treat the per-band columns as raw data, never
+   as a classification; the direct `0x7F` vs `0x00` comparison is the only
+   stable output this probe has. A better version would take several null
+   samples and use the spread, not one sample and a multiplier — `[OPEN]`,
+   and nothing currently depends on it.
+
+   **The probe printed a VERDICT that contradicted its own confirmation, and
+   that is now fixed.** `[MEASURED 2026-08-07]` the run that produced the
+   0.0%/0.0% confirmation above *also* printed:
+
+   ```
+   VERDICT: a HUD-ONLY toggle IS possible -- band(s) 7 carry the HUD and not
+   the fighters. sprite_mask 0x7F hides the HUD alone.
+   ```
+
+   which is false, and it is the line a reader copies. Band 7's fighter
+   reading was 32.7% — above the 21.2% noise floor, below the 63.7% bar — and
+   the classifier read "did not beat the bar" as "the fighters did not move".
+   A reading in that gap means *we do not know*. It is now labelled
+   `fighters UNCLEAR` and excluded from the HUD-only set, the verdict is
+   additionally gated on the direct confirmation, and a check asserts the two
+   cannot disagree again. Replayed against the recorded pre-fix numbers, that
+   check goes **red** on the old classifier and green on the new one.
+
    Read `investigate_sprite_bands.lua`'s header before repeating any of this:
-   it records two measurement errors that each produced a confident wrong
-   answer first (a missing null control, and a fighter band wide enough to
-   swallow the meter bars).
+   it records three measurement errors that each produced a confident wrong
+   answer first (a missing null control, a fighter band wide enough to
+   swallow the meter bars, and the threshold gap above).
 
    The original question, for context: *Is the HUD on sprites or SCROLL1?*
    Everything in §5 turns on it.

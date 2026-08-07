@@ -107,10 +107,32 @@ local default_training_settings = {
 	-- Video layer hiding, driven by scripts/trainers/vsav-video-layers.lua.
 	-- 1 = "Game Default", which asserts nothing at all, so the shipped
 	-- default renders exactly as an untouched build does. 2 = "Hidden".
-	-- These reach the EMULATOR's nBurnLayer, never emulated memory, so they
-	-- do not travel inside a savestate and cannot affect a rollout.
-	video_hide_background = 1,
-	video_hide_sprites = 1,
+	-- These reach the EMULATOR's nBurnLayer / nSpriteEnable, never emulated
+	-- memory, so they do not travel inside a savestate and cannot affect a
+	-- rollout.
+	--
+	-- The keys and their bits are OWNED by that module's MENU_ITEMS; this is
+	-- only the default for each. A key missing from training_settings.json
+	-- keeps the value here (utilities/training_data.lua merges, it does not
+	-- replace), so an existing settings file picks the new rows up at Game
+	-- Default without being touched.
+	video_hide_background = 1,   -- nBurnLayer scroll1|scroll2|scroll3
+	video_hide_sprites = 1,      -- nBurnLayer bit 0 -- the whole object plane
+	video_hide_scroll1 = 1,      -- nBurnLayer bit 1
+	video_hide_scroll2 = 1,      -- nBurnLayer bit 2
+	video_hide_scroll3 = 1,      -- nBurnLayer bit 3
+	-- nSpriteEnable's 8 per-priority-band bits. [MEASURED 2026-08-07] only
+	-- band 7 has anything in it in VSAV; bands 0-6 are exposed and labelled
+	-- "(empty)" rather than hidden, because a switch that silently does
+	-- nothing is worse than one that says so.
+	video_hide_band0 = 1,
+	video_hide_band1 = 1,
+	video_hide_band2 = 1,
+	video_hide_band3 = 1,
+	video_hide_band4 = 1,
+	video_hide_band5 = 1,
+	video_hide_band6 = 1,
+	video_hide_band7 = 1,
 	-- Matchup menu: 1-based indices into char-select's selectable roster
 	-- (the 15 fighters in id order; Random Select excluded). Defaults are
 	-- the game's own CSS starting cursors: Demitri and Morrigan.
