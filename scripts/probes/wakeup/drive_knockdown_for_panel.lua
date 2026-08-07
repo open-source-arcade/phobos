@@ -1,6 +1,12 @@
 --[[
-  Put a real knockdown on the VSAV Timeline strip, then idle so the panel can
-  be looked at.
+  Put a real knockdown on screen, then idle so a surface can be looked at.
+
+  IT WAS NAMED FOR A PANEL THAT NO LONGER EXISTS. The VSAV Timeline strip it
+  was written to feed was deleted on 2026-08-07 (phobos
+  docs/panel-cannibalisation.md). The rig is not panel-specific and did not go
+  with it -- it drives a real knockdown and HOLDS it, which is what any
+  knockdown surface needs photographed: the VSAV Wakeup tab, the in-game phase
+  strip, or the phase tape in the bottom margin band.
 
   Not a test: it emits its marker and then never finishes, because the point is
   to leave the machine sitting in a state worth inspecting.
@@ -50,9 +56,11 @@
 
   `launch` has no --log/--marker (they exist only on the `test` subparser,
   lemalta.py:7431-2) and it does not poll, so the idle loop survives and the
-  panel can actually be looked at. Then Alt+L for the second window and find
-  the VSAV Timeline tab BY NAME -- the panels are ImGui docks the user can
-  rearrange, so no fixed position is worth quoting. Note that with the hold
+  surface can actually be looked at. The phase tape is in the bottom margin
+  band of the GAME window and needs nothing opened. For a docked panel, Alt+L
+  opens the second window and you find the tab BY NAME -- they are ImGui docks
+  the user can rearrange, so no fixed position is worth quoting. Note that with
+  the hold
   infinite, Dev.finish never runs, so no SUMMARY is written: that is correct
   for this form. This is not a test; it is a rig you inspect.
 

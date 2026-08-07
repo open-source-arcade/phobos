@@ -4,6 +4,17 @@
 run for it; every number is cited to something that was measured by someone else,
 and where a number is missing it is marked `[OPEN]` rather than estimated.
 
+> **2026-08-07: THE VSAV TIMELINE PANEL THIS DOCUMENT SURVEYS NO LONGER EXISTS.**
+> It, VSAV Flow and VSAV Lab were deleted. Every `vsav_timeline_panel.cpp:NNN`
+> citation below — §2.8, §8.5, the §2.8 prior-art table, the reading list —
+> points at a file that is gone. **The reasoning was salvaged, the code was
+> not:** [panel-cannibalisation.md](panel-cannibalisation.md) §4.5 carries the
+> ten drawing rules, §4.3 the "match the model to the SAMPLE, not the mode"
+> rule, and §4.6 the scrub defect §8.5 is about. Read those; this document's
+> line numbers are archaeology. Nothing else in the design changes — the
+> capture ring, `vsav_timeline_model.h` and the Lua publishing path are all
+> untouched.
+
 Every claim carries a marker:
 
 - `[ROM]` — decoded from the program image, or read directly out of source.
@@ -27,8 +38,9 @@ is the most consequential thing in this document.**
 
 - **Live and continuous** — agreed, and it is already true of most of the stack.
   `scripts/state/phase-feed.lua` publishes a projection every logic tick today;
-  `scripts/ui/phase-strip.lua` draws it over the game; and the VSAV Timeline
-  panel **already renders futures as first-class objects** — ghosted segments,
+  `scripts/ui/phase-strip.lua` draws it over the game; and the (since deleted)
+  VSAV Timeline panel **already rendered futures as first-class objects** —
+  ghosted segments,
   leader lines back to the playhead, an axis that grows to hold the projection so
   *"a prediction can be read against its own outcome"*, and skip-shaded future
   ticks (§2.8). Continuity is not a new capability; it is a capability with two
@@ -411,6 +423,16 @@ Four properties the design must respect:
    is how they come to disagree."* **The branch layer must obey the same rule.**
 
 ### 2.8 The panels already render futures — do not propose this as new
+
+> **STALE FROM 2026-08-07, AND READ THIS BEFORE TRYING TO OPEN ANYTHING BELOW.**
+> **VSAV Timeline, VSAV Flow and VSAV Lab were deleted.** Two VSAV panels remain
+> — VSAV Wakeup and VSAV Readout — so the "five panels" count and every
+> `vsav_timeline_panel.cpp:NNN` citation in this section now point at a file
+> that is not there. The section is kept because its *reasoning* is what the
+> design rests on, and that reasoning was salvaged verbatim into
+> [panel-cannibalisation.md](panel-cannibalisation.md) §4.5 (the ten drawing
+> rules), §4.3 (matching a published model to the sample) and §4.6 (the scrub
+> defect §8.5 is about). **Read those, not this, when you build the successor.**
 
 There are **five** VSAV panels, not three
 (`fbneo-rr/src/intf/video/win32/vid_secondwindow.cpp:227-275`), and the timeline
@@ -1016,7 +1038,12 @@ throws away the comparison the whole feature exists to make.
 
 ### 8.5 The scrub path currently ignores the Lua model — and that is the defect
 
-`ResolveModel()` (`vsav_timeline_panel.cpp:757-763`) consults
+**The panel this describes was deleted 2026-08-07; the RULE is what survives,
+and it is recorded in [panel-cannibalisation.md](panel-cannibalisation.md) §4.6.
+Any successor surface that scrubs must resolve the model per SAMPLE, not per
+mode — which is what the rest of this section works out.**
+
+`ResolveModel()` (in the retired panel) consulted
 `VsavPublishedLanes` **only in live mode**. A scrubbed frame always falls back to
 the panel's own C++ `BuildModel`.
 

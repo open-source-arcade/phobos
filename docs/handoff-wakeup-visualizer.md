@@ -15,8 +15,9 @@ likely to save you a day.
 ## 1. What this is for
 
 The goal was to *see* wakeup state — knockdown to actionable — as a timeline.
-A panel already existed (`fbneo-rr/src/intf/video/win32/vsav_timeline_panel.cpp`,
-Alt+L) and it was wrong in three structural ways: it sampled once per
+A panel already existed (VSAV Timeline, `Alt+L` — **deleted 2026-08-07**, see
+[panel-cannibalisation.md](panel-cannibalisation.md)) and it was wrong in three
+structural ways: it sampled once per
 `RunFrame` and so lost ~21 of 85 logic ticks at turbo; its model described the
 BLOCK machine (`MOVE_SUBSTATE 2`, the pushback curve) and had no concept of a
 knockdown or a roll; and its clock came unstuck on rewind.

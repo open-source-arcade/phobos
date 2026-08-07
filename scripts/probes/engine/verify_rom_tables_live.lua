@@ -1,12 +1,15 @@
 --[[
-  Can a LIVE read resolve the dispatch tables the flow panel needs?
+  Can a LIVE read resolve VSAV's three hurt/wakeup dispatch tables?
 
       lemalta test --alongside --lua \
         /home/nbee/dev/anita/phobos/scripts/probes/engine/verify_rom_tables_live.lua \
         --log verify_rom_tables_live.log --marker ROM_TABLES_DONE --timeout 120
 
-  WHY THIS RUNS BEFORE ANY C++ IS WRITTEN. The planned VSAV Flow panel resolves
-  three jump tables out of the program ROM at runtime. In C++ that means
+  WHY THIS EXISTS, AND WHY IT OUTLIVED ITS CALLER. It was written before a line
+  of the VSAV Flow panel, which resolved three jump tables out of the program
+  ROM at runtime. That panel was DELETED on 2026-08-07 (phobos
+  docs/panel-cannibalisation.md) and this probe is now the only thing that
+  checks the rule below. In C++ resolving those tables means
   choosing between `CpsRom` (raw) and `CpsCode` (decrypted), and possibly a
   byte-order correction -- and the wrong choice returns PLAUSIBLE BYTES rather
   than an error, which is this project's signature failure. Discovering that
@@ -49,11 +52,11 @@
   reached through an address register sees the raw one. Both live reads are
   correct for what they are.
 
-  SO THE PANEL CANNOT JUST READ THE BUS. It needs `CpsCode` (decrypted) for the
-  two PC-relative tables and `CpsRom` (raw) for Roll_Handlers -- the same
-  split the offline tools already make. This probe existing is why that is
-  known before any C++ was written rather than after a panel drew a confident
-  wrong diagram.
+  SO C++ CANNOT JUST READ THE BUS. It needs `CpsCode` (decrypted) for the two
+  PC-relative tables and `CpsRom` (raw) for Roll_Handlers -- the same split the
+  offline tools already make. This probe existing is why that was known before
+  any C++ was written rather than after a panel drew a confident wrong
+  diagram.
 
   The checks below now assert THE RULE, not the naive hope: the address-register
   table must agree with a live read and the PC-relative ones must not. Both
@@ -87,8 +90,8 @@
   is what the control exists to separate. Or the count moving to `2 of 3` /
   `3 of 3`: a PC-relative anchor that now matches means the emulator's
   decryption or the Lua read path changed under us, and every table address in
-  the flow panel needs re-deriving. Roll_Handlers ceasing to match is the same
-  fact from the other side.
+  every table address derived from those images needs re-deriving.
+  Roll_Handlers ceasing to match is the same fact from the other side.
 
 ]]
 local Dev = require 'scripts.dev.harness'

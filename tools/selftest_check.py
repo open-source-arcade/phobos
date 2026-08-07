@@ -64,6 +64,23 @@ LINE_RE = re.compile(r"^\[(?P<tag>[A-Za-z0-9_]+)\]\s+selftest\s+"
 
 LOG_NAME = "input_history_debug.log"
 
+# `lemalta paths` COLOURS ITS OUTPUT, and it colours the path itself in two
+# pieces -- directory in one SGR sequence, basename in another. So a naive
+# split() hands back
+#
+#     '\x1b[35m/home/nbee/dev/anita/\x1b[0m\x1b[95mfbneo-rr\x1b[0m'
+#
+# which os.path.exists() answers False for, whatever is actually on disk.
+#
+# `[MEASURED 2026-08-07]` That is exactly what happened: this tool reported
+#     FAIL  no input_history_debug.log under <path>
+#           the emulator has not run, so no self-test has reported.
+# while the log sat beside the exe at 2.5 MB, six minutes old, with a passing
+# score in it. **A false FAIL that names the wrong cause is worse than no gate**
+# -- the instructed fix is "go run a probe", which cannot help, and the real
+# verdict never gets read. Strip the escapes before parsing anything.
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
 
 def resolve_fbneo_rr():
     """The fbneo-rr checkout, per lemalta's own manifest.
@@ -77,7 +94,7 @@ def resolve_fbneo_rr():
     except (OSError, subprocess.SubprocessError) as exc:
         return None, "could not run `lemalta paths` (%s)" % exc
 
-    for line in out.splitlines():
+    for line in ANSI_RE.sub("", out).splitlines():
         parts = line.split()
         # "✓ fbneo_rr        /home/.../fbneo-rr   (manifest)"
         if len(parts) >= 3 and parts[1] == "fbneo_rr":

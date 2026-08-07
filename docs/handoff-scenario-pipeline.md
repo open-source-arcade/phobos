@@ -71,7 +71,8 @@ recorded alongside everything else, not the sampling rate.
    button writes the `{"f","run","t","d"}` NDJSON that `tools/correlate.py`
    already reads, and `Scenario.emit_edges` writes the `EDGE` lines
    `tools/substate_graph.py` already parses. Neither is a new format, which was
-   the actual requirement.
+   the actual requirement. **(The Lab's Dump button went with the tab on
+   2026-08-07; `Scenario.emit_edges` did not.)**
 3. ✅ **Savestate catalogue** — `savestate_library.h`, `savestate.library()` /
    `library_load()`. Extraction: `ensureResolvedForCurrentGame()` lifted out of
    `SavestatePanelDraw()`, same `s_entries`, same `doLoad()`. Uncovered a real
@@ -82,6 +83,9 @@ recorded alongside everything else, not the sampling rate.
    instead of detected live, so there is no detector left to mis-tune.
 5. ✅ **"VSAV Lab" tab** — `vsav_lab_panel.cpp`. Pick a catalogued state (shows
    who is in it), set a horizon, Run, Dump. Change-only rows.
+   **RETIRED 2026-08-07** — the tab is gone; `savestate_library` and
+   `spec_rollout` underneath it are not, and are still reachable from Lua.
+   → [panel-cannibalisation.md](panel-cannibalisation.md)
 6. ✅ **Macro triggers** — `scripts/dev/macro-triggers.lua`. Edge-triggered, and
    the tick bound is mandatory so "the condition never happened" is a reported
    outcome rather than a hang.
@@ -436,7 +440,10 @@ parsed every constant under `0x400` from the whole file.
 - **Puppet section** on the VSAV Timeline panel — inline, not a popup. One frame
   count arms the macro editor and this panel's capture over the same window.
   Play/Loop restore the anchor and **scrub the take** with the cursor following
-  the macro playhead.
+  the macro playhead. **RETIRED 2026-08-07 with the panel.** The one measurement
+  worth keeping — arming is deferred and the latency is 2 frames on one run and
+  4 on another, so a macro row cannot be mapped to a state sample by a fixed
+  offset — is in [panel-cannibalisation.md](panel-cannibalisation.md) §4.2.
 - **Tick-space strip** — `VsavBuildTickAxis` in `vsav_timeline_model.h`, unit
   tested (`spec_vsav_timeline.lua` rule 5, 36 checks). Uncaptured ticks draw as
   dim gaps; clock breaks draw as amber seams.

@@ -82,7 +82,7 @@ plus **three more driver checks using two different policies**:
 
 | site | policy | includes `vsav2`? |
 |---|---|---|
-| `vsav_wakeup_panel.cpp:56`, `vsav_timeline_panel.cpp:138`, `vsav_timeline_record.cpp:102`, `margin_publish.cpp:29`, `guard_stun_detector.cpp:36` | exact list of 7 | **no** |
+| `vsav_wakeup_panel.cpp:56`, `vsav_timeline_record.cpp:102`, `margin_publish.cpp:29`, `guard_stun_detector.cpp:36` (a fifth in `vsav_timeline_panel.cpp` went with that panel on 2026-08-07) | exact list of 7 | **no** |
 | `vsav_clock.cpp:99` | `strncmp` prefix, plus `vhunt2`, plus `vsav2` | **yes** |
 | `wiki_panel.cpp:275` | `strncmp(rom,"vsav",4)` | yes, accidentally |
 | `debugger_imgui.cpp:293` | `strstr(rom,"vsavj")` | n/a |
@@ -94,10 +94,12 @@ its own comment that it duplicates rather than shares "because the one in
 the current architecture: not that the allowlist is duplicated, but that the
 duplicates have already drifted apart on a semantic question.
 
-Two panels — `vsav_flow_panel.cpp` and `vsav_lab_panel.cpp` — have **no driver
-gate at all** and read VSAV addresses unconditionally; Flow relies on a ROM
-self-test failing instead. Whether they are reachable on a non-VSAV driver was
-not traced.
+~~Two panels — `vsav_flow_panel.cpp` and `vsav_lab_panel.cpp` — have **no
+driver gate at all**~~ **RESOLVED 2026-08-07 by deletion.** Both panels (and
+VSAV Timeline) were retired; the ungated sites went with them rather than
+gaining two more copies of `kSupported[]`. Four copies remain, not five:
+`guard_stun_detector.cpp`, `vsav_timeline_record.cpp`, `vsav_wakeup_panel.cpp`,
+`margin_publish.cpp`. → [panel-cannibalisation.md](panel-cannibalisation.md)
 
 ### What is already agnostic, and it is more than expected
 
