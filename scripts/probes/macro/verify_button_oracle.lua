@@ -214,41 +214,60 @@
   -- the verdict lines are. A different total means someone added or removed a
   check; a different ANSWER line means something broke.
 
-  `[PARTLY MEASURED]` -- the first revision RAN (37 passed, 4 failed, diagnosed
-  above) so the rig figures below are real; the six-normal outcome is the
-  PREDICTION this second revision makes and has not itself been run. Read the
-  next run as testing it, and say so if it disagrees rather than adjusting it.
+  THE MEASURED RUN `[MEASURED 2026-08-07, cleared rig, second revision]`,
+  abridged to the verdict lines:
 
-    # approach: gap 218 -> 62 over 84 frame(s), 8 stalled at the end
-    # take: 48 row(s) over 48 driven frames (6 walking, then neutral)
     plan: 40 step(s) | taken 40 | padded 0 | truncated 9 | closed 0
     DETERMINISM: EQUAL over 40 step(s) x 7 watch(es)
     BASELINE:    P1 never attacks in the take (atk stays 0 for 40 step(s))
-    BASELINE HP: P2's health never moves in the take
-    ARM none  EQUAL over 40 step(s) x 7 watch(es)   | no attack | no hit
-    ARM LP    DIVERGE at step 13, watch 5 (p1anim)  | attack at 13 | HIT at ~16
-    ARM LK    ...                                   | attack at 13 | HIT at ~17
-    ARM MP/MK ...                                   | attack at 13 | HIT at ~18
-    ARM HP    ...                                   | attack at 13 | HIT at ~20
-    ARM HK    ...                                   | attack at 13 | HIT at ~22
-    TIE-BREAK at step 13: old columns 13/1/302/0 on all six; dist NN;
-              p1anim LP 5LP@0x12D272+0/3   MP 5MP@0x12D302+0/5
-                     HP 5HP@0x12D40A+0/7   LK 5LK@0x12D55A+0/4
-                     MK 5MK@0x12D61A+0/5   HK 5HK@0x12D752+0/9
-    RANKABLE: 6 of 6
-    TIE CONTROL: LP run twice is EQUAL over 40 step(s) x 7 watch(es) | 1 sig
+    BASELINE HP: P2's health never moves in the take (stays 288)
+    ARM none EQUAL over 40 step(s) x 7 watch(es)  | no attack   | no hit
+    ARM LP   DIVERGE at step 12, watch 2 (atk)    | attack at 12 | HIT at 16
+    ARM MP   DIVERGE at step 12 | 29 of 40 differ | attack at 12 | HIT at 18
+    ARM HP   ...                                  | attack at 12 | HIT at 20
+    ARM LK   ...                                  | attack at 12 | HIT at 17
+    ARM MK   ...                                  | attack at 12 | HIT at 18
+    ARM HK   ...                                  | attack at 12 | HIT at 22
+    TIE CONTROL: LP run twice is EQUAL over 40 step(s) x 7 watch(es)
+                 | 1 signature(s), 2 tied
+    TIE-BREAK at step 12: old columns 215/1/789/0 on all six; dist 16;
+      p1anim  LP 5LP@0x12D272+0/3   MP 5MP@0x12D302+0/5   HP 5HP@0x12D40A+0/7
+              LK 5LK@0x12D55A+0/4   MK 5MK@0x12D61A+0/5   HK 5HK@0x12D752+0/9
+    RANKABLE: 6 of 6 -- named LP=5LP,MP=5MP,HP=5HP,LK=5LK,MK=5MK,HK=5HK
     ROM ORDER: 14 strictly-ordered pair(s) checked, 0 out of order
                [equal startups: MP=MK startup 5, steps 18/18]
-    ANSWER: LP at step 16 | landed 6, missed 1, refused 0 | N distinct
-    # the answer: macro row 11 -> press LP
+    ANSWER: LP at step 16 | landed 6, missed 1, refused 0 | 6 distinct
+    # the answer: macro row 11 -> press LP | tied: LP | missed: none
+
+  Every ROM prediction held: the six close blocks, their startups 3/5/7/4/5/9,
+  fourteen strictly-ordered pairs with none out of order, and the MP/MK tie
+  landing on one step rather than being ranked apart.
+
+  ONE PREDICTION IN THIS HEADER WAS WRONG AND IS CORRECTED RATHER THAN QUIETLY
+  ADJUSTED: it said the attack starts on step 13. It starts on step 12 -- the
+  varied step ITSELF -- now that the stick is centred. The 2026-08-06 run's 13
+  was a property of the take that was still holding forward. The causality
+  guard is `>= VARIANT_STEP`, so 12 is inside it and nothing was papered over.
+
+  `[MEASURED, ONE RUN]` A relationship worth a second look but NOT yet a check:
+  every one of the six connected at exactly `attack_step + ROM startup + 1`
+  (12+3+1=16, 12+4+1=17, 12+5+1=18 twice, 12+7+1=20, 12+9+1=22). Six instances
+  in one run is suggestive and not established -- hitfreeze and spacing could
+  both move it -- so the check remains the ORDER, which does not depend on the
+  constant. Confirming the +1 on a second character would let this become an
+  exact per-arm prediction, which is strictly stronger. See TODO.md.
+
+  `[OBSERVED]` `dist 16` at the varied step, against Demitri's proximity
+  thresholds of 28/32/36 (punch) and 40/52/60 (kick) -- which is why all six
+  selected their CLOSE variants. That is corroboration of the threshold tables
+  from a direction they were not derived from.
 
   (The `+0/N` in the p1anim line is `frame index / ROM startup`. Whether each
   arm lands in the CLOSE block or the FAR one is rig-dependent and fine either
-  way -- the startup used by the order check comes from whichever fired. The
-  addresses above are the close variants.)
+  way -- the startup used by the order check comes from whichever fired.)
 
-  The exact step numbers, the gap figures, the x values and the distance are
-  rig-dependent and are NOT the expectation. These are:
+  The gap figures, the x values, the tick and the distance are rig-dependent
+  and are NOT the expectation. These are:
 
     * the six arms are PAIRWISE DISTINCT over the six columns, and at the
       attack's first step they are identical on the OLD four and distinct on
