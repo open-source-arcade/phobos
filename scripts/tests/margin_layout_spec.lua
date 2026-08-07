@@ -230,7 +230,7 @@ H.test("margins: the default column fits EXACTLY the buttons it was sized for", 
     local w = ML.default_input_margin_px(mode)
     local rs = ML.input_rows{
       region_w = w, region_h = 600, mode = mode,
-      entries = { entry(3, { 1, 2, 3 }, 999) },
+      entries = { entry(3, { 1, 2, 3, 4 }, 999) },
     }
     local inline = 0
     for _, it in ipairs(rs.rows[1].items) do
@@ -267,15 +267,25 @@ H.test("margins: SIX buttons at the default width WRAP -- they are not lost, and
   end
 end)
 
-H.test("margins: the narrower default is a REAL saving, and the game gets it", function()
-  -- Why any of the above was worth doing. On the window the margins were
-  -- photographed in, two 206px columns squeezed the game between them; the
-  -- point of sizing for the inline row is that the play area gets the
-  -- difference back.
+H.test("margins: the column is still narrower than sizing for the WIDEST row", function()
+  -- WHAT THIS CLAIM IS NOW. It used to assert a 60px saving against a column
+  -- sized for all six buttons, back when the fixed width was 152. The column
+  -- has since been widened to 176 to hold the arcade pad's stick and START at
+  -- a legible size, so the saving is smaller -- but the principle it protects
+  -- is unchanged and is the reason the width is not simply "whatever fits":
+  -- sizing for the row that NEVER HAPPENS (all six at once) spends margin on
+  -- both sides of the game permanently to avoid one wrapped line.
+  --
+  -- Pinned as a real inequality rather than deleted, because the failure it
+  -- catches is somebody "fixing" a wrap by widening to the six-button row.
   local old_style = ML.row_px_for(6, true) + 2 * ML.EDGE_PAD_PX
   local now = ML.default_input_margin_px(ML.VIEWER_FULL)
-  A.ok(now < old_style - 60,
-    string.format("expected a substantial narrowing, %.0f -> %.0f", old_style, now))
+  A.ok(now < old_style,
+    string.format("expected the column to stay under the widest-row width, %.0f -> %.0f",
+      old_style, now))
+  A.ok(ML.FIXED_INPUT_COLUMN_PX < old_style,
+    string.format("the FIXED width %.0f reached the widest-row width %.0f -- that is "
+      .. "the trade this module exists to refuse", ML.FIXED_INPUT_COLUMN_PX, old_style))
 
   local wide = ML.compute{ avail_w = 1286, avail_h = 620,
                            want = { left = old_style, right = old_style, bottom = 60 } }
@@ -433,8 +443,9 @@ H.test("fixed: the DEFAULT column width is fixed, and clears the floor in every 
     -- And it is the grid it claims to be: pad + dir + gap + 3 buttons + gap +
     -- count + pad, rounded up to the 8px UI grid.
     local M = ML.METRICS
+    local n = ML.INPUT_INLINE_BUTTONS
     local grid = 2 * ML.EDGE_PAD_PX + M.dir_px + ML.GROUP_GAP_PX
-               + 3 * M.btn_px + 2 * M.icon_gap_px
+               + n * M.btn_px + (n - 1) * M.icon_gap_px
                + ML.GROUP_GAP_PX + M.count_reserve_px
     A.ok(ML.FIXED_INPUT_COLUMN_PX >= grid,
       string.format("fixed %.0f is under its own grid %.0f",

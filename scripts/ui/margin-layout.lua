@@ -95,10 +95,11 @@ MarginLayout.METRICS = {
   -- simply bigger than btn_px because in that mode the cluster IS the display
   -- rather than one field of a row.
   pad_btn_px       = 32.0,
-  -- The START button, right of the cluster. Smaller than a face button because
-  -- it is smaller on a cabinet, and because that is what makes it fit -- see
-  -- pad_block_px, where the arithmetic is the whole reason the stick left.
-  pad_start_px     = 26.0,
+  -- The stick and START, flanking the cluster. Smaller than a face button
+  -- because they are smaller on a cabinet, and because 24 is what makes all
+  -- three fit the widened column exactly -- see pad_block_px.
+  pad_stick_px     = 24.0,
+  pad_start_px     = 24.0,
   -- Its own gap, not icon_gap_px. Two pixels between 22px icons in a row reads
   -- as a run of buttons, which is what a row wants; two pixels between 32px
   -- cells reads as one block, and the cluster's whole job is to look like six
@@ -399,7 +400,7 @@ end
   independent sources that have to agree), and that all six pressed at the
   Auto width still overlap nothing.
 ]]
-MarginLayout.INPUT_INLINE_BUTTONS = 3
+MarginLayout.INPUT_INLINE_BUTTONS = 4
 
 -- ONE GUTTER VALUE for the whole panel: between the three fields, and at both
 -- ends of the row. Having a single number is the difference between a panel
@@ -478,7 +479,7 @@ MarginLayout.GROUP_GAP_PX = 6.0
   narrower margin -- because a margin that changed width when you changed mode
   would be exactly the moving layout this is here to stop.
 ]]
-MarginLayout.FIXED_INPUT_COLUMN_PX = 152.0
+MarginLayout.FIXED_INPUT_COLUMN_PX = 176.0
 
 -- The width one input row occupies: the direction icon, `n` buttons each with
 -- its leading gap, and -- when the mode shows one -- the count field behind a
@@ -549,8 +550,11 @@ function MarginLayout.pad_block_px(metrics)
   local m = metrics or M
   local cell  = num(m.pad_btn_px, M.pad_btn_px)
   local gap   = num(m.pad_gap_px, M.pad_gap_px)
+  local stick = num(m.pad_stick_px, M.pad_stick_px)
   local start = num(m.pad_start_px, M.pad_start_px)
-  return 3 * cell + 2 * gap + MarginLayout.GROUP_GAP_PX + start
+  return stick + MarginLayout.GROUP_GAP_PX
+       + 3 * cell + 2 * gap
+       + MarginLayout.GROUP_GAP_PX + start
 end
 
 -- What the pad costs VERTICALLY: two rows of cells, their gap, and one gutter
@@ -614,8 +618,10 @@ function MarginLayout.pad_cluster(region_w, metrics, mirror)
   local out = { ok = false, w = 0, h = 0, cells = {} }
 
   local pad   = MarginLayout.EDGE_PAD_PX
+  local ggap  = MarginLayout.GROUP_GAP_PX
   local cell  = num(m.pad_btn_px, M.pad_btn_px)
   local gap   = num(m.pad_gap_px, M.pad_gap_px)
+  local stick = num(m.pad_stick_px, M.pad_stick_px)
   local start = num(m.pad_start_px, M.pad_start_px)
 
   out.w = MarginLayout.pad_block_px(m)
@@ -627,7 +633,12 @@ function MarginLayout.pad_cluster(region_w, metrics, mirror)
   if num(region_w, 0) + 1e-9 < out.w + 2 * pad then return out end
   out.ok = true
 
-  out.cluster_x = pad
+  -- STICK LEFT, CLUSTER, START RIGHT -- a cabinet's own order, which the
+  -- column is finally wide enough to hold.
+  out.stick_x   = pad
+  out.stick_w   = stick
+  out.stick_y   = (out.h - stick) / 2
+  out.cluster_x = out.stick_x + stick + ggap
   for i = 1, 6 do
     local col = (i - 1) % 3
     local row = math.floor((i - 1) / 3)
@@ -643,14 +654,13 @@ function MarginLayout.pad_cluster(region_w, metrics, mirror)
       w = cell, h = cell,
     }
   end
-
-  -- START, right of the cluster and vertically centred on it.
   out.start_w = start
-  out.start_x = out.cluster_x + 3 * cell + 2 * gap + MarginLayout.GROUP_GAP_PX
+  out.start_x = out.cluster_x + 3 * cell + 2 * gap + ggap
   out.start_y = (out.h - start) / 2
 
   if mirror then
     local rw = num(region_w, 0)
+    out.stick_x   = rw - (out.stick_x + stick)
     out.cluster_x = rw - (out.cluster_x + 3 * cell + 2 * gap)
     out.start_x   = rw - (out.start_x + start)
     for _, c in ipairs(out.cells) do c.x = rw - (c.x + c.w) end
