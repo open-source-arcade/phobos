@@ -8,11 +8,22 @@
   margin band, beside the legend it already had, through a new payload:
   margin.publishtape (fbneo-rr src/burner/margin_publish.h, "the tape").
 
-  THREE QUESTIONS, ONE RUN:
+  FOUR QUESTIONS, ONE RUN:
 
     1. THE MIRROR   -- DrawTape (C++) vs MarginLayout.tape_cell_rect (Lua)
     2. THE COST     -- how much height the tape takes and what the game loses
     3. THE FILTER   -- unticking a lane removes its cells AND says how many
+    4. THE SCRUB    -- the reachability ribbon: does it draw what was published,
+                       and does publishing NOTHING draw nothing?
+
+  WHY QUESTION 4 IS TWO HALVES AND BOTH ARE REQUIRED. The scrub row answers "can
+  the machine be put back on this tick", and its four states are landable / near
+  / gone / unknown, where 0 is unknown so an unwritten row promises nothing. The
+  failure it exists to prevent is a tick DRAWN AS REACHABLE that nobody said was
+  reachable -- so it is not enough to check that a published row draws. The run
+  also publishes a payload with NO `scrub` key at all and asserts the shell drew
+  no ribbon: `margin.layout().tape.bottom.scrub` absent, not a ribbon of
+  landables. A check that only ever sees a populated row cannot fail that way.
 
   WHY QUESTION 1 CAN FAIL. Every x and y it compares is the literal float handed
   to an ImGui draw call, captured AT the call site (margin_panels.cpp, the
@@ -82,16 +93,28 @@
   `lemalta screenshot --which canvas` was measured to crop at this rig size;
   `import -window root` returns the full frame.
 
-  A PASS looks like `SUMMARY: 12 passed, 0 failed`, with these lines. The
-  numbers are from the run below; the SHAPE is what to check.
+  A PASS looks like `SUMMARY: 19 passed, 0 failed`, with these lines. The
+  numbers marked [pinned] are stated in advance and MUST come out exactly; the
+  rest are from the run below and only their SHAPE is what to check.
 
     # band: bottom true h=82.0, tape reserves 82.0 (chips 0.0)
     # game: 394.3x230.0 in avail 1041.0x312.0
     # cost: the tape's 82px of band cost the game 0.0px of height (230.0 -> 230.0)
     # overlap: deepest shown-region intrusion into the game rect 0.000031px (right)
     # mirror: 29 tick(s) compared, 0 field(s) disagreeing
+    # scrub: published on N frame(s), drawn on N; withheld on M, drawn on 0
+    # scrub: from=-24 count=25 runs=3  [pinned]
+    #        ticks gone=8 unknown=4 near=8 landable=5  [pinned]
+    # scrub: first painted run off=-24 state=gone width=40.0px  [pinned]
     # filter: 'slide' was on the tape on 63 tick(s); removed on 63; counted on 63
     VERIFY_MARGIN_TAPE_DONE ok=true
+
+  THE SCRUB'S PINNED NUMBERS come straight from SCRUB_RUNS below and nothing
+  measures them: 8 gone, 4 unknown, 8 near, 5 landable from offset -24, so the
+  row is 25 ticks and THREE runs get painted because unknown paints none. The
+  first painted run starts at -24 and is 8 ticks x 5px = 40px wide, at
+  `track.centre - 120` in band-relative pixels. If any of those differ the
+  ribbon is not drawing the row it was handed.
 
   A WRONG result is recognisable as one:
     - "N drawn cells disagreeing" NAMES the field and both numbers, e.g.
@@ -113,6 +136,18 @@
     - "the band cost Npx of height" with N > 0 is the number to read rather
       than a failure: the tape is spending the game's pixels rather than the
       letterbox slack.
+    - "withheld on M, drawn on K" with K > 0 is THE failure this feature exists
+      to prevent: the shell drew a reachability ribbon on frames where nothing
+      published one, so it is painting a default. There must be no default.
+    - "published on 0 frame(s)" means the scrub half went vacuous -- the build
+      has no scrub seam, or Margin.tick stopped forwarding the key -- and every
+      pinned number below it would be checking nothing.
+    - a pinned tick tally that is off by a constant is the run-length coalescing
+      miscounting; one that is off at ONE state is that state's arm.
+    - "the ribbon left the tape's top pad" means it is now overlapping a lane
+      block. It is allowed exactly MarginLayout.TAPE.pad_y (4px) above the first
+      block, which is space the tape already reserved and never drew in -- the
+      whole point being that the ribbon costs the game no height at all.
 
   `[MEASURED 2026-08-07]` SUMMARY: 12 passed, 0 failed, morrigan, on the headless
   rig. So the C++ DrawTape and MarginLayout.tape_cell_rect agree on what is
@@ -310,7 +345,31 @@ end
 -- captured payload would make the pass condition whatever the run happened to
 -- produce. Every shape, both lanes and every row are covered, so no branch of
 -- the rule goes unvisited.
+-- THE SCRUB ROW, stated as runs so the expected tallies are the fixture itself
+-- rather than a second list that can drift from it. All four states appear, and
+-- `unknown` is in the MIDDLE on purpose: a renderer that coalesced across it, or
+-- treated it as "same as the neighbours", would paint one run where three belong
+-- and the pinned `runs = 3` would catch it.
+local SCRUB_FROM = -24
+local SCRUB_RUNS = {
+  { state = "gone",     n = 8 },   -- aged out of the rewind ring
+  { state = "unknown",  n = 4 },   -- no frame stamp: paints NOTHING
+  { state = "near",     n = 8 },   -- a seek lands early
+  { state = "landable", n = 5 },   -- a seek lands exactly here
+}
+local SCRUB_STATES, SCRUB_WANT_TICKS = {}, { unknown = 0, landable = 0, near = 0, gone = 0 }
+local SCRUB_WANT_RUNS = 0
+for _, r in ipairs(SCRUB_RUNS) do
+  for _ = 1, r.n do SCRUB_STATES[#SCRUB_STATES + 1] = Margin.SCRUB_CODE[r.state] end
+  SCRUB_WANT_TICKS[r.state] = SCRUB_WANT_TICKS[r.state] + r.n
+  if r.state ~= "unknown" then SCRUB_WANT_RUNS = SCRUB_WANT_RUNS + 1 end
+end
+
 local FIXTURE = {
+  -- Published as a ROW beside the cells, not as a field on one: reachability is
+  -- a fact about the machine at a tick, identical for P1 and P2, and per-cell
+  -- copies of one fact are copies that can disagree.
+  scrub = { from = SCRUB_FROM, states = SCRUB_STATES },
   cells = {
     { from = -24, to = -8, lane = 0, row = 0, shape = "full",  kind = "airborne",  col = 0x2FB4D8FF },
     { from = -8,  to = 0,  lane = 0, row = 0, shape = "full",  kind = "slide",     col = 0x2FC15EFF },
@@ -329,6 +388,12 @@ local FIXTURE = {
 -- The same fixture with one lane unticked, built through the SAME transform the
 -- live publisher uses, so the "N hidden" note on screen is produced by the code
 -- under test rather than by this file.
+--
+-- IT CARRIES NO `scrub` KEY, and that is the negative control rather than an
+-- oversight: the frames drawn from this payload must show NO ribbon at all. A
+-- shell that draws a default row when nobody published one is drawing a claim it
+-- was never given, which is the exact lie the four-state encoding exists to
+-- prevent -- and a check that only ever sees a populated row cannot catch it.
 local FIXTURE_HIDDEN = { cells = {}, lanes = FIXTURE.lanes, kinds = FIXTURE.kinds,
                          hidden = 0 }
 for _, c in ipairs(FIXTURE.cells) do
@@ -353,6 +418,12 @@ do
     -- a bottom band appeared, and "the tape did that" and "publishing any band
     -- on a window sized to the game does that" are different findings that look
     -- identical from one run.
+    --
+    -- `sent_scrub` is what was ACTUALLY handed to the shell this frame, tracked
+    -- per branch rather than inferred from `payload` -- the two control modes
+    -- publish a different table, and inferring would make the scrub half assert
+    -- against a row that was never sent.
+    local sent_scrub = nil
     if TAPE_MODE == "off" then
       -- nothing published: the band falls back to its legend-only height
     elseif TAPE_MODE == "empty" then
@@ -360,12 +431,18 @@ do
                        hidden = 0 }
     else
       Margin.set_tape(payload)
+      sent_scrub = payload.scrub
     end
     Margin.tick(nil)
     local geom = margin.layout()
     if geom then
       drawn[#drawn + 1] = { geom = geom,
                             drawn = geom.tape and geom.tape.bottom or nil,
+                            -- the STORE's copy, so the round trip through the
+                            -- publish struct is checked separately from what was
+                            -- drawn from it
+                            stored = margin.publishedtape("bottom", 8),
+                            sent_scrub = sent_scrub,
                             first_cell = payload.cells[1], filtered = filtered }
     end
     -- ONE LINE PER FRAME, IMMEDIATELY BEFORE THE ADVANCE. Everything measured
@@ -567,6 +644,134 @@ Dev.check(run, bad == 0,
 Dev.check(run, compared > 0 and whole_px == compared,
   ("mirror: the playhead sat on a whole pixel on every tick (%d/%d)")
   :format(whole_px, compared))
+
+-- -------------------------------------------------------------- the scrub --
+--
+-- Two halves, and the second is the one that can catch a lie. With a row
+-- published the ribbon must draw exactly it; with NO row published it must draw
+-- nothing at all, because 0 is `unknown` and a shell that fills in a default is
+-- promising reachability nobody claimed.
+
+local sc_sent, sc_drawn, sc_withheld, sc_ghost = 0, 0, 0, 0
+local sc_roundtrip_bad, sc_first_bad = 0, nil
+local sc_shape, sc_first, sc_pad = nil, nil, 0
+local sc_ticks_bad, sc_geom_bad = 0, 0
+for _, s in ipairs(drawn) do
+  local d = s.drawn
+  if s.sent_scrub then
+    sc_sent = sc_sent + 1
+
+    -- (a) THE ROUND TRIP through the publish struct, in the model's own codes.
+    local st = s.stored and s.stored.scrub or nil
+    local ok_rt = st ~= nil and st.from == SCRUB_FROM
+                  and #(st.states or {}) == #SCRUB_STATES
+    if ok_rt then
+      for i = 1, #SCRUB_STATES do
+        if st.states[i] ~= SCRUB_STATES[i] then ok_rt = false; break end
+      end
+    end
+    if not ok_rt then sc_roundtrip_bad = sc_roundtrip_bad + 1 end
+
+    -- (b) WHAT WAS DRAWN FROM IT.
+    local g = d and d.scrub or nil
+    if g then
+      sc_drawn = sc_drawn + 1
+      sc_shape = sc_shape or ("from=%d count=%d runs=%d"):format(g.from, g.count, g.runs)
+      if not (g.from == SCRUB_FROM and g.count == #SCRUB_STATES
+              and g.runs == SCRUB_WANT_RUNS
+              and g.ticks.gone == SCRUB_WANT_TICKS.gone
+              and g.ticks.unknown == SCRUB_WANT_TICKS.unknown
+              and g.ticks.near == SCRUB_WANT_TICKS.near
+              and g.ticks.landable == SCRUB_WANT_TICKS.landable) then
+        sc_ticks_bad = sc_ticks_bad + 1
+      end
+
+      -- (c) THE FIRST PAINTED RUN, placed by the tape's own rule. The track is
+      -- derived from the band width through the pure module, never from what the
+      -- renderer reported -- reusing d.track_x would compare the drawing against
+      -- itself.
+      local band = s.geom.regions.bottom
+      local tr = ML.tape_track(band.w)
+      local px = ML.TAPE.px_per_tick
+      if g.first then
+        local want_x1 = tr.centre + SCRUB_FROM * px
+        local want_w  = SCRUB_RUNS[1].n * px
+        local got_x1  = g.first.x1 - d.origin_x
+        local got_w   = g.first.x2 - g.first.x1
+        sc_first = sc_first or
+          ("first painted run off=%d state=%s x1=%.1f width=%.1fpx")
+          :format(g.first.off, g.first.state, got_x1, got_w)
+        if g.first.state ~= SCRUB_RUNS[1].state or g.first.off ~= SCRUB_FROM
+           or math.abs(got_x1 - want_x1) > 0.5 or math.abs(got_w - want_w) > 0.5 then
+          sc_first_bad = sc_first_bad or
+            ("first run: drawn %s@%d x1=%.1f w=%.1f vs expected %s@%d x1=%.1f w=%.1f")
+            :format(g.first.state, g.first.off, got_x1, got_w,
+                    SCRUB_RUNS[1].state, SCRUB_FROM, want_x1, want_w)
+        end
+      else
+        sc_first_bad = sc_first_bad or "no painted run at all, with 21 non-unknown ticks published"
+      end
+
+      -- (d) IT COSTS THE GAME NOTHING. The ribbon is allowed exactly the tape's
+      -- own `pad_y` above the first lane block -- reserved space the tape has
+      -- never drawn in -- so the band's height, and the game rect under it, are
+      -- unchanged by this feature. Leaving that pad means it is overlapping a
+      -- lane, and the fix is the renderer's, not this number's.
+      local y1 = g.y1 - d.origin_y
+      local y2 = g.y2 - d.origin_y
+      sc_pad = math.max(sc_pad, y2 - d.tape_y)
+      if not (y1 >= d.tape_y - 0.5 and y2 <= d.tape_y + ML.TAPE.pad_y + 0.5 and y2 > y1) then
+        sc_geom_bad = sc_geom_bad + 1
+      end
+    end
+  elseif d then
+    -- THE CONTROL: a tape was drawn this frame and no scrub row was sent.
+    sc_withheld = sc_withheld + 1
+    if d.scrub then sc_ghost = sc_ghost + 1 end
+  end
+end
+
+log(("# scrub: published on %d frame(s), drawn on %d; withheld on %d, drawn on %d")
+    :format(sc_sent, sc_drawn, sc_withheld, sc_ghost))
+if sc_shape then
+  log(("# scrub: %s  [pinned from=%d count=%d runs=%d]")
+      :format(sc_shape, SCRUB_FROM, #SCRUB_STATES, SCRUB_WANT_RUNS))
+  log(("#        ticks gone=%d unknown=%d near=%d landable=%d  [pinned]")
+      :format(SCRUB_WANT_TICKS.gone, SCRUB_WANT_TICKS.unknown,
+              SCRUB_WANT_TICKS.near, SCRUB_WANT_TICKS.landable))
+  log(("# scrub: %s  [pinned off=%d state=%s width=%.1fpx]")
+      :format(sc_first or "NO painted run", SCRUB_FROM, SCRUB_RUNS[1].state,
+              SCRUB_RUNS[1].n * ML.TAPE.px_per_tick))
+  log(("# scrub: ribbon reaches %.1fpx into the tape's %dpx top pad")
+      :format(sc_pad, ML.TAPE.pad_y))
+end
+if sc_first_bad then log("  " .. sc_first_bad) end
+
+if TAPE_MODE == "full" then
+  Dev.check(run, sc_drawn >= 10,
+    ("non-vacuity: frames where a published scrub row was actually DRAWN (%d)")
+    :format(sc_drawn))
+  Dev.check(run, sc_withheld >= 5,
+    ("non-vacuity: frames drawn with NO scrub row published, so the control "
+     .. "half is real (%d)"):format(sc_withheld))
+else
+  log(("# scrub: TAPE_MODE=%s publishes no scrub row, so the scrub half is not "
+       .. "checked this run"):format(TAPE_MODE))
+end
+Dev.check(run, sc_ghost == 0,
+  ("scrub: frames that drew a ribbon with NOTHING published (%d) -- non-zero "
+   .. "means the shell invents reachability"):format(sc_ghost))
+Dev.check(run, sc_roundtrip_bad == 0,
+  ("scrub: publications whose stored row differed from the one sent (%d)")
+  :format(sc_roundtrip_bad))
+Dev.check(run, sc_ticks_bad == 0,
+  ("scrub: frames whose painted tick tally differed from the fixture (%d)")
+  :format(sc_ticks_bad))
+Dev.check(run, sc_first_bad == nil,
+  "scrub: the first painted run is where centre + off*px_per_tick puts it")
+Dev.check(run, sc_geom_bad == 0,
+  ("scrub: frames where the ribbon left the tape's top pad (%d) -- it must cost "
+   .. "the game no height"):format(sc_geom_bad))
 
 -- ------------------------------------------------------------- the filter --
 

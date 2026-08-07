@@ -717,34 +717,72 @@ Nine specs were perturbed to prove they can fail when the row was built: an
 off-by-one row origin gave 6 failures, `unknown` collapsed into `gone` gave 2,
 and restoring gave 1260 passed, 0 failed (from 1251).
 
-### `[OPEN]` The scrub is NOT visible to a user
+### The scrub draws as a ribbon — built, **`[OPEN]` unphotographed**
 
-**As of 2026-08-07 nothing renders it.** This is the part a reader must not
-mistake for a shipped feature.
+**The C++ half landed 2026-08-07** and `lemalta build` compiles it. What is
+still open is narrower and worth stating exactly: **nobody has looked at it.**
+The section below used to say "nothing renders it", which was true when written
+and false an hour later; **re-run the grep rather than trusting any prose here**
+(the `--binary-files=text` is not decoration — see `CLAUDE.md` gate 1, where a
+stray byte made `grep` silently suppress every match in a file):
 
-The Lua half is done and crosses the seam: `margin.publishtape` carries a
-`scrub` key — deliberately a *key* rather than a new argument, so an older shell
-ignores it instead of failing. The C++ half is what does not exist.
+```bash
+cd ~/dev/anita/fbneo-rr
+grep -c --binary-files=text scrub src/burner/lua/lua_margin.cpp \
+  src/burner/margin_publish.cpp src/intf/video/win32/margin_panels.cpp
+```
 
-**Measured 2026-08-07 with `grep -c --binary-files=text scrub` in the `fbneo-rr`
-checkout** (the `--binary-files=text` is not decoration — see `CLAUDE.md`
-gate 1, where a stray byte made `grep` silently suppress every match in a file):
+**Where it is on screen.** In the **bottom band**, at the very top of the tape
+area — a **3px ribbon spanning the track**, above both player blocks and drawn
+once, because reachability is one fact about the machine rather than a
+per-player one. It sits in `MarginLayout.TAPE.pad_y`, the 4px the tape already
+reserved above the first block and never drew in, so **it costs the game no
+height at all**: no new band, no second bite, nothing moves.
 
-| file | at `HEAD` | working tree |
-|---|---|---|
-| `src/burner/lua/lua_margin.cpp` (the read) | **0** | 36 |
-| `src/burner/margin_publish.cpp` (the store) | **0** | 7 |
-| `src/intf/video/win32/margin_panels.cpp` (`DrawTape`) | **0** | 20 |
+**Shape first, colour second** — the tape's existing idiom, and the reason all
+four states survive a bad photograph or a colourblind reader:
 
-So **no committed binary carries it**, and a fresh clone renders nothing. The
-working-tree numbers are another session actively landing that half while this
-was written; they were all 0 an hour earlier. **Re-run the grep rather than
-trusting either column** — and check `git status` before concluding anything
-from the second one, because uncommitted is also unbuilt.
+| state | how it is drawn |
+|---|---|
+| `landable` | the full 3px, solid, run-length coalesced — an unbroken rail |
+| `near` | the **bottom 1px only**: the same rail, thinned |
+| `gone` | **1px of ink per tick**, full height — a comb with 4px gaps |
+| `unknown` | **no ink at all** |
 
-**Nothing in phobos compiles C++**, so no phobos gate can see that half — only
-`lemalta build` can. Until it is built and photographed, treat the scrub as a
-model with a wire format and no picture.
+`unknown` painting nothing is the feature, not a shortcut: an unpublished row is
+all-zero, zero *is* unknown, so **the failure this exists to prevent — a tick
+drawn as reachable that nobody claimed — cannot happen by omission.** "Unknown"
+and "outside the row" being indistinguishable is correct; they are the same
+fact.
+
+**The wire.** `MarginTape` carries `scrub_from` / `scrub_count` /
+`scrub[MARGIN_MAX_SCRUB]` (`src/burner/margin_publish.h`), read by
+`margin.publishtape`'s `scrub` key and stored by `MarginTapeSetScrub`
+(`src/burner/margin_publish.cpp`), which is where the 256 cap and the
+truncate-from-the-oldest-end rule are enforced — one place, mirroring
+`Margin.scrub_row`. `MarginTapeGrid` publishes **what was drawn**, captured at
+the draw call sites, and it comes back as `margin.layout().tape.bottom.scrub`;
+the stored row comes back as `margin.publishedtape("bottom").scrub` in the same
+integer codes `Margin.SCRUB_CODE` packs.
+
+**`[OPEN]` — what a run has not yet confirmed.** `scripts/probes/engine/verify_margin_tape.lua`
+was extended with the checks and their pass conditions are pinned in its header,
+but **it has not been run against the new binary**: nothing below is `[MEASURED]`
+yet.
+
+```bash
+cd ~/dev/anita/phobos
+lemalta test vsavj --alongside \
+  --lua scripts/probes/engine/verify_margin_tape.lua \
+  --log verify_margin_tape.log \
+  --marker VERIFY_MARGIN_TAPE_DONE --timeout 240
+```
+
+A pass is `SUMMARY: 19 passed, 0 failed` with
+`# scrub: from=-24 count=25 runs=3` and
+`ticks gone=8 unknown=4 near=8 landable=5`, and — the half that matters —
+`withheld on M, drawn on 0`: frames where nothing published a scrub row must
+draw no ribbon.
 
 Two more that are open for the same reason:
 
@@ -882,9 +920,10 @@ distinguish "overlaps" from "overlaps by 0.4px".
 
 ## What is still open
 
-- **`[OPEN]` the scrub row is published and nothing renders it**, so it is not
-  visible to a user at all. Detail, and the exact greps that establish it, in
-  "The scrub row" above.
+- **`[OPEN]` the scrub ribbon is built but unphotographed.** The C++ half landed
+  2026-08-07 and `lemalta build` compiles it; no live run and no capture has seen
+  it. The command that would settle it, and the pinned numbers a pass must
+  produce, are in "The scrub row" above.
 - **`[OPEN]` no live run has seen a non-`landable` cell**, because harnesses pin
   `game_speed` to 0. Same section.
 - **`[OPEN]` a clickable tape over the game needs a mouse-button binding** that
