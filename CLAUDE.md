@@ -85,9 +85,12 @@ not a hard problem.
    200s and reported a hang — and a **stale log from six days earlier sat at the
    polled path, reading as a live failure**. Give `--log` a bare filename.
 
-   The audit is worse than the `--alongside` count alone: **46 of 105 harnesses
-   have a header that disagrees with their own script**, and 27 more carry no
-   runnable command at all.
+   When that audit was written it found **46 of 105 harnesses with a header that
+   disagreed with their own script**, and 27 more with no runnable command at
+   all. **That backlog is CLOSED — 138 harnesses checked, 0 disagreeing, 0
+   without a command (2026-08-07).** Keep it there by running the checker, not
+   by trusting this paragraph: the numbers above are history, and a stale count
+   read as current is the same failure the checker exists to prevent.
 5. **Every check must be able to fail — make it fail once.**
    → `docs/measurement.md`
 6. **Write the finding down in the same change.** → gate 6 below
