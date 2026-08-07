@@ -1434,3 +1434,137 @@ H.test("blank_tape: nothing to say draws nothing at all", function()
   H.assert.ok(g ~= nil, "an event alone puts the tape on screen")
   H.assert.eq(#g.bars, 0, "with no spans")
 end)
+
+-- ---------------------------------------------------------------------
+-- FILTERING REACHES THE WHOLE TAPE
+-- ---------------------------------------------------------------------
+
+H.test("key_for is TOTAL over phase labels AND event kinds", function()
+  -- Two vocabularies meet on this function. Phase labels are phrases and
+  -- resolve by prefix; event kinds are already legend keys and resolve to
+  -- themselves. Without the second half `Margin.hide_filter` sent "hit" through
+  -- the prefix table, got `fallback`, and the checkbox for hits hid nothing.
+  H.assert.eq(S.key_for("active 3/7"), "active", "a phrase resolves by prefix")
+  H.assert.eq(S.key_for("roll slide"), "slide")
+  H.assert.eq(S.key_for("hit"), "hit", "an event kind is its own key")
+  H.assert.eq(S.key_for("blocked"), "blocked")
+  H.assert.eq(S.key_for("knockdown"), "knockdown")
+  -- THE COLLISION THAT MAKES ORDER MATTER: `blocked` (event) and `blockstun`
+  -- (phase) are one character apart at position six, so a prefix pass that ran
+  -- second would capture the phase with the event's key.
+  H.assert.eq(S.key_for("blockstun"), "blockstun", "the phase keeps its own key")
+  H.assert.eq(S.key_for("nonsense"), "fallback")
+  H.assert.eq(S.key_for(nil), "fallback", "and a non-string does not throw")
+end)
+
+H.test("hidden_on_the_past_too: a switched-off kind leaves the WHOLE tape",
+function()
+  -- THE DEFECT THIS SECTION EXISTS FOR. `visible()` was applied to `pub.lanes`
+  -- alone, so hiding a kind removed it from the CLAIM and left it on the
+  -- HISTORY -- measured by verify_margin_tape as `slide` present on 42 ticks
+  -- and removed on 14. On screen that is a phase you switched off still
+  -- covering half the tape, which reads as a broken checkbox rather than a
+  -- half-applied one.
+  local h = hist("roll slide", "roll slide", "down", "down")
+  local ev = { { kind = "hit", at = -6 }, { kind = "knockdown", at = -2 } }
+
+  local all = S.layout(pub(), allFilters(), h, ev)
+  local past_slides = 0
+  for _, p in ipairs(all.past) do
+    if p.label == "roll slide" then past_slides = past_slides + 1 end
+  end
+  H.assert.ok(past_slides > 0, "the past really does carry slides to hide")
+  H.assert.eq(#all.events, 2, "and both events are present to begin with")
+
+  local hidden = S.layout(pub(), allFilters{ hide = { ["roll slide"] = true } },
+                          h, ev)
+  for _, p in ipairs(hidden.past) do
+    H.assert.ok(p.label ~= "roll slide", "no slide survives on the past")
+  end
+  for _, b in ipairs(hidden.bars) do
+    H.assert.ok(b.label ~= "roll slide", "nor on the claim")
+  end
+end)
+
+H.test("events filter on KIND, which is the only name they have", function()
+  -- An event carries no phase label at all, so a filter keyed on labels could
+  -- never touch one.
+  local ev = { { kind = "hit", at = -6 }, { kind = "knockdown", at = -2 } }
+  local g = S.layout(pub(), allFilters{ hide = { hit = true } }, {}, ev)
+  H.assert.eq(#g.events, 1, "the hit is gone")
+  H.assert.eq(g.events[1].kind, "knockdown", "and the knockdown stayed")
+end)
+
+H.test("hiding a kind does not empty the past of everything else", function()
+  -- Non-vacuity for the two above: the first version of this fix applied
+  -- `visible()` whole to the past, and `hide_empty` dropped EVERY segment --
+  -- because a past segment has `from`/`to` and no `frames`. That passes any
+  -- test asserting only that the hidden kind is gone.
+  local h = hist("roll slide", "down", "down", "getup")
+  local g = S.layout(pub(), allFilters{ hide = { ["roll slide"] = true } }, h, {})
+  H.assert.ok(#g.past > 0, "the rest of the history survives")
+  local kept = {}
+  for _, p in ipairs(g.past) do kept[p.label] = true end
+  H.assert.ok(kept["down"], "down is still there")
+end)
+
+H.test("the hide filter accepts a resolving table, as the band supplies",
+function()
+  -- `Margin.hide_filter` returns a table with no keys and an `__index` that
+  -- resolves a label through `key_for`. `shown_label` must work with that, not
+  -- just with a plain set -- it is the actual production shape.
+  local hidden = { slide = true }
+  local resolving = setmetatable({}, { __index = function(_, label)
+    return hidden[S.key_for(label)] or nil
+  end })
+  local g = S.layout(pub(), allFilters{ hide = resolving },
+                     hist("roll slide", "down"), { { kind = "hit", at = -3 } })
+  for _, p in ipairs(g.past) do
+    H.assert.ok(p.label ~= "roll slide", "resolved through key_for on the past")
+  end
+  for _, b in ipairs(g.bars) do
+    H.assert.ok(b.label ~= "roll slide", "and on the claim")
+  end
+  H.assert.eq(#g.events, 1, "the hit is untouched by a slide filter")
+end)
+
+H.test("the_tape_says_what_it_hid: hidden is counted across ALL THREE",
+function()
+  -- The number the tape puts on its own face. It must count what the FILTER
+  -- removed from lanes, from the past AND from events -- because moving the
+  -- filter into `layout` silenced the count that used to be taken at the
+  -- publisher, and a count taken from the survivors is 0 by construction.
+  -- `verify_margin_tape` caught exactly that: "the tape SAID what it hid on
+  -- every such tick (38/63)".
+  local h  = hist("roll slide", "roll slide", "down")
+  local ev = { { kind = "hit", at = -6 }, { kind = "knockdown", at = -2 } }
+
+  local none = S.layout(pub(), allFilters(), h, ev)
+  H.assert.eq(none.hidden, 0, "nothing hidden, nothing claimed")
+
+  -- A kind that appears on the CLAIM and on the PAST at once.
+  local slide = S.layout(pub(), allFilters{ hide = { ["roll slide"] = true } },
+                         h, ev)
+  -- TWO: one lane, plus ONE past SEGMENT. The two adjacent slide ticks are
+  -- run-length encoded into a single segment, and the count is of things the
+  -- tape would have DRAWN rather than of ticks -- which is the unit that
+  -- matches what the user sees disappear.
+  H.assert.eq(slide.hidden, 2, "one lane plus one past segment")
+
+  -- AND A KIND THAT APPEARS ONLY AS AN EVENT. This is the case that reported 0
+  -- before: no lane carries "hit", so a lane-only count sees nothing removed.
+  local hitless = S.layout(pub(), allFilters{ hide = { hit = true } }, h, ev)
+  H.assert.eq(hitless.hidden, 1, "the event counts, even with no lane to match")
+  H.assert.eq(#hitless.events, 1, "and it really was removed")
+end)
+
+H.test("hide_empty is NOT counted as hiding", function()
+  -- `hide_empty` drops a lane with nothing to say, which the user did not ask
+  -- for. Counting it would tell them they are hiding phases they never
+  -- switched off -- and the number is meant to be actionable.
+  local p = pub{ lanes = { { label = "roll slide", frames = 24, start = 0 },
+                           { label = "then a gap", frames = nil, start = 30,
+                             pending = false } } }
+  local g = S.layout(p, allFilters{ hide_empty = true }, {}, {})
+  H.assert.eq(g.hidden, 0, "an empty lane is dropped but not 'hidden'")
+end)

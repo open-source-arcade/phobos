@@ -27,9 +27,13 @@
   composite the hires overlay, so it returns a bare game frame -- which reads
   exactly like a strip that failed to draw.
 
-  EXPECT: `SUMMARY: 7 passed, 0 failed`, and four PNGs in which
+  EXPECT: `SUMMARY: 8 passed, 0 failed`, and four PNGs in which
 
-    * the white playhead sits at the horizontal CENTRE of each block and does
+  THE TAPE IS IN THE BOTTOM MARGIN BAND, not over the game: `draw_on_game` is
+  false, so `Strip.last` is nil by design and the evidence is `# band tape:` and
+  `# tape payload:`. Photograph the BAND at the bottom of the shell window.
+
+    * the white playhead sits at the horizontal CENTRE of each lane and does
       not move between shots -- it is the current frame, and the tape moves
       past it rather than the other way round;
     * coloured spans sit on BOTH sides of it, and a given span is further LEFT
@@ -64,6 +68,7 @@ local MemoryMap = require 'scripts.state.memory-map'
 local Feed      = require 'scripts.state.phase-feed'
 local Strip     = require 'scripts.ui.phase-strip'
 local ScrubLive = require 'scripts.state.scrub-live'
+local Margin    = require 'scripts.ui.margin'
 
 local run = Dev.begin{
   title = "keep the scrolling tape moving so it can be photographed",
@@ -113,15 +118,33 @@ for _ = 1, CYCLES do cycle() end
 local pub = vsav and vsav.publishedlanes and vsav.publishedlanes(0, 8) or nil
 log(("# lanes published: %d"):format(pub and #(pub.lanes or {}) or -1))
 
-local last = Strip.last
-if last then
-  log(("# tape: %dpx/tick, %d ticks visible (%d each side), events %d, past %d")
-      :format(last.px_per_tick or -1, last.ticks_visible or -1,
-              last.ticks_each_side or -1, last.events or -1,
-              last.past_segments or -1))
-  log(("# strip placed: surface %dx%d  block y=%d h=%d  rows %d (dropped %d)")
-      :format(last.W, last.H, last.y, last.h, last.rows or -1,
-              last.rows_dropped or 0))
+-- THE BAND IS THE HOME NOW, so the evidence comes from the publication rather
+-- than from `Strip.last` -- which is nil by design, because the tape no longer
+-- draws over the game (`PhaseStrip.draw_on_game` is false).
+local geom = (type(margin) == "table" and type(margin.layout) == "function")
+             and select(2, pcall(margin.layout)) or nil
+local band = type(geom) == "table" and geom.tape or nil
+if band then
+  log(("# band tape: bottom=%s cells drawn by the shell")
+      :format(tostring(band.bottom)))
+end
+local pubcells = 0
+do
+  -- Rebuild what draw() publishes, from the same inputs, so the count is the
+  -- publication's rather than a second derivation of it.
+  local g0 = Strip.layout(vsav.publishedlanes(0, 8), Strip.filters,
+                          Feed.recent(0), Feed.recent_events(0))
+  local g1 = Strip.layout(vsav.publishedlanes(1, 8), Strip.filters,
+                          Feed.recent(1), Feed.recent_events(1))
+  local payload = Margin.tape_from_layouts{
+    layouts = { [0] = g0, [1] = g1 },
+    entries = Strip.legend_entries(), key_of = Strip.key_for,
+    hidden_set = Margin.hidden_kinds(),
+  }
+  pubcells = #payload.cells
+  log(("# tape payload: %d cells, %d hidden, P1 past %d events %d")
+      :format(pubcells, payload.hidden or 0,
+              g0 and #g0.past or -1, g0 and #g0.events or -1))
 end
 
 -- THE SCRUB, live. At `game_speed 0` the harness pins one tick per frame, so
@@ -147,13 +170,17 @@ Dev.check(run, (cov and cov.landable or 0) > 0,
     :format(cov and cov.landable or 0))
 
 Dev.check(run, pub ~= nil, "the publication reached the strip")
-Dev.check(run, last ~= nil, "the strip drew at least once")
+Dev.check(run, band ~= nil, "the shell laid out a tape band")
+Dev.check(run, pubcells > 0,
+  ("the tape publishes cells (%d) -- the non-vacuity check"):format(pubcells))
 -- THE NON-VACUITY CHECK. A tape with no history is the `forget`-every-frame
 -- failure, and it looks exactly like a healthy tool with nothing to say yet.
-Dev.check(run, (last and last.past_segments or 0) > 0,
+local g0 = Strip.layout(vsav.publishedlanes(0, 8), Strip.filters,
+                        Feed.recent(0), Feed.recent_events(0))
+Dev.check(run, g0 ~= nil and #g0.past > 0,
   ("the past half has something on it (%d segments)")
-    :format(last and last.past_segments or 0))
-Dev.check(run, (last and last.events or 0) > 0,
-  ("and events were detected (%d)"):format(last and last.events or 0))
+    :format(g0 and #g0.past or -1))
+Dev.check(run, g0 ~= nil and #g0.events > 0,
+  ("and events were detected (%d)"):format(g0 and #g0.events or -1))
 
 Dev.finish(run)

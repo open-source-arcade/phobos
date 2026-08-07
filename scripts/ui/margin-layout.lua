@@ -1545,6 +1545,154 @@ function MarginLayout.chips_height_for(band_w, items, metrics)
 end
 
 --[[
+  ---------------------------------------------------------------- the tape --
+
+  A BAND CAN CARRY A TIMELINE, and this is the geometry that lets it.
+
+  WHY IT IS HERE AND NOT IN phase-strip.lua. The strip draws itself on the game
+  through gui.hires*; the band is drawn by the shell in ImGui. Those are two
+  renderers, and this module is already the place where a layout rule lives so
+  that the C++ mirror has something specced to be compared against
+  (margin_panels.cpp, DrawTape). phase-strip.lua remains the owner of what the
+  tape MEANS -- the palette, the labels, which cells exist -- and it is the only
+  writer of the publication.
+
+  X IS IN TICKS. THERE IS NO `total` AND NO DIVISION BY A SPAN.
+
+      x = centre + (tick - now) * PX_PER_TICK
+
+  Three rounds of work in phase-strip.lua removed a normalised axis, because a
+  denominator that changes makes every cell slide when the span changes: nothing
+  in the game moves and the coordinate system does. That is the "phase strip
+  jumps around a lot" defect, and re-introducing it at this seam would be the
+  same bug wearing a different hat. So `from`/`to` arrive as signed TICK offsets
+  from the playhead and the only arithmetic done to them is a multiply by a
+  constant.
+
+  PX_PER_TICK IS THE STRIP'S, RESTATED ONCE AND SAID SO. It cannot be required
+  from phase-strip.lua -- that module requires scripts/ui/margin.lua, so the
+  dependency would be a cycle -- and it is 5 in both places. The tape spec
+  asserts the two agree, which is the cheapest form of "one number, checked"
+  available across a cycle.
+
+  WHOLE PIXELS, for the reason the strip gives at PX_PER_TICK and which gets
+  STRONGER on a scrolling surface: a fractional cell rounds differently at
+  different offsets, so the cells shimmer as they slide. A still photograph
+  cannot show that and motion makes it obvious, so it is pinned here rather than
+  discovered.
+
+  THE ROW HEIGHT IS THE BAND'S DECISION, NOT THE DATA'S. `row_h` is a constant,
+  and MARGIN_TAPE_ROWS rows are reserved whether or not they are used. The
+  strip's own `row_height(H)` scales with the surface it is drawn over, which is
+  right when the surface is the game view and wrong here: a band that grew when
+  a third lane appeared would move the game image mid-round. This is also the
+  answer to "why is it so huge" -- over the game the strip sized itself against
+  the whole play area, and in a band it gets exactly `tape_px()` and no more.
+]]
+MarginLayout.TAPE = {
+  -- Mirrors PhaseStrip.PX_PER_TICK. See above for why it is restated.
+  px_per_tick = 5,
+  -- Mirrors PhaseStrip.MAX_ROWS: the MEASURED maximum concurrency (a defender's
+  -- reaction / pushback / blockstun), reserved always so the height is constant.
+  rows       = 3,
+  lanes      = 2,
+  row_h      = 10,   -- one lane's bar. 5px wide per tick against 10px tall
+                     -- reads as a bar; below ~8 a phase has a colour and no
+                     -- shape, which is the floor row_height() also found.
+  row_gap    = 2,
+  block_gap  = 6,    -- between P1's block and P2's
+  pad_y      = 4,    -- above the first block and below the last
+  -- The "P1"/"P2" column, left of the track. Costs WIDTH, which a full-width
+  -- band has to spare, rather than height, which comes out of the game's.
+  gutter_px  = 30,
+}
+
+-- One player's block: MARGIN_TAPE_ROWS rows and the gaps between them.
+function MarginLayout.tape_block_px(t)
+  t = t or MarginLayout.TAPE
+  return t.rows * t.row_h + (t.rows - 1) * t.row_gap
+end
+
+-- The whole tape's height. CONSTANT: it does not depend on how many cells were
+-- published, which is the property that keeps the game rect still.
+function MarginLayout.tape_px(t)
+  t = t or MarginLayout.TAPE
+  local block = MarginLayout.tape_block_px(t)
+  return t.pad_y * 2 + t.lanes * block + (t.lanes - 1) * t.block_gap
+end
+
+-- The band height a legend of `chips` plus a tape needs, at this width. What
+-- scripts/ui/margin.lua asks `want.bottom` for. `with_tape` false gives back
+-- exactly the pre-tape answer, so a band with no tape published does not grow.
+function MarginLayout.band_height_for(band_w, chips, with_tape, metrics)
+  local h = MarginLayout.chips_height_for(band_w, chips, metrics)
+  if with_tape then h = h + MarginLayout.tape_px() end
+  return h
+end
+
+-- The track a tape's cells are placed in, inside a band of `band_w`.
+-- `centre` is the PLAYHEAD, and it is a whole pixel: a half-pixel centre makes
+-- the two halves round differently and the tape shimmers as it scrolls.
+function MarginLayout.tape_track(band_w, t)
+  t = t or MarginLayout.TAPE
+  local x = t.gutter_px
+  local w = num(band_w, 0) - x
+  if w < 0 then w = 0 end
+  return { x = x, w = w, centre = x + math.floor(w / 2) }
+end
+
+-- The top of one lane's block, relative to the top of the TAPE area (which
+-- itself sits below the chips).
+function MarginLayout.tape_block_y(lane, t)
+  t = t or MarginLayout.TAPE
+  if lane < 0 then lane = 0 end
+  return t.pad_y + lane * (MarginLayout.tape_block_px(t) + t.block_gap)
+end
+
+--[[
+  tape_cell_rect(cell, track, tape_y, [t]) -> { x1, y1, x2, y2 }
+
+  ONE RULE FOR EVERY CELL, so a span and an event are placed by the same
+  arithmetic and only their EXTENT differs. That is what keeps them
+  distinguishable rather than merely differently coloured:
+
+    span   a bar on its own row -- from..to wide, row_h tall
+    full   the same bar across the whole block (the past, skipped ticks)
+    event  ONE TICK wide and a pixel taller than the block, drawn over the
+           spans. A tall thin mark cannot be read as a duration, which is
+           exactly the confusion an event must not cause.
+
+  A zero-width cell is widened to one pixel rather than dropped: a one-tick
+  phase is a real thing and must not vanish because the arithmetic rounded.
+]]
+function MarginLayout.tape_cell_rect(cell, track, tape_y, t)
+  t = t or MarginLayout.TAPE
+  cell = cell or {}
+  local px     = t.px_per_tick
+  local from   = num(cell.from, 0)
+  local to     = num(cell.to, from)
+  local shape  = cell.shape or "span"
+  local block  = MarginLayout.tape_block_px(t)
+  local by     = num(tape_y, 0) + MarginLayout.tape_block_y(num(cell.lane, 0), t)
+
+  local x1 = track.centre + from * px
+  local x2 = (shape == "event") and (x1 + px) or (track.centre + to * px)
+  local y1, y2
+  if shape == "span" then
+    local row = num(cell.row, 0)
+    if row > t.rows - 1 then row = t.rows - 1 end
+    y1 = by + row * (t.row_h + t.row_gap)
+    y2 = y1 + t.row_h
+  elseif shape == "event" then
+    y1, y2 = by - 1, by + block + 1
+  else
+    y1, y2 = by, by + block
+  end
+  if x2 < x1 + 1 then x2 = x1 + 1 end
+  return { x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
+end
+
+--[[
   CROSS-LANGUAGE DRIFT, stated rather than assumed. compute() is mirrored in
   C++ (fbneo-rr/src/intf/video/win32/margin_panels.cpp, MarginLayoutCompute)
   because the shell has to place the regions at render time and cannot call

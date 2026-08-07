@@ -89,9 +89,22 @@ function PhaseStrip.free_hold(prev, present)
   return 0
 end
 
+-- IS THIS LABEL SWITCHED OFF? The `hide`/`only` half of the filter, split out
+-- because it is the half that applies to EVERYTHING the tape carries -- lanes,
+-- past segments and events alike -- while `hide_empty` below is about a LANE
+-- with no length and means nothing for the other two. Applying `visible` whole
+-- to the past dropped every segment of it, because a past segment has `from`
+-- and `to` rather than `frames`.
+local function shown_label(label, f)
+  if f.hide and f.hide[label] then return false end
+  if f.only and next(f.only) ~= nil and not f.only[label] then return false end
+  return true
+end
+
+PhaseStrip.shown_label = shown_label
+
 local function visible(l, f)
-  if f.hide and f.hide[l.label] then return false end
-  if f.only and next(f.only) ~= nil and not f.only[l.label] then return false end
+  if not shown_label(l.label, f) then return false end
   -- NOTHING TO SAY means no length AND no claim that a length is coming. A
   -- pending lane HAS something to say -- "this is ahead of you, length unknown"
   -- -- so hiding it would be hiding the model's own hedge.
@@ -311,11 +324,51 @@ function PhaseStrip.layout(pub, filters, history, events, scrub)
   local f = filters or PhaseStrip.filters
 
   local bars = {}
+  local hidden_lanes = 0
   for _, l in ipairs(pub.lanes) do
-    if visible(l, f) then bars[#bars + 1] = l end
+    if visible(l, f) then bars[#bars + 1] = l
+    elseif not shown_label(l.label, f) then
+      -- Only a HIDDEN lane counts. `hide_empty` also drops lanes, and counting
+      -- those would report the user hiding things they never switched off.
+      hidden_lanes = hidden_lanes + 1
+    end
   end
-  local past = PhaseStrip.past_segments(history or {})
-  local evs = events or {}
+  -- THE PAST AND THE EVENTS GO THROUGH THE FILTER TOO.
+  --
+  -- THEY DID NOT, AND THAT WAS A REAL DEFECT. `visible()` was applied to
+  -- `pub.lanes` alone, so hiding a kind removed it from the CLAIM and left it
+  -- on the HISTORY -- measured by verify_margin_tape as `slide` present on 42
+  -- ticks and removed on 14. On screen that is a phase you switched off still
+  -- covering half the tape, which reads as a broken checkbox rather than as a
+  -- half-applied one. It was compensated at the publisher; the fix belongs
+  -- here, because every consumer of `layout` inherits it.
+  --
+  -- EVENTS FILTER ON `kind`, NOT ON `label`. An event's kind IS a legend key
+  -- and it carries no phase label at all, so the same filter is asked the same
+  -- question in the vocabulary the event actually has -- see `key_for`, which
+  -- is total over both.
+  -- COUNTED WHERE IT IS FILTERED, which is the only place the number exists.
+  --
+  -- Moving the filter here silenced the count that used to be taken at the
+  -- publisher: `Margin.tape_from_layouts` drops nothing now, so its `dropped`
+  -- is 0, and a count taken from the survivors is always 0 by construction.
+  -- `verify_margin_tape` caught it immediately -- "the tape SAID what it hid on
+  -- every such tick (38/63)" -- which is the right shape of check: it asserts
+  -- the tape ANNOUNCES its omissions, not merely that it makes them.
+  --
+  -- So `hidden` is the whole loss across all three collections, and the
+  -- publisher adds only what IT drops on top.
+  local hidden_n = 0
+  local past = {}
+  for _, p in ipairs(PhaseStrip.past_segments(history or {})) do
+    if shown_label(p.label, f) then past[#past + 1] = p
+    else hidden_n = hidden_n + 1 end
+  end
+  local evs = {}
+  for _, e in ipairs(events or {}) do
+    if shown_label(e.kind, f) then evs[#evs + 1] = e
+    else hidden_n = hidden_n + 1 end
+  end
   if #bars == 0 and #past == 0 and #evs == 0 then return nil end
 
   -- EVERYTHING BELOW IS IN TICKS RELATIVE TO NOW. 0 is the playhead, negative is
@@ -329,7 +382,10 @@ function PhaseStrip.layout(pub, filters, history, events, scrub)
   -- passing -- which is the strongest form of the anti-jumping property, and the
   -- reason the normalised axis is gone rather than having scroll layered on it.
   local out = { bars = {}, past = {}, events = {}, skips = {},
-                actionable = nil, rows = 1 }
+                actionable = nil, rows = 1,
+                -- What the FILTER removed, across lanes, past and events. The
+                -- tape puts this on its own face; see the note above.
+                hidden = hidden_n + hidden_lanes }
 
   local act = pub.actionable and pub.actionable.frames or nil
   out.reach = pub.span or 0
@@ -671,19 +727,48 @@ local LABEL_COL = {
 -- rather than guessing wherever the branch is genuinely unknown.
 PhaseStrip.mark_predicted = false
 
+-- DRAW THE TAPE OVER THE GAME? Off, since the margin band renders it.
+-- See the note at the draw site; `PhaseStrip.full_height` is the other lever
+-- and is now moot while this is false.
+PhaseStrip.draw_on_game = false
+
 local PREDICTED_ALPHA = 0xC8
 
 -- The COLOUR KEY a model label maps to -- "reaction" -> "hurt", "active 3/7" ->
 -- "active". Same prefix table the colours come from, so a hue and its legend
 -- entry cannot drift apart: there is one mapping, read two ways.
+-- TOTAL OVER EVERYTHING THE TAPE CARRIES, which now means two vocabularies,
+-- not one. Phase labels are PHRASES and resolve by prefix ("active 3/7" ->
+-- "active"); EVENT kinds are already legend keys ("hit", "blocked") and resolve
+-- to themselves. Without the second half an event could not be filtered at all:
+-- `Margin.hide_filter` resolves whatever it is indexed with through this
+-- function, so "hit" fell through the prefix table to `fallback` and the
+-- checkbox for hits hid nothing.
+--
+-- ORDER MATTERS AND THE PREFIX PASS GOES FIRST. A phase label must never be
+-- captured by an identically-named key, and the two sets are close enough to
+-- collide by accident -- `blocked` (an event) against `blockstun` (a phase) is
+-- one character apart at position six.
 local function key_for(label)
-  if type(label) == "string" then
-    for _, row in ipairs(LABEL_COL) do
-      if label:sub(1, #row[1]) == row[1] then return row[2] end
-    end
+  if type(label) ~= "string" then return "fallback" end
+  for _, row in ipairs(LABEL_COL) do
+    if label:sub(1, #row[1]) == row[1] then return row[2] end
   end
+  -- Already a legend key? Then it is its own answer. Checked against the
+  -- PALETTE rather than a second list, so a key cannot exist here without a
+  -- colour or drift out of the legend.
+  if COL[label] ~= nil then return label end
   return "fallback"
 end
+
+-- EXPORTED, because the margin band needs the same mapping and a second copy
+-- of it is exactly the drift this file keeps warning about. It also retires
+-- `Margin.key_resolver`, a palette-INVERSION bridge that existed only because
+-- this function was private: that resolver went label -> colour -> key, which
+-- guesses whenever two keys share a hue, and it had to carry an `ambiguous`
+-- list for the cases where it could not. Going straight to the key needs no
+-- such hedge.
+PhaseStrip.key_for = key_for
 
 local function solid_for(label)
   return COL[key_for(label)] or COL.fallback
@@ -1286,6 +1371,18 @@ function PhaseStrip.draw()
   --
   -- So: resolve both first, then place P2 against the baseline and P1 above
   -- whatever P2 actually occupies.
+  -- WHICH LANES THE USER SWITCHED OFF, read back from the shell's own
+  -- checkboxes ("Phase tape lanes", in the Input Viewer). It drives the filter
+  -- that already exists rather than adding a second one: `Margin.hide_filter`
+  -- returns a table whose `__index` resolves a LABEL through `key_for`, so it
+  -- drops straight into `filters.hide` and `shown_label` does the work
+  -- unchanged -- on the claim, on the past and on the events alike.
+  --
+  -- Rebuilt each draw because the checkbox can move between them, and it is a
+  -- metatable with no storage, so this costs one table.
+  local hidden_set = Margin.hidden_kinds()
+  PhaseStrip.filters.hide = Margin.hide_filter(hidden_set, PhaseStrip.key_for)
+
   local drew = false
   local pubs, gs, nrows = {}, {}, {}
   for player = 0, 1 do
@@ -1376,8 +1473,25 @@ function PhaseStrip.draw()
       -- whole number of pixels and `w` decides how much of it is visible, so
       -- there is no "wanted" width distinct from the drawable one.
       local vis, half = PhaseStrip.visible_ticks(w)
-      PhaseStrip.draw_one(g, margin, y, w, rh, txt, w,
-                          st.blocks[player].label_y)
+      -- THE TAPE ITSELF NO LONGER GOES OVER THE GAME, and that is the whole
+      -- point of the band existing. Two full-height blocks covered the fighters
+      -- and the user's word for it was "unusable"; the band costs the play area
+      -- ZERO pixels, because the game is width-limited in the training window
+      -- and the band spends letterbox slack.
+      --
+      -- KEPT AS A FLAG RATHER THAN DELETED, because the overlay is still the
+      -- only renderer on a build with no margin seam, and because the two
+      -- photograph playgrounds exist to look at it. What is NOT kept is it
+      -- being on by default while the band draws the same thing -- two copies
+      -- of one tape is worse than either alone.
+      --
+      -- The one-line readouts stay on the game regardless: the advantage line,
+      -- FREE and the coach's verdict are text, they cost almost no area, and
+      -- they are what you glance at mid-round without looking away.
+      if PhaseStrip.draw_on_game then
+        PhaseStrip.draw_one(g, margin, y, w, rh, txt, w,
+                            st.blocks[player].label_y)
+      end
       -- What the last draw actually decided, for a probe to read back. The
       -- geometry is checkable offline; WHERE it was put on a surface of a size
       -- only the running emulator knows is not, and that is where the label
@@ -1479,6 +1593,29 @@ function PhaseStrip.draw()
     -- permanent legend there is nothing that could blink, so there is nothing
     -- to damp.
     Margin.set_legend(PhaseStrip.legend_entries())
+    -- AND THE TAPE ITSELF. The band is where this actually gets used: over the
+    -- game it covered the fighters and the user's word for that was
+    -- "unusable". The cells carry SIGNED TICK OFFSETS from the playhead --
+    -- no total, no width, no division on either side of the seam -- so the
+    -- anti-jitter property survives the trip rather than being re-derived in
+    -- C++ where it could drift.
+    --
+    -- `hidden` is what the filter above removed BEFORE this saw it, counted
+    -- from the publication rather than from the drawing: after the fact the
+    -- cells are gone and the count is always zero.
+    Margin.set_tape(Margin.tape_from_layouts{
+      layouts    = gs,
+      entries    = PhaseStrip.legend_entries(),
+      key_of     = PhaseStrip.key_for,
+      hidden_set = hidden_set,
+      labels     = { [0] = "P1", [1] = "P2" },
+      -- FROM THE LAYOUTS, which is where the filtering now happens. Counting
+      -- it here from the publication would count only LANES and report 0 on a
+      -- tick where the filter removed only past segments or events -- a silent
+      -- omission, which is the one thing this number exists to prevent.
+      hidden     = ((gs[0] and gs[0].hidden) or 0)
+                   + ((gs[1] and gs[1].hidden) or 0),
+    })
     -- `last_legend` no longer reports how many chips were DRAWN, and with a
     -- fixed set there is nothing left to observe -- the content is known in
     -- advance, so a count would only restate LEGEND_ENTRIES. The band's own

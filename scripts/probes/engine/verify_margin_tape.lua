@@ -270,9 +270,21 @@ local function build(filters, hidden_n, hidden_set)
       labels_seen[#labels_seen + 1] = l.label
     end
   end
+  -- THE HIDDEN COUNT COMES FROM THE LAYOUTS NOW, not from a lane-label tally.
+  --
+  -- `PhaseStrip.layout` filters the past and the events as well as the lanes as
+  -- of 2026-08-07, and counts what it removed -- so `g.hidden` is the whole
+  -- loss and `Margin.hidden_count` sees only a third of it. That third is
+  -- exactly what this probe caught when the source fix landed: `slide` was on
+  -- the tape on 63 ticks, removed on 63, and COUNTED on 38 -- the 25 where it
+  -- lived only in the history. A caller-supplied tally is now a second answer
+  -- to a question the layout already answers.
+  local from_layouts = 0
+  for _, g in pairs(layouts) do from_layouts = from_layouts + (g.hidden or 0) end
   return Margin.tape_from_layouts{
     layouts = layouts, labels = labels, entries = ENTRIES, key_of = KEY_OF,
-    hidden = hidden_n or 0, hidden_set = hidden_set,
+    hidden = from_layouts,
+    hidden_set = hidden_set,
   }, labels_seen
 end
 
