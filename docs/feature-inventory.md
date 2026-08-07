@@ -219,8 +219,11 @@ Each is a workaround the code itself flags.
 7. **The 4 unwired menu widgets** — a rewrite that derives the widget set from
    what the menu currently uses drops all four.
 8. **The `playground_*` panels** — `anim_browser` (browse and tag any character's
-   animations without them on screen; writes an `anim-tags.json` under `scripts/`,
-   which does not exist until the feature is used), `sprite_explorer`, `moves`,
+   animations without them on screen; writes an anim-tags.json beside itself
+   under scripts/, which does not exist until the feature is used — and until
+   2026-08-07 could not be written at all, because the path carried a
+   `scripts/` prefix while FBNeo had already `chdir()`d there, so every write
+   went to a scripts/scripts/ that does not exist), `sprite_explorer`, `moves`,
    `pointers`, `hitbox_sync`. Each is a real feature reachable only via
    `lemalta --lua <name>`; none is in the menu or the README.
 9. **`todo.txt`'s open list** — randomized character-specific reversals,
