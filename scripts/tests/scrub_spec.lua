@@ -468,3 +468,57 @@ H.test("no scrub argument is NO INFORMATION, and never all-landable", function()
   eq(Margin.scrub_row(g.scrub), nil,
      "which the band publishes as nothing, rather than as a row of defaults")
 end)
+
+-- ---------------------------------------------------------------------
+-- THE TICK YOU ARE ON IS NOT YET REWINDABLE, and that is correct.
+--
+-- Written after a photograph of the live ribbon showed exactly ONE `gone`
+-- pixel, at the playhead, in all twelve live shots across two runs -- while
+-- the same probe's `# scrub:` line reported `0 gone`. That reads as an
+-- off-by-one in the dense packing and is not one: the two numbers are taken
+-- at different TIMES, and only one of them is taken while the frame is still
+-- in flight.
+--
+-- `RewindCapture` runs at the top of `RunFrame`, BEFORE `SpecStep` (this
+-- module's own header says so). So while a frame is being drawn, the ring does
+-- not yet hold it, and the newest cell classifies `gone` -- correctly, because
+-- a seek to it genuinely cannot land. A count taken AFTER the loop sees that
+-- frame captured and reports it landable. Both are right about their own
+-- instant.
+--
+-- Specced because a permanent `gone` mark at the playhead looks like an
+-- artifact, and the next person to see it should find this instead of
+-- "fixing" the packing.
+
+H.test("scrub: the newest tick is GONE while its frame is still in flight", function()
+  -- Three ticks; the ring holds the two older frames but not the newest,
+  -- which is the state of the world during the frame that is being drawn.
+  local c = cells{ {100, true}, {101, true}, {102, true} }
+  local r = ring(100, 101)
+  eq(S.classify(c, 0, r).state, S.STATE.gone,
+     "offset 0 cannot be landed on: the ring has not captured it yet")
+  eq(S.classify(c, -1, r).state, S.STATE.landable,
+     "the tick before it CAN be landed on, so this is not a broken ring")
+  eq(S.classify(c, -2, r).state, S.STATE.landable, "and so can the one before that")
+end)
+
+H.test("scrub: once captured, that same tick becomes landable", function()
+  -- The same three ticks, one instant later -- the only change is that the
+  -- ring now holds 102. If this did not flip, the `gone` above would be a
+  -- defect rather than a moment in time.
+  local c = cells{ {100, true}, {101, true}, {102, true} }
+  eq(S.classify(c, 0, ring(100, 101)).state, S.STATE.gone,   "in flight")
+  eq(S.classify(c, 0, ring(100, 101, 102)).state, S.STATE.landable, "captured")
+end)
+
+H.test("scrub: coverage taken after the fact sees no gone at all", function()
+  -- Why the probe's `# scrub:` line and the photograph disagree, in one
+  -- assertion: coverage over a fully-captured ring reports 0 gone, which is
+  -- what the log said, while the drawn row carried one.
+  local c = cells{ {100, true}, {101, true}, {102, true} }
+  local after = S.coverage(c, ring(100, 101, 102))
+  eq(after.gone, 0, "nothing is gone once every frame is held")
+  eq(after.landable, 3, "and all three are landable")
+  local during = S.coverage(c, ring(100, 101))
+  eq(during.gone, 1, "but exactly one is gone while the newest is in flight")
+end)
