@@ -37,6 +37,40 @@ local RED   = { 255, 107, 107, 255 }   -- database tile NOT on screen
 
 SpriteExplorer.PAGES = { 0x00000, 0x10000, 0x20000, 0x30000 }
 
+--[[ Everything cps_obj_tap reported this tick, as a list.
+
+  Both viewers walked objtap.count()/objtap.get(i) themselves and the two
+  copies had already drifted -- the live one enables the tap and degrades to
+  an empty list when the binding is absent, the browser assumed both existed
+  and would have thrown on an older build. One copy, one behaviour.
+
+  Returns an empty list, never nil: "nothing on screen" and "no tap" are
+  distinguishable through SpriteExplorer.tap_ok, and every caller here treats
+  an empty list the same way anyway.
+]]
+SpriteExplorer.tap_ok = false
+
+function SpriteExplorer.enable_tap()
+  if objtap and objtap.enable then
+    SpriteExplorer.tap_ok = pcall(objtap.enable, 1) and true or false
+  else
+    SpriteExplorer.tap_ok = false
+  end
+  return SpriteExplorer.tap_ok
+end
+
+function SpriteExplorer.objects()
+  if not (objtap and objtap.count and objtap.get) then return {} end
+  local ok, n = pcall(objtap.count)
+  if not ok or not n then return {} end
+  local out = {}
+  for i = 0, n - 1 do
+    local oko, o = pcall(objtap.get, i)
+    if oko and o then out[#out + 1] = o end
+  end
+  return out
+end
+
 -- Set of tiles objtap reported this tick, as a lookup.
 function SpriteExplorer.screen_tiles(objects)
   local set = {}

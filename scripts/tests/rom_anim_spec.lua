@@ -153,6 +153,76 @@ H.test("rom anim: a block without the 0x0002 header is refused", function()
     "an in-range pointer is not enough -- the header decides")
 end)
 
+--[[ THE TERMINATOR ENDS THE BLOCK, NOT THE VALIDITY TEST.
+
+  The failure that matters, and it was live for months: animations sit
+  back-to-back in ROM, so the record after the last one is the FIRST record of
+  the next animation -- a perfectly valid record. A walk that stops only when
+  a record stops looking like a record therefore never stops at the end of the
+  move; it runs into the neighbour.
+
+  [MEASURED 2026-08-07, verify_anim_viewers_agree.lua] 77 of Demitri's 111
+  annotated blocks overran. DE_crouch is 3 frames and reported 60 -- four
+  other moves shown as the tail of this one, with a frame counter agreeing.
+]]
+local function two_back_to_back()
+  local mem = demitri_8jlp()
+  -- Animation A: two frames, the second carrying 0x80 (stop).
+  put(mem, 0x12DB8A + 0x18, {0x04, 0x80, 0x00, 0x00, 0x00, 0x13, 0x80, 0xE4})
+  -- Animation B starts IMMEDIATELY after, with no gap and nothing invalid.
+  for i = 0, 3 do
+    put(mem, 0x12DB8A + 0x30 + i * 0x18,
+        {0x05, 0x00, 0x00, 0x00, 0x00, 0x13, 0x80, 0xE4})
+  end
+  return mem
+end
+
+H.test("rom anim: the 0x80 terminator ends the walk, not the next bad record", function()
+  local n, capped, term = R.length(reader(two_back_to_back()), 0x12DB8A)
+  H.assert.eq(n, 2, "two frames -- the record after them is the NEXT animation")
+  H.assert.eq(capped, false)
+  H.assert.eq(term, 0x80, "and it says which terminator stopped it")
+end)
+
+H.test("rom anim: the 0x40 loop terminator ends the walk too, and counts", function()
+  local mem = two_back_to_back()
+  mem[0x12DB8A + 0x18 + 0x01] = 0x40
+  local n, _, term = R.length(reader(mem), 0x12DB8A)
+  H.assert.eq(n, 2, "a loop-back frame is the last frame of the block")
+  H.assert.eq(term, 0x40)
+end)
+
+H.test("rom anim: a frame carrying BOTH bits stops rather than looping", function()
+  -- anim-block.lua: the handler tests the byte's SIGN, and 0xC0 is negative.
+  local mem = two_back_to_back()
+  mem[0x12DB8A + 0x18 + 0x01] = 0xC0
+  local _, _, term = R.length(reader(mem), 0x12DB8A)
+  H.assert.eq(term, 0x80, "0x40 tested first would keep walking past the end")
+end)
+
+H.test("rom anim: the validity test still wins over a garbage terminator", function()
+  -- A wrong start address has garbage flags too, so a terminator bit turns up
+  -- within a frame or two and would report a short, plausible, invented
+  -- animation. The record has to BE a record first.
+  local mem = demitri_8jlp()
+  put(mem, 0x12DB8A, {0x07, 0x80, 0x00, 0x00, 0x00, 0x6F, 0xBA, 0x00})
+  local n, _, term = R.length(reader(mem), 0x12DB8A)
+  H.assert.eq(n, 0, "not a frame record, so there is no frame 1 to terminate")
+  H.assert.eq(term, nil, "and no terminator is claimed")
+end)
+
+H.test("rom anim: a walk that ends on the cap or the guard reports NO terminator", function()
+  -- nil is not the same as 0x40/0x80: it means the length is a FLOOR. A
+  -- caller that treats it as a length has a truncated animation and no sign.
+  local mem = demitri_8jlp()
+  put(mem, 0x12DB8A + 0x18 + 0x04, {0x00, 0x13, 0x80, 0xE4})
+  put(mem, 0x12DB8A + 0x30 + 0x04, {0x00, 0x00, 0x00, 0x00})
+  local n, capped, term = R.length(reader(mem), 0x12DB8A)
+  H.assert.eq(n, 2)
+  H.assert.eq(capped, false)
+  H.assert.eq(term, nil, "ended on the guard, so the length is a floor")
+end)
+
 H.test("rom anim: length stops where the blocks stop being blocks", function()
   local mem = demitri_8jlp()
   put(mem, 0x12DB8A + 0x18 + 0x04, {0x00,0x13,0x80,0xE4})   -- valid

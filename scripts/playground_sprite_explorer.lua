@@ -70,7 +70,10 @@ local CharMoves     = require 'scripts.state.charMoves'
   it. Agreement is confirmation from two independent sources; disagreement
   means one of them is wrong and is worth more than a silent pass.
 ]]
-local MOVE_ID_OFF = 0x106
+-- memory-map.lua owns the offset; it is INCOMING_MOVE_VALUE there, and a
+-- second literal here is a second thing to keep in step.
+local P = MemoryMap.Player
+local MOVE_ID_OFF = P.INCOMING_MOVE_VALUE
 local move_id = { value = nil, name = nil, age = 99 }
 
 --[[ THE TAGGER. The game names the move; we check the label against it.
@@ -135,7 +138,16 @@ local trigger = { motion = nil, age = 99, resolved = 0 }
 -- character's whole move list, so starting blind each time would mean the
 -- database never fills in. Prior observations are merged on load and the file
 -- is rewritten as play continues.
-local OBS_PATH  = "scripts/anim-observations.json"
+--
+-- A BARE FILENAME. FBNeo chdir()s to the script's own directory, which for a
+-- playground at scripts/ IS scripts/ -- so "scripts/anim-observations.json"
+-- resolved to scripts/scripts/, a directory that does not exist. io.open
+-- returned nil, the panel said SAVE FAILED, and the read at startup found
+-- nothing to merge, so the accumulate-across-sessions design this comment
+-- describes had quietly stopped working. Same rule as every harness `--log`.
+-- [MEASURED 2026-08-07] scripts/probes/anim/verify_anim_viewers_agree.lua
+-- checks the resolution rule from inside the emulator rather than asserting it.
+local OBS_PATH  = "anim-observations.json"
 local FLUSH_EVERY = 600          -- ticks; ~10s of drawn play, cheap enough
 
 --[[ SPRITE WORK RUNS AT NORMAL SPEED.
@@ -155,7 +167,9 @@ local FLUSH_EVERY = 600          -- ticks; ~10s of drawn play, cheap enough
   The previous value is restored on exit, so this does not quietly leave the
   game in a state the user did not choose.
 ]]
-local SPEED_ADDR = MemoryMap.SYSTEM_BASE + 0x116
+-- frameskip.lua already names this address and this panel already requires
+-- it; SYSTEM_BASE + 0x116 was a third copy of the same number.
+local SPEED_ADDR = Frameskip.SPEED_ADDR
 local saved_speed = nil
 
 local function force_normal_speed()
@@ -174,7 +188,7 @@ local store = Obs.merge(Obs.new(), JsonFile.read_object_from_json_file(OBS_PATH)
 local since_flush = 0
 
 local ui = { frozen = false, show_p2 = false, seen = {}, triggers = {},
-             break_on = nil, tags = {}, disagreements = {},
+             break_on = nil,
              also_pause = false, catchup = 0, layout = {},
              focus = nil, offset_conflicts = 0,
              move_tags = {}, move_disagreements = {} }
@@ -198,25 +212,28 @@ local ui = { frozen = false, show_p2 = false, seen = {}, triggers = {},
   scripts/state/char-moves/*.lua already decodes -- that is the fix, and it is
   not wired up yet.
 ]]
-local HANDLERS_ARE_POLLED = true
+--  THE VERDICTS ARE GONE, THE COUNTS STAY. This used to be a
+--  `HANDLERS_ARE_POLLED = true` constant guarding `if v and not
+--  HANDLERS_ARE_POLLED then`, which is a branch that cannot run. It kept
+--  three displays on screen -- a per-block tag table, a disagreement count
+--  and a green/red verdict line -- that were fed only from inside it, so all
+--  three were permanently empty and read as "nothing disagreed" rather than
+--  "nothing was measured". `snap.tags` and `snap.tag_disagreements` went into
+--  anim-observations.json the same way; the committed file has both at zero
+--  after 3600 ticks, which is what an always-false branch looks like from the
+--  outside. The move-id verdict below is the one that is real.
 local state = { player = "P1", ptr = 0, prev_ptr = nil, screen = {} }
 
 -- objtap is the whole point of the cross-check; without it the panel can
 -- still name the animation but cannot verify a single piece.
-local tap_ok = false
-if objtap and objtap.enable then
-  tap_ok = pcall(objtap.enable, 1)
-end
+-- The walk lives in sprite-explorer.lua, so the browser and this panel cannot
+-- drift apart on it. Enabling the tap is still this panel's business: the
+-- browser reads ROM and only wants the objects for the live-palette button.
+local tap_ok = SpriteExplorer.enable_tap()
 
 local function objects()
-  if not (tap_ok and objtap and objtap.count) then return {} end
-  local n = objtap.count() or 0
-  local out = {}
-  for i = 0, n - 1 do
-    local o = objtap.get(i)
-    if o then out[#out + 1] = o end
-  end
-  return out
+  if not tap_ok then return {} end
+  return SpriteExplorer.objects()
 end
 
 -- What gets written. The motion attributions ride alongside the observation
@@ -229,12 +246,12 @@ local function snapshot()
   local snap = Obs.summary(store)
   snap.triggers = ui.triggers
   snap.motions_resolved = trigger.resolved
-  -- Handler-tagged evidence is the strong kind: the game named the move.
-  snap.tags = ui.tags
-  -- The strong evidence, kept apart from the polled-handler noise.
+  -- `tags` and `tag_disagreements` used to ride here and were ALWAYS empty --
+  -- see the note above `state`. An empty list in an evidence file reads as
+  -- "nothing disagreed", so they are not written at all rather than written
+  -- as zero.
   snap.move_id_tags = ui.move_tags
   snap.move_id_disagreements = ui.move_disagreements
-  snap.tag_disagreements = ui.disagreements
   snap.tag_hooks = { armed = tagger.armed, dropped = tagger.dropped,
                      fired = tagger.count }
   -- Observed piece offsets per sprite-list block: the +0x06 decode dataset.
@@ -287,12 +304,29 @@ local function sample(data)
   -- change on a [P] swap or a character select without this panel
   -- restarting.
   local MoveIds = CharMoves.moves_for(base) or {}
-  local ok, ptr = pcall(memory.readdword, base + 0x1C)
+  local ok, ptr = pcall(memory.readdword, base + P.ANIM_FRAME_PTR)
   if not ok then return end
 
   state.prev_ptr = state.ptr
   state.ptr = ptr
   state.player = ui.show_p2 and "P2" or "P1"
+
+  --[[ THE FACING, which the composite has been asking for and never getting.
+
+    The ROM composite is drawn through SpriteExplorer.rom_positions(frame,
+    flip), and this file passed `state.facing` -- a field NOTHING in it ever
+    wrote. It was nil on every tick, rom_positions defaulted to flip 0, and a
+    character standing on the left of the screen was drawn mirrored from the
+    truth with no sign that anything was wrong. The browser passes 0 and says
+    so, which is honest; this one asked for the right thing and silently got
+    the same answer.
+
+    memory-map: FACING is 1 for right, 0 for left, and rom_positions takes
+    the object-table flip encoding where bit 0 is X. Facing LEFT is the
+    mirrored one.
+  ]]
+  local ok_face, face = pcall(memory.readbyte, base + P.FACING)
+  state.facing = ok_face and ((face == 0) and 1 or 0) or 0
 
   local drawn = not (data and data.last_frame_was_skipped)
   state.stale = not drawn
@@ -324,7 +358,7 @@ local function sample(data)
       if m.value == id then move_id.name = m.name break end
     end
     -- The motion the ROM matched to produce this move id, same event.
-    local ok_char, char_id = pcall(memory.readbyte, base + MemoryMap.Player.CHAR_ID)
+    local ok_char, char_id = pcall(memory.readbyte, base + P.CHAR_ID)
     local motion = ok_char and InputChecks.motion_text(char_id, id) or nil
     trigger.motion, trigger.age = motion, 0
     if motion then trigger.resolved = trigger.resolved + 1 end
@@ -369,20 +403,11 @@ local function sample(data)
     end
   end
 
-  -- The polled handlers, kept for their counts only. See HANDLERS_ARE_POLLED.
-  if entered and block and tagger.fired then
-    local v = Tagger.verdict(tagger.fired, block.label, tagger.age)
-    if v and not HANDLERS_ARE_POLLED then
-      ui.tags[block.label] = ui.tags[block.label] or {}
-      local slot = ui.tags[block.label]
-      slot[tagger.fired] = (slot[tagger.fired] or 0) + 1
-      if not v.agree then
-        ui.disagreements[#ui.disagreements + 1] =
-          ("%s went live after %s"):format(block.label, tagger.fired)
-      end
-    end
-    state.tag = (not HANDLERS_ARE_POLLED) and v or nil
-  end
+  -- The polled handlers are ARMED but never scored. See the note above
+  -- state: they fire ~0.5 times per handler per tick, so "the last one before
+  -- the animation changed" is poll order and not attribution. The fire counts
+  -- are what revealed that and are still shown; the verdicts are not
+  -- recorded, and there is no longer a branch pretending they might be.
 
   -- Attribute the recognised motion to the animation it triggered.
   if entered and block and trigger.motion and trigger.age <= TRIGGER_WINDOW then
@@ -409,7 +434,7 @@ local function sample(data)
     -- CHAR_ID-indexed table. Reading it needs nothing to be on screen and
     -- cannot be fooled by another character's tiles.
     local page
-    local ok_b, bank = pcall(memory.readword, base + 0x18)
+    local ok_b, bank = pcall(memory.readword, base + P.GFX_BANK)
     if ok_b then page = SpriteExplorer.page_from_struct(bank) end
     state.page_source = page and "struct" or nil
     page = page or SpriteExplorer.page_from_objects(state.frame.tiles, state.objects)
@@ -420,6 +445,11 @@ local function sample(data)
       _, hits = SpriteExplorer.resolve_page(state.frame.tiles, state.screen)
     end
     verified = page ~= nil and (hits or 0) > 0
+    -- HELD HERE, not inside the focus branch below. The composite needs a
+    -- page and the ROM arrangement needs nothing else, so a page that only
+    -- got recorded while a move was focused meant the ROM sprite could not be
+    -- drawn at all the rest of the time.
+    state.page = page or state.page
     state.pal = SpriteExplorer.pal_for(state.frame.tiles, page, state.objects) or state.pal
 
     -- ARRANGEMENT DATA. Where each piece actually sat, keyed by the frame's
@@ -510,16 +540,19 @@ local app = require 'scripts.app'
 frameskip.get_current_frame_frameskip_data():subscribe(function(data) sample(data) end)
 
 imgui.register(function()
-  local changed
-  changed, ui.frozen = imgui.Checkbox("freeze", ui.frozen)
+  -- The binding returns (changed, value) and nothing here reads `changed` --
+  -- the state IS the value, and acting on the transition would double-handle
+  -- it. Discarded explicitly rather than through a variable that is assigned
+  -- four times and never read.
+  local _
+  _, ui.frozen = imgui.Checkbox("freeze", ui.frozen)
   imgui.SameLine()
-  changed, ui.show_p2 = imgui.Checkbox("P2", ui.show_p2)
+  _, ui.show_p2 = imgui.Checkbox("P2", ui.show_p2)
   imgui.SameLine()
-  changed, ui.also_pause = imgui.Checkbox("also pause", ui.also_pause)
+  _, ui.also_pause = imgui.Checkbox("also pause", ui.also_pause)
   imgui.SameLine()
   local was = ui.normal_speed ~= false
-  local now
-  now, ui.normal_speed = imgui.Checkbox("normal speed", was)
+  _, ui.normal_speed = imgui.Checkbox("normal speed", was)
   if was and ui.normal_speed == false then restore_speed() end
   if ui.also_pause and imgui.Button and imgui.Button("resume") then
     ui.frozen = false
@@ -541,8 +574,7 @@ imgui.register(function()
   do
     local ok_s, speed = pcall(memory.readbyte, SPEED_ADDR)
     speed = ok_s and speed or -1
-    local skips = (speed >= 0) and (Frameskip.skips_per_cycle
-                                    and Frameskip.skips_per_cycle(speed)) or nil
+    local skips = (speed >= 0) and Frameskip.skips_per_cycle(speed) or nil
     local clean = (skips == 0)
     imgui.TextColored(clean and 143 or 255, clean and 227 or 200,
                       clean and 136 or 87, 255,
@@ -603,19 +635,8 @@ imgui.register(function()
     imgui.TextColored(255, 200, 87, 255,
       ("%d move-id disagreement(s)"):format(#ui.move_disagreements))
   end
-  if HANDLERS_ARE_POLLED then
-    imgui.TextColored(255, 200, 87, 255,
-      "handlers/motions are POLLED every frame - fire counts only, not events")
-  end
-  if state.tag then
-    local ok = state.tag.agree
-    imgui.TextColored(ok and 143 or 255, ok and 227 or 107, ok and 136 or 107, 255,
-      ("%s  %s  %s"):format(state.tag.handler, ok and "==" or "=/=", state.tag.label))
-  end
-  if #ui.disagreements > 0 then
-    imgui.TextColored(255, 200, 87, 255,
-      ("%d label disagreement(s) recorded"):format(#ui.disagreements))
-  end
+  imgui.TextColored(255, 200, 87, 255,
+    "handlers/motions are POLLED every frame - fire counts only, not events")
 
   -- FOCUS + CLEAR. Both exist because accumulated data goes stale the moment
   -- the rules for collecting it change, and because studying one move is far
@@ -625,8 +646,8 @@ imgui.register(function()
                                                 ui.offset_conflicts))
   if imgui.Button and imgui.Button("clear data") then
     store = Obs.merge(Obs.new(), nil)
-    ui.layout, ui.seen, ui.tags = {}, {}, {}
-    ui.disagreements, ui.offset_conflicts = {}, 0
+    ui.layout, ui.seen, ui.offset_conflicts = {}, {}, 0
+    ui.move_tags, ui.move_disagreements = {}, {}
     state.merged_positions, state.last_composite = nil, nil
     SpriteExplorer.forget()
     ui.last_write = JsonFile.write_object_to_json_file(snapshot(), OBS_PATH)
@@ -639,11 +660,24 @@ imgui.register(function()
 
   -- The assembled sprite, from OBSERVED offsets. Above the table because it
   -- is the answer and the table is the working.
-  if SpriteExplorer.can_draw_tiles() and state.frame and state.page and state.positions then
+  --[[ THE GATE USED TO REQUIRE state.positions, WHICH IS AN OBSERVATION.
+
+    The ROM arrangement needs no observation at all -- that is the whole point
+    of rom_positions -- yet nothing was drawn until positions() had succeeded,
+    and positions() refuses on any tick where fewer than 75% of the frame's
+    pieces are on screen. So the frames hardest to observe were exactly the
+    ones the panel would not draw, while the browser drew them from the same
+    bytes without complaint. Two viewers, same frame, one blank.
+
+    Now: ROM arrangement OR observations, whichever exists.
+  ]]
+  local rom_src = SpriteExplorer.rom_positions(state.frame, state.facing)
+  if SpriteExplorer.can_draw_tiles() and state.frame and state.page
+     and (rom_src or state.positions) then
     -- ROM FIRST. The arrangement is decoded, so the sprite can be assembled
     -- without having observed it. Observations remain as a fallback for any
     -- block whose arrangement failed to decode, and as an independent check.
-    local src = SpriteExplorer.rom_positions(state.frame, state.facing)
+    local src = rom_src
     state.source = src and "ROM" or "observed"
     src = src or state.merged_positions or state.positions
     -- The table must show the SAME offsets the picture was drawn from, or its

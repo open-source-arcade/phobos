@@ -20,19 +20,34 @@
                      so tiles resolve without the character being drawn.
     rom-anim.lua     walks frames out of the mapped program ROM at runtime,
                      so no per-character database has to be generated first.
+    move-index.lua   the prefix <-> char_id bridge (derived and --check'd
+                     there, not transcribed here) and, where a move claims a
+                     block, which move it is.
+    anim-names.lua   the Ghidra label for a block address. Demitri only, and
+                     the panel says so instead of leaving the line blank.
 
   TAGGING. The point of browsing is to name things. A tag is (character,
-  index) -> name + category, written to scripts/anim-tags.json. Tags are
-  recorded against the INDEX, so tagging Demitri's 4 as "walk backward"
-  proposes it for every character -- which is the leverage, and also the
-  risk, so a tag records who it was observed on and stays TENTATIVE until
-  seen on a second character.
+  index) -> name + category, written to anim-tags.json BESIDE THIS SCRIPT --
+  FBNeo chdir()s here, so a bare filename is the only one that resolves.
+  Tags are recorded against the INDEX, so tagging Demitri's 4 as "walk
+  backward" proposes it for every character -- which is the leverage, and
+  also the risk, so a tag records who it was observed on and stays TENTATIVE
+  until seen on a second character. Raw runs cannot be tagged: their index
+  belongs to a different table.
+
+  IS IT SHOWING THE SAME FRAME AS THE LIVE EXPLORER? That is a falsifiable
+  question and it has an answer:
+
+      lemalta test --alongside \
+        --lua scripts/probes/anim/verify_anim_viewers_agree.lua \
+        --log anim_viewers_agree.log --marker VIEWERS_DONE --timeout 180
 
   CONTROLS: character/index/frame steppers, and a name field with category
   buttons. Nothing here drives the game or writes to its memory.
 ]]
 
 local AnimIndex     = require 'scripts.state.anim-index'
+local AnimNames     = require 'scripts.state.anim-names'
 local GfxBanks      = require 'scripts.state.gfx-banks'
 local RomAnim       = require 'scripts.dev.rom-anim'
 local SpriteExplorer = require 'scripts.dev.sprite-explorer'
@@ -40,8 +55,23 @@ local JsonFile      = require 'scripts.utilities.json'
 local Evidence      = require 'scripts.state.evidence'
 local Candidates    = require 'scripts.state.anim-candidates'
 local MemoryMap     = require 'scripts.state.memory-map'
+local MoveIndex     = require 'scripts.state.move-index'
 
-local TAGS_PATH = "scripts/anim-tags.json"
+--[[ A BARE FILENAME, because FBNeo chdir()s to the script's own directory.
+
+  This said "scripts/anim-tags.json" while already running from scripts/, so
+  every write went to scripts/scripts/anim-tags.json -- a directory that does
+  not exist, so io.open returned nil and save_tag reported SAVE FAILED. The
+  file has never existed, which is why nothing was ever tagged.
+
+  [MEASURED 2026-08-07] verify_anim_viewers_agree.lua proves the resolution
+  rule from inside the emulator: its own bare filename opens and the same
+  name with its directory glued on the front does not. Same reason every
+  harness `--log` is bare.
+]]
+local TAGS_PATH = "anim-tags.json"
+
+local P = MemoryMap.Player
 
 -- Categories from vsav-knowledge's own sprite vocabulary, so tags land in a
 -- shape that catalog already understands rather than inventing a parallel one.
@@ -84,19 +114,26 @@ local UNOWNED = Candidates.unowned()
 local ORPHANS = #Candidates.orphans()
 table.sort(UNOWNED, function(a, b) return a.addr < b.addr end)
 
--- CHAR_ID per code, so the tile page can be looked up. Derived from the
--- gfx-bank table's own names rather than hardcoded a second time.
+--[[ CHAR_ID per two-letter code, so the tile page can be looked up.
+
+  THIS WAS A HAND-WRITTEN TABLE OF FIFTEEN NAMES joined to gfx-banks.lua by
+  string equality, and it was the exact shape CLAUDE.md warns about: a
+  hand-written char_id table once shipped here with Demitri and Morrigan
+  inverted and armed one character's breakpoints while driving the other's
+  inputs.
+
+  move-index.lua already carries this bridge and does not transcribe it
+  either -- every char_id's prefix is DERIVED by looking up the handlers its
+  moves reach in the breakpoint catalogue and collecting their `char` field,
+  and tools/move_index.py --check fails if the 29 ids are not unanimous. So
+  the join is read from the module that owns it, and the canonical (low)
+  char_id is the one taken: the 0x10..0x1F mirrors share a prefix and would
+  otherwise overwrite it non-deterministically through pairs().
+]]
 local CHAR_ID_BY_CODE = {}
 do
-  local code = {
-    Bulleta = "BU", Demitri = "DE", Gallon = "GA", Victor = "VI",
-    Zabel = "ZA", Morrigan = "MO", Anakaris = "AN", Felicia = "FE",
-    Bishamon = "BI", Aulbath = "AU", Sasquatch = "SA", ["Q-Bee"] = "QB",
-    ["Lei-Lei"] = "LE", Lilith = "LI", Jedah = "JE",
-  }
-  for id, e in pairs(GfxBanks.BY_CHAR_ID) do
-    local c = code[e.name]
-    if c then CHAR_ID_BY_CODE[c] = id end
+  for _, c in ipairs(MoveIndex.characters()) do
+    CHAR_ID_BY_CODE[c.prefix] = c.canonical
   end
 
   --[[ HZ has an anim_table but no CHAR_ID of its own.
@@ -145,11 +182,14 @@ local function current()
     -- and say so, rather than refusing to draw anything at all.
     local r = UNOWNED[ui.ri]
     if not r then return "?", nil, nil end
-    local addr = RomAnim.length(reader, r.addr) and nil
+    -- A `RomAnim.length(reader, r.addr) and nil` sat here: a call whose
+    -- result was discarded on the same line and then overwritten two lines
+    -- down. It cost a ROM walk per frame and proved nothing.
+    --
     -- The run holds OFFSETS; resolve the selected index the same way
     -- AnimIndex does, from the table's own base.
     local ok, off = pcall(reader.u16, r.addr + ui.index * 2)
-    addr = (ok and off and off > 0) and (r.addr + off) or nil
+    local addr = (ok and off and off > 0) and (r.addr + off) or nil
     --[[ THE PAGE FOR A RAW RUN, which is not the live player's.
 
       This used the LIVE player's bank, which was right only by coincidence:
@@ -172,7 +212,7 @@ local function current()
       local id = CHAR_ID_BY_CODE[code]
       page = id and GfxBanks.page_for(id) or nil
       if not page then
-        local okb, bank = pcall(memory.readword, MemoryMap.P1_BASE + 0x18)
+        local okb, bank = pcall(memory.readword, MemoryMap.P1_BASE + P.GFX_BANK)
         if okb then page = SpriteExplorer.page_from_struct(bank) end
       end
     end
@@ -295,11 +335,15 @@ imgui.register(function()
 
   local count = ui.raw and ((UNOWNED[ui.ri or 1] or {}).entries or 0)
                        or ((AnimIndex.BY_CHAR[ch] or {}).count or 0)
-  if imgui.Button and imgui.Button("< anim") then
+  -- `x % 0` is a nan in Lua 5.1, and addrs[nan] is nil, so a zero-entry table
+  -- silently became "no animation at this index" for every step. Say which it
+  -- actually is.
+  local steppable = count > 0
+  if steppable and imgui.Button and imgui.Button("< anim") then
     ui.index = (ui.index - 1) % count; ui.frame = 1
   end
   imgui.SameLine()
-  if imgui.Button and imgui.Button("anim >") then
+  if steppable and imgui.Button and imgui.Button("anim >") then
     ui.index = (ui.index + 1) % count; ui.frame = 1
   end
   imgui.SameLine()
@@ -307,12 +351,67 @@ imgui.register(function()
     ("index %d / %d    addr %s"):format(ui.index, count - 1,
       addr and ("0x%06X"):format(addr) or "-"))
 
+  if not steppable then
+    imgui.TextColored(255, 107, 107, 255,
+      "this table has no entries -- nothing to step through")
+    return
+  end
   if not addr then
     imgui.TextColored(255, 107, 107, 255, "no animation at this index")
     return
   end
 
-  local len, capped = RomAnim.length(reader, addr)
+  --[[ THE NAME, which this panel never showed at all.
+
+    The live explorer names every pointer through anim-names.lua and this one
+    named nothing -- so browsing Demitri's index 0 read "index 0 is untagged"
+    while 111 of his blocks are annotated and the other viewer would have
+    called it DE_idle. Two viewers over the same address disagreeing about
+    whether anything is known about it.
+
+    UNNAMED IS SAID OUT LOUD rather than left blank, and it says WHY: the
+    database covers Demitri only, so on anyone else the absence is coverage,
+    not a failure.
+
+    TEN OF THE 111 LABELS ARE NOT UNIQUE. Four are a move and its projectile
+    wearing the same name (LP_Chaos_Flare is both 0x12E51A, 8 frames in the
+    Attacks table, and 0x1333D4, 20 frames in Projectile) and six are one
+    animation the annotator split into two labelled halves (5LP is 0x12D272
+    and 0x12D2BA, three frames each, back to back). The label alone cannot
+    tell them apart, so the ADDRESS and the containing table are shown beside
+    it -- and move-index.lua, which keys on the address, supplies the move
+    the block belongs to when it knows one.
+  ]]
+  local named, named_frame = AnimNames.lookup(addr)
+  if named then
+    imgui.TextColored(143, 227, 136, 255,
+      ("%s   %d annotated frame(s)%s"):format(
+        named.label, named.frames,
+        named_frame ~= 1 and ("   [this index is frame %d OF it]"):format(named_frame) or ""))
+    if not ui.raw then
+      local hit = MoveIndex.at_animation(ch, "index", ui.index)
+      if hit and hit.move then
+        imgui.TextColored(150, 155, 160, 255,
+          ("  move: %s%s"):format(hit.move.name or "?",
+                                  hit.strength and ("  [" .. hit.strength .. "]") or ""))
+      end
+    end
+  else
+    imgui.TextColored(150, 155, 160, 255,
+      "UNNAMED -- anim-names.lua covers Demitri only, so this is coverage, not a fault")
+  end
+
+  --[[ THE FRAME COUNT, and whether it is a count or a floor.
+
+    RomAnim.length used to walk until a record stopped looking like a record,
+    which is a validity test and not the end of the block. Animations sit
+    back-to-back, so it ran into the next one on 77 of Demitri's 111 blocks --
+    DE_crouch is 3 frames and the stepper offered 60, four other moves shown
+    as the tail of this one. It now stops on anim-block.lua's 0x40/0x80
+    terminator, and says which one, because a walk that ended on the guard or
+    the cap gives a FLOOR rather than a length.
+  ]]
+  local len, capped, terminator = RomAnim.length(reader, addr)
   if ui.frame > math.max(len, 1) then ui.frame = 1 end
   if imgui.Button and imgui.Button("< frame") then
     ui.frame = ((ui.frame - 2) % math.max(len, 1)) + 1
@@ -322,8 +421,13 @@ imgui.register(function()
     ui.frame = (ui.frame % math.max(len, 1)) + 1
   end
   imgui.SameLine()
-  imgui.TextColored(220, 220, 220, 255,
-    ("frame %d / %d%s"):format(ui.frame, len, capped and " (capped)" or ""))
+  local term_text = (terminator == 0x80 and "ends 0x80 stop")
+                 or (terminator == 0x40 and "ends 0x40 loop")
+                 or (capped and "NO TERMINATOR, capped -- this is a floor")
+                 or "NO TERMINATOR -- ran into a bad record; this is a floor"
+  imgui.TextColored(terminator and 220 or 255, terminator and 220 or 200,
+                    terminator and 220 or 87, 255,
+    ("frame %d / %d   (%s)"):format(ui.frame, len, term_text))
 
   -- ---- the sprite ----
   local f = RomAnim.frame(reader, addr, ui.frame)
@@ -367,13 +471,10 @@ imgui.register(function()
     -- Read the bank off the objects actually on screen for this frame's
     -- tiles. Only correct when the browsed character is the live one; the
     -- resolver returns nil rather than guessing when nothing matches.
-    local objs = {}
-    if objtap and objtap.count then
-      for i = 0, (objtap.count() or 0) - 1 do
-        local o = objtap.get(i); if o then objs[#objs + 1] = o end
-      end
-    end
-    local live_pal = SpriteExplorer.pal_for(f.tiles, page, objs)
+    -- The objtap walk lives in sprite-explorer.lua now; this file kept its
+    -- own copy, which assumed both bindings existed and would have thrown on
+    -- a build that has neither.
+    local live_pal = SpriteExplorer.pal_for(f.tiles, page, SpriteExplorer.objects())
     if live_pal then ui.pal = live_pal end
   end
 
@@ -413,7 +514,7 @@ imgui.register(function()
       Reading a radius as a width is an easy and silent mistake.
     ]]
     local live_id = nil
-    local okc, cid = pcall(memory.readbyte, MemoryMap.P1_BASE + 0x382)
+    local okc, cid = pcall(memory.readbyte, MemoryMap.P1_BASE + P.CHAR_ID)
     if okc then live_id = cid end
     local browsing_id = CHAR_ID_BY_CODE[ch]
     if not ui.raw and live_id and browsing_id and live_id == browsing_id then
@@ -520,12 +621,27 @@ imgui.register(function()
     local changed
     changed, ui.name = imgui.InputText("name", ui.name or "", 64)
   end
-  for i, cat in ipairs(CATEGORIES) do
-    if imgui.Button and imgui.Button(cat) then
-      ui.cat = i
-      save_tag(ch, ui.index, ui.name or "", cat)
+  --[[ TAGGING IS FOR THE MAIN TABLE ONLY, and that is a correctness guard.
+
+    A tag is (index) -> name, and its whole value is that the index is stable
+    across the roster: Demitri's 4 and Q-Bee's 4 are the same state. A RAW run
+    is some other table -- Bulleta's Hurt, Q-Bee's Projectile -- with its own
+    index space, so its index 4 is a different thing entirely. Writing it into
+    the same by_index map contaminates the one property the map has, and
+    `seen_on` would record "raw 0x114366 (BU Hurt)" as if it were a character.
+  ]]
+  if ui.raw then
+    imgui.TextColored(150, 155, 160, 255,
+      "tagging is off for raw runs -- their index is a different table's, "
+      .. "and by_index only means anything across the main tables")
+  else
+    for i, cat in ipairs(CATEGORIES) do
+      if imgui.Button and imgui.Button(cat) then
+        ui.cat = i
+        save_tag(ch, ui.index, ui.name or "", cat)
+      end
+      if i % 4 ~= 0 and i < #CATEGORIES then imgui.SameLine() end
     end
-    if i % 4 ~= 0 and i < #CATEGORIES then imgui.SameLine() end
   end
   if ui.status ~= "" then
     imgui.TextColored(150, 155, 160, 255, ui.status)

@@ -71,6 +71,66 @@ H.test("sprite explorer: size byte decodes as ((h-1)<<4)|(w-1) in 16x16 tiles", 
   H.assert.eq(SE.dims(nil), nil, "a missing size is not invented")
 end)
 
+--[[ The objtap walk, which both viewers used to keep their own copy of.
+
+  The failure that matters: an older emulator build has no objtap binding at
+  all. The live panel's copy checked for it and degraded to an empty list; the
+  browser's copy did not and would have thrown inside the imgui callback,
+  which takes the whole panel down rather than one line of it. Two copies of
+  four lines, already disagreeing about the case that matters.
+]]
+H.test("sprite explorer: the objtap walk collects every object the tap reports", function()
+  local real = objtap
+  objtap = {
+    count = function() return 3 end,
+    get = function(i) return { tile = 0x33000 + i } end,
+  }
+  local objs = SE.objects()
+  objtap = real
+  H.assert.eq(#objs, 3, "0..count-1, not 1..count")
+  H.assert.eq(objs[1].tile, 0x33000, "the tap is 0-indexed and the list is not")
+  H.assert.eq(objs[3].tile, 0x33002)
+end)
+
+H.test("sprite explorer: no objtap binding yields an empty list, not an error", function()
+  local real = objtap
+  objtap = nil
+  local ok, objs = pcall(SE.objects)
+  objtap = real
+  H.assert.eq(ok, true, "an older build must not take the panel down")
+  H.assert.eq(#objs, 0)
+end)
+
+H.test("sprite explorer: an object the tap refuses is skipped, not counted", function()
+  local real = objtap
+  objtap = {
+    count = function() return 3 end,
+    get = function(i)
+      if i == 1 then error("gone") end
+      return { tile = 0x33000 + i }
+    end,
+  }
+  local objs = SE.objects()
+  objtap = real
+  H.assert.eq(#objs, 2, "the two readable ones, with no hole in the middle")
+end)
+
+H.test("sprite explorer: enabling the tap reports whether it worked", function()
+  local real = objtap
+  objtap = nil
+  H.assert.eq(SE.enable_tap(), false, "no binding is not a silent success")
+  H.assert.eq(SE.tap_ok, false)
+
+  objtap = { enable = function() error("refused") end }
+  H.assert.eq(SE.enable_tap(), false, "a binding that throws is not enabled")
+
+  objtap = { enable = function() return true end }
+  H.assert.eq(SE.enable_tap(), true)
+  H.assert.eq(SE.tap_ok, true, "and the flag matches the return")
+  objtap = real
+  SE.tap_ok = false
+end)
+
 H.test("sprite explorer: screen_tiles ignores objects with no tile", function()
   local s = SE.screen_tiles({ { tile = 0x336D2 }, { pal = 10 }, { tile = 0x336D2 } })
   H.assert.eq(s[0x336D2], 2, "counted twice")
