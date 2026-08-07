@@ -186,7 +186,7 @@ end)
 
 H.test("three lanes: the middle one agrees, the last diverges, and both are "
     .. "named individually", function()
-  local three = { 'human', 'lua', 'engine' }
+  local three = { 'human', 'script', 'engine' }
   local r = { frame = 12, lanes = {
     entry(12, 5),
     entry(12, 5),
@@ -201,15 +201,15 @@ H.test("three lanes: the middle one agrees, the last diverges, and both are "
 end)
 
 H.test("two lanes diverging are both named, in lane order", function()
-  local three = { 'human', 'lua', 'engine' }
+  local three = { 'human', 'script', 'engine' }
   local r = { frame = 12, lanes = {
     entry(12, 5),
     entry(12, 4),
     entry(12, 5, 'MK'),
   } }
   local built = P.build(r, three, 3)
-  A.same(built.verdict.diverged, { 'lua', 'engine' })
-  A.eq(built.verdict.detail, "lua: dir 5>4; engine: +MK")
+  A.same(built.verdict.diverged, { 'script', 'engine' })
+  A.eq(built.verdict.detail, "script: dir 5>4; engine: +MK")
 end)
 
 H.test("a lane with no name falls back to a positional one rather than nil",
@@ -260,7 +260,7 @@ end)
 
 H.test("a row that is both short a lane AND divergent reports GAP, and still "
     .. "names the divergence", function()
-  local three = { 'human', 'lua', 'engine' }
+  local three = { 'human', 'script', 'engine' }
   local r = { frame = 20, lanes = {
     entry(20, 5),
     entry(19, 5),          -- did not sample
@@ -271,7 +271,35 @@ H.test("a row that is both short a lane AND divergent reports GAP, and still "
     "a missing sample outranks a divergence for the frame's verdict")
   A.eq(built.verdict.label, "GAP")
   A.same(built.verdict.diverged, { 'engine' }, "the divergence is still recorded")
-  A.same(built.verdict.absent, { 'lua' }, "and so is the gap")
-  A.eq(built.verdict.detail, "lua: no sample; engine: +HP",
+  A.same(built.verdict.absent, { 'script' }, "and so is the gap")
+  A.eq(built.verdict.detail, "script: no sample; engine: +HP",
     "both facts survive into the text -- one must not swallow the other")
+end)
+
+-- THE BUG THAT HIT THE C++ MIRROR, WRITTEN DOWN AS A TEST.
+--
+-- The panel's fixtures were built by a two-argument helper that filled lanes 0
+-- and 1 and left the rest of the array zeroed. When INPUT_LANE_COUNT went 2 ->
+-- 3 (the applied lane), every fixture silently grew a lane stamped frame 0 --
+-- which is UNSAMPLED -- so nine assertions broke at once and the self-test sat
+-- at 16/25 until somebody photographed the panel.
+--
+-- This module never had that bug, because it is handed a lane count instead of
+-- assuming one. The test pins that difference rather than trusting it: the same
+-- row read at two lane counts must give two different verdicts, and the extra
+-- lane must be a GAP rather than quietly agreeing with nothing.
+H.test("a two-lane row evaluated at three lanes is a GAP, not an agreement",
+function()
+  local r = row(5, entry(5, 5, 'LP'), entry(5, 5, 'LP'))
+  local names = { 'human', 'script', 'engine' }
+
+  A.eq(P.build(r, names, 2).verdict.code, P.AGREE,
+    "at the lane count it was built for, it agrees")
+
+  local wider = P.build(r, names, 3)
+  A.eq(wider.verdict.code, P.INCOMPLETE,
+    "a lane the row has no entry for must not read as agreement")
+  A.eq(wider.cells[3].text, P.ABSENT_TEXT, "the new lane says 'no sample'")
+  A.eq(wider.verdict.detail, "engine: no sample",
+    "and it is named, so the reason is legible rather than a bare colour")
 end)

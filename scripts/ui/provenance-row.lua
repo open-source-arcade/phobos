@@ -10,7 +10,17 @@
   src/burner/input_history_data.h, `enum InputLane`). Two exist today:
 
     human    after GetInput(true), before any writer -- what the hands did
-    engine   after joypad.set and the macro layer   -- what the machine acted on
+    script   after joypad.set, before the spec ring applies
+    engine   after SpecInputApply -- what the CPU actually ran
+
+  THERE WERE TWO WHEN THIS WAS WRITTEN, AND THE THIRD ARRIVING IS THE POINT.
+  `engine` used to mean "after joypad.set and the macro layer", which was true
+  only of the half that WRITES BYTES: the macro layer stages a control block
+  into the spec ring and nothing lands until SpecInputApply, so macro playback
+  was invisible to both lanes. Splitting it into `script` and `engine` fixed
+  that, and this module needed no change -- everything here loops over the
+  lane list it is handed. That is the property to preserve; the C++ mirror's
+  fixtures did NOT have it and broke silently the day the lane landed.
 
   A LIST, NOT A PAIR. The user's shape for this view is
 
