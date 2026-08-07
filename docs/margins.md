@@ -272,11 +272,12 @@ It also checks:
 
 ## Tests
 
-`scripts/tests/margin_layout_spec.lua` — **54 cases**, already registered in
-`scripts/tests/run.lua`. The whole suite:
+`scripts/tests/margin_layout_spec.lua` — **68 cases** (`grep -c 'H.test('`,
+2026-08-07), already registered in `scripts/tests/run.lua`, alongside
+`margin_tape_spec.lua` and `scrub_spec.lua`. The whole suite:
 
 ```bash
-lua scripts/tests/run.lua        # 1017 passed, 0 failed
+lua scripts/tests/run.lua        # 1260 passed, 0 failed on 2026-08-07
 ```
 
 The two load-bearing assertions are `no_overlap()` (no shown region touches the
@@ -396,6 +397,368 @@ else depends on. `register-exit.lua` calls `marginModule.detach()`; going quiet
 **is** the restore, because the shell expires a publication after 8 ticks and
 falls back to its own built-in arrangement.
 
+## The phase tape shares that band
+
+The scrolling phase timeline lives in the **same** bottom band as the legend,
+published through `margin.publishtape`. Not a second band, deliberately: the
+band already exists and already carries the legend, a timeline beside its own
+key is the arrangement worth having, and a second band would take a second bite
+out of the game's height to say related things twice
+(`scripts/ui/margin.lua`, `Margin.tick`, the "THE SAME REGION" comment).
+
+It is also **where the strip actually became usable**. Drawn over the game the
+strip sized itself against the whole play area and covered the fighters; the
+user's word for that was *"unusable"*. `PhaseStrip.draw_on_game` is false by
+default, so the band is the surface and `PhaseStrip.last` being nil is by
+design rather than a failure.
+
+Ownership splits at the module boundary and it is worth keeping straight:
+
+| what | who |
+|---|---|
+| what the tape MEANS — palette, labels, which cells exist | `scripts/ui/phase-strip.lua` (the only writer of the publication) |
+| the transform from layouts to cells | `Margin.tape_from_layouts` in `scripts/ui/margin.lua` — pure, so a spec can sweep it |
+| the geometry the shell mirrors | `scripts/ui/margin-layout.lua`, the `MarginLayout.TAPE` block |
+| the drawing | `margin_panels.cpp`'s `DrawTape`, in the `fbneo-rr` checkout |
+
+### X is in TICKS, and there is no denominator on either side of the seam
+
+```
+x = centre + (tick - now) * PX_PER_TICK
+```
+
+`[MEASURED]` This is the anti-jitter property, and it is the thing three rounds
+of work bought. The strip used to normalise every rectangle against `span`;
+`span` shrinks by one every tick, so **every segment slid every tick even when
+the state under it had not changed** — nothing in the game was moving and the
+coordinate system was. A 46-tick projection filled 100% of the strip and so did
+the 45-tick one after it. That is the whole of the "the phase strip jumps
+around a lot" defect. A normalised axis with a `total`, and then a fixed
+200-tick horizon to stop that total moving, were both approximations of a tape;
+both are deleted.
+
+With position computed from distance-to-now there is **no denominator to move**,
+so a cell cannot shift except by time passing. That is the anti-jumping property
+itself rather than an arrangement that achieves it.
+
+**It has to survive the seam, or it is re-derived in C++ where it can drift.**
+So the published cells carry **signed tick offsets from the playhead** —
+`from`/`to`, no total, no width, no division on either side — and the renderer's
+only arithmetic is a multiply by a constant. `Margin.tape_from_layouts` says so
+in its own header and forbids adding one: *"NOTHING HERE DIVIDES BY A SPAN, and
+nothing may be added that does."*
+
+Three consequences worth knowing before touching any of it:
+
+- **`PX_PER_TICK` is restated once and said so.** It is 5 in `phase-strip.lua`
+  and 5 in `MarginLayout.TAPE.px_per_tick`. It cannot be required across —
+  phase-strip requires `margin.lua`, so the dependency would be a cycle — so
+  `scripts/tests/margin_tape_spec.lua` asserts the two agree. That is the
+  cheapest form of "one number, checked" available across a cycle.
+- **Whole pixels, and this matters more than it did static.** A fractional cell
+  rounds differently at different offsets, so the cells shimmer as they scroll.
+  A still photograph cannot show it; motion makes it obvious. Pinned rather
+  than discovered.
+- **A fixed tick width is what makes the two clocks visible.** When one emulated
+  frame computes two ticks, that is two cells of the same width and you can see
+  it. On a rescaling axis the same two ticks are whatever the current projection
+  makes them, and a duration cannot be read off the picture at all.
+
+### A span and an event are structurally different things
+
+The tape keeps them apart rather than drawing everything as a rectangle, and the
+difference is in the cell's `shape`:
+
+| shape | what it is | how it is drawn |
+|---|---|---|
+| `full` | past segments and frameskip bands — history, row 0 | the block's height |
+| `span` | the model's claim, one row per concurrent segment as the model packed them | its row within the block |
+| `event` | a one-tick mark | one tick wide and a pixel **taller** than the block |
+
+The emit order in `Margin.tape_from_layouts` is load-bearing: **past first**, so
+everything is drawn over it and a span and its history read as one strip, then
+skips, then the claim's bars, then **events last** so a one-tick mark sits on
+top of the spans it happened during. `MARGIN_TAPE_ROWS` rows are reserved
+whether or not they are used, because a band that grew when a third lane
+appeared would move the game image mid-round.
+
+The block height is likewise the **band's** decision, not the data's. The
+strip's own `row_height(H)` scales with the surface it is drawn over, which is
+right for the game view and wrong here. `MarginLayout.tape_px()` is a constant
+82px — 4px pad, two 34px player blocks, a 6px gap, 4px pad — and it is also the
+answer to "why is it so huge": over the game the strip took the whole play area,
+in a band it gets 82px whatever else is happening.
+
+**`[MEASURED 2026-08-07]`** what those 82px cost the game: **0.0px of height**
+at the training window's proportions. With input columns at
+`MarginLayout.FIXED_INPUT_COLUMN_PX` a side the game is *width*-limited, so
+there is vertical letterbox slack the bands spend rather than the game's pixels.
+That is a property of the current window and not a promise — which is why
+`scripts/probes/engine/verify_margin_tape.lua` measures it live rather than
+restating this paragraph.
+
+`nil` and an empty cell list are **different**. `nil` is "no tape at all" and the
+band is exactly what it was before the tape existed. An empty list is "I am
+running and there is nothing on the tape right now", which reserves the room so
+the tape does not appear and disappear as a round starts and ends — the band's
+height comes out of the game's, and a height that flickers moves the game image
+while you are playing.
+
+### The publisher does the hiding; the renderer counts what it was handed anyway
+
+Unticking a lane in the Input Viewer removes it from the tape, and the removal
+happens **in Lua, before publication**. `Margin.tape_from_layouts` routes every
+cell through one `emit()` so a kind cannot reach the tape by being appended in a
+branch that forgot to check.
+
+There are two halves to it, and the second is compensating for a real gap:
+
+- `PhaseStrip.layout()` applies `visible()` — and so `filters.hide` — to
+  `pub.lanes` **only**. `out.past` is copied straight out of `past_segments()`
+  and `out.events` straight out of the feed; neither is filtered. So unticking a
+  lane hid it from the CLAIM and left it in the HISTORY. `[MEASURED 2026-08-07]`
+  `verify_margin_tape` saw `slide` hidden on 14 of the 42 ticks it was present,
+  and the other 28 were past segments. On a strip that was easy to miss; on a
+  tape, where the past is half the picture, it is the whole complaint.
+- `hidden_set` therefore applies the **same** policy to the rows the first pass
+  does not cover. It is not a second filter — it takes the set rather than
+  deciding anything. The proper fix is one line in `phase-strip.lua` (run
+  `visible()` over `past` and `events` too), at which point that argument
+  deletes.
+
+`hidden` on the payload is the **whole** loss from both halves, as one number,
+counted **from the publication rather than from the drawing** — after the fact
+the cells are gone and a count taken then is always zero.
+
+**And the far side counts independently.** `DrawTape` tallies cells of a hidden
+kind that were published anyway, into `tape.unfiltered`, which Lua reads back
+through `margin.published()`. That is what makes a filter leak detectable rather
+than invisible: the publisher's `hidden` says what it removed, the renderer's
+`unfiltered` says what still arrived, and `verify_margin_tape` asserts the
+second is 0. A surface that looks complete while quietly dropping rows is this
+repo's standing failure mode, so the tape is checked in both directions on the
+same tick against the same published model.
+
+Two caps exist because the far side is a fixed-size array, and both truncate
+toward the recent end:
+
+- `MARGIN_MAX_TAPE_CELLS` is 128 across **both** players
+  (`fbneo-rr/src/burner/margin_publish.h`).
+- `Margin.TAPE_PAST_PER_LANE` is 40. Past segments are the only unbounded
+  producer, so without a per-lane bound a player with a busy history would spend
+  the whole budget and the other player's tape would be empty — which reads as
+  "P2 did nothing" rather than as "we ran out of room". `past_segments()` walks
+  newest first, so the cap keeps the recent end.
+
+### Running it
+
+Offline, the pure halves:
+
+```bash
+lua scripts/tests/run.lua        # 1260 passed, 0 failed on 2026-08-07
+```
+
+`scripts/tests/margin_tape_spec.lua` and `scripts/tests/margin_layout_spec.lua`
+are the tape's; both are registered in `scripts/tests/run.lua`.
+
+Live, the mirror and the filter — **`--alongside` is not optional**, see
+`CLAUDE.md` gate 4:
+
+```bash
+lemalta test vsavj --alongside \
+  --lua scripts/probes/engine/verify_margin_tape.lua \
+  --log verify_margin_tape.log \
+  --marker VERIFY_MARGIN_TAPE_DONE --timeout 240
+```
+
+A pass is `SUMMARY: 12 passed, 0 failed` with `# mirror: N tick(s) compared, 0
+field(s) disagreeing` and a `# filter:` line whose three counts match. **`0
+ticks with a published tape carrying cells` is a FAILURE, not a pass** — every
+comparison above it would be vacuous. The probe's own header carries the full
+expectation and the wrong-result catalogue; it is the authority, not this
+paragraph.
+
+To photograph it **in motion** — and it must be several stills, because one
+cannot show jitter — use the playground, which drives repeating knockdowns and
+never pins the machine:
+
+```bash
+lemalta test --alongside --lua scripts/probes/engine/playground_scrolling_tape.lua \
+  --setup 'sleep 14; for i in 1 2 3 4; do lemalta --display :3 screenshot --which canvas ~/Documents/screencaps4claude/tape-$i.png; sleep 1; done' \
+  --log scrolling_tape.log --marker TAPE_READY --timeout 300
+```
+
+Photograph the **bottom band of the shell window**, not the game. The white
+playhead must sit at the horizontal centre and **not move** between shots while
+the spans move left; that is the whole property. A pinned savestate cannot be
+used here — `phase-feed` correctly reads a reload as "the machine was moved
+under us" and calls `PhaseFeed.forget`, so the past half of the tape goes
+permanently blank.
+
+## The scrub row: which ticks the machine can be put back on
+
+`scripts/state/scrub.lua`'s header is the authoritative explanation and this is
+a compression of it. Read the file before changing anything here.
+
+**The store already existed and this built no second one.** `rewind.*` is armed
+in every build, RAM-resident, FIFO, ~900 states over ~15 seconds, 307 MiB
+already allocated, with 22 Lua bindings — and phobos called it zero times. A
+second ring alongside it would be the worst available outcome: two stores of the
+same frames, drifting.
+
+### The one thing that must not be fudged
+
+**The ring is FRAME-granular and the tape is TICK-granular, and they are not the
+same clock.** `RewindCapture` runs at the top of `RunFrame`, *before* `SpecStep`,
+so a retained state is the machine as it was before the **first** logic tick of
+that frame. VSAV computes one to two ticks per frame, so not every cell on the
+tape is a place the machine can be returned to:
+
+| `game_speed` | ticks/frame | reachable |
+|---|---|---|
+| 0 | 1 | every cell |
+| 8 | ~1.33 | about one cell in four is not |
+| 14/15 | ~2 | about one cell in two is not |
+
+A scrubber that silently lands three ticks from where the user pointed is worse
+than one that refuses. So the module's whole job is to answer, **per cell and
+before the click**: can the machine go here, and if not, what happens instead.
+
+`PhaseFeed.record` stamps each tick with `emu.frame_confirmed()` — **not**
+`emu.framecount()`; `lua_rewind.cpp`'s own header says the frame numbers are the
+caller's and `run.cpp` passes `SpecConfirmedFrame()` — plus a `first` boolean
+recording whether that tick was the frame's first. That boolean *is* the
+granularity, in one bit.
+
+### Four states, and `unknown` is not `gone`
+
+| state | means | a seek |
+|---|---|---|
+| `landable` | the ring holds this cell's frame **and** this is the frame's first tick | lands exactly here |
+| `near` | the ring holds the frame, but this is a later tick within it | works, and lands `behind` ticks **early** — the number is returned |
+| `gone` | the frame aged out of the ring, or the offset is in the future (a projection) | nothing to seek to |
+| `unknown` | the cell carries no frame stamp at all | refused |
+
+`near` is why `rewind.seeknearest` is a trap used bare: it always succeeds, so a
+caller that just calls it can never tell the user they were moved. `Scrub.plan`
+returns the distance and the sentence to say, and the caller is expected to say
+it out loud.
+
+**`unknown` is deliberately distinct from `gone`, and collapsing them is the
+failure the module exists to prevent.** `gone` means the ring aged it out;
+`unknown` means we cannot say. One is a fact about the store, the other is an
+absence of information, and merging them turns "I don't know" into a claim.
+
+`Scrub.coverage` counts what is **reachable** rather than what is retained,
+because "15 seconds of rewind" is a true number answering the wrong question — a
+user told that, who then finds every other cell refusing, has been misled.
+
+### Reachability is a row, not a property of a cell
+
+`[MEASURED 2026-08-07]`, phobos commit `982dd9f`. This is the design decision
+and it is not the obvious one.
+
+Reachability is a fact about the **machine** at a tick — whether the ring holds
+a state for it — so it is the same answer for P1 and P2 and for every
+overlapping row. The cheap option was two spare bits in `MarginTapeCell::flags`,
+which were sitting right there. That would store one fact **up to six times per
+tick** (2 lanes x 3 rows), in copies that cannot legitimately disagree; the
+first time they did, the tape would be lying in one place and right in another.
+
+So it is published as **one row over the shared time axis, beside the cells**.
+`PhaseStrip.layout()` passes one lane's scrub deliberately — either will do, and
+passing both and merging would invent a case where they can differ.
+
+Three encoding decisions carry the same care across the seam:
+
+- **`Margin.scrub_row` packs** the sparse `offset -> state` map into a dense
+  `{ from, states }` the far side can index without a search.
+- **0 is `unknown`** — the value an unset byte already holds — so a shell that
+  never fills the row promises nothing, rather than accidentally promising
+  `landable`. Nothing downstream may read an empty row as "all landable".
+- **`Margin.scrub_at` answers `"unknown"` outside the row, never `nil`**,
+  because a caller branching on `nil` would read no-information as
+  not-landable. It also reads back **by name**, so a probe compares in the
+  model's own vocabulary rather than against integers.
+
+Bounded at `Margin.SCRUB_MAX` = 256 (matching `MARGIN_MAX_SCRUB`), covering the
+200-tick horizon `PhaseStrip.visible_ticks` clamps to with room, and **truncated
+from the oldest end** — the ticks nearest the playhead are the ones a user
+reaches for.
+
+### A seek must not forget the tape
+
+`PhaseFeed.forget` fires on a backwards jump in the frame counter. That is right
+for a savestate **file** load — the machine has been moved to a state unrelated
+to anything we recorded, and the edge detector's `prev` would manufacture a
+burst of phantom events — and exactly wrong for a scrub, which moves the
+playhead *into* history we already hold. Forgetting there blanks the past half
+on every scrub, so the tool would go blank at the moment it is being asked a
+question.
+
+So `ScrubLive.seek` **announces** itself (`PhaseFeed.expect_seek`) before moving,
+and `record` honours the announcement rather than inferring intent from the
+counter. Explicit beats clever: the inference ("was the landing frame one we
+hold?") is a ring scan per tick and it answers a slightly different question,
+which is how a subtly wrong answer gets in.
+
+### What is pure and what is not
+
+`scripts/state/scrub.lua` is **pure** — the ring is injected as a table of
+`has`/`oldest`/`newest`, so every rule is testable with literals including ring
+states you cannot produce by playing. `scripts/state/scrub-live.lua` is the thin
+adapter holding the two lines that bind it to the real `rewind.*`.
+
+```bash
+lua scripts/tests/run.lua        # scrub_spec and margin_tape_spec are registered
+```
+
+Nine specs were perturbed to prove they can fail when the row was built: an
+off-by-one row origin gave 6 failures, `unknown` collapsed into `gone` gave 2,
+and restoring gave 1260 passed, 0 failed (from 1251).
+
+### `[OPEN]` The scrub is NOT visible to a user
+
+**As of 2026-08-07 nothing renders it.** This is the part a reader must not
+mistake for a shipped feature.
+
+The Lua half is done and crosses the seam: `margin.publishtape` carries a
+`scrub` key — deliberately a *key* rather than a new argument, so an older shell
+ignores it instead of failing. What remains, all in the `fbneo-rr` checkout:
+
+- the array on the publish struct — `MarginTapeScrub` fields exist in
+  `src/burner/margin_publish.h` but were **uncommitted working-tree changes**
+  when this was checked, so a fresh clone does not have them;
+- the read in `src/burner/lua/lua_margin.cpp` — **zero** mentions of `scrub`;
+- `DrawTape` rendering it in `src/intf/video/win32/margin_panels.cpp` — **zero**
+  mentions of `scrub`.
+
+Verified with `grep -c --binary-files=text scrub` over those files; the
+`--binary-files=text` is not decoration, see `CLAUDE.md` gate 1. Another agent
+is actively working that side, so re-run the grep rather than trusting this
+list.
+
+**Nothing in phobos compiles C++**, so no phobos gate can see that half — only
+`lemalta build` can.
+
+Two more that are open for the same reason:
+
+- **`[OPEN]` clicking the tape.** `imgui.GetMousePos()` is bound and returns the
+  coordinate space `Scrub.cell_at` needs, but there is no `IsMouseClicked` /
+  `IsMouseDown` binding. So a clickable tape **inside an ImGui panel** is
+  buildable today with `imgui.Selectable`/`Button`, which return their own
+  click; a clickable tape **drawn over the game** is not, and needs that
+  one-line C++ addition. The x-to-cell mapping itself is built and specced —
+  `Scrub.cell_at`, the exact inverse of the draw rule, **rounded not
+  truncated**, because truncation biases every click one cell and lands the user
+  on the wrong tick about half the time.
+- **`[OPEN]` no live run has seen a non-`landable` cell.** Harnesses pin
+  `game_speed` to 0, one tick per frame, so every cell is reachable — that is
+  the best case, and pinning it makes a non-landable cell in real play
+  attributable to the frameskip. Settling it needs a probe run at
+  `game_speed` 8 or 14/15 asserting `near > 0` in `Scrub.coverage`, which no
+  probe does today.
+
 ## The old Lua input overlay is gone
 
 The old `ui/inputHistory.lua` was deleted on 2026-08-06 (see `git log`). It did
@@ -514,6 +877,13 @@ distinguish "overlaps" from "overlaps by 0.4px".
 
 ## What is still open
 
+- **`[OPEN]` the scrub row is published and nothing renders it**, so it is not
+  visible to a user at all. Detail, and the exact greps that establish it, in
+  "The scrub row" above.
+- **`[OPEN]` no live run has seen a non-`landable` cell**, because harnesses pin
+  `game_speed` to 0. Same section.
+- **`[OPEN]` a clickable tape over the game needs a mouse-button binding** that
+  does not exist yet; inside an ImGui panel it is buildable today. Same section.
 - **`[OPEN]` the C++ renderer has only been checked in the `full` viewer mode.**
   `motion` and `timing` change what a row contains, and no probe has seen either
   drawn. The Lua module's side of them is swept offline.

@@ -242,9 +242,11 @@ newest and least integrated, and **all depend on the `vsav.*` bridge**.
 
 | feature | file | toggle |
 |---|---|---|
-| phase strip (attacker/defender/downed lanes, colour per phase, actionable marker, frameskip banding) | `ui/phase-strip.lua` (857 ln) | module fields only — `filters.only/hide/hide_empty`, `mark_predicted`, `legend_on`, `legend_all` |
+| phase strip (attacker/defender/downed lanes, colour per phase, actionable marker, frameskip banding) | `ui/phase-strip.lua` (1693 ln on 2026-08-07) | module fields only — `filters.only/hide/hide_empty`, `mark_predicted`, `legend_on`, `draw_on_game` |
 | frame-advantage line `ADV P1+2` / `ADV P2~-5` | `phase-strip.advantage_text` + `phase-feed.advantage` | none |
-| live legend, derived from what is on screen | `phase-strip.legend_rows` | `legend_on` |
+| **permanent** legend — the whole key, not derived from what is on screen | `phase-strip.legend_entries` → `Margin.set_legend` | `legend_on` |
+| phase **tape** in the bottom margin band (scrolling, x in ticks, spans and events) | `ui/margin.lua` `tape_from_layouts` / `set_tape`, `ui/margin-layout.lua` `MarginLayout.TAPE` | `legend_on` gates the publication; the band's own placement is `margin_legend` |
+| **scrub** — per-tick rewind reachability over the tape (`landable`/`near`/`gone`/`unknown`) | `state/scrub.lua` (pure), `state/scrub-live.lua` (binds `rewind.*`) | none — **and no binary renders it yet**, see `docs/margins.md` |
 | `P1 FREE` edge readout | `phase-strip.free_hold` | none |
 | wakeup coach (arms on knockdown, edge-detects the press, verdict *"reversal 3 ticks early"*, holds 150 ticks, counts model drift) | `state/wakeup-coach.lua`, `state/verdict.lua` | none |
 | phase feed → C++ timeline panel (Alt+L) | `state/phase-feed.lua` | none; publication expires after 8 ticks |
