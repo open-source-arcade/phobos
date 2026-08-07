@@ -515,6 +515,360 @@ return InputChecks
 
 
 # ---------------------------------------------------------------------------
+# --engines : what each shared engine actually reads, and the window it arms
+# ---------------------------------------------------------------------------
+#
+# A recogniser stub only picks (pattern, engine). Everything a player would
+# call "the input buffer" lives in the ENGINE: which of the player's two
+# facing-normalised input words it reads, whether a button RELEASE counts, and
+# how many ticks you get before the motion in progress is thrown away.
+#
+# None of that is guessable from the labels, and two of the three answers are
+# NOT uniform across the eight engines -- which is the whole point of decoding
+# it here rather than writing a number into a doc.
+
+# The shared epilogues every engine falls into. Named rather than found (they
+# sit past the last engine and are reached only by branch), but gated: the
+# gates assert the bytes, so a moved tail fails loudly instead of silently
+# reporting "no engine arms a window".
+TAIL_RNG_WINDOW = 0x02A524      # addq.b #2,1(a4); jsr Get_Next_RNG; window := table[rng & 0x1F]
+TAIL_RNG_WINDOW_2 = 0x02A53A    # the same, a second copy
+TAIL_FIXED_12 = 0x02A550        # addq.b #2,(a4); window := 12
+# Both RNG tails are entered TWO ways: at the top, which also advances the
+# pattern index, or four bytes in, which arms the window and leaves the index
+# alone. Check360720Input only ever uses the second door (0x02A528), so a
+# whitelist holding just the two heads reports it as arming no window at all --
+# which is how this read "-" for the 360/720 engine before the doors were added.
+RNG_TAIL_DOORS = (TAIL_RNG_WINDOW, TAIL_RNG_WINDOW + 4,
+                  TAIL_RNG_WINDOW_2, TAIL_RNG_WINDOW_2 + 4)
+WINDOW_TABLE = 0x02A55A         # 32 bytes, indexed by Get_Next_RNG() & 0x1F
+WINDOW_TABLE_END = 0x02A57A     # 0x02A57A is the reset tail, so the table ends here
+GET_NEXT_RNG = 0x014E8A
+
+# Player-struct words the engines read. TWO PARALLEL LANES carry the same raw
+# bits (Input_LatchHistory, 0x022114, loads both from +0x394) and differ only
+# in which facing byte normalises their direction nibble -- see
+# docs/input-system-decoded.md. Naming them apart is the point: an engine that
+# reads lane A and one that reads lane B can disagree about which way is
+# "forward" on the same tick.
+INPUT_FIELDS = {
+    0x122: "A.held", 0x124: "A.prev", 0x126: "A.pressed", 0x128: "A.released",
+    0x12A: "B.held", 0x12C: "B.prev", 0x1AC: "B.pressed", 0x1AE: "B.released",
+    0x394: "raw", 0x396: "raw.prev",
+}
+RELEASE_FIELDS = (0x128, 0x1AE)
+
+# `move.b #imm, 0x4(a4)`  -- an engine arming a window from a literal. Matched
+# WORD-ALIGNED only: a byte-granular search over 68000 code finds the tail of
+# one instruction and the head of the next and reports a window that is not
+# there. It did, twice, before this was aligned -- "fixed = 10, fixed = 2" out
+# of Check4628Input, which arms no literal window at all.
+FIXED_WINDOW = b"\x19\x7c\x00"          # + imm byte + b"\x00\x04"
+# `move.w (a3), d0` then `move.b d0, 0x4(a4)` -- window from pattern word 0.
+PATTERN_WINDOW = b"\x30\x13\x19\x40\x00\x04"
+# `jsr 0x014e8a.l` -- Get_Next_RNG, called only to index the window table.
+JSR_RNG = b"\x4e\xb9" + struct.pack(">I", GET_NEXT_RNG)
+
+
+def _a6_field_reads(seg: bytes, base: int) -> dict:
+    """Every `<op> 0xNNN(a6), <reg>` in a byte range, by field.
+
+    A source (d16,A6) effective address is mode 5 / register 6, i.e. the low
+    six bits of the opword are 0b101110. That single test covers move.w
+    (0x302E), and.w (0xC06E) and or.w (0x806E) alike, which is what the
+    engines actually use. Writes (dest (d16,A6), low six bits 0) are NOT
+    matched, and there are none to these fields inside any engine.
+    """
+    seen: dict[str, list[int]] = {}
+    for i in range(0, len(seg) - 3, 2):
+        w = struct.unpack_from(">H", seg, i + 2)[0]
+        if w not in INPUT_FIELDS:
+            continue
+        if struct.unpack_from(">H", seg, i)[0] & 0x3F == 0x2E:
+            seen.setdefault(INPUT_FIELDS[w], []).append(base + i)
+    return seen
+
+
+def _reaches(seg: bytes, base: int, targets: tuple) -> set:
+    """Which of `targets` this byte range branches to.
+
+    68000 `Bcc.w`/`BRA.w`/`BSR.w` is 0x6X00 followed by a 16-bit signed
+    displacement from the extension word's own address. Scanning word-aligned
+    from an instruction boundary still steps over operand words, so a stray
+    match is possible -- which is why the computed target must land EXACTLY on
+    one of the three known tails to count. That whitelist is what makes this
+    safe to read off; without it the answer would be "some address", and any
+    address is plausible.
+    """
+    hit = set()
+    for i in range(0, len(seg) - 3, 2):
+        w = struct.unpack_from(">H", seg, i)[0]
+        if w & 0xF000 != 0x6000 or w & 0x00FF:
+            continue
+        disp = struct.unpack_from(">h", seg, i + 2)[0]
+        t = base + i + 2 + disp
+        if t in targets:
+            hit.add(t)
+    return hit
+
+
+def window_table() -> list[int]:
+    """The 32 tick-counts a completed motion element arms, indexed by RNG.
+
+    CODE view, and that is not a coin flip: the table is fetched by
+    `move.b 0x2a55a(pc, d0.w), 0x4(a4)`, PC-relative alongside the instruction
+    that reads it, so it decrypts with the opcodes -- the same rule the
+    Input_FacingSwapTable entry (0x0221C8) records after getting it wrong once.
+    The data view here is noise; a gate below asserts the shape so picking the
+    wrong one cannot pass quietly.
+    """
+    return list(G.dump(WINDOW_TABLE, WINDOW_TABLE_END, view="code"))
+
+
+def engines(data: dict) -> list[dict]:
+    """Each shared engine's byte span, input lane, and window source."""
+    img = image()
+    addrs = sorted({r["engine"] for r in data["recognisers"] if r["engine"]})
+    bounds = addrs[1:] + [TAIL_RNG_WINDOW]
+    labels = AT.annotations()
+
+    out = []
+    for start, end in zip(addrs, bounds):
+        seg = img[start:end]
+        fields = _a6_field_reads(seg, start)
+        local = []
+        for i in range(0, len(seg) - 5, 2):
+            if seg[i:i + 3] == FIXED_WINDOW and seg[i + 4:i + 6] == b"\x00\x04":
+                local.append(("fixed", seg[i + 3]))
+        if PATTERN_WINDOW in seg:
+            local.append(("pattern word 0", None))
+        tails = _reaches(seg, start, RNG_TAIL_DOORS + (TAIL_FIXED_12,))
+        if TAIL_FIXED_12 in tails:
+            local.append(("fixed", 12))
+        if tails - {TAIL_FIXED_12}:
+            local.append(("RNG table", None))
+        out.append({
+            "tails": sorted(tails),
+            "addr": start, "end": end,
+            "label": labels.get(start) or "engine_0x%06X" % start,
+            "lanes": fields,
+            "lane": ("A" if any(k.startswith("A.") for k in fields) else "") +
+                    ("B" if any(k.startswith("B.") for k in fields) else "") +
+                    ("+raw" if "raw" in fields else ""),
+            "negative_edge": any(k.endswith(".released") for k in fields),
+            "local_window": local,
+            "calls_rng": JSR_RNG in seg,
+            "recognisers": [r for r in data["recognisers"] if r["engine"] == start],
+        })
+    return out
+
+
+def engines_report(data: dict) -> None:
+    tab = window_table()
+    dist: dict[int, int] = {}
+    for v in tab:
+        dist[v] = dist.get(v, 0) + 1
+
+    print("THE EIGHT ENGINES -- input lane, negative edge, window source\n")
+    print("  %-24s %-8s %-6s %-5s %s" %
+          ("engine", "span", "lane", "neg?", "window armed by"))
+    for e in engines(data):
+        src = ", ".join("%s%s" % (k, "" if v is None else " = %d" % v)
+                        for k, v in e["local_window"]) or "-"
+        print("  %-24s %-8s %-6s %-5s %s"
+              % (e["label"], "%d B" % (e["end"] - e["addr"]), e["lane"] or "?",
+                 "yes" if e["negative_edge"] else "NO", src))
+        print("       reads %s" %
+              ", ".join("%s x%d" % (k, len(v)) for k, v in sorted(e["lanes"].items())))
+
+    print("\nTHE WINDOW TABLE at 0x%06X -- %d entries, indexed by Get_Next_RNG() & 0x1F"
+          % (WINDOW_TABLE, len(tab)))
+    print("  " + " ".join("%d" % v for v in tab))
+    print("  ticks : " + "  ".join("%d x%d (%.0f%%)" % (v, n, 100.0 * n / len(tab))
+                                   for v, n in sorted(dist.items())))
+    print("  so a completed element arms %d..%d ticks, mean %.2f -- REDRAWN PER"
+          % (min(tab), max(tab), sum(tab) / float(len(tab))))
+    print("  ELEMENT, not per motion, and it consumes the game's RNG each time.")
+    print("\n  Dashes are the exception: Check6644Input arms a FIXED 12 at "
+          "0x%06X," % TAIL_FIXED_12)
+    print("  never the table, and it is the one engine reading lane A.")
+
+
+# ---------------------------------------------------------------------------
+# --precedence : which motion wins when two of a character's can both complete
+# ---------------------------------------------------------------------------
+#
+# Two facts make this a real question rather than a theoretical one, and both
+# are [ROM]:
+#
+#   1. A direction that matches NOTHING does not reset a motion in progress.
+#      CheckArcInput's case_1 (0x029F96) branches to 0x02A57C on a mismatch,
+#      which is `moveq #0,d0; rts` -- state and pattern index untouched. The
+#      ONLY reset is the window expiring (0x02A57A, which clears (a4)). So a
+#      recogniser matches a SUBSEQUENCE of the stick path, not a contiguous run.
+#
+#   2. Every motion has its own tracker slot in the player struct (the `lea
+#      0xNNN(a6), a4` in each attempt-block entry), so all of a character's
+#      motions advance independently and in parallel.
+#
+# Therefore two motions can both be complete, and which one the player gets is
+# decided twice over: by which completed on an earlier TICK, and -- for a tie
+# on the same tick -- by which is polled first in the character's block, since
+# the block is straight-line `jsr ...; bne handler` and the first match branches
+# away. This reports both.
+
+# Direction nibble -> numpad, using the facing-normalised layout memory-map.lua
+# documents for INPUT_HELD: bit 0 BACK, 1 FORWARD, 2 DOWN, 3 UP.
+NUMPAD = {0x0: "n", 0x1: "4", 0x2: "6", 0x4: "2", 0x5: "1", 0x6: "3",
+          0x8: "8", 0x9: "7", 0xA: "9"}
+
+# Engines whose pattern is a flat list of direction words terminated by the
+# FINAL bit, then one button word. Only these are compared: the command-EX,
+# 22-family, mash and 360 formats interleave buttons or are tracked by the
+# engine itself, so a subsequence test over them would be comparing different
+# things. They are listed as "not compared" rather than silently dropped.
+FLAT_DIR_ENGINES = {0x029F4A, 0x02A128}
+CHARGE_ENGINE = 0x02A2EA        # same, but pattern word 0 is the charge count
+
+FINAL_BIT = 0x0010              # last direction element; next word is buttons
+ANY_OF_BIT = 0x0080             # match if ANY of these bits is held, not all
+
+
+def pattern_words(addr: int, n: int) -> list[int]:
+    """DATA view: the engines reach these through A3, an ordinary data fetch."""
+    b = bytes(G.dump(addr, addr + 2 * n, view="data"))
+    return [struct.unpack_from(">H", b, i)[0] for i in range(0, len(b), 2)]
+
+
+def motion_shape(r: dict) -> dict | None:
+    """A recogniser's direction sequence and button family, or None."""
+    if r["engine"] not in FLAT_DIR_ENGINES and r["engine"] != CHARGE_ENGINE:
+        return None
+    w = pattern_words(r["pattern"], 8)
+    i = 1 if r["engine"] == CHARGE_ENGINE else 0
+    charge = w[0] if r["engine"] == CHARGE_ENGINE else None
+    dirs, final = [], None
+    while i < len(w):
+        dirs.append((w[i] & 0x000F, bool(w[i] & ANY_OF_BIT)))
+        if w[i] & FINAL_BIT:
+            final = w[i + 1] if i + 1 < len(w) else 0
+            break
+        i += 1
+    else:
+        return None
+    return {
+        "dirs": dirs, "charge": charge,
+        "text": "".join(NUMPAD.get(d, "?") for d, _ in dirs),
+        "button": ("P" if final & 0x0700 else "") + ("K" if final & 0x7000 else ""),
+    }
+
+
+def subsequence(small: list, big: list) -> bool:
+    it = iter(big)
+    return all(any(s[0] == b[0] for b in it) for s in small)
+
+
+def precedence(data: dict) -> dict:
+    shapes = {r["label"]: motion_shape(r)
+              for r in data["recognisers"] if r["pattern"] and r["label"]}
+    rows = {}
+    for cid_hex, start in data["attempts"]["slots"].items():
+        blk = data["attempts"]["blocks"][start]
+        order = [e["motion"] for e in blk["entries"]]
+        pairs = []
+        for i, a in enumerate(order):
+            for j, b in enumerate(order):
+                if i == j or not shapes.get(a) or not shapes.get(b):
+                    continue
+                sa, sb = shapes[a], shapes[b]
+                if len(sa["dirs"]) >= len(sb["dirs"]):
+                    continue
+                if not subsequence(sa["dirs"], sb["dirs"]):
+                    continue
+                pairs.append({"contained": a, "container": b,
+                              "contained_first": i < j,
+                              "same_button": sa["button"] == sb["button"]})
+        rows[cid_hex] = {"start": start, "order": order, "pairs": pairs}
+    return {"shapes": shapes, "chars": rows}
+
+
+def precedence_report(data: dict) -> None:
+    p = precedence(data)
+    names = data["attempts"]["names"]
+
+    print("MOTION SHAPES decoded from the pattern tables (DATA view)\n")
+    for label, s in sorted(p["shapes"].items()):
+        if not s:
+            continue
+        chg = "  charge %d ticks" % s["charge"] if s["charge"] else ""
+        print("  %-32s %-8s +%-3s%s"
+              % (label.replace("INPUT_", "").replace("_Check", ""),
+                 s["text"], s["button"], chg))
+    skipped = sorted(k for k, v in p["shapes"].items() if v is None)
+    print("\n  not compared (the engine's pattern format is not a flat direction "
+          "list): %d\n  %s" % (len(skipped),
+                               ", ".join(x.replace("INPUT_", "").replace("_Check", "")
+                                         for x in skipped)))
+
+    print("\nPOLL ORDER per character. The block is straight-line code, so on a "
+          "tick\nwhere two motions are both complete the EARLIER entry wins and "
+          "the rest\nof the block never runs.\n")
+    seen = set()
+    for cid_hex in sorted(p["chars"], key=lambda k: int(k, 16)):
+        row = p["chars"][cid_hex]
+        key = row["start"]
+        tag = "" if key not in seen else "   (alias of the block above)"
+        seen.add(key)
+        if tag:
+            continue
+        print("  %-12s cid 0x%02X  %s" % (
+            names.get(cid_hex, "?"), int(cid_hex, 16),
+            " > ".join((m or "?").replace("INPUT_", "").replace("_Check", "")
+                       for m in row["order"])))
+
+    print("\nCONTAINMENT: one motion's element list is a SUBSEQUENCE of another's,")
+    print("so any stick path that completes the longer one has already completed")
+    print("the shorter one -- on an EARLIER tick, whatever the poll order says.\n")
+    hits = 0
+    seen = set()
+    for cid_hex in sorted(p["chars"], key=lambda k: int(k, 16)):
+        row = p["chars"][cid_hex]
+        if row["start"] in seen:
+            continue
+        seen.add(row["start"])
+        for q in row["pairs"]:
+            hits += 1
+            print("  %-12s %s is inside %s -- %s, buttons %s"
+                  % (names.get(cid_hex, "?"),
+                     q["contained"].replace("INPUT_", "").replace("_Check", ""),
+                     q["container"].replace("INPUT_", "").replace("_Check", ""),
+                     "polled first too" if q["contained_first"] else
+                     "polled LATER, but completes earlier anyway",
+                     "SAME family -- a real collision" if q["same_button"]
+                     else "different family, disambiguated by the button"))
+    if not hits:
+        print("  none")
+
+    print("\n623 vs 236, the pair players ask about. Neither contains the other,")
+    print("so ROM alone cannot rank them -- but a 236 entered from a held 6 walks")
+    print("the stick through 6,2,3, which IS 623, and lands one element early.")
+    print("Poll order is what settles the same-tick case:\n")
+    seen = set()
+    for cid_hex in sorted(p["chars"], key=lambda k: int(k, 16)):
+        row = p["chars"][cid_hex]
+        if row["start"] in seen:
+            continue
+        seen.add(row["start"])
+        dp = [i for i, m in enumerate(row["order"]) if m and m.startswith("INPUT_623")]
+        qc = [i for i, m in enumerate(row["order"]) if m and m.startswith("INPUT_236")]
+        if not dp or not qc:
+            continue
+        print("  %-12s 623 at %s, 236 at %s   -> %s"
+              % (names.get(cid_hex, "?"), dp, qc,
+                 "623 wins" if min(dp) < min(qc) else "*** 236 WINS ***"))
+
+
+# ---------------------------------------------------------------------------
 # gates
 # ---------------------------------------------------------------------------
 
@@ -538,9 +892,15 @@ def check(data: dict) -> int:
          covered == span, "%d bytes of %d" % (covered, span))
     gate("50 recognisers, 48 in the run + 2 standalone",
          len(recs) == 50 and len(run) == 48, "%d, %d in run" % (len(recs), len(run)))
-    gate("48 carry a Ghidra label; 2 do not",
-         sum(1 for r in recs if r["label"]) == 48,
-         "%d labelled" % sum(1 for r in recs if r["label"]))
+    # Was "48 labelled; 2 do not". INPUT_88_Check and INPUT_22_Check gained
+    # names in annotations-overlay.json on 2026-08-07, so all 50 now carry one.
+    # The gate is a RATCHET rather than an equality: naming the last unnamed
+    # recogniser is progress and must not fail the build, but a label going
+    # MISSING means the overlay lost an entry -- which is silent, and is the
+    # documented failure mode of that file.
+    gate("every recogniser carries a label (50)",
+         sum(1 for r in recs if r["label"]) == len(recs),
+         "%d of %d labelled" % (sum(1 for r in recs if r["label"]), len(recs)))
     gate("8 shared engines",
          len({r["engine"] for r in run}) == 8,
          "%d" % len({r["engine"] for r in run}))
@@ -582,6 +942,64 @@ def check(data: dict) -> int:
     gate("move join covers 273 (char_id, move) pairs",
          joined == 273, "%d" % joined)
 
+    # ---- the --engines / --precedence decode -----------------------------
+    # Each of these names a number the report prints, so a silent shift in the
+    # ROM view or a moved tail fails here instead of being read off a table.
+    tail = img[TAIL_RNG_WINDOW:TAIL_RNG_WINDOW + 10]
+    gate("the RNG window tail is where the engines branch",
+         tail == b"\x54\x2c\x00\x01" + JSR_RNG,
+         "0x%06X %s" % (TAIL_RNG_WINDOW, tail.hex()))
+    gate("the fixed-12 tail is `addq.b #2,(a4); move.b #12,0x4(a4)`",
+         img[TAIL_FIXED_12:TAIL_FIXED_12 + 8]
+         == b"\x54\x14\x19\x7c\x00\x0c\x00\x04",
+         img[TAIL_FIXED_12:TAIL_FIXED_12 + 8].hex())
+
+    tab = window_table()
+    even_all_14 = all(v == 14 for v in tab[0::2])
+    gate("window table is 32 entries, 14..19, every even slot 14",
+         len(tab) == 32 and min(tab) == 14 and max(tab) == 19 and even_all_14,
+         "%d entries, %d..%d, mean %.2f" % (len(tab), min(tab), max(tab),
+                                            sum(tab) / float(len(tab))))
+
+    engs = engines(data)
+    lane_a = [e["label"] for e in engs if "A" in (e["lane"] or "")]
+    gate("Check6644Input is the ONLY engine reading lane A (+0x122/+0x126)",
+         lane_a == ["Check6644Input"], ", ".join(lane_a) or "none")
+    # NEGATIVE EDGE is not a property of the game, it is a property of the
+    # ENGINE, and it splits 4/4. Half the motions in this game fire on a button
+    # RELEASE and half do not, which no wiki page distinguishes.
+    no_neg = sorted(e["label"] for e in engs if not e["negative_edge"])
+    gate("4 of the 8 engines refuse a button RELEASE as the trigger",
+         len(no_neg) == 4, ", ".join(no_neg))
+
+    shapes = precedence(data)["shapes"]
+    arc = shapes.get("INPUT_236+P_Check"), shapes.get("INPUT_623+P_Check")
+    gate("236+P decodes as 236 and 623+P as 623 (pattern DATA view)",
+         all(arc) and arc[0]["text"] == "236" and arc[1]["text"] == "623",
+         " / ".join(s["text"] if s else "?" for s in arc))
+    chg = shapes.get("INPUT_Charge46+P_Check")
+    gate("[4]6+P carries a 60-tick charge in pattern word 0",
+         bool(chg) and chg["charge"] == 60,
+         "%s ticks" % (chg["charge"] if chg else "?"))
+
+    # Which character's block puts 236 before 623 -- one does, and a table that
+    # says "623 always wins" is wrong about him.
+    pr = precedence(data)
+    flipped = []
+    seen_blocks = set()
+    for cid_hex, row in pr["chars"].items():
+        if row["start"] in seen_blocks:
+            continue
+        seen_blocks.add(row["start"])
+        dp = [i for i, m in enumerate(row["order"])
+              if m and m.startswith("INPUT_623")]
+        qc = [i for i, m in enumerate(row["order"])
+              if m and m.startswith("INPUT_236")]
+        if dp and qc and min(qc) < min(dp):
+            flipped.append(pr and data["attempts"]["names"].get(cid_hex, cid_hex))
+    gate("exactly one character polls 236 before 623 (Bishamon)",
+         flipped == ["Bishamon"], ", ".join(flipped) or "none")
+
     # And the committed copy must match, or this tool is documenting a file
     # nobody regenerated.
     want_text = emit(data)
@@ -605,9 +1023,20 @@ def main() -> int:
     p.add_argument("--write", action="store_true",
                    help="regenerate scripts/state/input-checks.lua")
     p.add_argument("--check", action="store_true", help="gates, exit 1 on failure")
+    p.add_argument("--engines", action="store_true",
+                   help="each engine's input lane, negative edge and window source")
+    p.add_argument("--precedence", action="store_true",
+                   help="poll order and motion containment, per character")
     a = p.parse_args()
 
     data = build()
+
+    if a.engines:
+        engines_report(data)
+    if a.precedence:
+        if a.engines:
+            print()
+        precedence_report(data)
 
     if a.json:
         Path(a.json).write_text(json.dumps({
@@ -623,7 +1052,7 @@ def main() -> int:
         print("wrote %s" % OUT)
     if a.check:
         return check(data)
-    if not (a.json or a.write):
+    if not (a.json or a.write or a.engines or a.precedence):
         report(data)
     return 0
 

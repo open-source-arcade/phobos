@@ -702,6 +702,13 @@ MemoryMap.Player = {
   --   bit 12 LK    bit 13 MK       bit 14 HK
   --   bits 4-7, 11, 15 unused -- the meaningful payload is `raw & 0x770F`
   --
+  -- BIT 15 IS START, and "unused" above means "unused by the MASKS the
+  -- recognisers apply", not "always zero". BufferInput (0x014E52) rolls
+  -- 0xFF8060 bit 0 into bit 15 of INPUT_RAW before OR-ing the direction/button
+  -- word in (`lsr.b #1,d0 / roxr.w #1,d1`), and the latch copies that word
+  -- into +0x122 unmasked. INPUT_41236+Start_Check is the recogniser that reads
+  -- it. [ROM] docs/input-system-decoded.md
+  --
   -- THE REMAP AT 0x0221C8 IS THE DIRECTION BITS, NOT THE ATTACK BITS. This
   -- comment said "the low two attack bits are swapped", which was wrong on both
   -- counts: `andi.w #3` at 0x022198 masks the low two bits of the WORD, i.e.
@@ -719,6 +726,80 @@ MemoryMap.Player = {
   INPUT_HELD             = 0x122, -- word, this tick's stick+buttons
   INPUT_PRESSED          = 0x126, -- word, rising edge
   INPUT_RELEASED         = 0x128, -- word, falling edge
+  -- THERE ARE TWO OF THESE, and the four fields above are only HALF the story.
+  -- Input_LatchHistory (0x022114) writes FOUR words from one raw read:
+  --
+  --   lane A  +0x122 held  +0x124 prev  ->  +0x126 pressed  +0x128 released
+  --   lane B  +0x12A held  +0x12C prev  ->  +0x1AC pressed  +0x1AE released
+  --
+  -- Both load from INPUT_RAW (+0x394), so they carry IDENTICAL BITS. They
+  -- diverge in one place only: Input_ApplyFacingToDirection (0x02218E)
+  -- normalises lane A's direction nibble by FACING (+0x00B), and lane B's by
+  -- INPUT_SIDE (+0x120) whenever the player is grounded and not dashing
+  -- (0x0221CC picks between them).
+  --
+  -- WHICH LANE A RECOGNISER READS DECIDES WHICH WAY IS "FORWARD" FOR IT.
+  -- Seven of the eight motion engines read lane B. Only Check6644Input
+  -- (0x02A4C8), the 66/44 dashes, reads lane A. So during a crossup -- or any
+  -- tick the animation faces one way while the player is positioned the other
+  -- -- a dash and a dragon punch disagree about forward, from the same button
+  -- bits. Check360720Input additionally reads INPUT_RAW un-normalised.
+  -- [ROM] docs/input-system-decoded.md
+  INPUT_HELD_B           = 0x12A, -- word, lane B held (specials/supers)
+  INPUT_PREV_B           = 0x12C, -- word, lane B previous tick
+  INPUT_PRESSED_B        = 0x1AC, -- word, lane B rising edge
+  INPUT_RELEASED_B       = 0x1AE, -- word, lane B falling edge
+  -- NEGATIVE EDGE lives here: CheckArcInput's button test is
+  -- `move.w 0x1AC(a6),d0 / or.w 0x1AE(a6),d0` (0x029FEC), so a button RELEASE
+  -- fires the move. Four of the eight engines OR the released word in
+  -- (arc, charge, 360/720, 41236+Start) and four do not (2-special, command-EX,
+  -- mash, dash). It is a property of the ENGINE, not of the game. [ROM]
+  --
+  -- INPUT_RAW: what BufferInput (0x014E52) writes once per LOGIC TICK, from a
+  -- pad latch Get_CPS2_Inputs (0x001528) refills once per DRAWN frame. On a
+  -- frame computing two ticks the second re-latches identical bytes, so every
+  -- edge word above is zero on that tick while the motion windows still
+  -- decrement. [ROM] structure; the consequence at raised game_speed is [OPEN]
+  -- and unprobeable with harnesses that pin game_speed 0.
+  INPUT_RAW              = 0x394, -- word, pre-normalisation; bit 15 = START
+  INPUT_RAW_PREV         = 0x396, -- word, last tick's INPUT_RAW
+  -- WHICH SIDE OF THE OPPONENT THIS PLAYER IS ON -- not the animation's
+  -- facing, and not a camera field despite Ghidra calling its writer
+  -- `Camera_Position?`. Input_UpdateSideBit (0x022160) recomputes it every
+  -- tick from `myX(+0x10) - oppX(+0x10)`:
+  --
+  --   |dx| <= 22   ->  RETURN WITHOUT WRITING   (45px hysteresis dead zone)
+  --   myX >= oppX  ->  0
+  --   myX <  oppX  ->  1
+  --
+  -- This is what normalises input lane B (see INPUT_HELD_B), i.e. every
+  -- special and super, whenever the player is grounded and not dashing.
+  -- FACING (+0x00B) does not flip mid-attack or mid-jump; this does, as soon
+  -- as you leave the dead zone. THAT IS THE ANSWER to the peon2 facing
+  -- discrepancy recorded in MemoryMap.Unconfirmed: both fields are real.
+  -- [ROM] docs/input-system-decoded.md
+  INPUT_SIDE             = 0x120, -- byte, positional side bit with hysteresis
+  -- MOTION TRACKER SLOTS. There is no input buffer in this game; there is one
+  -- 8-byte state machine PER MOVE, and the attempt-block entry passes its
+  -- address in a4 (`lea 0x310(a6),a4 / jsr INPUT_623+P_Check / bne handler`).
+  -- Which slot belongs to which move is per character --
+  -- tools/attempt_tables_from_rom.py prints the mapping; do not hardcode one.
+  --
+  --   +0  state (0 idle, 2/4/6 as elements are consumed)
+  --   +1  pattern index -- byte offset of the element being waited for
+  --   +2  charge engine: second countdown; mash engine: press counters
+  --   +4  THE WINDOW -- ticks left before this motion is discarded
+  --   +6  charge engine: ticks the charge direction has been held (word)
+  --
+  -- The window is armed from an RNG table (0x02A55A): 14..19 ticks, redrawn
+  -- PER ELEMENT, 50% of the time 14. Dashes are the exception -- a fixed 12,
+  -- and their trackers are the two below, outside the 0x300 range and SHARED
+  -- (66 and 88 both use 0x1F0; 44 and 22 both use 0x1F8, harmless only
+  -- because 88 and 22 have no caller in the image). [ROM]
+  MOTION_TRACKERS        = 0x300, -- first slot; stride 8, through 0x358
+  MOTION_TRACKER_STRIDE  = 0x008,
+  DASH_TRACKER_FWD_UP    = 0x1F0, -- 66 and (dead) 88
+  DASH_TRACKER_BACK_DOWN = 0x1F8, -- 44 and (dead) 22
   -- The CHAIN buffer. INPUT_PRESSED is ORed into this while CHAIN_TIMER
   -- (+0x169) runs (0x027E80), and the chain path reads it at 0x028E76 whether
   -- or not the timer is still up -- so a button pressed early still chains.
@@ -982,15 +1063,13 @@ MemoryMap.Unconfirmed = {
   -- aliased to CHAR_ID to avoid asserting the wrong meaning.
   PROJECTILE_TRIGGER_FLAG = 0xFF8782,
 
-  -- peon2's fbneo-training-mode (games/vsav/vsav.lua) reads facing via
-  -- p1direction/p2direction = 0xFF8520/0xFF8920 -- P1_BASE/P2_BASE + 0x120.
-  -- That does NOT match Player.FACING (0x00B), which is the address this
-  -- codebase's own dummyState.lua/framedata.lua/timers.lua etc. have used
-  -- for facing throughout. Not reconciled here: could be a second,
-  -- genuinely-different facing-ish byte (there's real CPS2 precedent for
-  -- more than one direction-flavored field -- e.g. stick-input-derived
-  -- facing vs. sprite-flip facing), or peon2 could simply be wrong for
-  -- this ROM revision. Flagged rather than silently trusted or discarded.
+  -- RECONCILED 2026-08-07 -- and the guess recorded below was the right one.
+  -- Kept here rather than moved because callers reference the name, but this
+  -- is no longer unconfirmed: see Player.INPUT_SIDE (0x120) for the decode.
+  -- Both addresses are real facing-ish fields and BOTH ARE CORRECT. peon2
+  -- reads the POSITIONAL side bit; Player.FACING (0x00B) is the ANIMATION's
+  -- facing. The game uses each for a different set of input recognisers.
+  -- [ROM] 0x022160, docs/input-system-decoded.md
   PEON2_DIRECTION_DISCREPANCY = 0x120,
 
   -- peon2's playerOneInHitstun()/playerTwoInHitstun() read

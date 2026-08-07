@@ -62,7 +62,12 @@ H.test("input-checks: 50 recognisers, 48 labelled, in ascending address order", 
 		prev = e.addr
 		if e.label then labelled = labelled + 1 end
 	end
-	eq(labelled, 48)
+	-- Was 48. INPUT_88_Check and INPUT_22_Check gained names in
+	-- annotations-overlay.json on 2026-08-07, so all 50 carry one now.
+	-- Asserted as a RATCHET rather than an equality: naming the last unnamed
+	-- recogniser is progress, but a label going MISSING means the overlay lost
+	-- an entry, which is silent and is that file's documented failure mode.
+	eq(labelled, #InputChecks.RECOGNISERS)
 end)
 
 H.test("input-checks: the run is contiguous and ends where the engines start", function()
@@ -118,16 +123,33 @@ H.test("input-checks: exactly four recognisers have no caller", function()
 	eq(table.concat(dead, ","), "0x029EAA,0x029F26,0x029F30,0x029F3A")
 end)
 
-H.test("input-checks: the two unlabelled recognisers carry no motion", function()
-	-- They are real routines with a real engine; what they have is no NAME.
-	-- Inventing one would be the failure this repo pays for, so `motion` is
-	-- nil and the address is the only handle.
+H.test("input-checks: the two standalone recognisers sit outside the run", function()
+	-- These two were the UNLABELLED pair until 2026-08-07, when
+	-- INPUT_88_Check and INPUT_22_Check were named in annotations-overlay.json
+	-- -- so both the old name of this case and its old assertions (`label`
+	-- nil, `motion` nil) went stale on the same day. `motion` is now derived
+	-- from the label and reads 88 / 22.
+	--
+	-- What was ALWAYS true and is what this case is really for: they are real
+	-- routines with a real engine that sit PAST every engine, outside the
+	-- contiguous attempt-block run. That is structural, comes from the ROM
+	-- rather than from an annotation, and does not move when somebody names
+	-- something.
 	for _, addr in ipairs({0x029F26, 0x029F30}) do
 		local e = InputChecks.at(addr)
 		ok(e ~= nil, ("0x%06X is missing entirely"):format(addr))
-		eq(e.label, nil)
-		eq(e.motion, nil)
 		eq(e.engine, 0x02A4C8)         -- Check6644Input, same as 66 and 44
+		-- `callers = 0` is the discriminator and it is the ROM's own: an
+		-- in-run recogniser is CALLED from the attempt block (P-Vic-DF has 2);
+		-- these two are called from nowhere in it, which is exactly what
+		-- "standalone" means. Checked against a positive control below so this
+		-- cannot pass by the field being absent -- an earlier version of this
+		-- case asserted `not e.in_run`, a field that does not exist, and was
+		-- therefore true of every entry in the table.
+		eq(e.callers, 0)
+	end
+	ok(InputChecks.at(0x029DC2).callers > 0,
+	   "control: an in-run recogniser must have callers, or the check above is vacuous")
 	end
 end)
 

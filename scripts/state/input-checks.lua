@@ -6,7 +6,7 @@
       python3 tools/input_checks_from_rom.py --check    # audits this file
 
   50 recognisers: 48 in the contiguous run 0x029DC2..0x029F49, plus
-  two self-contained routines at 0x02A5F0 and 0x02A606. 48 carry a Ghidra
+  two self-contained routines at 0x02A5F0 and 0x02A606. 50 carry a Ghidra
   label; the two unlabelled ones sit inside the run, in the same shape as the
   pair beside them.
 
@@ -45,7 +45,7 @@ InputChecks.ENGINES = {
   [0x029F4A] = "CheckArcInput",
   [0x02A030] = "Check2SpecialInput",
   [0x02A0C8] = "CheckCommandEXInput",
-  [0x02A128] = "engine_0x02A128",
+  [0x02A128] = "Check41236StartInput",
   [0x02A1B4] = "Check360720Input",
   [0x02A2EA] = "Check4628Input",
   [0x02A42E] = "CheckMashInput",
@@ -111,8 +111,8 @@ InputChecks.RECOGNISERS = {
   { addr = 0x029F0A, motion = "46+P", display = "46+P", label = "INPUT_46+P_Check", engine = 0x02A2EA, pattern = 0x02A768, tracker = nil, mask = nil, callers = 1, entries = 1 },
   { addr = 0x029F12, motion = "66", display = "66", label = "INPUT_66_Check", engine = 0x02A4C8, pattern = nil, tracker = 0x1F0, mask = 0x2, callers = 1, entries = 0 },
   { addr = 0x029F1C, motion = "44", display = "44", label = "INPUT_44_Check", engine = 0x02A4C8, pattern = nil, tracker = 0x1F8, mask = 0x1, callers = 1, entries = 0 },
-  { addr = 0x029F26, motion = nil, display = nil, label = nil, engine = 0x02A4C8, pattern = nil, tracker = 0x1F0, mask = 0x8, callers = 0, entries = 0 },
-  { addr = 0x029F30, motion = nil, display = nil, label = nil, engine = 0x02A4C8, pattern = nil, tracker = 0x1F8, mask = 0x4, callers = 0, entries = 0 },
+  { addr = 0x029F26, motion = "88", display = "88", label = "INPUT_88_Check", engine = 0x02A4C8, pattern = nil, tracker = 0x1F0, mask = 0x8, callers = 0, entries = 0 },
+  { addr = 0x029F30, motion = "22", display = "22", label = "INPUT_22_Check", engine = 0x02A4C8, pattern = nil, tracker = 0x1F8, mask = 0x4, callers = 0, entries = 0 },
   { addr = 0x029F3A, motion = "P-x5", display = "P x5", label = "INPUT_P-x5_Check", engine = 0x02A42E, pattern = 0x02A770, tracker = nil, mask = nil, callers = 0, entries = 0 },
   { addr = 0x029F42, motion = "K-x5", display = "K x5", label = "INPUT_K-x5_Check", engine = 0x02A42E, pattern = 0x02A778, tracker = nil, mask = nil, callers = 1, entries = 1 },
   { addr = 0x02A5F0, motion = "2+KK", display = "KKK", label = "INPUT_2+KK_Check", engine = nil, pattern = nil, tracker = nil, mask = nil, callers = 3, entries = 3 },

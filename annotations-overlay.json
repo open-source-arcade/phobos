@@ -323,6 +323,16 @@
    "view": "code"
   }
  },
+ "0x014E52": {
+  "comment": "Runs ONCE PER LOGIC TICK from MainGameLoop (0x008E16), and that is the rate that matters: the pad LATCH it copies from (0xFF8058/0xFF805C) is refilled once per DRAWN frame by Get_CPS2_Inputs (0x001528), measured at exactly 1.00/frame. So on a frame that computes two ticks the second tick re-latches IDENTICAL bytes -- +0x396 := +0x394 then +0x394 := the same value -- and every rising/falling edge downstream (+0x126/+0x128, +0x1AC/+0x1AE) is ZERO on that tick, while the motion windows still decrement. [ROM] structure; the live consequence at raised game_speed is [OPEN] and cannot be probed with harnesses that pin game_speed 0. BIT 15 OF +0x394 IS START: 0x014E64 does `lsr.b #1,d0 / roxr.w #1,d1` to roll 0xFF8060 bit 0 into the top of the word before OR-ing the direction/button word in. memory-map.lua calls bit 15 unused, which is true only of the masks the recognisers apply (0x770F), not of the field.",
+  "label": "BufferInput",
+  "override": true,
+  "source": "phobos docs/input-system-decoded.md; re-derived by tools/input_checks_from_rom.py --engines/--precedence, gated by --check",
+  "verify": {
+   "bytes": "3b6d07940796",
+   "view": "code"
+  }
+ },
  "0x018230": {
   "comment": "move.b #1, 0x39(a6) on the ATTACKER (a6 is the attacker in this routine; 0x0182D8's annotation records that a1 is the defender). +0x39 is Ghidra's 'Attack Hit Flag' and it is the CHAIN PERMISSION -- the chain path refuses without it at 0x028E66, and 0x028EFA clears it the instant a chain consumes it, so it is one chain per connection. Renda is tested before this gate and never reads it, which is exactly why renda works on whiff.",
   "label": "Attack_Registered_GrantChain",
@@ -359,6 +369,26 @@
    "view": "code"
   }
  },
+ "0x022114": {
+  "comment": "THE TWO INPUT LANES ARE BORN HERE, AND THEY ARE BORN IDENTICAL. All four moves read the SAME raw word: +0x124 := +0x122, +0x122 := +0x394, +0x12C := +0x12A, +0x12A := +0x394. Lane A (+0x122/+0x124 -> +0x126/+0x128) and lane B (+0x12A/+0x12C -> +0x1AC/+0x1AE) carry the same bits and diverge ONLY in Input_ApplyFacingToDirection (0x02218E), which normalises lane A by FACING (+0x00B) and lane B by the POSITIONAL side bit (+0x120) whenever the player is grounded and not dashing. WHY IT MATTERS: seven of the eight motion engines read lane B, and only Check6644Input (0x02A4C8, the 66/44 dashes) reads lane A -- so a dash and a dragon punch can disagree about which way is FORWARD on the same tick, from the same button bits. [ROM]",
+  "label": "Input_LatchHistory",
+  "override": true,
+  "source": "phobos docs/input-system-decoded.md; re-derived by tools/input_checks_from_rom.py --engines/--precedence, gated by --check",
+  "verify": {
+   "bytes": "3d6e01220124",
+   "view": "code"
+  }
+ },
+ "0x022160": {
+  "comment": "OVERRIDES Ghidra's hedged 'Camera_Position?'. It touches no camera: it maintains +0x120, the POSITIONAL SIDE BIT that normalises input lane B. `d0 = myX(+0x10) - oppX(+0x10)`; then `addi.w #0x16,d0 / cmpi.w #0x2C,d0 / bls return` -- so for -22 <= dx <= +22 it RETURNS WITHOUT WRITING, a 45-pixel hysteresis dead zone around the crossover. Outside it, +0x120 := 0 when myX >= oppX and 1 when myX < oppX. THIS RESOLVES memory-map.lua's PEON2_DIRECTION_DISCREPANCY [OPEN]: peon2's training script reads facing at +0x120 while this codebase reads +0x00B, and both are correct -- they are DIFFERENT FIELDS. +0x00B is the animation's facing (does not flip mid-attack or mid-jump); +0x120 is where you are standing, with hysteresis. The special-move recognisers use +0x120, the dash recogniser uses +0x00B. [ROM]",
+  "label": "Input_UpdateSideBit",
+  "override": true,
+  "source": "phobos docs/input-system-decoded.md; re-derived by tools/input_checks_from_rom.py --engines/--precedence, gated by --check",
+  "verify": {
+   "bytes": "386e0032",
+   "view": "code"
+  }
+ },
  "0x0221B4": {
   "comment": "INPUT_PRESSED (+0x126) = held-now AND NOT held-last-tick, i.e. the RISING edge. Big-endian word: HIGH byte buttons, LOW byte directions, which is why the ROM's masks are 0x7700 and 0x000F everywhere. Bit layout decoded 2026-08-03 from the port reads at 0x008EE4/0x008EFE plus fbneo-rr's Cps2FightingInputList: bit 0 BACK, 1 FORWARD, 2 Down, 3 Up, 8 LP, 9 MP, 10 HP, 12 LK, 13 MK, 14 HK; bits 4-7/11/15 unused, so the payload is raw & 0x770F.",
   "label": "Input_StorePressedEdge",
@@ -383,6 +413,15 @@
   "source": "phobos docs/wakeup-decoded.md; ROM read via tools/ghidra_rom.py 2026-08-03",
   "verify": {
    "bytes": "00020103",
+   "view": "code"
+  }
+ },
+ "0x0221CC": {
+  "comment": "Picks which facing byte normalises input lane B (+0x12A), and it is NOT the same choice lane A makes. `d0 = FACING(+0x00B)`; if AIR_STATE (+0x038) or IS_DASHING (+0x115) is set, keep it; otherwise `d0 = +0x120` (Input_UpdateSideBit's positional side bit). Nonzero d0 applies the bit0<->bit1 swap through Input_FacingSwapTable (0x0221C8) to +0x12A. Lane A's swap, eight instructions earlier, is gated on FACING alone. So grounded and not dashing, specials read the POSITION and dashes read the ANIMATION. [ROM]",
+  "label": "Input_SelectLaneBFacing",
+  "source": "phobos docs/input-system-decoded.md; re-derived by tools/input_checks_from_rom.py --engines/--precedence, gated by --check",
+  "verify": {
+   "bytes": "102e000b",
    "view": "code"
   }
  },
@@ -1950,12 +1989,105 @@
    "view": "code"
   }
  },
+ "0x029F4A": {
+  "comment": "The motion engine behind 236/214/623/632/263/4123/6324/63214 -- 17 of the 50 recognisers. A three-state machine dispatched on the tracker byte (a4) (0/2/4), where A4 is the per-MOVE 8-byte tracker slot the attempt-block entry passed in (+0x300..+0x358) and A3 is the pattern table. Reads input LANE B: directions from +0x12A masked 0x000F, buttons from +0x1AC OR +0x1AE -- so A BUTTON RELEASE FIRES THE MOVE (negative edge), which is true of this engine, Check4628Input, Check360720Input and Check41236StartInput, and FALSE of the other four. Tracker layout: +0 state, +1 pattern index, +4 the window. Element windows are armed at 0x02A524 from an RNG table -- 14..19 ticks, redrawn PER ELEMENT. Returns d0=1 on a match, and the attempt-block's `bne.w` is what makes it the move. [ROM]",
+  "label": "CheckArcInput",
+  "override": true,
+  "source": "phobos docs/input-system-decoded.md; re-derived by tools/input_checks_from_rom.py --engines/--precedence, gated by --check",
+  "verify": {
+   "bytes": "70001014",
+   "view": "code"
+  }
+ },
+ "0x029F96": {
+  "comment": "THE RULE THAT MAKES THIS GAME'S INPUT FEEL LENIENT, and the one that makes two motions collide. A direction that matches NOTHING branches to 0x02A57C (`moveq #0,d0; rts`) -- state and pattern index UNTOUCHED. The ONLY reset is the window at +4(a4) hitting zero (0x02A57A, `clr.b (a4)`). Two consequences: (1) a recogniser matches a SUBSEQUENCE of the stick path, not a contiguous run, so arbitrary garbage between elements is free as long as no single gap exceeds that element's window; (2) because the attempt block is not walked while the character is un-actionable, the window is not decremented then either -- a motion in progress FREEZES rather than expiring during an attack, hitstun or blockstun, which is the mechanism behind pre-buffering. [ROM]",
+  "label": "CheckArcInput_AwaitElement",
+  "source": "phobos docs/input-system-decoded.md; re-derived by tools/input_checks_from_rom.py --engines/--precedence, gated by --check",
+  "verify": {
+   "bytes": "532c0004",
+   "view": "code"
+  }
+ },
+ "0x029FEC": {
+  "comment": "NEGATIVE EDGE, in two instructions: `move.w 0x1AC(a6),d0 / or.w 0x1AE(a6),d0` -- buttons PRESSED this tick OR'd with buttons RELEASED this tick, before the pattern's 0x7700 button mask is applied. Holding a punch, doing the motion and letting go fires the move. Pattern flag bits on the button word: bit 6 multi-button mode, bit 11 all-three-punches also matches, bit 15 all-three-kicks also matches. This engine reaches state 4 the tick the final DIRECTION lands and then stays there for the whole window, so any qualifying button in the next 14..19 ticks takes it. [ROM]",
+  "label": "CheckArcInput_ButtonTest",
+  "source": "phobos docs/input-system-decoded.md; re-derived by tools/input_checks_from_rom.py --engines/--precedence, gated by --check",
+  "verify": {
+   "bytes": "302e01ac",
+   "view": "code"
+  }
+ },
  "0x02A128": {
   "comment": "The eighth and last MOTION ENGINE, and the only one Ghidra left unnamed. Reached by `bra.w` from exactly one recogniser stub, INPUT_41236+Start_Check (0x029EBA), whose pattern at 0x02A722 is `0001 0005 0004 0006 0012` -- back, down-back, down, down-forward, forward+final. Same jump-table-on-(a4) shape as its seven siblings 0x029F4A (CheckArcInput), 0x02A030 (Check2SpecialInput), 0x02A0C8 (CheckCommandEXInput), 0x02A1B4 (Check360720Input), 0x02A2EA (Check4628Input), 0x02A42E (CheckMashInput) and 0x02A4C8 (Check6644Input). Named for its one caller; why a half-circle needs an engine of its own when CheckArcInput handles 4123 and 63214 is [OPEN].",
   "label": "Check41236StartInput",
   "source": "phobos tools/input_checks_from_rom.py (--check) + docs/per-character-tables.md -- ROM walk of the recogniser run 0x029DC2..0x029F49, plus a jsr scan of the whole true image for callers",
   "verify": {
    "bytes": "70001014323b0006",
+   "view": "code"
+  }
+ },
+ "0x02A2EA": {
+  "comment": "The CHARGE engine ([2]8+P/KK, [4]6+P/K, and 28+K / 46+P / 64+PP which use it with a charge of 1). CHARGE TIME IS PATTERN WORD 0, not a constant in the code: 0x003C = 60 ticks for all four bracketed motions. case_0 copies it into +4(a4) and zeroes the word at +6(a4); case_1 decrements +4 and increments +6 on every tick the charge direction matches, and branches STRAIGHT TO THE RESET TAIL (0x02A57A) the moment it does not -- so one tick off the charge direction restarts the whole 60. Once charged, case_2 holds indefinitely while the direction is still held and only arms the release window when it stops. +6(a4) is therefore a live 'ticks charged' counter, a word, readable mid-match. The post-release button window is armed at 10 (0x02A3BE) with a second counter at +2(a4) starting at 6 (0x02A3C4) stepping by 2 and re-arming +4 at 2 (0x02A424); the TOTAL is [OPEN] -- do not publish 10+2+2+2 without binding each term. [ROM]",
+  "label": "Check4628Input",
+  "override": true,
+  "source": "phobos docs/input-system-decoded.md; re-derived by tools/input_checks_from_rom.py --engines/--precedence, gated by --check",
+  "verify": {
+   "bytes": "70001014",
+   "view": "code"
+  }
+ },
+ "0x02A4C8": {
+  "comment": "THE DASH ENGINE, and the ODD ONE OUT twice over. (1) It is the ONLY one of the eight that reads input LANE A -- +0x122 held and +0x126 pressed -- so it is normalised by the ANIMATION facing (+0x00B) while every special-move engine is normalised by the POSITIONAL side bit (+0x120). During a crossup the two can disagree about which way is forward on the same tick. (2) It never touches the RNG window table: it arms a FIXED 12 at 0x02A550, twice. Sequence: direction on the PRESSED edge -> 12 ticks to reach a fully NEUTRAL direction nibble (any other direction resets) -> 12 ticks to press the same direction again. At most 24 ticks, and passing through neutral is mandatory. Its four stubs share only two tracker slots: 66 and 88 both use +0x1F0, 44 and 22 both use +0x1F8 -- harmless only because 88 and 22 have no caller anywhere in the image. [ROM]",
+  "label": "Check6644Input",
+  "override": true,
+  "source": "phobos docs/input-system-decoded.md; re-derived by tools/input_checks_from_rom.py --engines/--precedence, gated by --check",
+  "verify": {
+   "bytes": "70001014",
+   "view": "code"
+  }
+ },
+ "0x02A524": {
+  "comment": "THE INPUT WINDOW OF THIS GAME, and it is RANDOM. Shared tail every motion engine but the dash one branches to after an element matches: `addq.b #2,0x1(a4)` (pattern index += 2), `jsr Get_Next_RNG` (0x014E8A), `andi.w #0x1F,d0`, `move.b 0x02A55A(pc,d0.w),0x4(a4)`. So the window is drawn from a 32-entry table PER ELEMENT -- 14..19 ticks, 50% of the time 14, mean 15.34 -- and NOT once per motion. A 236 gets three independent draws (2->3, 3->6, then the button). TWO NON-OBVIOUS CONSEQUENCES: the same input on the same frame can succeed or fail depending on RNG state, so a frame-perfect drill is not reproducible; and recognising a motion CONSUMES the shared RNG at 0xFF80D4, so stick movement perturbs every other RNG consumer in the game. A second copy at 0x02A53A does the same thing. Both are entered four bytes in (0x02A528 / 0x02A53E) by callers that want the window without advancing the index -- Check360720Input only ever uses that door. [ROM]",
+  "label": "Input_ArmMotionWindow",
+  "source": "phobos docs/input-system-decoded.md; re-derived by tools/input_checks_from_rom.py --engines/--precedence, gated by --check",
+  "verify": {
+   "bytes": "542c00014eb9",
+   "view": "code"
+  }
+ },
+ "0x02A550": {
+  "comment": "`addq.b #2,(a4)` then `move.b #12,0x4(a4)`: advance the dash state machine and arm a FIXED 12-tick window. Reached only from Check6644Input (0x02A4C8). This is the whole reason dash timing is consistent while special-move timing is not -- every other engine arms its window from the RNG table at Input_ArmMotionWindow (0x02A524). [ROM]",
+  "label": "Input_ArmDashWindow",
+  "source": "phobos docs/input-system-decoded.md; re-derived by tools/input_checks_from_rom.py --engines/--precedence, gated by --check",
+  "verify": {
+   "bytes": "5414197c000c",
+   "view": "code"
+  }
+ },
+ "0x02A55A": {
+  "comment": "32 bytes, indexed by `Get_Next_RNG() & 0x1F` at Input_ArmMotionWindow (0x02A524). The number of TICKS a motion in progress survives before it is discarded, drawn fresh for every element of every motion: 14 15 14 16 14 17 14 18 14 19 14 15 14 16 14 17 14 18 14 19 14 15 14 16 14 17 14 18 14 15 14 16. Every EVEN slot is 14, so 14 comes up half the time; the odd slots cycle 15..19. Distribution 14x16, 15x4, 16x4, 17x3, 18x3, 19x2; range 14..19, mean 15.34. CODE VIEW, not data: it is fetched `move.b 0x02A55A(pc,d0.w)`, PC-relative alongside the instruction, so it decrypts with the opcodes -- the same rule Input_FacingSwapTable (0x0221C8) records after that was got wrong once. The data view here is noise. [ROM]",
+  "label": "Input_MotionWindow_Table",
+  "source": "phobos docs/input-system-decoded.md; re-derived by tools/input_checks_from_rom.py --engines/--precedence, gated by --check",
+  "verify": {
+   "bytes": "0e0f0e100e110e12",
+   "view": "code"
+  }
+ },
+ "0x02A57A": {
+  "comment": "`clr.b (a4); moveq #0,d0; rts` -- the motion is DISCARDED and the tracker returns to state 0. This is the ONLY way a motion in progress is lost: reached when the window at +4(a4) reaches zero, when the very first element fails to match, or (charge engine only) when the charge direction is broken. A mismatch on a LATER element does not come here -- it falls into 0x02A57C, which returns 0 and leaves the state alone. [ROM]",
+  "label": "Input_Motion_Reset",
+  "source": "phobos docs/input-system-decoded.md; re-derived by tools/input_checks_from_rom.py --engines/--precedence, gated by --check",
+  "verify": {
+   "bytes": "42147000",
+   "view": "code"
+  }
+ },
+ "0x02A580": {
+  "comment": "`clr.b (a4); moveq #1,d0; rts` -- THE MATCH. The tracker is reset so the motion cannot fire twice, and d0=1 makes the attempt-block's `bne.w <handler>` taken, which is the actual commitment: the block is straight-line code and every later entry is skipped this tick. Its neighbour 0x02A57C (`moveq #0,d0; rts`, no clr) is the no-match-yet return. Because every move has its OWN tracker slot, several motions can be complete at once and poll order decides -- per character, and Bishamon is the only one in the cast whose 236 is polled before his 623 (tools/input_checks_from_rom.py --precedence). [ROM]",
+  "label": "Input_Motion_Match",
+  "source": "phobos docs/input-system-decoded.md; re-derived by tools/input_checks_from_rom.py --engines/--precedence, gated by --check",
+  "verify": {
+   "bytes": "42147001",
    "view": "code"
   }
  },
