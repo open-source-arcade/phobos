@@ -96,6 +96,7 @@ local specs = {
   "rom_anim_spec",
   "prejump_spec",
   "qbee_float_spec",
+  "stance_spec",
   "video_layers_spec",
   "margin_layout_spec",
   "provenance_row_spec",

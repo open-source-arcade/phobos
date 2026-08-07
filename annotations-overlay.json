@@ -1718,6 +1718,24 @@
    "view": "code"
   }
  },
+ "0x0270FC": {
+  "label": "Enter_Crouch_State",
+  "comment": "ENTER CROUCH. Writes ACTION_STATE's four bytes as move.l #$02000200,$4(a6) (+0x004=2, +0x006=2 'Stand/Crouch Transition', +0x007 LANDED_STATE=0), then move.b #1,$121(a6) (IS_CROUCHING := 1, the crouch STANCE value) and falls into LoadNonAttackAnimation (0x027EC8) with d0=9, the crouch animation. Reached by `bsr Crouching (0x0270DC) / bne` from every arm of the neutral ground machine and from ANAKARIS's separate machine too (0x026A28, 0x026BE4, 0x026BFC, 0x026C46), which is why the crouch rule is global despite his 0x022A0E vector-out. Paired with Return_To_Standing_State (0x027110).",
+  "source": "phobos scripts/state/stance.lua (full decode in its header) + scripts/probes/physics/verify_crouch_state.lua -- exhaustive scan of the true image for every instruction touching $121(a6) (141 sites: 122 writers, 15 readers, 4 read-modify), 2026-08-07",
+  "verify": {
+   "bytes": "2d7c020002000004",
+   "view": "code"
+  }
+ },
+ "0x027110": {
+  "label": "Return_To_Standing_State",
+  "comment": "RETURN TO STANDING. move.l #$02000204,$4(a6) then clr.b $121(a6) (IS_CROUCHING := 0) and falls into LoadNonAttackAnimation (0x027EC8) with d0=6, the stand animation. The exit half of Enter_Crouch_State (0x0270FC); reached when `Crouching` (0x0270DC) reports DOWN no longer held (0x022732 beq) or a global disarm flag is set (0x022714 bne).",
+  "source": "phobos scripts/state/stance.lua (full decode in its header) + scripts/probes/physics/verify_crouch_state.lua -- exhaustive scan of the true image for every instruction touching $121(a6) (141 sites: 122 writers, 15 readers, 4 read-modify), 2026-08-07",
+  "verify": {
+   "bytes": "2d7c020002040004",
+   "view": "code"
+  }
+ },
  "0x0273E2": {
   "comment": "Semi-implicit Euler integrator, four adds and a compare, VERIFIED instruction by instruction rather than from this comment: X_VEL += X_ACC; X_POS += X_VEL; Y_VEL += Y_ACC; Y_POS += Y_VEL. Then tst.w on the Y-velocity HIGH word and cmp.w Y_POS's high word against FLOOR_Y (+0x3A) -- landed iff Y velocity < 0 AND Y_POS < FLOOR_Y, carry SET meaning landed. Callers bcc to Animate_Frame to keep falling. This is what makes the PHYSICS-kind roll handlers computable offline: simulating it with a handler's phase-0 constants gives the slide length exactly, including integer rounding. Note Felicia (0x04086C) ignores the returned carry and re-tests the floor herself with different semantics. 0x027412 is the same routine again for the opponent via a4.",
   "label": "Physics_IntegrateAndGroundTest",
@@ -1763,6 +1781,15 @@
   "source": "phobos docs/qbee-float-decoded.md; decoded 2026-08-06 from tools/m68k_english.py listings, audited by tools/qbee_float_from_rom.py",
   "verify": {
    "bytes": "0c2e000c0382",
+   "view": "code"
+  }
+ },
+ "0x027502": {
+  "label": "Crouch_Attack_SetStanceAndIndicator",
+  "comment": "THE PAIRED WRITE THAT MAKES IS_CROUCHING 2 RATHER THAN 1. move.b d0,$121(a6) then move.b d0,$100(a6) -- one register into IS_CROUCHING and CROUCH_ATTACK_INDICATOR in adjacent instructions. d0 is 0 or 2, set just above by `moveq #0,d0 / bsr Crouching (0x0274FA) / beq / moveq #2,d0`. So a crouching NORMAL leaves +0x121 == 2, and any predicate testing `== 1` for crouching silently drops every low attack; the correct test is `~= 0`. Nothing in the image distinguishes the two values -- all 15 readers of +0x121 are a bare tst.b, and there are ZERO cmpi.b/btst forms against it. 0x02754C is the same pair on the alpha-counter path.",
+  "source": "phobos scripts/state/stance.lua (full decode in its header) + scripts/probes/physics/verify_crouch_state.lua -- exhaustive scan of the true image for every instruction touching $121(a6) (141 sites: 122 writers, 15 readers, 4 read-modify), 2026-08-07",
+  "verify": {
+   "bytes": "1d4001211d400100",
    "view": "code"
   }
  },
@@ -2125,6 +2152,15 @@
   "source": "phobos docs/chain-and-renda-decoded.md + tools/chain_tables_from_rom.py + scripts/state/memory-map.lua",
   "verify": {
    "bytes": "1d430101",
+   "view": "code"
+  }
+ },
+ "0x028F1C": {
+  "label": "Neutral_RederiveCrouchFromInput",
+  "comment": "Re-derives BOTH crouch fields from the stick when a player returns to neutral on the ground: clr.b $100(a6); clr.b $121(a6); btst #2,$123(a6); beq out; addq.b #2,$100(a6); addq.b #1,$121(a6). Two things worth citing here. (1) It is why the four addq.b #1 sites on +0x121 do NOT make it a counter -- each increments a zero the same straight line just cleared. (2) Ghidra's comments disagree about bit 2 of +0x123, calling it 'Back' at 0x0270F0 and 'Towards' at 0x028F24; the comment at 0x024A9A says 'Check if player is holding Down' and the instructions agree with THAT one -- 0x02713E uses bit 1 for towards and 0x02745A uses bit 3 for up.",
+  "source": "phobos scripts/state/stance.lua (full decode in its header) + scripts/probes/physics/verify_crouch_state.lua -- exhaustive scan of the true image for every instruction touching $121(a6) (141 sites: 122 writers, 15 readers, 4 read-modify), 2026-08-07",
+  "verify": {
+   "bytes": "422e0100422e0121",
    "view": "code"
   }
  },

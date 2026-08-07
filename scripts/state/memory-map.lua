@@ -561,7 +561,40 @@ MemoryMap.Player = {
   -- re-cancel sets that one and never this one, which is why renda keeps your
   -- special cancel. docs/chain-and-renda-decoded.md  [ROM]
   CHAIN_FLAG             = 0x119, -- byte ~= 0, a chain cancel was taken
-  IS_CROUCHING           = 0x121, -- byte ~= 0
+  -- THE STANCE BYTE. `~= 0` is right and `== 1` is WRONG: it holds 1 for the
+  -- crouch stance (0x027104, and the proximity block at 0x02778C) and 2 for a
+  -- crouching NORMAL (0x027502, alpha counter 0x02754A). 141 instructions
+  -- touch it; all 15 readers are a bare `tst.b`, and a sweep for the forms
+  -- that would distinguish values -- cmpi.b/btst immediate, and btst Dn --
+  -- finds ZERO sites in the image, so nothing in the game tells 1 from 2.
+  -- The four `addq.b #1` sites do not make it a counter: each increments a
+  -- known zero set by a `clr.b` earlier in the same straight line (clearest
+  -- at 0x028F20 -> 0x028F30).
+  --
+  -- PREFER IT TO LANDED_STATE for stance. It is the CAUSE and +0x007 is the
+  -- effect: the neutral ground machine's entry arm reads THIS byte to pick
+  -- which idle arm to run (0x022626 tst.b -> LANDED_STATE := 2 standing / 4
+  -- crouching, anim 0 / 1). LANDED_STATE 2 then means "standing" in that
+  -- machine and "airborne" in the airborne one -- see this file's own
+  -- LANDED_STATE note and docs/qbee-float-decoded.md.
+  --
+  -- GLOBAL, by construction rather than by sampling: the gate that sets it,
+  -- `Crouching` (0x0270DC, 32 bytes), contains no CHAR_ID reference at all,
+  -- and Anakaris -- vectored out of the shared AIRBORNE machine at 0x022A0E --
+  -- still branches into the same Enter_Crouch (0x0270FC) from his own machine
+  -- (0x026A28, 0x026BE4, 0x026BFC, 0x026C46).
+  --
+  -- IN BLOCKSTUN IT IS ASSIGNED, NOT INPUT-DERIVED. 0x024AB2..0x024ACE (and
+  -- 0x023988..0x02399E) set it from the OPPONENT's struct, reached by
+  -- `movea.w 0x32(a6),a4` -- so it still describes this player's guard
+  -- stance, but it is not evidence about what they are holding.
+  --
+  -- Ghidra's own comments on this byte disagree with each other -- "Return to
+  -- Neutral Flag" at 0x027104/0x027118 versus "Crouching State flag" at
+  -- 0x027796. The instructions settle it in favour of the crouch reading.
+  -- Predicate: scripts/state/stance.lua. Probe:
+  -- scripts/probes/physics/verify_crouch_state.lua.  [ROM 2026-08-07]
+  IS_CROUCHING           = 0x121, -- byte ~= 0 (values 0, 1, 2)
 
   PROJECTILE_ACTIVE      = 0x149, -- word, used by autoguard's incoming-projectile check
   GUARD_CANCEL_MOVE_VALUE_ALT = 0x14E, -- only referenced in commented-out code, unconfirmed
@@ -887,6 +920,12 @@ MemoryMap.Player = {
                                    -- constant, matches the observed single-stock ceiling here). Was previously
                                    -- unnamed -- nothing in phobos read the stock count before this addition, so
                                    -- MEMORY_MAP's existing METER alone under-reports total meter above 1 stock.
+  -- The TWIN of IS_CROUCHING (+0x121), not an independent field: 0x027502 and
+  -- 0x027506 write the SAME register to both in adjacent instructions, the
+  -- register being 0 or 2 from the `Crouching` gate (0x0274FA). 0x028F2C /
+  -- 0x028F30 are the same pair as `addq`. So "== 2 means a crouching normal"
+  -- is the 2 that +0x121 also carries on that path -- read +0x121 for STANCE
+  -- and this one for "the normal that is coming out is a low". [ROM 2026-08-07]
   CROUCH_ATTACK_INDICATOR = 0x100, -- byte == 2 means a crouching normal attack (autoguard.lua)
 
   -- Packed move-id data written to inject a fake incoming special/attack --
