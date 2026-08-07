@@ -120,8 +120,18 @@ MemoryMap.Player = {
   -- intros, curse and time-up -- none is a recovery state, and the wiki's own
   -- 0x164 entry says Status 1 STAYS at 0x02 and leaves it some ticks after
   -- pushback ends. So the window lives INSIDE state 0x02, and the place to
-  -- look is its handler at 0x0237C6 (which dispatches on Status 2, a denser
-  -- 14-entry table at 0x022614) rather than beside it.
+  -- look is its handler at 0x0237C6.
+  --
+  -- *** THE STATUS 2 SUB-TABLE IS AT 0x0237D6, NOT 0x022614. *** [ROM,
+  -- corrected 2026-08-06] This line said 0x022614 and "14 entries"; the
+  -- instructions say otherwise and they are two lines long:
+  --
+  --   0x0237C6  move.b 0x6(a6), d0            ; ghidra: "Status 2 value"
+  --   0x0237CA  move.w 0x237d6(pc, d0.w), d1
+  --   0x0237CE  jsr    0x237d6(pc, d1.w)
+  --
+  -- Same UNSCALED PC-relative idiom the MOVE_SUBSTATE dispatch at 0x0247FA
+  -- uses. Anyone who went looking at 0x022614 found a different table.
   --
   -- (dummyState.lua's is_blocking_or_hit reads this as a bare literal:
   -- 0xFF8405 for P1, 0xFF8805 for P2.)
@@ -152,7 +162,32 @@ MemoryMap.Player = {
   -- byte table at 0x028D00, adds 1, and resolves the result through the
   -- per-character HURT-animation array at 0x0BCF7A. The wiki names it
   -- "Get-Hit Type"; recorded here because the knockdown path reads it twice.
-  GET_HIT_TYPE           = 0x054, -- byte
+  --
+  -- IT IS ALSO THE HIT/BLOCK DISCRIMINATOR, AND IT IS THE ONLY ONE. [ROM]
+  --
+  --   0xFF  the defender BLOCKED
+  --   else  a real hit type, and it SELECTS THE WHOLE REACTION
+  --
+  -- The attacker-side resolver writes it: `move.b #$FF, 0x54(a1)` at 0x0183FC
+  -- on the block arm (Ghidra: "Get-Hit Value = Block"), and the hit arm two
+  -- instructions later calls Increase_Combo_Counter_and_Apply_Hit_Type_Effect
+  -- (0x01841C), which is where +0x144 (combo) and +0x18E ("Get-Hit Flag" = 1)
+  -- are set. A1 is the DEFENDER there; A6 is the defender in the reaction
+  -- machine that reads it back.
+  --
+  -- This RESOLVES the [OPEN] on ACTION_STATE above -- "how do you tell a block
+  -- from a hit". Not by the 0x02020400 / 0x02020200 dwords: those differ only
+  -- in Status 2 (+0x006), which is a PHASE COUNTER inside the shared hurt/block
+  -- machine, so neither value can ever separate the two and both occur on a
+  -- clean block. The separator is this byte, one comparison:
+  --
+  --   0x02381E / 0x02383C   cmpi.b #$FF, 0x54(a6)  ->  beq 0x02393A
+  --
+  -- (Ghidra glosses those two sites "Get-Hit Type = FF CHEAP FINISH", which is
+  -- the same fact seen from the round-end side: a cheap finish is a round ended
+  -- on a blocked hit.) Everything else is a jump through the 80-entry table at
+  -- 0x02385C, indexed by this byte -- see MOVE_SUBSTATE below.
+  GET_HIT_TYPE           = 0x054, -- byte; 0xFF == BLOCKED
 
   -- Knockdown CLASS, and the index into the launch-kinematics tables.
   -- 0x028386 does: 0x028756[+0x5A * 2] -> {launch record, bounce record},
@@ -233,6 +268,52 @@ MemoryMap.Player = {
   -- DISTINCT from ACTION_SUB_STATE (+0x006), which is a different machine
   -- with its own dispatch. How the two constrain each other is unestablished.
   -- Read it with tools/dispatch_map.py 0x0247FA.
+  --
+  -- WHAT DECIDES IT: it is a FUNCTION OF GET_HIT_TYPE (+0x054). [ROM 2026-08-06]
+  --
+  -- The 70 writer sites are not scattered logic -- 68 of them are the arms of
+  -- ONE 80-entry jump table, inside the Status-1 == 2 machine's Status-2 == 0
+  -- entry handler:
+  --
+  --   0x02383C  cmpi.b #$FF, 0x54(a6)      ; BLOCKED?
+  --   0x023842  beq.w  0x02393A            ;   -> 18, then 2 if grounded
+  --   0x023846  tst.w  0x156(a6)           ; CURSED?
+  --   0x02384A  bne.w  0x023E8C            ;   -> 22
+  --   0x02384E  move.b 0x54(a6), d0        ; otherwise the hit type
+  --   0x023852  add.w  d0, d0
+  --   0x023858  jmp    0x02385C(pc, d1.w)  ; 80 entries
+  --
+  -- So "which reaction am I locked into" is decided by the ATTACKER's move
+  -- record, once, at contact. The defender's machine then REWRITES +0x054 as
+  -- the hurt-animation index (e.g. 0x0239EA), which is why one byte serves as
+  -- both selector and animation id, and why reading it late tells you the
+  -- animation rather than the class.
+  --
+  -- NAMES, three verified here and the rest from a survey. Only the first two
+  -- were disassembled end to end for this entry; treat the others as leads.
+  --
+  --   [ROM]   2   GROUND BLOCK. Fall-through at 0x02395A, reached from the
+  --               0xFF sentinel when AIR_STATE is 0 (tst at 0x023954). The same
+  --               straight line arms BLOCK_STUN_TIMER and TECH_HIT_TIMER to 14
+  --               and picks anim 0x0C standing / 0x0D crouching.
+  --   [ROM]  18   AIR BLOCK. 0x02393A writes 18 unconditionally and KEEPS it
+  --               when AIR_STATE is non-zero; anim 0x0E.
+  --   [ROM]   4   KNOCKDOWN, 10 DOWNED -- as decoded in wakeup-decoded.md.
+  --   [OPEN] 22   CURSED reaction -- sole entry 0x023E8C, gated on CURSE_TIMER.
+  --   [OPEN] 36 / 20  the two handlers that call Stagger-State/DizzyState
+  --               (0x0260AC), from 0x025796 and 0x0252D8.
+  --   [OPEN] 42   the item / ES-guard-cancel stun; 0x024256 loads +0x146 from
+  --               the strength table at 0x02429C (60/60/60/30).
+  --   [OPEN] 54   0x025F50, the richest unnamed handler -- Mass-Flag-Clearing,
+  --               the combo lookup, THROW_INVULN_TIMER. Probably the
+  --               throw-reception state; NOT asserted, no annotation says so.
+  --   [OPEN] 0, 8 the two remaining stun states. attack-phases-decoded.md's
+  --               pushback gate admits +0x140 in {0, 2, 8}, so 0/2/8 are the
+  --               three states the pushback curve walks in.
+  --
+  -- The other 15 are reachable and unnamed. `tools/substate_graph.py --report`
+  -- prints coverage and the writer site for each; only 4 of 28 have ever been
+  -- OBSERVED live, so the ROM claim is much stronger than the measured one.
   MOVE_SUBSTATE          = 0x140, -- byte, the 0x0247FA dispatch
 
   X_POS                  = 0x010, -- word. MEASURED: range 117 on a walk, 0 on
@@ -335,6 +416,43 @@ MemoryMap.Player = {
   --   Morrigan roll phase 4 (0x03919A) -> 0x18 = the 24-tick roll SLIDE.
   -- Measure it as the countdown's LENGTH: its first sampled value is
   -- sampling-phase dependent and read 9 for a loaded 10. See wakeup-decoded #11.
+  -- +0x026 IS THE GENERIC COMMITTED-PHASE COUNTDOWN, not three special cases.
+  -- [ROM 2026-08-06]
+  --
+  -- This entry had three names -- CHARSELECT_TIMER, DOWN_TIMER, FLOAT_TIMER --
+  -- each recorded as the byte's meaning in one situation, which made it look
+  -- like a byte three unrelated features happened to borrow. It is not.
+  -- TWENTY-FOUR of the 28 MOVE_SUBSTATE handlers both LOAD it with a constant
+  -- and `subq.b #1` it every tick. It is the shared "ticks left in whatever
+  -- this player is committed to" field, and the knockdown is one row of it:
+  --
+  --     python3 tools/dispatch_map.py 0x0247FA | awk '/^\[0x/{h=$1} /\+0x026/{print h,$0}'
+  --
+  --   substate  preload            substate  preload
+  --      2  0x0A  10 GROUND BLOCK     30  0x30  48  (loads, no decrement here)
+  --      4  0x28  40 knockdown        34   --       decrements only
+  --      6  0x0D  13                  36  0x40  64  stagger/dizzy
+  --      8  0x0A  10                  38  0x1E  30
+  --     12  0x18  24                  40  0x01   1
+  --     14   --      decrements only  42  0x10  16  item / ES-GC stun
+  --     16  0x0C  12                  44  0x2C  44
+  --     22  0x08   8  cursed          46  0x0A  10
+  --     24  0x78 120                  48   --       decrements only
+  --     26  0x78 120                  50  0x12  18
+  --     28  0x78 120                  54  0x1E  30
+  --     32  0x78 120
+  --
+  -- Untouched by this byte: 0, 10 (downed -- the roll handlers arm it instead),
+  -- 20, 52.
+  --
+  -- WHY IT MATTERS TO THE PHASE VIEWER. "You have guarded and are locked in" is
+  -- the case the viewer could not draw, and a countdown for it is a byte we
+  -- already read. `[OPEN]` and it is the load-bearing caveat: the PRELOAD is
+  -- not proof of the phase's LENGTH -- the knockdown handler loads 0x28 (40)
+  -- and the real down-time comes from the roll tables, so 40 is a ceiling there
+  -- rather than the answer. Read the LIVE byte, which is what the wakeup model
+  -- already does; use the preload only to recognise the state. Measuring block
+  -- against the wiki's 11-tick figure and the ROM's 14 is the obvious next run.
   CHARSELECT_TIMER       = 0x026, -- only ever referenced commented-out (gameState.lua)
   DOWN_TIMER             = 0x026, -- in-match alias: knockdown down-time (10 no-roll / 9 rolling, hit type 73), then reloaded by the TIMER-kind roll handlers as the slide length. THREE roll mechanisms exist, not two: TIMER arms this byte and counts it down (Morrigan, Lilith, Q-Bee); ANIMATION arms nothing and exits when ANIM_NEW_FLAG (+0x21) goes negative, one cycle of that character's OWN roll block (0x024EA4 shared by five, plus Gallon and Lei-Lei); PHYSICS makes the roll a ballistic HOP, phase 0 loading Y velocity and gravity and the slide phase running Physics_IntegrateAndGroundTest (0x0273E2) until it reports the floor (Bulleta, Demitri, Victor, Bishamon, Felicia). The slide is NOT always LANDED_STATE 6 -- phase 0 picks its own successor, so Bishamon goes 0->4->6, Demitri 0->2->4, Lei-Lei slides in 2, and four characters have no phase 6 at all. MEASURED for the whole cast 2026-08-02, every value predicted from ROM first: 24 ticks for Morrigan, Lilith, Q-Bee, Anakaris, Aulbath, Sasquatch, Jedah, Bulleta, Demitri and Victor; 20 for Zabel, Gallon and Lei-Lei; 28 for Bishamon; 13 for Felicia, who hops TWICE. Measure this byte as the countdown's LENGTH -- its first sampled value is sampling-phase dependent and reads 9 for a loaded 10
   -- THIRD claimant of the same byte, added 2026-08-06. While Q-Bee is in

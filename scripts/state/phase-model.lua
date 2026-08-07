@@ -58,6 +58,86 @@ PhaseModel.KIND = {
   gap       = "gap",         -- known to exist, length NOT known
 }
 
+-- ---------------------------------------------------------------------
+-- WHY THERE IS NOTHING TO DRAW
+-- ---------------------------------------------------------------------
+--
+-- THE VOCABULARY IS THE WAKEUP MODEL'S, imported rather than restated -- one
+-- table, read twice, for the reason `game_memory.lua` owns char ids. That model
+-- is required here already and it cannot require this one back, so the lower
+-- module is where the codes live. See its REASON block for what each means.
+--
+-- WHAT THIS IS FOR. A viewer that draws nothing is making a claim, and until
+-- now it was making eight different claims with the same zero pixels: a free
+-- player, an invulnerable one, a player committed for a length this model
+-- cannot derive, a character whose handler is undecoded, a state the ROM has no
+-- row for, one of the 25 MOVE_SUBSTATE handlers nobody has decoded, an
+-- animation block that could not be walked, and a plain bug. Only the first is
+-- good news and only the last is a defect, and they were indistinguishable.
+PhaseModel.REASON = WakeupModel.REASON
+
+local why = WakeupModel.why
+
+-- WHAT A PERSON READS. Pure and separate from any drawing, for exactly the
+-- reason `PhaseStrip.advantage_text` is: a string built inside a gui call can
+-- only be checked with a camera, and this is a string a player would act on.
+--
+-- TWO FORMS, because the two surfaces have different room. The ImGui panel and
+-- the logs get the sentence; the 117px in-game strip gets a token. Both are
+-- swept for pairwise distinctness by scripts/tests/phase_reason_spec.lua -- if
+-- two codes ever render alike the spec fails, which is the whole point: this
+-- file exists because eight states rendered alike.
+local REASON_TEXT = {
+  committed  = "committed",
+  projected  = "projected",
+  pending    = "committed, length unknown",
+  no_record  = "no ROM row for this input",
+  no_handler = "this character is not decoded",
+  unmapped   = "state not decoded",
+  free       = "free",
+  no_block   = "animation block unreadable",
+}
+
+-- TOKENS, and the width is a hard constraint rather than a style. The overlay
+-- font is a FIXED 11px advance (PhaseStrip.FONT.char_w) on a surface whose
+-- usable width the headless rig reports as 117px -- ten characters. The line
+-- reads "P1 " plus this, so seven is the budget, and the spec asserts it rather
+-- than trusting the count. `ADV P2 ~-99` has already overflowed twice.
+--
+-- `?` MARKS AN ADMISSION, deliberately and consistently: every token that means
+-- "the model cannot say" opens with one, so the three that are not admissions
+-- (FREE, and the two committed forms) cannot be mistaken for one at a glance.
+local REASON_SHORT = {
+  committed  = "BUSY",
+  projected  = "SOON",
+  pending    = "?LEN",
+  no_record  = "?TYPE",
+  no_handler = "?CHAR",
+  unmapped   = "?STATE",
+  free       = "FREE",
+  no_block   = "?ANIM",
+}
+
+-- `r` is a `lanes()` result's `.reason`, or a bare code string. Returns nil for
+-- anything not in the vocabulary -- an unknown code renders as nothing rather
+-- than as its own raw name, because a raw name on screen reads as a state.
+function PhaseModel.reason_text(r)
+  local code = type(r) == "table" and r.code or r
+  return REASON_TEXT[code]
+end
+
+function PhaseModel.reason_short(r)
+  local code = type(r) == "table" and r.code or r
+  return REASON_SHORT[code]
+end
+
+-- Every code in the vocabulary, in one canonical order, so a sweep cannot
+-- silently miss one that was added later.
+function PhaseModel.reason_codes()
+  return { "committed", "projected", "pending", "no_record",
+           "no_handler", "unmapped", "free", "no_block" }
+end
+
 PhaseModel.ROLE = {
   none      = "none",
   downed    = "downed",
@@ -247,14 +327,26 @@ end
 function PhaseModel.lanes(s, read_byte)
   s = s or {}
   local role = PhaseModel.role(s)
+  local R = PhaseModel.REASON
   local out = { lanes = {}, span = 0, actionable = nil, role = role,
-                windows_dropped = 0 }
+                windows_dropped = 0, reason = why(R.free, "neutral") }
 
   -- Rule 3. A neutral player projects nothing, and that is not an empty
   -- result to be tidied away -- it is the control every probe here leans on.
   -- "There were lanes during the move" is worth nothing unless their ABSENCE
   -- was observed first.
-  if role == PhaseModel.ROLE.none then return out end
+  --
+  -- BUT "NOTHING TO DRAW" IS NOT ALWAYS "FREE", and this is where the two used
+  -- to be collapsed. `role` is `none` whenever IS_ATTACKING is clear, Status 1
+  -- is not 2, and MOVE_SUBSTATE is not 4 or 10 -- which includes being in any
+  -- of the 25 undecoded MOVE_SUBSTATE handlers. The wakeup model already
+  -- distinguishes those, so its verdict is taken rather than overwritten with a
+  -- cheerful "free".
+  if role == PhaseModel.ROLE.none then
+    local w = WakeupModel.lanes(s)
+    if w.reason and w.reason.code ~= R.free then out.reason = w.reason end
+    return out
+  end
 
   -- The downed machines are already modelled to the tick. Delegating rather
   -- than re-deriving is the whole reason that model is pure.
@@ -262,6 +354,9 @@ function PhaseModel.lanes(s, read_byte)
     local w = WakeupModel.lanes(s)
     w.role = role
     w.windows_dropped = 0
+    -- Belt and braces: a branch added there without a reason must not arrive
+    -- here as nil and render as "nothing at all".
+    w.reason = w.reason or why(R.pending, "downed_unreasoned")
     return w
   end
 
@@ -350,12 +445,16 @@ function PhaseModel.lanes(s, read_byte)
       if ahead.block_end then
         out.actionable = { frames = ahead.block_end, exact = true }
       end
+      out.reason = why(R.committed, "attack_block")
     else
       -- Attacking, but the block could not be read. Say that, rather than
       -- drawing nothing (which would read as neutral) or a shape (which would
       -- be invented).
       add(lane(PhaseModel.KIND.recovery, "attacking", nil, { pending = true }))
       out.actionable = { frames = nil, exact = false }
+      -- `read_byte` was absent, or the walk came back truncated. Either way the
+      -- block is what could not be read -- NOT the character, and not the state.
+      out.reason = why(R.no_block, "attack_block_unreadable")
     end
 
   elseif role == PhaseModel.ROLE.reacting then
@@ -387,6 +486,7 @@ function PhaseModel.lanes(s, read_byte)
         add(lane(PhaseModel.KIND.pushback, "pushback", pb, { exact = true }))
       end
       out.actionable = { frames = pb, exact = true }
+      out.reason = why(R.committed, "pushback_walking")
     elseif curve then
       -- Pinned: the whole curve is ahead, and it starts when hit-freeze ends.
       local wait = until_walk_starts(s)
@@ -399,6 +499,16 @@ function PhaseModel.lanes(s, read_byte)
       else
         out.actionable = { frames = nil, exact = false }
       end
+      out.reason = why(R.projected, "pushback_pinned")
+    else
+      -- REACTING, AND THE CURVE IS UNKNOWN. This is the state the user is in
+      -- when they have BLOCKED and are locked in: Status 1 == 2, no curve
+      -- resolvable from MOVE_STRENGTH_RECEIVED. Before this it produced an
+      -- empty strip, which on screen says "you are free" to someone who is not.
+      --
+      -- The reaction and block-stun lanes below may still fire; the code says
+      -- what is missing, and `PhaseStrip` only shows it when nothing is drawn.
+      out.reason = why(R.no_record, "pushback_strength")
     end
 
     -- A genuine countdown on the shared decrement ladder, so the value IS
@@ -424,6 +534,16 @@ function PhaseModel.lanes(s, read_byte)
     -- time-to-actionable for a defender -- while already holding the exact
     -- answer in `pushback_remaining`. Withholding what you can compute is the
     -- same failure as inventing what you cannot, pointed the other way.
+  end
+
+  -- ONE INVARIANT, AND IT IS THE ONE THAT MATTERS: `free` means NO LANE.
+  --
+  -- Every other code says "committed, and here is what is missing". If a branch
+  -- above ever publishes lanes while leaving the code at `free`, the strip would
+  -- draw bars under the word FREE -- which is the two-surfaces-disagreeing bug
+  -- one level down. Asserted in phase_reason_spec.lua as well as fixed here.
+  if #out.lanes > 0 and out.reason and out.reason.code == R.free then
+    out.reason = why(R.committed, "lanes_published")
   end
 
   -- SPAN IS THE EXTENT -- where the last segment ends, not the longest one's

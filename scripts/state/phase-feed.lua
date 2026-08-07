@@ -36,6 +36,10 @@ local Frameskip   = require 'scripts.state.frameskip'
 
 local PhaseFeed = {}
 
+-- Per-player, 0-based: the model's verdict on why it has (or has not) got
+-- something to say this tick. See the write site in `publish`.
+PhaseFeed.reason = { [0] = nil, [1] = nil }
+
 -- The panel's lane-kind enum is about COLOUR, not meaning: it has four bands
 -- and the two models between them emit thirteen kinds. So this maps intent
 -- onto the nearest available band rather than inventing a fifth.
@@ -156,6 +160,20 @@ function PhaseFeed.publish()
   for player, base in ipairs({ MemoryMap.P1_BASE, MemoryMap.P2_BASE }) do
     local m = PhaseModel.lanes(observe(base), read_byte)
     models[player] = m
+    -- WHY THERE IS NOTHING TO DRAW, kept Lua-side.
+    --
+    -- `vsav.publishlanes` is a per-player binding with no field for this
+    -- (fbneo-rr src/burner/lua/lua_vsav.cpp), and inventing a C++ change to
+    -- carry one string is the wrong trade -- the same call this module already
+    -- makes for frame advantage. So it lives here and scripts/ui/phase-strip.lua
+    -- reads it back, exactly as it reads `advantage`.
+    --
+    -- INDEXED 0/1 to match the panel and the strip, not 1/2 like the loop.
+    -- NOT STICKY, deliberately, unlike `last_exchange`: this describes THIS
+    -- tick, and a remembered "cannot say" shown over a live projection would be
+    -- the frozen-projection hazard the top of this file expires publications to
+    -- avoid.
+    PhaseFeed.reason[player - 1] = m.reason
     local lanes = {}
     for i, l in ipairs(m.lanes) do
       lanes[i] = {

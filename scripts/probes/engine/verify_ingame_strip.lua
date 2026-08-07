@@ -29,7 +29,7 @@
 
   EXPECT: `SUMMARY: 11 passed, 0 failed`, from a real driven knockdown:
 
-    # neutral: 73 tick(s), 0 with geometry
+    # neutral: 70 tick(s), 0 with geometry
     # downed: 48 tick(s), 48 with geometry, 45 carrying an actionable marker
     # furthest bar edge across the knockdown: 0.9792 of the strip
     # furthest actionable marker: 0.9787
@@ -38,6 +38,18 @@
   READ THE NEUTRAL LINE FIRST. `0 with geometry` is the load-bearing control:
   "the strip had geometry during the knockdown" is worth nothing on its own,
   because a layout that returned a rectangle for anything would pass it.
+
+  NEUTRAL MEANS `PhaseModel.role == none`, WHICH IS THREE BYTES, NOT ONE. This
+  test read `MOVE_SUBSTATE == 0` until 2026-08-06 and the count above was 73/0.
+  That proxy was fair while the model only knew the wakeup machines and stopped
+  being fair when it grew the attacker and defender roles: three of those 73
+  ticks are the first ticks of hitstun, Status 1 (+0x005) == 2 with hit-freeze
+  counting and MOVE_SUBSTATE not yet written, and the strip is RIGHT to draw a
+  pinned pushback lane on them. Verified pre-existing rather than a regression
+  by replaying the three observed ticks through the model at HEAD and at the
+  working tree -- identical output. The gate now also requires Status 1 ~= 2 and
+  IS_ATTACKING == 0, and the expected count drops 73 -> 70 for that reason and
+  not because anything got worse.
 
   BOTH `furthest` FIGURES MUST BE UNDER 1.0 AND THE SECOND MUST NOT BE 1.0000.
   A bar past 1.0 is drawn outside the strip and clipped -- which looks exactly
@@ -130,6 +142,13 @@ local unsub = frameskip.get_current_frame_frameskip_data():subscribe(function()
     bars_hidden = gh and #gh.bars or 0,
     substate = memory.readbyte(P1 + P.MOVE_SUBSTATE),
     landed   = memory.readbyte(P1 + P.LANDED_STATE),
+    -- THE CONTROL'S REAL INPUTS. `substate == 0` was standing in for "not
+    -- committed" and it has not meant that since this model grew roles: a
+    -- player who has just been hit is Status 1 == 2 with hit-freeze counting
+    -- and MOVE_SUBSTATE still 0, which is emphatically not neutral. See the
+    -- header.
+    status1  = memory.readbyte(P1 + P.BLOCKING_OR_HIT_FLAG),
+    atk      = memory.readbyte(P1 + P.IS_ATTACKING),
     bars     = g and #g.bars or 0,
     total    = g and g.total or 0,
     act      = g and g.actionable or nil,
@@ -154,9 +173,26 @@ Dev.check(run, #seen > 0, ("the strip ran during the rollout (%d ticks)"):format
 if #seen == 0 then Dev.finish(run); return end
 
 -- THE CONTROL. Neutral must produce no strip at all.
+-- NEUTRAL IS `PhaseModel.role == none`, not `MOVE_SUBSTATE == 0`.
+--
+-- [MEASURED 2026-08-06] The old test read `s.substate == 0` and reported 73
+-- neutral ticks with 0 geometry. Re-run on the same savestate it reports 3 with
+-- geometry -- and the model is RIGHT on all three. They are the first ticks of
+-- hitstun: BLOCKING_OR_HIT_FLAG (+0x005, Status 1) is 2 and HITFREEZE_TIMER is
+-- counting, while MOVE_SUBSTATE (+0x140) has not been written yet, because it
+-- is assigned by the reaction machine a tick later. The strip correctly draws a
+-- pinned pushback lane there.
+--
+-- Confirmed as pre-existing rather than a regression by replaying those three
+-- observed ticks through the model at HEAD and at the working tree: both
+-- publish the same single `pushback` lane. The control had simply gone stale --
+-- `substate == 0` was a fair proxy for "not committed" when this model only
+-- knew the wakeup machines, and stopped being one when it grew the attacker and
+-- defender roles. An instrument that answers a different question from the one
+-- in its name is worse than no instrument, because its output is believed.
 local neutral, neutral_with = 0, 0
 for _, s in ipairs(seen) do
-  if s.substate == 0 then
+  if s.substate == 0 and (s.status1 or 0) ~= 0x02 and (s.atk or 0) == 0 then
     neutral = neutral + 1
     if s.bars > 0 then neutral_with = neutral_with + 1 end
   end

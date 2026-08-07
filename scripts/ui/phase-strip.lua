@@ -772,6 +772,39 @@ function PhaseStrip.label_for(pub, g, player)
   return txt
 end
 
+-- WHY THERE IS NOTHING TO DRAW -- the line that replaces an empty strip.
+--
+-- THIS IS THE WHOLE POINT OF THE VIEWER BEING AN ALL-STATE VIEWER. A blank
+-- strip used to mean eight different things and one of them was good news. A
+-- player who has just guarded is locked in, exactly as a knocked-down player
+-- is, and drawing nothing for them says "you are free" -- which is the single
+-- most dangerous thing this surface can say, because it is the thing they act
+-- on.
+--
+-- PURE, and separate from drawing, for the reason `advantage_text` is: it is a
+-- string a player would act on and a string built inside a gui call can only be
+-- checked with a camera. The vocabulary and both its renderings live in
+-- `PhaseModel` -- one table, read here -- so a token cannot be changed in one
+-- place and stay stale in the other.
+--
+-- IT YIELDS TO EVERYTHING THAT SAYS MORE. Bars win, the coach's verdict wins,
+-- and FREE wins -- this is what is left when none of them has anything, and it
+-- is shown on the same label line so the eye does not move.
+--
+-- Returns nil when there is nothing honest to say: no publication at all, or a
+-- reason the vocabulary does not know. nil means draw nothing, never a blank
+-- token, because an empty plate reads as a rendering bug rather than as a
+-- state.
+function PhaseStrip.state_text(reason, player)
+  local tok = PhaseModel.reason_short(reason)
+  if not tok then return nil end
+  -- `free` has its own line already (FREE, in green, on an edge) and it is
+  -- earned rather than asserted -- see `free_hold`. Printing a second, duller
+  -- one every neutral frame would drown it.
+  if tok == "FREE" then return nil end
+  return ("P%d %s"):format((player or 0) + 1, tok)
+end
+
 -- FRAME ADVANTAGE, as a line: whose it is, how much, and whether it is exact.
 --
 -- PURE, for the reason `label_for` is: this is a number a player would act on,
@@ -1066,6 +1099,21 @@ function PhaseStrip.draw()
         PhaseStrip.free_count = (PhaseStrip.free_count or 0) + 1
         PhaseStrip.last_free  = { player = player, text = ftxt, y = fy }
         drew = true
+      end
+
+    elseif not v then
+      -- NOTHING TO DRAW, AND A REASON FOR IT. Last in the chain on purpose:
+      -- bars, the coach's verdict and the FREE edge all say more, and each has
+      -- already had its turn above.
+      local stxt = PhaseStrip.state_text(PhaseFeed.reason
+                                         and PhaseFeed.reason[player], player)
+      if stxt and fits(stxt, w)
+         and plate_text(margin, st.blocks[player].label_y, stxt, "white") then
+        PhaseStrip.last_state = { player = player, text = stxt,
+                                  y = st.blocks[player].label_y }
+        drew = true
+      else
+        PhaseStrip.last_state = nil
       end
     end
   end

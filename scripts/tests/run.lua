@@ -99,6 +99,7 @@ local specs = {
   "video_layers_spec",
   "margin_layout_spec",
   "provenance_row_spec",
+  "phase_reason_spec",
 }
 
 for _, s in ipairs(specs) do

@@ -55,7 +55,64 @@ WakeupModel.KIND = {
 }
 
 -- MOVE_SUBSTATE values, from the 0x0247FE dispatch table.
+--
+-- THREE OF TWENTY-EIGHT. The table at 0x0247FE has 28 entries and every even
+-- value 0..54 is written by an immediate somewhere, so all 28 are reachable;
+-- these are the three that have been decoded. `tools/substate_graph.py --report`
+-- prints the coverage (4 of 28 states observed as of 2026-08-06) and lists the
+-- writer site for each undecoded value. A player in one of the other 25 is
+-- committed to something this model cannot name -- see REASON.unmapped, which
+-- is how that now reaches the screen instead of rendering as an empty strip.
 WakeupModel.SUBSTATE = { block = 2, knockdown = 4, downed = 10 }
+
+-- ---------------------------------------------------------------------
+-- WHY THERE IS NOTHING TO DRAW -- a closed vocabulary
+-- ---------------------------------------------------------------------
+--
+-- EVERY `lanes()` RESULT CARRIES ONE, and that is the point of it. This model
+-- has ten places where it declines to answer, and before this they all arrived
+-- at the display as the same thing: an empty lane list, or a lane with
+-- `frames = nil`. On screen that is a bare track with a 2px mark -- which is
+-- also what a working tool with nothing to say looks like, and also what an
+-- invulnerable player looks like, and also what a genuinely free player looks
+-- like. Three completely different facts, one pixel pattern.
+--
+-- So the code says WHICH KIND of nothing this is, and `at` names the exact
+-- site, because "the model could not answer" is only actionable if you can find
+-- out which of the ten did the declining.
+--
+--   committed  lengths here are observations. Nothing to explain.
+--   projected  committed; the lengths are ROM projections of phases that have
+--              not begun yet. Correct, but not measured off this tick.
+--   pending    committed, phase known, remainder NOT derivable from one sample.
+--   no_record  a ROM table has no row for this input (an unknown KNOCKDOWN_TYPE,
+--              a GET_HIT_TYPE off the down-time table).
+--   no_handler this CHARACTER's handler is not decoded. Rule 4: never substitute
+--              a neighbour's numbers.
+--   unmapped   the state is reached and its structure is not decoded -- 25 of
+--              the 28 MOVE_SUBSTATE handlers, and Felicia's second roll hop.
+--   free       not committed at all. A FACT, and the control every probe leans
+--              on; it must never be confusable with the six above.
+--   no_block   the animation block could not be walked (PhaseModel's, listed
+--              here so the vocabulary has one home).
+WakeupModel.REASON = {
+  committed  = "committed",
+  projected  = "projected",
+  pending    = "pending",
+  no_record  = "no_record",
+  no_handler = "no_handler",
+  unmapped   = "unmapped",
+  free       = "free",
+  no_block   = "no_block",
+}
+
+-- Build one. `at` is a stable short name for the SITE, never shown to a player
+-- but carried into logs and probes so a bail-out is attributable.
+local function why(code, at)
+  return { code = code, at = at }
+end
+
+WakeupModel.why = why
 
 -- 0x039178 / 0x024CD2: the getup ends by writing REVERSAL = 5.
 local REVERSAL_TICKS = 5
@@ -293,6 +350,65 @@ local function hop_remaining(dec, s)
   return nil   -- never lands within the bound: say nothing, do not clamp
 end
 
+-- ---------------------------------------------------------------------
+-- How much of the AIRBORNE arc is left
+-- ---------------------------------------------------------------------
+--
+-- THIS WAS THE BLANK. `AIR_STATE` spans a launch and, later, a bounce, and this
+-- model used to say nothing at all for either once hit-freeze had expired --
+-- 45 ticks of a Demitri sweep on Morrigan, then 11 more, published as a lane
+-- with no length. Three quarters of a second of "the tool shows nothing" while
+-- the player is helpless, which is exactly the stretch they are looking at it
+-- for.
+--
+-- The reasoning for withholding was that "how far into the arc this sample sits
+-- is not knowable from one sample". That is false, and it is false for the same
+-- reason the physics-kind ROLL is knowable: the arc is deterministic, so the
+-- answer is to run the game's own integrator forward from the CURRENT velocity
+-- and position -- the same four adds and a compare at 0x0273E2. It is a
+-- derivation from the bytes the game itself branches on, not an estimate.
+--
+-- `[MEASURED 2026-08-06]` Replayed offline over EVERY per-tick recording in the
+-- repo carrying `air`, `y_vel`, `y_acc` and `floor` -- 49 takes covering all
+-- fifteen characters, all of them a Demitri 2HK (KNOCKDOWN_TYPE 0):
+--
+--     flight, LANDED_STATE 2 (launch)   1617 ticks   1617 exact, 0 wrong
+--     flight, LANDED_STATE 6 (bounce)    539 ticks    539 exact, 0 wrong
+--
+-- TWO CONDITIONS WHERE THE INTEGRATOR MUST NOT BE ASKED, and both were paid for
+-- in that same sweep:
+--
+--   * WHILE HIT-FREEZE COUNTS the physics fields are STALE -- they still hold
+--     whatever the character was doing when the hit landed. Morrigan was
+--     standing, so hers read 0/0 and the integrator merely declines; Zabel,
+--     Aulbath, Bishamon and Sasquatch were falling, so theirs read a live
+--     downward velocity and the integrator answers CONFIDENTLY AND WRONG on all
+--     twelve frozen ticks. 539 ticks, 0 correct. The existing `freeze + launch`
+--     claim is what covers this window and it is exact.
+--   * ON THE ARMING TICK -- freeze has just reached 0 and LANDED_STATE is 0,
+--     phase 0 of the knockdown machine (0x024B24), which is the phase that
+--     loads the launch record and advances. The velocity has not been written
+--     yet, so the physics still describes the old motion. 49 ticks, 0 correct.
+--     `AIRBORNE[kd_type].launch` equalled the true remainder on all 49 -- but
+--     those 49 are one knockdown replayed, not 49 observations, so this returns
+--     PENDING rather than claiming it. One pending tick, down from forty-five.
+--
+-- Returns ticks remaining in THIS arc, or nil. NOT time-to-actionable: landing
+-- from the launch leads to a bounce, a down-timer and the whole downed machine.
+local function airborne_remaining(s, a)
+  local freeze = s.freeze
+  if type(freeze) == "number" and freeze > 0 then
+    -- The frozen window. Both terms are known: the freeze is on screen and the
+    -- flight is the record's arc.
+    return (a and a.launch) and (freeze + a.launch) or nil
+  end
+  -- Phase 0: armed this tick, physics not written yet. Nothing honest to say.
+  if (s.landed or 0) == 0 then return nil end
+  -- Flying. `dec` is empty on purpose: the launch and the bounce use the shared
+  -- strict ground test, not any character's roll-phase variant.
+  return hop_remaining({}, s)
+end
+
 -- The recovery animation's length, or nil when this character's is not known.
 --
 -- SIX of the fifteen have no decoded recovery: their handler computes the id at
@@ -465,9 +581,11 @@ end
 -- honest "stuck, but no figure" state -- rule 2.
 function WakeupModel.lanes(s)
   s = s or {}
+  local R = WakeupModel.REASON
   local out = {
     lanes = {}, span = 0, actionable = nil,
     handler = nil, handler_known = false, phase = "none",
+    reason = why(R.free, "not_downed"),
   }
 
   local dec, handler = WakeupModel.decoded_for(s.char)
@@ -476,7 +594,18 @@ function WakeupModel.lanes(s)
 
   local sub = s.substate
   -- Rule 3: a player who is not in one of these machines projects nothing.
+  --
+  -- `free` IS WRONG HERE WHENEVER THE SUBSTATE IS ONE OF THE OTHER 25, and that
+  -- distinction is the whole reframe: MOVE_SUBSTATE 0 really is "no reaction
+  -- machine running", but 6, 8, 12 .. 54 are 25 states this project has not
+  -- decoded, and a player in one of them is committed to SOMETHING. Saying
+  -- "free" there would be a confident wrong answer on the one line a player
+  -- acts on. PhaseModel.lanes is what sees this field, and it overrides the
+  -- code for a player its own role test finds attacking or reacting.
   if sub ~= WakeupModel.SUBSTATE.knockdown and sub ~= WakeupModel.SUBSTATE.downed then
+    if (sub or 0) ~= 0 and sub ~= WakeupModel.SUBSTATE.block then
+      out.reason = why(R.unmapped, "substate_" .. tostring(sub))
+    end
     return out
   end
 
@@ -511,16 +640,38 @@ function WakeupModel.lanes(s)
       -- sits is not knowable from one sample -- rule 2, pending, exactly as
       -- before.
       local freeze = s.freeze
-      if type(freeze) == "number" and freeze > 0 then
-        add(lane(WakeupModel.KIND.airborne, "airborne",
-                 freeze + a.launch, { exact = true }))
-        out.actionable = { frames = freeze + a.launch, exact = true }
+      local left = airborne_remaining(s, a)
+      if left then
+        add(lane(WakeupModel.KIND.airborne, "airborne", left, { exact = true }))
+        out.reason = why(R.committed, "airborne")
       else
         add(lane(WakeupModel.KIND.airborne, "airborne", nil, { pending = true }))
+        out.reason = why(R.pending, "airborne_arming")
+      end
+      -- THE ACTIONABLE CLAIM IS UNCHANGED, AND IT IS SUSPECT. `[OPEN]`
+      --
+      -- While the freeze counts this reports `freeze + launch` marked EXACT,
+      -- and the strip renders that as "P1 45" -- which reads as "free in 45".
+      -- It is not: 45 is where the LAUNCH ARC ends, and landing from it leads to
+      -- a bounce, a down-timer and the whole downed machine. The spec that pins
+      -- 45 cites a measurement of the AIR_STATE run, not of time-to-actionable,
+      -- and `verify_actionable_total.lua` scores only ticks where MOVE_SUBSTATE
+      -- is 10 -- so nothing has ever checked this branch against an oracle.
+      --
+      -- Left alone deliberately: correcting it is a change to a published
+      -- figure and wants its own measurement, not a drive-by. The lane above is
+      -- the part that was blank, and it is now derived.
+      if type(freeze) == "number" and freeze > 0 and a.launch then
+        out.actionable = { frames = freeze + a.launch, exact = true }
+      else
         out.actionable = { frames = nil, exact = false }
       end
+    else
+      -- No `a` -> unknown knockdown type -> no lane at all (rule 3). The TYPE is
+      -- what is missing, not the character and not the length: 0x028756 has no
+      -- row for this KNOCKDOWN_TYPE.
+      out.reason = why(R.no_record, "knockdown_type")
     end
-    -- No `a` -> unknown knockdown type -> no lane at all (rule 3).
     out.span = out.lanes[1] and out.lanes[1].frames or 0
     return out
   end
@@ -532,8 +683,15 @@ function WakeupModel.lanes(s)
     local table_len = downtime_for(s.hit_type, rolling, s.roll_norm)
     if type(remaining) == "number" and remaining > 0 then
       add(lane(WakeupModel.KIND.downtime, "down", remaining, { exact = true }))
+      out.reason = why(R.committed, "downtime")
     elseif table_len then
       add(lane(WakeupModel.KIND.downtime, "down", table_len, { pending = true }))
+      out.reason = why(R.projected, "downtime_table")
+    else
+      -- Neither the live countdown nor the table can say. GET_HIT_TYPE is off
+      -- the end of the down-time tables at 0x0BD3xx -- a ROW that is missing,
+      -- which is a different fact from this character being undecoded.
+      out.reason = why(R.no_record, "downtime_hit_type")
     end
 
     -- What comes after the countdown is only knowable for a decoded handler.
@@ -581,6 +739,7 @@ function WakeupModel.lanes(s)
       -- Rule 4. We know the down-time -- it is a shared table -- but not what
       -- follows it, so no total is offered.
       out.actionable = { frames = nil, exact = false }
+      out.reason = why(R.no_handler, "downtime_no_handler")
     end
     -- Extent, not longest lane -- see the note at the foot of this function.
     -- This branch has its own copy because it returns early, and it was the one
@@ -602,6 +761,7 @@ function WakeupModel.lanes(s)
     -- Rule 4 again, and the important case: this is where Morrigan's numbers
     -- would silently be applied to fifteen other characters.
     out.actionable = { frames = nil, exact = false }
+    out.reason = why(R.no_handler, "downed_no_handler")
     return out
   end
 
@@ -643,6 +803,8 @@ function WakeupModel.lanes(s)
              { pending = true, start = left }))
     out.actionable = { frames = add_known(left, TRAILING_TICK),
                        exact = left ~= nil }
+    out.reason = left and why(R.committed, "getup")
+                      or why(R.pending, "getup_remainder")
   elseif dec.multi_segment and landed > dec.slide_state then
     -- STILL ROLLING, between segments. Felicia's roll is two hops with a
     -- re-arm between them, so the phases after her slide are more roll -- not a
@@ -656,6 +818,7 @@ function WakeupModel.lanes(s)
     add(lane(WakeupModel.KIND.roll_slide, "roll (multi-segment)", nil,
              { pending = true }))
     out.actionable = { frames = nil, exact = false }
+    out.reason = why(R.unmapped, "multi_segment_roll")
   elseif dec.recovery_state and landed == dec.recovery_state then
     -- PAST the slide: this is the recovery, and the slide is over.
     --
@@ -692,6 +855,8 @@ function WakeupModel.lanes(s)
              { exact = left ~= nil, pending = left == nil }))
     out.actionable = { frames = add_known(left, TRAILING_TICK),
                        exact = left ~= nil }
+    out.reason = left and why(R.committed, "roll_recovery")
+                      or why(R.pending, "roll_recovery_remainder")
   elseif landed == (dec.slide_state or 6) then
     -- THE SLIDE PHASE, which is NOT always 6. Phase 0 picks its own successor,
     -- so Bishamon slides in 6, Bulleta and Demitri in 4, Lei-Lei in 2. Keyed to
@@ -711,8 +876,10 @@ function WakeupModel.lanes(s)
                                         recovery_phase_ticks(dec, s.roll_dir)),
                               TRAILING_TICK)
       out.actionable = { frames = total, exact = total ~= nil }
+      out.reason = why(R.committed, "roll_slide")
     else
       out.actionable = { frames = nil, exact = false }
+      out.reason = why(R.pending, "roll_slide_remainder")
     end
   else
     -- BEFORE THE SLIDE IS ARMED. The roll animation is up, the slide has not
@@ -741,6 +908,8 @@ function WakeupModel.lanes(s)
     local total = which and add_known(add_known(waits, dec.slide), rec_span) or nil
     out.actionable = { frames = total and (total + TRAILING_TICK) or nil,
                        exact = false }
+    out.reason = total and why(R.projected, "pre_slide")
+                       or why(R.pending, "pre_slide_no_anim")
   end
 
   -- SPAN IS THE EXTENT, which is where the last segment ENDS -- not the longest

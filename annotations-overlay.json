@@ -341,6 +341,15 @@
    "view": "code"
   }
  },
+ "0x0183FC": {
+  "comment": "move.b #$FF, 0x54(a1) -- A1 is the DEFENDER. GET_HIT_TYPE (+0x054) = 0xFF IS the block sentinel, and it is the ONLY firm hit-vs-block discriminator in the struct. The alternative arm two instructions down (bsr 0x01841C, Increase_Combo_Counter_and_Apply_Hit_Type_Effect) is hit-only and is where +0x144 (combo) and +0x18E ('Get-Hit Flag' = 1) are written, so a blocked hit reaches neither. Read back by the reaction machine at 0x02381E / 0x02383C. This RESOLVES a long-standing [OPEN] in phobos scripts/state/memory-map.lua: the ACTION_STATE dwords 0x02020400 / 0x02020200 were disconfirmed for this because they differ only in Status 2 (+0x006), a phase counter inside the shared hurt/block machine, so both occur during a clean block.",
+  "label": "SetGetHitType_Block",
+  "source": "phobos 2026-08-06, tools/m68k_english.py 0x0183F0; Ghidra's own comment here reads 'Get-Hit Value = Block'",
+  "verify": {
+   "bytes": "137c00ff0054",
+   "view": "code"
+  }
+ },
  "0x018E16": {
   "comment": "MOVE.B (A5+$00A1),D0 -- reads the test menu's DAMAGE LEVEL and dispatches on it: ADD.W D0,D0 / MOVE.W (0x018E24,PC,D0.W),D1 / JMP (0x018E24,PC,D1.W). Ghidra already labels 0x018E20 switch and 0x018E2C..0x018E3E case_0..case_3. This is the proof that damage level is consumed AT THE POINT OF USE, so writing 0xFF80A1 changes the next hit.",
   "label": "DamageLevel_Dispatch",
@@ -475,6 +484,25 @@
   "source": "phobos docs/qbee-float-decoded.md; decoded 2026-08-06 from tools/m68k_english.py listings, audited by tools/qbee_float_from_rom.py",
   "verify": {
    "bytes": "0000000000001000",
+   "view": "code"
+  }
+ },
+ "0x0237C6": {
+  "comment": "KEEPING GHIDRA'S NAME -- override is set only so the comment can land. Status 1 == 2 ('Hurt or Block') -- dispatches on Status 2 (ACTION_SUB_STATE, +0x006) through the word table at 0x0237D6, UNSCALED and PC-relative, the same idiom MoveSubstate_Dispatch (0x0247FA) uses. phobos scripts/state/memory-map.lua named this table 0x022614 with 14 entries until 2026-08-06; the instructions say 0x0237D6 (move.w 0x237d6(pc,d0.w),d1 / jsr 0x237d6(pc,d1.w)) and anyone who went looking at 0x022614 found a different table. Status 2 == 0 is the hit-freeze loop (0x0243E4) whose exit `addq.b #2, 0x6(a6)` is the gate the pushback curve walk is behind.",
+  "label": "Status1_2",
+  "override": true,
+  "source": "phobos 2026-08-06, tools/m68k_english.py 0x0237C6",
+  "verify": {
+   "bytes": "102e0006",
+   "view": "code"
+  }
+ },
+ "0x02383C": {
+  "comment": "cmpi.b #$FF, 0x54(a6) / beq 0x02393A -- THE hit-vs-block branch, taken on the block sentinel written at 0x0183FC. Everything that is not this and not the curse pre-emption at 0x023846 falls into the 80-entry jump table at 0x02385C, indexed by GET_HIT_TYPE -- which is what makes MOVE_SUBSTATE (+0x140) a FUNCTION of +0x054 rather than of anything the defender did. Ghidra glosses this site 'Get-Hit Type = FF CHEAP FINISH', the same fact seen from the round-end side. Branch target 0x02393A writes MOVE_SUBSTATE 18 (AIR BLOCK) unconditionally and falls through to 0x02395A, which overwrites it with 2 (GROUND BLOCK) when AIR_STATE is 0 -- so 2 and 18 are the two block states.",
+  "label": "ReactionDispatch_TestBlocked",
+  "source": "phobos 2026-08-06, tools/m68k_english.py 0x023818 and 0x02393A",
+  "verify": {
+   "bytes": "0c2e00ff0054",
    "view": "code"
   }
  },
