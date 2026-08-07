@@ -27,7 +27,7 @@
   composite the hires overlay, so it returns a bare game frame -- which reads
   exactly like a strip that failed to draw.
 
-  EXPECT: `SUMMARY: 4 passed, 0 failed`, and four PNGs in which
+  EXPECT: `SUMMARY: 7 passed, 0 failed`, and four PNGs in which
 
     * the white playhead sits at the horizontal CENTRE of each block and does
       not move between shots -- it is the current frame, and the tape moves
@@ -40,6 +40,13 @@
     * the two blocks are the same height in every shot regardless of how many
       lanes are live, and they sit in the lower half, leaving the fighters
       visible.
+
+  READ THE `# scrub:` LINE TOO. At the harness's pinned `game_speed 0` there is
+  one logic tick per frame, so `landable` should equal `cells` and `near` should
+  be 0 -- that is the best case, and pinning it is what makes a non-landable
+  cell during real play attributable to the frameskip rather than to a defect
+  here. `# ring:` should show a few hundred frames held; 0 means the ring is not
+  being captured into, and every cell would then read `gone`.
 
   READ THE `# tape:` LINE, because it is what makes a wrong photograph
   recognisable: `events` and `past` must both be non-zero by the end. A tape
@@ -56,6 +63,7 @@ local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'
 local Feed      = require 'scripts.state.phase-feed'
 local Strip     = require 'scripts.ui.phase-strip'
+local ScrubLive = require 'scripts.state.scrub-live'
 
 local run = Dev.begin{
   title = "keep the scrolling tape moving so it can be photographed",
@@ -115,6 +123,28 @@ if last then
       :format(last.W, last.H, last.y, last.h, last.rows or -1,
               last.rows_dropped or 0))
 end
+
+-- THE SCRUB, live. At `game_speed 0` the harness pins one tick per frame, so
+-- EVERY cell should be landable -- which is the honest best case and the one
+-- worth pinning, because it means a non-landable cell in play is the frameskip
+-- and not a defect here.
+local cov = ScrubLive.coverage(0, 120)
+if cov then
+  log(("# scrub: %d cells -- %d landable, %d near, %d gone")
+      :format(cov.cells, cov.landable, cov.near, cov.gone))
+  log(("# ring: %d frames held, %.1fs of %.1fs")
+      :format(rewind.count(), rewind.secondsheld(), rewind.secondscapacity()))
+else
+  log("# scrub: no rewind ring in this build")
+end
+
+Dev.check(run, cov ~= nil, "the rewind ring is reachable from Lua")
+Dev.check(run, (cov and cov.cells or 0) > 10,
+  ("cells were classified at all (%d) -- the non-vacuity check")
+    :format(cov and cov.cells or 0))
+Dev.check(run, (cov and cov.landable or 0) > 0,
+  ("and some of the tape is actually landable (%d)")
+    :format(cov and cov.landable or 0))
 
 Dev.check(run, pub ~= nil, "the publication reached the strip")
 Dev.check(run, last ~= nil, "the strip drew at least once")

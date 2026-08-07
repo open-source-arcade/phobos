@@ -36,6 +36,9 @@ local Margin      = require 'scripts.ui.margin'
 -- For `advantage_for` only -- the seat-change rule. The strip still computes no
 -- figure of its own; it re-reads one the model already produced.
 local PhaseModel  = require 'scripts.state.phase-model'
+-- The scrub adapter. Returns nil on a build with no rewind surface, which the
+-- strip renders as "no marks" rather than as "everything is landable".
+local ScrubLive   = require 'scripts.state.scrub-live'
 
 local PhaseStrip = {}
 
@@ -303,7 +306,7 @@ end
 -- `history` is scripts/state/phase-feed.lua's ring, oldest first. Omit it and
 -- the past half is simply empty -- which is what an offline caller correctly
 -- gets, and what the first seconds of a match genuinely look like.
-function PhaseStrip.layout(pub, filters, history, events)
+function PhaseStrip.layout(pub, filters, history, events, scrub)
   if not pub or not pub.lanes then return nil end
   local f = filters or PhaseStrip.filters
 
@@ -402,6 +405,22 @@ function PhaseStrip.layout(pub, filters, history, events)
   for i, e in ipairs(evs) do
     out.events[i] = { kind = e.kind, label = e.label, at = e.at,
                       side = (e.at or 0) <= 0 and "past" or "future" }
+  end
+
+  -- ---- what the machine can be put back on ------------------------------
+  --
+  -- SHOWN BEFORE THE CLICK, NOT AFTER, and that is a precondition of shipping
+  -- the scrub rather than a decoration on it. The rewind ring is FRAME
+  -- granular and this tape is TICK granular, so at `game_speed` 8 about one
+  -- cell in four has no state behind it and at 14/15 about one in two. A
+  -- scrubber that lands three ticks from where the user pointed, silently, is
+  -- worse than one that refuses.
+  --
+  -- Carried per cell rather than as one flag: the answer differs cell by cell,
+  -- and a single "scrubbing available" light would be true and useless.
+  out.scrub = {}
+  if scrub then
+    for off, c in pairs(scrub) do out.scrub[off] = c.state end
   end
 
   for _, off in ipairs(pub.skips or {}) do
@@ -539,6 +558,13 @@ local COL = {
   -- EVENTS -- things that HAPPENED at a tick, as against spans, which are
   -- things a player is committed to FOR a while. Bright and saturated, because
   -- an event is a single tick wide and has to survive being one cell.
+  -- SCRUBBING. Not phases and not events -- a property of the CELL: whether the
+  -- machine can be put back on it. Deliberately dim and at the bottom edge, so
+  -- it reads as an annotation on the tape rather than as something that
+  -- happened in the match.
+  scrub_near = 0xC8A02EC0,   -- the frame is held, but this tick is inside it
+  scrub_gone = 0x60303CC0,   -- aged out of the ring, or never happened
+
   hit       = 0xFF2D2DFF,   -- a hit landed on this player
   blocked   = 0x2D9BFFFF,   -- ...and this one blocked it
   knockdown = 0xFFD02DFF,
@@ -840,6 +866,22 @@ function PhaseStrip.draw_one(g, x, y, w, h, label, clip_w, label_y)
     local bx0, bx1 = px_at(b.from), px_at(b.to)
     cbox(bx0, y, bx1, y + blockh, solid_for(b.label))
     if b.disagreed then cbox(bx0, y, bx1, y + 2, COL.disagreed) end
+  end
+
+  -- WHERE THE MACHINE CANNOT GO, marked per cell along the bottom edge.
+  --
+  -- THE EXCEPTIONS ARE MARKED, NOT THE RULE. At speed 0 every cell is landable,
+  -- so marking those would paint a solid band that says nothing; marking the
+  -- ones that are not is silent when everything works and loud exactly when it
+  -- matters. Two pixels at the BOTTOM because `disagreed` already owns the top,
+  -- and they are different facts about the same cell that must stay separable.
+  local sc = g.scrub or {}
+  for off, state in pairs(sc) do
+    if state ~= "landable" then
+      local cx = px_at(off)
+      cbox(cx, y + blockh - 2, cx + px, y + blockh,
+           state == "near" and COL.scrub_near or COL.scrub_gone)
+    end
   end
 
   -- ---- the future: what the model claims ----
@@ -1255,7 +1297,8 @@ function PhaseStrip.draw()
     -- FUTURE back through the publication so it and the panel cannot disagree.
     gs[player] = PhaseStrip.layout(pubs[player], PhaseStrip.filters,
                                    PhaseFeed.recent(player),
-                                   PhaseFeed.recent_events(player))
+                                   PhaseFeed.recent_events(player),
+                                   ScrubLive.classify(player, 120))
     nrows[player] = gs[player] and gs[player].rows or nil
   end
 

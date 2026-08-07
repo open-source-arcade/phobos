@@ -101,6 +101,7 @@ local specs = {
   "provenance_row_spec",
   "phase_reason_spec",
   "move_index_spec",
+  "scrub_spec",
 }
 
 for _, s in ipairs(specs) do

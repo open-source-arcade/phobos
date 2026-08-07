@@ -1,0 +1,323 @@
+--[[
+  Spec for scripts/state/scrub.lua -- can the machine be put back on this cell,
+  and what happens when it cannot.
+
+  WHY THIS IS THE HALF WORTH TESTING HARDEST. The rewind ring is frame-granular
+  and the tape is tick-granular. VSAV computes one to two logic ticks per
+  emulated frame, and the ring captures at the top of `RunFrame`, before the
+  first tick -- so a cell that is the SECOND tick of its frame has no state
+  behind it. `rewind.seeknearest` will happily seek anyway and return success.
+
+  A scrubber built on that alone lands the user somewhere they did not point,
+  says nothing, and looks like it worked. That is the same class of defect as
+  the airborne `actionable` reporting 45 when the truth was 117: a confident
+  answer to a question nobody checked. So the rules below are about REFUSING
+  and about ANNOUNCING, and the ones that carry the most weight are the two
+  that assert a silent success is impossible.
+
+  MADE TO FAIL, in three places: `near_is_not_landable` fails if the first-tick
+  rule is dropped; `a_moved_seek_always_says_so` fails if any non-zero `behind`
+  ever comes back with no message; and the round-trip test fails on a
+  truncating `cell_at`, which is the half-cell bias that is invisible at 5px.
+
+    lua scripts/tests/run.lua      # register as "scrub_spec"
+]]
+
+local H = require("harness")
+local eq, ok = H.assert.eq, H.assert.ok
+local S = require("scripts.state.scrub")
+
+-- A ring holding an explicit set of frames. Injected, so states that cannot be
+-- produced by playing -- an empty ring, a hole in the middle -- are testable.
+local function ring(...)
+  local held = {}
+  for _, f in ipairs({ ... }) do held[f] = true end
+  return { has = function(f) return held[f] == true end,
+           oldest = function() return nil end,
+           newest = function() return nil end }
+end
+
+-- Cells oldest-first, as PhaseFeed.recent produces them. `spec` is a list of
+-- {cframe, first} pairs.
+local function cells(spec)
+  local out = {}
+  for i, c in ipairs(spec) do
+    out[i] = { seq = i, cframe = c[1], first = c[2] }
+  end
+  return out
+end
+
+-- Speed 0: one tick per frame, so every cell is the first of its frame.
+local function one_to_one(n, base)
+  local spec = {}
+  for i = 1, n do spec[i] = { (base or 100) + i, true } end
+  return cells(spec)
+end
+
+-- Speed 14/15: two ticks per frame, so every other cell has no state.
+local function two_per_frame(n, base)
+  local spec = {}
+  for i = 1, n do
+    spec[i] = { (base or 100) + math.floor((i - 1) / 2), (i % 2) == 1 }
+  end
+  return cells(spec)
+end
+
+-- ---------------------------------------------------------------------
+-- Pixels to cells
+-- ---------------------------------------------------------------------
+
+H.test("cell_at is the exact inverse of the tape's own drawing rule", function()
+  -- draw: x = centre + off * px. If these two ever disagree, a click lands on a
+  -- different cell from the one under the cursor -- and at 5px per tick that is
+  -- invisible until someone scrubs to the wrong tick and blames the ring.
+  for _, off in ipairs({ -37, -12, -1, 0 }) do
+    eq(S.cell_at(S.x_of(off, 500, 5), 500, 5), off,
+       ("offset %d round-trips"):format(off))
+  end
+end)
+
+H.test("cell_at ROUNDS, so a click is not biased half a cell", function()
+  -- Truncation biases every click toward the left on the past half. It is a
+  -- systematic half-cell error, and it lands the user on the wrong tick about
+  -- half the time.
+  eq(S.cell_at(500 + 2, 500, 5), 0, "just right of centre is still cell 0")
+  eq(S.cell_at(500 - 2, 500, 5), 0, "and just left of it")
+  eq(S.cell_at(500 - 3, 500, 5), -1, "past the halfway point it is cell -1")
+  eq(S.cell_at(500 - 7, 500, 5), -1)
+  eq(S.cell_at(500 - 8, 500, 5), -2)
+end)
+
+-- ---------------------------------------------------------------------
+-- The three states
+-- ---------------------------------------------------------------------
+
+H.test("speed 0: every cell is landable, and that is not vacuous", function()
+  local c = one_to_one(20)
+  local r = ring(101, 102, 103, 104, 105, 106, 107, 108, 109, 110,
+                 111, 112, 113, 114, 115, 116, 117, 118, 119, 120)
+  local cov = S.coverage(c, r)
+  eq(cov.cells, 20, "twenty cells were classified -- not zero")
+  eq(cov.landable, 20, "and all of them land")
+  eq(cov.near, 0)
+  eq(cov.gone, 0)
+end)
+
+H.test("near_is_not_landable: the second tick of a frame has NO state",
+function()
+  -- THE LOAD-BEARING RULE. The ring captures at the top of RunFrame, before
+  -- SpecStep, so a retained state is the machine BEFORE the frame's first tick.
+  -- Drop the `first` test and this whole module becomes a lie that always says
+  -- yes.
+  local c = two_per_frame(8, 200)          -- frames 200,200,201,201,202,...
+  local r = ring(200, 201, 202, 203)
+  -- Newest cell (off 0) is index 8: frame 203, second tick.
+  local last = S.classify(c, 0, r)
+  eq(last.state, S.STATE.near, "a second tick is NEAR, never landable")
+  eq(last.frame, 203)
+  eq(last.behind, 1, "and a seek lands exactly one tick early")
+
+  local prev = S.classify(c, -1, r)
+  eq(prev.state, S.STATE.landable, "the first tick of the same frame DOES land")
+  eq(prev.behind, 0)
+end)
+
+H.test("a frame that has aged out is GONE, not near", function()
+  -- Different cause, different remedy: `near` still seeks, `gone` cannot. A
+  -- viewer that collapsed them would offer a seek that does nothing.
+  local c = one_to_one(5, 300)             -- frames 301..305
+  local r = ring(304, 305)                 -- the older three have aged out
+  eq(S.classify(c, 0, r).state, S.STATE.landable)
+  eq(S.classify(c, -3, r).state, S.STATE.gone, "aged out")
+  eq(S.classify(c, -3, r).behind, nil, "and there is no distance to report")
+end)
+
+H.test("the FUTURE is gone, not near -- it has not happened", function()
+  -- A positive offset is the projection. It has no state and never will, and
+  -- calling it `near` would offer to seek into a prediction.
+  local c = one_to_one(5)
+  local r = ring(101, 102, 103, 104, 105)
+  eq(S.classify(c, 3, r).state, S.STATE.gone)
+  eq(S.plan(c, 3, r).message, "that has not happened yet")
+end)
+
+H.test("a cell with no frame stamp says UNKNOWN, never landable", function()
+  -- Guessing landable here is the failure this module exists to prevent, and
+  -- unstamped cells are real: every tick recorded before `emu.frame_confirmed`
+  -- was wired, and any build without it.
+  local c = cells({ { nil, false }, { nil, false } })
+  eq(S.classify(c, 0, ring()).state, S.STATE.unknown)
+  eq(S.plan(c, 0, ring()).ok, false)
+end)
+
+H.test("no ring at all is GONE for every cell, not landable", function()
+  -- A build with no rewind surface must refuse, not silently accept.
+  local c = one_to_one(4)
+  local cov = S.coverage(c, ring())
+  eq(cov.landable, 0)
+  eq(cov.gone, 4)
+end)
+
+-- ---------------------------------------------------------------------
+-- The plan, and saying so
+-- ---------------------------------------------------------------------
+
+H.test("a_moved_seek_always_says_so", function()
+  -- RULE 3 OF THE FEATURE, asserted as a property over every cell rather than
+  -- on one example: if a plan reports any non-zero `behind`, it MUST carry a
+  -- message. `rewind.seeknearest` called bare always succeeds, so this is the
+  -- only thing standing between the user and a silent move.
+  local c = two_per_frame(24, 400)
+  local r = ring(400, 401, 402, 403, 404, 405, 406, 407, 408, 409, 410, 411)
+  local moved, exact = 0, 0
+  for off = 0, -23, -1 do
+    local p = S.plan(c, off, r)
+    if p.ok and (p.behind or 0) > 0 then
+      moved = moved + 1
+      ok(p.message ~= nil,
+         ("cell %d moves %d and must say so"):format(off, p.behind))
+      ok(p.message:find(tostring(p.behind), 1, true) ~= nil,
+         ("...and must say BY HOW MUCH (%s)"):format(p.message))
+      eq(p.action, "seek_early")
+    elseif p.ok then
+      exact = exact + 1
+      eq(p.message, nil, "an exact landing has nothing to apologise for")
+      eq(p.action, "seek")
+    end
+  end
+  ok(moved > 0, ("some cells really do move (%d) -- not a vacuous pass"):format(moved))
+  ok(exact > 0, ("and some really do land (%d)"):format(exact))
+end)
+
+H.test("the message is singular for one tick and plural for more", function()
+  -- Small, but this string is the entire user-facing account of a machine that
+  -- did not do what was asked, and "moved 1 ticks early" reads as a bug in the
+  -- tool rather than a fact about the ring.
+  local c = two_per_frame(4, 500)
+  local p = S.plan(c, 0, ring(500, 501))
+  eq(p.message, "moved 1 tick early -- no state for that tick")
+end)
+
+H.test("coverage counts what is REACHABLE, not what is retained", function()
+  -- The honest headline. "15 seconds of rewind" is true and answers the wrong
+  -- question: at two ticks per frame only half the cells on screen can be
+  -- reached, and a user told the first number and shown the second has been
+  -- misled by a true statement.
+  local c = two_per_frame(20, 600)
+  local r = ring(600, 601, 602, 603, 604, 605, 606, 607, 608, 609)
+  local cov = S.coverage(c, r)
+  eq(cov.cells, 20)
+  eq(cov.landable, 10, "half the cells land")
+  eq(cov.near, 10, "and half are inside a frame")
+  eq(cov.landable + cov.near + cov.gone, cov.cells, "and the split is total")
+end)
+
+-- ---------------------------------------------------------------------
+-- What a seek does to the tape's own history
+-- ---------------------------------------------------------------------
+
+local PhaseFeed = require("scripts.state.phase-feed")
+
+local function feed_reset()
+  -- The module's own reset. `forget` alone is NOT enough between spec files:
+  -- it clears the counters but keeps whatever rings are installed, so a
+  -- fixture elsewhere that replaced them would still be in force here.
+  PhaseFeed.reset()
+end
+
+local function tick(m)
+  return m or { lanes = {}, reason = { code = "committed" }, actionable = nil }
+end
+
+H.test("the ring this spec gets is the CONFIGURED one", function()
+  -- A NAMING GUARD, and it exists because the alternative was two failures that
+  -- pointed at the wrong thing. When another spec file left 8-slot rings
+  -- installed, the cases below failed as "expected 9, got 8" and "a full lap of
+  -- the counter is on the tape" -- symptoms of a ring size, reading as bugs in
+  -- the wrap rule and the seek rule. This fails first and says what is actually
+  -- wrong.
+  -- ASSERTED BEFORE RESETTING, which is the whole point. Written the other way
+  -- round it resets and then checks its own reset -- a check that cannot fail,
+  -- which reads exactly like a passing one. What is being tested is what this
+  -- file INHERITED: no spec may leave the module's rings resized behind it.
+  eq(PhaseFeed.history[0].n, PhaseFeed.HISTORY_TICKS,
+     "history ring is HISTORY_TICKS deep -- if not, an EARLIER spec resized it")
+  eq(PhaseFeed.events[0].n, PhaseFeed.EVENT_TICKS,
+     "event ring is EVENT_TICKS deep")
+  feed_reset()
+  ok(PhaseFeed.HISTORY_TICKS > 32,
+     "and deeper than one lap of the game's 0-31 counter, or the wrap case "
+     .. "below cannot be written at all")
+end)
+
+H.test("a savestate load FORGETS -- the history is somebody else's timeline",
+function()
+  -- The existing rule, pinned here because the seek rule below is an exception
+  -- to it and an exception is only meaningful against the rule.
+  feed_reset()
+  for f = 40, 50 do PhaseFeed.record(0, f, tick(), 1000 + f) end
+  ok(#PhaseFeed.recent(0) > 0, "there is history to lose")
+  -- Backwards from 50 to 20: not near the top of the range and not near zero,
+  -- so it cannot be a wrap.
+  PhaseFeed.record(0, 20, tick(), 2000)
+  eq(#PhaseFeed.recent(0), 1, "everything before the jump is gone")
+end)
+
+H.test("scrub_keeps_the_tape: an ANNOUNCED seek does not forget", function()
+  -- THE DECISION, and it is the one that decides whether this feature is usable
+  -- at all. A rewind seek moves the playhead INTO history we already hold --
+  -- that is the entire premise of scrubbing. Forgetting there would blank the
+  -- past half on every scrub, so the tool would go empty at the exact moment it
+  -- is being asked a question.
+  --
+  -- Same backwards jump as the case above; opposite correct response. The
+  -- difference is that a seek announces itself rather than the feed inferring
+  -- intent from a counter.
+  feed_reset()
+  for f = 40, 50 do PhaseFeed.record(0, f, tick(), 1000 + f) end
+  local before = #PhaseFeed.recent(0)
+  ok(before > 5, "there is a real tape to keep")
+  PhaseFeed.expect_seek(0, 1045)
+  PhaseFeed.record(0, 20, tick(), 1045)     -- the seek lands
+  eq(#PhaseFeed.recent(0), before + 1, "the tape survived, plus the new tick")
+end)
+
+H.test("the announcement is ONE-SHOT and cannot suppress a later load",
+function()
+  -- Otherwise one scrub would disable forgetting for the rest of the session,
+  -- and the next savestate load would splice two unrelated timelines together
+  -- with no sign that it had.
+  feed_reset()
+  for f = 40, 50 do PhaseFeed.record(0, f, tick(), 1000 + f) end
+  PhaseFeed.expect_seek(0, 1045)
+  PhaseFeed.record(0, 20, tick(), 1045)         -- consumes the announcement
+  local held = #PhaseFeed.recent(0)
+  ok(held > 1, "the scrub kept the tape")
+  PhaseFeed.record(0, 8, tick(), 9000)          -- an unannounced load
+  eq(#PhaseFeed.recent(0), 1, "which is forgotten, as it should be")
+end)
+
+H.test("a COUNTER WRAP is not a savestate load", function()
+  -- The game's frame counter is masked to 0-31, so it wraps every 32 ticks. The
+  -- old rule read 31 -> 0 as "the machine was moved" and wiped the ring, which
+  -- capped the visible past at about a second however deep the ring was. Found
+  -- by a spec; playing would only ever have shown a tape that "does not
+  -- remember much".
+  feed_reset()
+  for f = 0, 31 do PhaseFeed.record(0, f, tick(), 3000 + f) end
+  local before = #PhaseFeed.recent(0)
+  ok(before > 20, "a full lap of the counter is on the tape")
+  PhaseFeed.record(0, 0, tick(), 3032)          -- 31 -> 0, a wrap
+  eq(#PhaseFeed.recent(0), before + 1, "which keeps the tape")
+  PhaseFeed.record(0, 1, tick(), 3033)
+  eq(#PhaseFeed.recent(0), before + 2, "and carries on")
+end)
+
+H.test("...but a jump to mid-range still forgets", function()
+  -- The wrap exemption must not become a blanket one: only near-top to
+  -- near-zero is a wrap, and anything else is the machine being moved.
+  feed_reset()
+  for f = 0, 31 do PhaseFeed.record(0, f, tick(), 4000 + f) end
+  PhaseFeed.record(0, 15, tick(), 4032)         -- 31 -> 15 is not a wrap
+  eq(#PhaseFeed.recent(0), 1, "forgotten")
+end)

@@ -62,11 +62,24 @@ PhaseFeed.reason = { [0] = nil, [1] = nil }
 -- the GC then has to walk. The entries are plain fields, reused.
 PhaseFeed.HISTORY_TICKS = 100
 
+-- A SEEK ANNOUNCES ITSELF, so the backwards jump it causes is not mistaken for
+-- a savestate load. See scripts/state/scrub-live.lua for the full argument;
+-- the short version is that a rewind seek lands on a tick we already hold, so
+-- the history is still ours and wiping it would blank the tape mid-scrub.
+--
+-- One-shot: consumed by the next `record`, so a stale expectation cannot keep
+-- suppressing real forgets afterwards.
+local expected_seek = { [0] = nil, [1] = nil }
+
+function PhaseFeed.expect_seek(player, cframe)
+  expected_seek[player] = cframe
+end
+
 local function new_ring(n)
-  local r = { n = n, count = 0, cursor = 0, seq = 0, slot = {} }
+  local r = { n = n, count = 0, cursor = 0, seq = 0, hi = nil, slot = {} }
   for i = 1, n do
-    r.slot[i] = { seq = nil, frame = nil, label = nil, kind = nil,
-                  reason = nil, actionable = nil }
+    r.slot[i] = { seq = nil, frame = nil, cframe = nil, first = nil,
+                  label = nil, kind = nil, reason = nil, actionable = nil }
   end
   return r
 end
@@ -101,7 +114,7 @@ end
 -- error this repo keeps paying for, arriving through the back door. It is used
 -- only for the one thing it is reliable for: a BACKWARDS jump means the machine
 -- was moved under us, so everything older is no longer history that led to now.
-function PhaseFeed.record(player, frame, m)
+function PhaseFeed.record(player, frame, m, cframe)
   local r = PhaseFeed.history[player]
   if not r then return end
   -- THE MACHINE MOVED UNDER US. A backwards jump in the game's own counter,
@@ -109,9 +122,31 @@ function PhaseFeed.record(player, frame, m)
   -- the history before it did not lead to now, and the edge detector's `prev`
   -- belongs to a timeline that no longer exists.
   local last = r.slot[r.cursor > 0 and r.cursor or r.n]
-  if last and last.frame and frame and frame < last.frame
-     and (last.frame - frame) > 8 then
-    PhaseFeed.forget(player)
+  local announced = expected_seek[player]
+  expected_seek[player] = nil
+  if frame and (r.hi == nil or frame > r.hi) then r.hi = frame end
+  if last and last.frame and frame and frame < last.frame then
+    -- A BACKWARDS JUMP IS NOT NECESSARILY A LOAD, and reading it as one cost
+    -- the whole past half of the tape.
+    --
+    -- `frame` is the game's own counter and it is MASKED TO 0-31
+    -- (scripts/state/frameskip.lua, COUNTER_ADDR), so it wraps every 32 ticks.
+    -- The rule here used to be "backwards by more than 8 means the machine
+    -- moved", which 31 -> 0 satisfies -- so the history ring was being wiped
+    -- roughly every 32 ticks and the visible past could never exceed about a
+    -- second, however deep the ring was. The symptom is a tape that looks like
+    -- it is working and simply never remembers much, which is why a spec found
+    -- it and playing never would.
+    --
+    -- SELF-CALIBRATING, because the modulus is a property of the game rather
+    -- than something to hardcode twice: a jump is a WRAP when it goes from near
+    -- the highest value ever seen to near zero. Anything else is the machine
+    -- being moved.
+    local wrap = (r.hi ~= nil) and (last.frame >= r.hi - 3) and (frame <= 3)
+    -- ...and a scrub is exempt regardless. A seek moves the playhead INTO
+    -- history we already hold; a savestate load moves it somewhere unrelated.
+    -- Same backwards jump, opposite correct response.
+    if not wrap and announced == nil then PhaseFeed.forget(player) end
   end
   r.cursor = (r.cursor % r.n) + 1
   local e = r.slot[r.cursor]
@@ -119,6 +154,24 @@ function PhaseFeed.record(player, frame, m)
   r.seq = (r.seq or 0) + 1
   e.seq    = r.seq
   e.frame  = frame
+  -- THE CLOCK THE REWIND RING IS KEYED BY, and it is not the one above.
+  --
+  -- `lua_rewind.cpp`'s own header is emphatic: "FRAME NUMBERS ARE THE
+  -- CALLER'S. The ring is keyed by whatever clock was passed to RewindCapture -
+  -- run.cpp passes SpecConfirmedFrame() ... emu.framecount() is NOT it."
+  -- `frame` above is the GAME's 0..255 counter, which wraps and is only fit for
+  -- spotting a backwards jump. Keying a scrubber off it would seek to a frame
+  -- number that means nothing to the ring.
+  --
+  -- `first` IS THE GRANULARITY, in one boolean. The ring captures at the TOP of
+  -- RunFrame, before SpecStep, so it holds the machine as it was BEFORE the
+  -- first logic tick of that frame. VSAV computes one to two ticks per frame,
+  -- so the second tick of a frame HAS NO STATE -- seeking to its frame lands
+  -- one tick early. Recording which tick was first is what lets the tape say so
+  -- instead of quietly moving the user.
+  e.cframe = cframe
+  e.first  = (cframe ~= nil) and (cframe ~= r.last_cframe) or false
+  r.last_cframe = cframe
   e.label  = l and l.label or nil
   e.kind   = l and l.kind or nil
   e.reason = m.reason and m.reason.code or nil
@@ -178,12 +231,47 @@ local prev = { [0] = {}, [1] = {} }
 --
 -- Found by the spec that asserts a first sample emits nothing, which failed
 -- because `prev` had survived from an earlier case.
+-- START OVER: rebuild this player's rings at the CONFIGURED size.
+--
+-- WHY THIS EXISTS SEPARATELY FROM `forget`. `forget` says "the history I hold is
+-- not the history that led to now" and keeps the rings themselves -- it is a
+-- runtime event. This says "give me the rings as if the module had just
+-- loaded", which nothing at runtime needs and every test does.
+--
+-- IT EXISTS BECAUSE ITS ABSENCE CAUSED A BUG. Without a supported way to start
+-- clean, `phase_strip_spec` hand-rolled its own replacement rings -- at n = 8,
+-- and missing `hi` and `last_cframe`, which `record` writes. Those 8-slot rings
+-- then LEAKED into every spec file that ran afterwards, so `scrub_spec` was
+-- silently recording 32 ticks into 8 slots and two of its cases failed in the
+-- suite while passing alone. The rings are module-level singletons; the only
+-- safe way to offer that is to own the reset rather than leave callers to
+-- reconstruct internals that will drift.
+--
+-- NO SIZE PARAMETER, DELIBERATELY. A test that could ask for a small ring is a
+-- test that can leak a small ring, which is the defect this replaces. A spec
+-- that wants to exercise wrap-around should assert on counts against
+-- HISTORY_TICKS, not shrink the ring.
+function PhaseFeed.reset(player)
+  if player == nil then
+    PhaseFeed.reset(0); PhaseFeed.reset(1); return
+  end
+  PhaseFeed.history[player] = new_ring(PhaseFeed.HISTORY_TICKS)
+  PhaseFeed.events[player]  = new_events(PhaseFeed.EVENT_TICKS)
+  prev[player] = {}
+  expected_seek[player] = nil
+end
+
 function PhaseFeed.forget(player)
   prev[player] = {}
   local r = PhaseFeed.events[player]
   if r then r.count, r.cursor = 0, 0 end
   local h = PhaseFeed.history[player]
-  if h then h.count, h.cursor = 0, 0 end
+  -- `hi` GOES TOO. It is calibration about the counter on THIS timeline, and a
+  -- high-water mark carried across a load makes the next wrap unrecognisable --
+  -- which forgets again, which keeps the mark stale. A spec caught exactly that
+  -- loop: a ring that had once seen frame 50 stopped recognising the 31 -> 0
+  -- wrap and wiped itself every lap.
+  if h then h.count, h.cursor, h.hi = 0, 0, nil end
 end
 
 local function push_event(player, seq, kind, label)
@@ -398,7 +486,9 @@ function PhaseFeed.publish()
     -- avoid.
     PhaseFeed.reason[player - 1] = m.reason
     local obs = obs0
-    PhaseFeed.record(player - 1, memory.readbyte(Frameskip.COUNTER_ADDR), m)
+    PhaseFeed.record(player - 1, memory.readbyte(Frameskip.COUNTER_ADDR), m,
+                     (type(emu) == "table" and emu.frame_confirmed)
+                       and emu.frame_confirmed() or nil)
     -- AFTER `record`, so the ring's `seq` is this tick's and an event lands on
     -- the tick it happened rather than the one before it.
     PhaseFeed.detect_events(player - 1,

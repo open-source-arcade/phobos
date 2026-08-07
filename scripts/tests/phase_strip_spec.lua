@@ -1300,16 +1300,17 @@ end)
 local PhaseFeed = require("scripts.state.phase-feed")
 
 local function fresh_feed()
-  -- A private pair of rings, so a spec cannot inherit another spec's history.
-  -- `forget` is the module's own reset -- the same one a savestate load uses --
-  -- so this exercises it rather than reaching past it.
-  for p = 0, 1 do
-    PhaseFeed.forget(p)
-    PhaseFeed.history[p] = { n = 8, count = 0, cursor = 0, seq = 0, slot = {} }
-    for i = 1, 8 do PhaseFeed.history[p].slot[i] = {} end
-    PhaseFeed.events[p] = { n = 8, count = 0, cursor = 0, slot = {} }
-    for i = 1, 8 do PhaseFeed.events[p].slot[i] = {} end
-  end
+  -- THE MODULE'S OWN RESET, not a hand-rolled replacement.
+  --
+  -- This used to build its own 8-slot rings and assign them over
+  -- `PhaseFeed.history` / `.events`. Two things were wrong with that and only
+  -- one was visible here: the copies drifted from `new_ring` (no `hi`, no
+  -- `last_cframe`, both of which `record` writes), and because the rings are
+  -- module-level singletons the small ones LEAKED into every spec file that ran
+  -- afterwards. `scrub_spec` was recording 32 ticks into 8 slots and failing two
+  -- cases in the suite while passing alone -- the documented standalone-green /
+  -- suite-red hazard, arriving through a fixture rather than through a stub.
+  PhaseFeed.reset()
 end
 
 local function tick_of(label, over)
