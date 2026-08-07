@@ -96,11 +96,7 @@ function()
   -- The `?` prefix is the carrier for "the model cannot say". A player glancing
   -- at the strip reads the glyph before the word, so FREE, BUSY and SOON must
   -- never take one and every other token must.
-  -- `clipped` is an answer too, and a positive one: the claim past the edge is
-  -- real and known, it merely does not fit on the axis. `unclaimed` is the
-  -- admission of that pair -- the model saying nothing about those ticks.
-  local answers = { free = true, committed = true, projected = true,
-                    clipped = true }
+  local answers = { free = true, committed = true, projected = true }
   for _, code in ipairs(PhaseModel.reason_codes()) do
     local tok = PhaseModel.reason_short(code)
     if answers[code] then

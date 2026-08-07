@@ -32,47 +32,24 @@ local function allFilters(over)
   return f
 end
 
-H.test("strip: the axis reaches the ACTIONABLE moment, not just the last segment", function()
-  -- REWRITTEN 2026-08-06 WHEN THE AXIS BECAME A CONSTANT, and the original
-  -- reasoning is kept because it explains why the old `+1` existed:
-  --
-  --   "span is where the last segment ENDS; actionable is one tick later,
-  --    because the trailing tick belongs to no lane. Using span as the axis
-  --    puts the actionable marker exactly on the right edge -- which is where a
-  --    marker goes to be invisible, and it is the one thing the player is
-  --    looking for."
-  --
-  -- All true, and all a symptom: the axis WAS the span, so it shrank every tick
-  -- and every rectangle slid with it. That is the "the phase strip jumps around
-  -- a lot" complaint. The axis is now a fixed horizon in ticks, so the marker
-  -- lands at 46/200 and needs no headroom to stay visible.
-  local g = S.layout(pub(), allFilters())
-  H.assert.eq(g.total, S.axis_ticks(), "the axis is the whole horizon, not the span")
-  H.assert.ok(g.actionable < 1.0, "so the marker is inside the strip")
-  H.assert.eq(g.reach, 46, "reach is where the claim ends -- actionable, not span")
-
-  -- THE PROPERTY THAT MATTERS NOW, and it is the one the old test could not
-  -- state: the same lanes at a SHORTER remaining span must not move. Under the
-  -- old axis this was the whole bug.
-  local later = S.layout(pub{ span = 20,
-                              actionable = { frames = 21, exact = true } },
-                         allFilters())
-  H.assert.eq(later.total, g.total, "the denominator does not move")
-end)
 
 H.test("strip: segments keep their order and do not overlap", function()
   local g = S.layout(pub(), allFilters())
   H.assert.eq(#g.bars, 2)
-  H.assert.eq(g.bars[1].x0, S.now_x(), "the running phase begins at NOW")
-  H.assert.ok(g.bars[1].x1 <= g.bars[2].x0 + 1e-9,
+  H.assert.eq(g.bars[1].from, 0, "the running phase begins at NOW, which is 0")
+  H.assert.ok(g.bars[1].to <= g.bars[2].from,
     "the recovery starts where the slide ends")
-  H.assert.ok(g.bars[2].x1 <= 1.0, "and nothing runs off the end")
 end)
 
 H.test("strip: a segment that has not started is marked as a prediction", function()
   local g = S.layout(pub(), allFilters())
-  H.assert.eq(g.bars[1].future, false, "the running one is not ghosted")
-  H.assert.eq(g.bars[2].future, true, "the one ahead is")
+  -- `future` as a FLAG is gone: on a tape the question answers itself from
+  -- position, which cannot be got wrong. A bar at offset 0 is running; a bar
+  -- at a positive offset has not started.
+  H.assert.eq(g.bars[1].from, 0, "the running one starts at now")
+  H.assert.ok(g.bars[2].from > 0, "the one ahead has not started")
+  H.assert.eq(g.bars[1].side, "future", "both are still CLAIMS, not history")
+  H.assert.eq(g.bars[2].side, "future")
 end)
 
 H.test("strip: a lane with no length is a MARK, never a bar of invented width", function()
@@ -83,7 +60,7 @@ H.test("strip: a lane with no length is a MARK, never a bar of invented width", 
   } }, allFilters())
   H.assert.eq(#g.bars, 1)
   H.assert.eq(g.bars[1].known, false)
-  H.assert.eq(g.bars[1].x0, g.bars[1].x1, "it has no width at all")
+  H.assert.eq(g.bars[1].from, g.bars[1].to, "it has no width at all")
 end)
 
 H.test("strip: hide_empty drops lanes with nothing to say, but KEEPS pending ones", function()
@@ -141,7 +118,7 @@ H.test("strip: skips are only drawn inside what was CLAIMED", function()
 
   local g2 = S.layout(pub{ skips = { 1, 3 }, skip_span = 8 }, allFilters())
   H.assert.eq(#g2.skips, 2, "a real claim is shaded")
-  H.assert.ok(g2.skips[1].x1 > g2.skips[1].x0, "and each covers one tick")
+  H.assert.eq(g2.skips[1].to - g2.skips[1].from, 1, "and each covers one tick")
 end)
 
 H.test("strip: nothing published draws nothing", function()
@@ -208,15 +185,15 @@ H.test("phase-strip: an ATTACK publication lays out as a chain", function()
   }, allFilters())
 
   H.assert.eq(#g.bars, 3, "all three phases drawn")
-  H.assert.eq(g.total, S.axis_ticks(), "the axis is the whole horizon")
-  H.assert.eq(g.reach, 35, "and the claim reaches 35 of it")
-  H.assert.ok(g.bars[1].x0 == S.now_x(), "startup begins at NOW, the centre")
-  H.assert.ok(g.bars[2].x0 > g.bars[1].x0,
+  H.assert.eq(g.reach, 35, "the claim reaches 35 ticks ahead")
+  H.assert.ok(g.bars[1].from == 0, "startup begins at NOW, the centre")
+  H.assert.ok(g.bars[2].from > g.bars[1].from,
     "the active window opens AFTER the startup, not from the left edge -- "
     .. "drawing a chain from a common origin is the bug `start` exists to fix")
-  H.assert.ok(g.bars[3].x0 > g.bars[2].x0, "and recovery after that")
-  H.assert.eq(g.bars[2].future, true, "a window that has not opened is a prediction")
-  H.assert.eq(g.bars[1].future, false, "the one that has, is not")
+  H.assert.ok(g.bars[3].from > g.bars[2].from, "and recovery after that")
+  H.assert.ok(g.bars[2].from > 0,
+    "a window that has not opened sits ahead of now -- which IS the prediction")
+  H.assert.eq(g.bars[1].from, 0, "the one that has, sits on now")
   H.assert.eq(g.actionable, nil,
     "and NO free-at marker: the attacker's figure is not exact, so the feed "
     .. "withholds it rather than drawing a line the player would trust")
@@ -240,8 +217,8 @@ H.test("phase-strip: a DEFENDER's unencoded gap is drawn, not dropped", function
   H.assert.eq(#g.bars, 4, "the length-less gap survives hide_empty")
   local gap = g.bars[4]
   H.assert.eq(gap.known, false, "it has no length")
-  H.assert.eq(gap.x0, gap.x1, "so it is a MARK, never a bar of invented width")
-  H.assert.ok(gap.x0 > 0, "placed after the known lanes, not at the origin")
+  H.assert.eq(gap.from, gap.to, "so it is a MARK, never a bar of invented width")
+  H.assert.ok(gap.from > 0, "placed after the known lanes, not at now")
 end)
 
 H.test("phase-strip: concurrent defender lanes share an origin", function()
@@ -257,12 +234,11 @@ H.test("phase-strip: concurrent defender lanes share an origin", function()
   }, allFilters())
   -- "Now" is the CENTRE of the axis since the past half arrived, so a lane
   -- starting this tick begins at now_x rather than at the left edge.
-  H.assert.eq(g.bars[1].x0, S.now_x(), "both begin now")
-  H.assert.eq(g.bars[2].x0, S.now_x(), "both begin now")
+  H.assert.eq(g.bars[1].from, 0, "both begin now")
+  H.assert.eq(g.bars[2].from, 0, "both begin now")
   -- The EXTENT rule still holds; it just lives on `reach` now that the axis is
   -- a constant. 20 and 9 concurrent is a reach of 20, never 29.
   H.assert.eq(g.reach, 20, "the reach is the LONGER of them, not the sum")
-  H.assert.eq(g.total, S.axis_ticks(), "and the axis is the whole horizon")
 end)
 
 H.test("phase-strip: a capped multi-hit move keeps its i/n labels", function()
@@ -541,44 +517,99 @@ H.test("phase-strip: the bar grows with the surface", function()
   -- photographed in, "P1 35 and its colour bar are a few pixels tall".
   -- A cap that does not move with the surface is a cap that is wrong on every
   -- surface but one.
-  local small = S.row_height(222, 1)
-  local big   = S.row_height(662, 1)
+  local small = S.row_height(222)
+  local big   = S.row_height(662)
   H.assert.ok(big > small,
     ("a bar is taller on a bigger surface (%d at 222, %d at 662)")
       :format(small, big))
   H.assert.ok(big >= 12, ("...and readable at a glance (%d)"):format(big))
-  -- Still bounded: the block must not eat the play area on a huge window.
-  -- The cap belongs to the SHARED-SCREEN mode. Full height is the default now
-  -- and its whole point is that there is no cap -- so both are asserted, and
-  -- the pair is what stops "full height" quietly becoming "no layout rules".
-  H.assert.ok(S.block_height(1400, 1, false) < math.floor(1400 * 0.09) + 2,
-    "sharing the screen, the budget still caps it")
-  H.assert.ok(S.block_height(1400, 1, true) > math.floor(1400 * 0.09),
-    "full height spends more than that budget -- that is what it is for")
-  -- ...but never through the top of the surface. Three text lines and two
-  -- blocks have to fit above the baseline.
-  local st = S.stack(1400, { [0] = 1, [1] = 1 }, true)
-  H.assert.ok(not st.overflow, "and the full-height stack still fits (1400)")
+  -- BOUNDED, so it stays a bar. The opposite failure has now been shipped once:
+  -- read as "expand to fill", the blocks grew to consume the surface and
+  -- covered the fighters. A lane is a bar, not a wall.
+  H.assert.ok(S.row_height(4000) <= 16, "a huge surface does not give a huge bar")
+  local st = S.stack(1400, { [0] = 1, [1] = 1 })
+  H.assert.ok(not st.overflow, "the stack fits at 1400")
   H.assert.ok(st.top >= 0, "with the advantage line on the surface")
+  H.assert.ok(st.blocks[0].y > 1400 * 0.4,
+    "and the whole strip sits low, leaving the play area visible")
 end)
 
-H.test("phase-strip: more rows never means a taller block than the budget",
-  function()
-    -- Otherwise a defender with three concurrent lanes grows through the game's
-    -- own HUD, which is the bug the 14% margin exists to prevent.
-    -- Asserted in the SHARED-SCREEN mode: full height deliberately gives every
-    -- row a share of one fixed budget, so its block height does not grow with
-    -- the row count -- a different rule, checked just below.
-    local one   = S.block_height(222, 1, false)
-    local three = S.block_height(222, 3, false)
-    H.assert.ok(three <= one * 3, "three rows is not three times the height")
-    H.assert.ok(three > one, "but it IS taller -- the rows are really there")
+H.test("reserve_does_not_depend_on_lane_count", function()
+  -- THE PROPERTY THE USER ASKED FOR, asserted as a property rather than as a
+  -- height constant: "i meant to accommodate for multiple lanes so the ui
+  -- didnt shift".
+  --
+  -- The container reserves room for MAX_ROWS whatever is actually drawn, so a
+  -- second or third lane appearing changes nothing about where anything sits.
+  -- This is the fixed axis rotated 90 degrees -- and it fails the moment any
+  -- height starts dividing by, or multiplying by, the row count again.
+  for _, H_px in ipairs({ 222, 312, 662, 1080 }) do
+    local one   = S.stack(H_px, { [0] = 1, [1] = 1 })
+    local three = S.stack(H_px, { [0] = 3, [1] = 3 })
+    local mixed = S.stack(H_px, { [0] = 1, [1] = 3 })
+    for _, other in ipairs({ three, mixed }) do
+      H.assert.eq(other.adv_y, one.adv_y,
+        ("the advantage line does not move (H=%d)"):format(H_px))
+      for p = 0, 1 do
+        H.assert.eq(other.blocks[p].y, one.blocks[p].y,
+          ("P%d's block does not move (H=%d)"):format(p + 1, H_px))
+        H.assert.eq(other.blocks[p].label_y, one.blocks[p].label_y,
+          ("P%d's label does not move (H=%d)"):format(p + 1, H_px))
+        H.assert.eq(other.blocks[p].h, one.blocks[p].h,
+          ("P%d's reserve is the same height (H=%d)"):format(p + 1, H_px))
+      end
+    end
+    H.assert.eq(S.block_height(H_px),
+                S.MAX_ROWS * (S.row_height(H_px) + 1),
+                ("the reserve holds MAX_ROWS bars (H=%d)"):format(H_px))
+  end
+end)
 
-    -- Full height divides a FIXED budget among the rows instead of growing.
-    local f1 = S.block_height(222, 1, true)
-    local f3 = S.block_height(222, 3, true)
-    H.assert.ok(f3 <= f1 + 3, "full height shares one budget rather than growing")
-  end)
+H.test("reserve: a packing wider than the reserve CLAMPS and says so",
+function()
+  -- MAX_ROWS is the measured maximum (3: down|slide|recovery, and
+  -- reaction|pushback|blockstun). More than that must not draw outside the
+  -- container -- that would put a bar through a label -- and must not grow it,
+  -- because a container that grows is the shift this removes. So it folds onto
+  -- the last row and reports how many did.
+  local lanes = {}
+  for i = 1, 6 do
+    lanes[i] = { label = "pushback", frames = 10, start = 0 }   -- all concurrent
+  end
+  local g = S.layout({ lanes = lanes, span = 10,
+                       actionable = { frames = 10, exact = true },
+                       skips = {}, skip_span = 0, dropped = 0 }, allFilters())
+  H.assert.eq(g.rows_wanted, 6, "the packing wanted six rows")
+  H.assert.eq(g.rows, S.MAX_ROWS, "but only the reserve is drawn into")
+  H.assert.eq(g.rows_dropped, 6 - S.MAX_ROWS, "and the overflow is counted")
+  for _, b in ipairs(g.bars) do
+    H.assert.ok(b.row <= S.MAX_ROWS - 1,
+      ("no bar sits outside the reserve (row %d)"):format(b.row))
+  end
+end)
+
+H.test("reserve: the ordinary cases fit inside it without clamping", function()
+  -- Non-vacuity for the clamp above: if everything clamped, the test would pass
+  -- while the reserve was too small for real play. Both shapes that reach three
+  -- rows are real, measured, and must fit exactly.
+  local downed = S.layout({
+    lanes = { { label = "down", frames = 6, start = 0 },
+              { label = "roll slide", frames = 24, start = 0 },
+              { label = "roll recovery", frames = 21, start = 0 } },
+    span = 24, actionable = { frames = 53, exact = true },
+    skips = {}, skip_span = 0, dropped = 0 }, allFilters())
+  H.assert.eq(downed.rows, 3, "the downed shape needs three")
+  H.assert.eq(downed.rows_dropped, 0, "and gets them")
+
+  local defender = S.layout({
+    lanes = { { label = "reaction", frames = 12, start = 0 },
+              { label = "pushback", frames = 20, start = 0 },
+              { label = "blockstun", frames = 9, start = 0 } },
+    span = 20, actionable = { frames = 20, exact = true },
+    skips = {}, skip_span = 0, dropped = 0 }, allFilters())
+  H.assert.eq(defender.rows, 3, "so does the defender shape")
+  H.assert.eq(defender.rows_dropped, 0, "and gets them too")
+end)
 
 -- ---------------------------------------------------------------------
 -- Frame advantage, as a line on the strip
@@ -696,11 +727,15 @@ H.test("legend: the NON-LANE entries come last, in their own group", function()
   -- the STRIP rather than the player, which is the same kind of thing.
   local keys = legend_keys()
   local n = #keys
-  H.assert.eq(keys[n - 4], "committed")
-  H.assert.eq(keys[n - 3], "free")
-  H.assert.eq(keys[n - 2], "skipped")
-  H.assert.eq(keys[n - 1], "unclaimed")
-  H.assert.eq(keys[n], "clipped")
+  H.assert.eq(keys[n - 6], "committed")
+  H.assert.eq(keys[n - 5], "free")
+  H.assert.eq(keys[n - 4], "skipped")
+  -- The four EVENT keys close the list. Events are the other thing the tape
+  -- carries, and an unexplained bright mark is worse than an unexplained bar.
+  H.assert.eq(keys[n - 3], "hit")
+  H.assert.eq(keys[n - 2], "blocked")
+  H.assert.eq(keys[n - 1], "knockdown")
+  H.assert.eq(keys[n], "attack")
 end)
 
 H.test("legend: every entry carries the colour the strip really draws", function()
@@ -842,46 +877,37 @@ end)
 -- A tick is a fixed number of pixels
 -- ---------------------------------------------------------------------
 
-H.test("strip: a tick is the same width whatever the projection's length",
+H.test("tape: a cell's position depends only on its distance from now",
   function()
-    -- THE BUG THIS FIXES. The axis is normalised 0..1, so scaling it to the
-    -- whole available width made a tick's PIXEL width a function of `total`:
-    -- the same 3-tick active window was fat at the end of a move and thin at
-    -- the start, and the strip visibly breathed as the projection ran down.
-    -- Two segments of equal duration must never look different.
-    local avail = 400
-    local long  = select(1, S.axis_px(40, avail, 6)) / 40
-    local short = select(1, S.axis_px(4,  avail, 6)) / 4
-    H.assert.eq(long, short, "one tick is 6px in both")
-    H.assert.eq(long, 6, "and it is the configured size")
+    -- THE BUG THIS REPLACED. The axis used to be normalised 0..1 and scaled to
+    -- the width, so a tick's PIXEL width was a function of `total`: the same
+    -- 3-tick active window was fat at the end of a move and thin at the start,
+    -- and the strip visibly breathed as the projection ran down.
+    --
+    -- On a tape it cannot happen by construction -- there is no denominator.
+    -- A lane at offset N is at offset N whatever else is published, so the
+    -- SAME lane in two completely different publications lands identically.
+    local long = S.layout({
+      lanes = { { label = "roll slide", frames = 4, start = 6 } },
+      span = 60, actionable = { frames = 61, exact = true },
+      skips = {}, skip_span = 0, dropped = 0 }, allFilters())
+    local short = S.layout({
+      lanes = { { label = "roll slide", frames = 4, start = 6 } },
+      span = 10, actionable = { frames = 11, exact = true },
+      skips = {}, skip_span = 0, dropped = 0 }, allFilters())
+    H.assert.eq(long.bars[1].from, short.bars[1].from, "same start")
+    H.assert.eq(long.bars[1].to, short.bars[1].to, "same end")
+    H.assert.eq(long.bars[1].to - long.bars[1].from, 4, "and it is four ticks")
+
+    -- And the pixel rule is whole-numbered, which is what stops the cells
+    -- shimmering as they slide.
+    H.assert.eq(S.PX_PER_TICK, math.floor(S.PX_PER_TICK), "whole pixels")
+    local n, half = S.visible_ticks(1000)
+    H.assert.eq(n, 200, "1000px at 5px/tick shows 200 ticks")
+    H.assert.eq(half, 100, "100 each side of now")
   end)
 
-H.test("strip: the tick size is configurable and actually used", function()
-  H.assert.eq(select(1, S.axis_px(10, 999, 3)), 30, "3px ticks")
-  H.assert.eq(select(1, S.axis_px(10, 999, 9)), 90, "9px ticks")
-  -- A zero or negative size would collapse the strip to nothing and divide by
-  -- zero working out how many fit.
-  H.assert.ok(select(1, S.axis_px(10, 999, 0)) > 0, "a nonsense size is floored")
-end)
 
-H.test("strip: a projection too long for the surface is CUT, not squeezed",
-  function()
-    -- Squeezing to fit would restore the variable tick this whole change
-    -- removes. 56 ticks at 6px wants 336px; on a 117px strip only 19 fit.
-    local want, vis = S.axis_px(56, 117, 6)
-    H.assert.eq(want, 336, "what it wants at a fixed tick")
-    H.assert.eq(vis, 19, "what actually fits -- floor(117/6)")
-    H.assert.ok(vis < 56, "so the caller can report the difference")
-  end)
-
-H.test("strip: visible ticks never exceed the projection", function()
-  -- A short projection on a wide surface must not claim ticks it does not
-  -- have -- `truncated` is derived from this and would go negative.
-  local _, vis = S.axis_px(5, 4000, 6)
-  H.assert.eq(vis, 5, "five ticks, not six hundred")
-  local _, none = S.axis_px(0, 400, 6)
-  H.assert.eq(none, 0, "and nothing is nothing")
-end)
 
 H.test("strip: drawing with a scaling width past the surface does not throw",
   function()
@@ -1065,43 +1091,8 @@ end)
 -- A tick is a fixed number of pixels -- of a size the SURFACE chooses
 -- ---------------------------------------------------------------------
 
-H.test("tick: the size follows the surface, and a full knockdown still fits",
-  function()
-    -- 6px was chosen against a 380px surface, where a 56-tick knockdown fills
-    -- the whole width. On the 1136px window it fills a fifth, and the strip
-    -- read as small for no reason a player could see.
-    local small = S.tick_px(380)
-    local big   = S.tick_px(1136)
-    H.assert.ok(big > small, ("%d at 380, %d at 1136"):format(small, big))
-    -- The longest projection the model publishes, on a real window, uncut.
-    local W = 1136
-    local w = W - math.floor(W * 0.06) * 2
-    local want, vis = S.axis_px(57, w, big)
-    H.assert.ok(want <= w, ("a 57-tick projection wants %d of %d"):format(want, w))
-    H.assert.eq(vis, 57, "so nothing is truncated")
-  end)
 
-H.test("tick: the size is clamped at both ends", function()
-  H.assert.ok(S.tick_px(0) >= 2, "never zero -- axis_px would divide by it")
-  H.assert.ok(S.tick_px(10) >= 2, "nor on an absurdly small surface")
-  H.assert.ok(S.tick_px(100000) <= 14, "and a huge window does not sprawl")
-end)
 
-H.test("tick: a tick is still the same width as every other tick", function()
-  -- The invariant the fixed size existed for, unchanged: the size varies with
-  -- the SURFACE, never with the projection's length.
-  local px = S.tick_px(1136)
-  H.assert.eq(select(1, S.axis_px(40, 4000, px)) / 40,
-              select(1, S.axis_px(4, 4000, px)) / 4,
-              "one tick is the same width in a long move and a short one")
-end)
-
-H.test("tick: the automatic size can be pinned for a probe", function()
-  -- A probe comparing two differently sized windows needs the geometry held
-  -- still. The flag exists so that is a switch rather than a fork of the code.
-  H.assert.eq(S.tick_px_auto, true, "auto by default")
-  H.assert.eq(type(S.TICK_PX), "number", "with a fixed fallback to pin to")
-end)
 
 -- ---------------------------------------------------------------------
 -- The drawing half, with the new geometry
@@ -1152,121 +1143,13 @@ end)
 -- (docs/predictive-rerecord-sdd.md §4). Fixed tick width also makes that
 -- ambiguity VISIBLE: a frame that computed two ticks is two cells wide.
 
-H.test("axis_is_stable: a segment does not move as the projection drains",
-function()
-  -- THE LOAD-BEARING TEST IN THIS FILE. It is written against the SAME lane at
-  -- two different remaining spans, which is exactly the situation that made the
-  -- strip jump: under the old span-normalised axis a lane at start 0 with 24
-  -- frames occupied 0..0.52 when the span was 45 and 0..0.96 when it was 24 --
-  -- the same 24 ticks, twice the width, one tick apart.
-  local wide = S.layout(pub{ span = 45,
-                             actionable = { frames = 46, exact = true } },
-                        allFilters())
-  local narrow = S.layout(pub{
-      lanes = { { label = "roll slide", frames = 24, start = 0 } },
-      span = 24, actionable = { frames = 25, exact = true },
-    }, allFilters())
-  H.assert.eq(wide.bars[1].x0, narrow.bars[1].x0, "the same lane starts here")
-  H.assert.eq(wide.bars[1].x1, narrow.bars[1].x1, "...and ends here, both times")
-  H.assert.eq(wide.total, narrow.total, "because the denominator is a constant")
-end)
 
-H.test("axis: a tick is the same width wherever it falls", function()
-  -- Two segments of equal duration must be equal width, or a duration cannot be
-  -- read off the picture -- which is the whole argument for a fixed axis. Under
-  -- a variable denominator this held WITHIN a frame and failed between frames;
-  -- now it holds absolutely.
-  local g = S.layout({
-    lanes = {
-      { label = "startup",  frames = 6, start = 0  },
-      { label = "recovery", frames = 6, start = 40 },
-    },
-    span = 46, actionable = { frames = 46, exact = true },
-    skips = {}, skip_span = 0, dropped = 0,
-  }, allFilters())
-  local a = g.bars[1].x1 - g.bars[1].x0
-  local b = g.bars[2].x1 - g.bars[2].x0
-  H.assert.eq(a, b, "six ticks is six ticks at either end of the axis")
-end)
 
-H.test("unclaimed: the axis past the claim is DRAWN, not left blank", function()
-  -- On a fixed axis most of the strip is usually past the end of the claim, and
-  -- an undrawn region there reads as "free from here" -- a claim the model never
-  -- made. Same failure as the reason vocabulary's, one axis over.
-  local g = S.layout(pub(), allFilters())
-  H.assert.ok(g.unclaimed, "there is an unclaimed region")
-  H.assert.eq(g.unclaimed.x0, (S.HISTORY_TICKS + 46) / S.axis_ticks(),
-    "it begins where the claim ends, measured rightward from NOW")
-  H.assert.eq(g.unclaimed.x1, 1, "and runs to the right edge")
-end)
 
-H.test("unclaimed: a claim filling the horizon leaves none", function()
-  local g = S.layout(pub{ span = S.HORIZON_TICKS,
-                          actionable = { frames = S.HORIZON_TICKS, exact = true },
-                          lanes = { { label = "roll slide",
-                                      frames = S.HORIZON_TICKS, start = 0 } } },
-                     allFilters())
-  H.assert.eq(g.unclaimed, nil, "nothing is unclaimed")
-  H.assert.eq(g.clipped, 0, "and nothing is cut")
-end)
 
-H.test("clipped: a projection longer than the horizon SAYS SO", function()
-  -- A truncated projection that looks complete is the failure mode this repo
-  -- keeps paying for. The bar is clamped so it is not drawn off the strip, and
-  -- the overflow is reported rather than dropped with it.
-  local over = S.HORIZON_TICKS + 30
-  local g = S.layout({
-    lanes = { { label = "roll slide", frames = over, start = 0 } },
-    span = over, actionable = { frames = over, exact = true },
-    skips = {}, skip_span = 0, dropped = 0,
-  }, allFilters())
-  H.assert.eq(g.clipped, 30, "thirty ticks fall past the axis")
-  H.assert.eq(g.bars[1].x1, 1, "and the bar stops at the edge rather than past it")
-  H.assert.eq(g.actionable, nil,
-    "the marker is withheld rather than parked on the edge at a wrong tick")
-  H.assert.eq(g.unclaimed, nil, "nothing is unclaimed when the claim overflows")
-end)
 
-H.test("clipped: a bar starting beyond the horizon is clamped, not negative",
-function()
-  local g = S.layout({
-    lanes = { { label = "roll slide",    frames = 4, start = 0 },
-              { label = "roll recovery", frames = 9,
-                start = S.HORIZON_TICKS + 5 } },
-    span = S.HORIZON_TICKS + 14,
-    actionable = { frames = S.HORIZON_TICKS + 14, exact = true },
-    skips = {}, skip_span = 0, dropped = 0,
-  }, allFilters())
-  H.assert.eq(g.bars[2].x0, 1, "clamped to the edge")
-  H.assert.eq(g.bars[2].x1, 1, "and zero width there, never past 1.0")
-  H.assert.ok(g.clipped > 0, "and the overflow is reported")
-end)
 
-H.test("tick_px: the horizon sets the tick width, in whole pixels", function()
-  -- Fractional widths round differently along the strip, so two segments of
-  -- equal duration come out different sizes. Flooring costs a few pixels at the
-  -- right and buys exact equality.
-  H.assert.eq(S.tick_px(1000, 200), 5, "1000px / 200 ticks")
-  H.assert.eq(S.tick_px(1136, 200), 5, "1136 / 200 is 5.68 -- floored, not rounded")
-  H.assert.eq(S.tick_px(0, 200), 2, "clamped at the floor rather than vanishing")
-  H.assert.eq(S.tick_px(9999, 200), 14, "and at the ceiling rather than sprawling")
-  H.assert.eq(S.tick_px(1000), S.tick_px(1000, S.HORIZON_TICKS),
-              "the horizon is the default")
-end)
 
-H.test("tick_px: a surface too narrow for the horizon TRUNCATES visibly",
-function()
-  -- 380px at the 2px floor shows 190 of 200 ticks. That must surface as a
-  -- number the probe can read, not as a strip that looks complete -- and it is
-  -- a DIFFERENT fact from `clipped`, which is about the claim rather than the
-  -- window.
-  local px = S.tick_px(380, 200)
-  H.assert.eq(px, 2, "the floor binds on a small surface")
-  local want, vis = S.axis_px(200, 336, px)
-  H.assert.eq(want, 400, "the horizon wants 400px")
-  H.assert.eq(vis, 168, "and 168 ticks of it fit in 336px")
-  H.assert.ok(want > 336, "so the caller can see it did not all fit")
-end)
 
 -- ---------------------------------------------------------------------
 -- THE CENTRE ORIGIN -- fact on the left, claim on the right
@@ -1290,19 +1173,6 @@ local function hist(...)
   return out
 end
 
-H.test("now sits at the CENTRE, and the axis stays constant", function()
-  H.assert.eq(S.now_x(), 0.5, "the halves are equal, so now is the middle")
-  H.assert.eq(S.axis_ticks(), S.HISTORY_TICKS + S.HORIZON_TICKS,
-    "and the axis is both halves, read from one place so they cannot drift")
-  -- The constancy property, restated on the new axis: history length must not
-  -- move the denominator, or the jumping comes back on the other side.
-  local a = S.layout(pub(), allFilters(), hist("roll slide"))
-  local b = S.layout(pub(), allFilters(),
-                     hist("roll slide", "roll slide", "roll slide"))
-  H.assert.eq(a.total, b.total, "more history does not stretch the axis")
-  H.assert.eq(a.bars[1].x0, b.bars[1].x0, "and does not move the future")
-  H.assert.eq(a.now, b.now, "nor the playhead")
-end)
 
 H.test("fact_and_claim_never_mix: every bar is wholly on one side of now",
 function()
@@ -1314,12 +1184,12 @@ function()
   H.assert.ok(#g.bars > 0, "and a projection")
   for _, b in ipairs(g.past) do
     H.assert.eq(b.side, "past", ("'%s' is fact"):format(tostring(b.label)))
-    H.assert.ok(b.x1 <= g.now + 1e-9,
+    H.assert.ok(b.to <= 0,
       ("past '%s' ends at or before now"):format(tostring(b.label)))
   end
   for _, b in ipairs(g.bars) do
     H.assert.eq(b.side, "future", ("'%s' is claim"):format(tostring(b.label)))
-    H.assert.ok(b.x0 >= g.now - 1e-9,
+    H.assert.ok(b.from >= 0,
       ("future '%s' starts at or after now"):format(tostring(b.label)))
   end
 end)
@@ -1352,30 +1222,6 @@ function()
   H.assert.eq(reach, 2, "history reaches exactly as far as the run does")
 end)
 
-H.test("nohistory is not unrecorded, and neither is 'free'", function()
-  -- Three different facts that all look like an empty left half:
-  --   nohistory   we have not been running long enough
-  --   unrecorded  history exists but does not lead to now
-  --   free        we recorded these ticks and nothing was happening
-  -- The first two are regions; the third is a segment. Collapsing any pair
-  -- would put "the tool has not warmed up" and "you were idle" on one pixel.
-  local young = S.layout(pub(), allFilters(), hist("down", "down"))
-  H.assert.ok(young.nohistory, "a short ring reads as nohistory")
-  H.assert.eq(young.unrecorded, nil, "and NOT as a discontinuity")
-
-  local cuth = { { seq = 1, frame = 1, label = "a" },
-                 { seq = 8, frame = 8, label = "a" } }
-  local moved = S.layout(pub(), allFilters(), cuth)
-  H.assert.ok(moved.unrecorded, "a discontinuity reads as unrecorded")
-  H.assert.eq(moved.nohistory, nil, "and NOT as a young ring")
-
-  H.assert.ok(PhaseModel.reason_short("nohistory")
-              ~= PhaseModel.reason_short("unrecorded"),
-    "and the two never render alike")
-  H.assert.ok(PhaseModel.reason_short("nohistory")
-              ~= PhaseModel.reason_short("unclaimed"),
-    "nor does the LEFT emptiness read as the RIGHT one")
-end)
 
 H.test("retained predictions: a claim that did not come true is marked",
 function()
@@ -1426,19 +1272,164 @@ function()
   H.assert.eq(wrong, 0, "so nothing is claimed either way")
 end)
 
-H.test("full height: the block spends the surface, and still fits on it",
-function()
-  -- `full_height` is the default now. Read from the surface rather than from a
-  -- height anyone saw once -- CLAUDE.md, and it has been paid for.
+H.test("the reserve never obscures the play area", function()
+  -- THE CONSTRAINT THAT WAS VIOLATED, and it is why this section was rewritten:
+  -- read as "expand to fill", two blocks grew to cover the fighters. Whatever
+  -- the reserve comes to, the game stays visible -- so the whole stack, three
+  -- text lines included, is asserted to sit in the lower part of the surface.
   for _, H_px in ipairs({ 222, 312, 662, 1080 }) do
-    local st = S.stack(H_px, { [0] = 1, [1] = 1 }, true)
-    H.assert.ok(not st.overflow,
-      ("the full-height stack fits at H=%d"):format(H_px))
-    H.assert.ok(st.top >= 0, ("...with the advantage line on it (H=%d)"):format(H_px))
-    H.assert.ok(st.blocks[0].y >= 0, ("...and P1's block (H=%d)"):format(H_px))
+    local st = S.stack(H_px, { [0] = S.MAX_ROWS, [1] = S.MAX_ROWS })
+    H.assert.ok(not st.overflow, ("the stack fits at H=%d"):format(H_px))
+    H.assert.ok(st.top >= 0, ("...on the surface (H=%d)"):format(H_px))
     H.assert.ok(st.blocks[1].y + st.blocks[1].h <= H_px,
-      ("...and P2's inside the bottom (H=%d)"):format(H_px))
-    H.assert.ok(S.block_height(H_px, 1, true) > S.block_height(H_px, 1, false),
-      ("full is taller than shared-screen at H=%d"):format(H_px))
+      ("...and inside the bottom (H=%d)"):format(H_px))
+    -- Worst case -- both players at the full reserve -- and the BARS still
+    -- begin below the middle. Asserted on the blocks rather than on `top`
+    -- because the three text lines are a fixed 26px each and so eat a large
+    -- fraction of the 222px offscreen fixture while costing nothing on a real
+    -- 662px window. The bars are what covered the fighters.
+    H.assert.ok(st.blocks[0].y >= H_px * 0.5,
+      ("the bars start below halfway at H=%d (y %d)"):format(H_px, st.blocks[0].y))
   end
+end)
+
+-- ---------------------------------------------------------------------
+-- THE TAPE SCROLLS -- and it must not jitter
+-- ---------------------------------------------------------------------
+
+local PhaseFeed = require("scripts.state.phase-feed")
+
+local function fresh_feed()
+  -- A private pair of rings, so a spec cannot inherit another spec's history.
+  -- `forget` is the module's own reset -- the same one a savestate load uses --
+  -- so this exercises it rather than reaching past it.
+  for p = 0, 1 do
+    PhaseFeed.forget(p)
+    PhaseFeed.history[p] = { n = 8, count = 0, cursor = 0, seq = 0, slot = {} }
+    for i = 1, 8 do PhaseFeed.history[p].slot[i] = {} end
+    PhaseFeed.events[p] = { n = 8, count = 0, cursor = 0, slot = {} }
+    for i = 1, 8 do PhaseFeed.events[p].slot[i] = {} end
+  end
+end
+
+local function tick_of(label, over)
+  local m = { lanes = label and { { label = label, start = 0, frames = 4 } } or {},
+              reason = { code = over and over.reason or "committed" },
+              actionable = nil }
+  return m
+end
+
+H.test("tape_scrolls_by_exactly_one: an event moves one cell per tick",
+function()
+  -- THE PROPERTY THE WHOLE DESIGN RESTS ON. Position is computed from the
+  -- event's distance to now, never by incrementing a stored offset -- so the
+  -- tape cannot drift, and drawing twice inside one tick draws the identical
+  -- picture rather than advancing twice.
+  --
+  -- That is also why this is spec-able at all: if a scroll offset were held
+  -- anywhere, this test would need a clock.
+  fresh_feed()
+  PhaseFeed.record(0, 1, tick_of("down"))
+  PhaseFeed.detect_events(0, PhaseFeed.history[0].seq,
+                          { attacking = 0, st2 = 0, substate = 0 })
+  PhaseFeed.detect_events(0, PhaseFeed.history[0].seq,
+                          { attacking = 1, st2 = 0, substate = 0 })  -- edge
+  local first = PhaseFeed.recent_events(0)
+  H.assert.eq(#first, 1, "one event was detected")
+  H.assert.eq(first[1].kind, "attack")
+  H.assert.eq(first[1].at, 0, "it happened on the newest recorded tick")
+
+  -- One tick passes. Nothing else changes.
+  PhaseFeed.record(0, 2, tick_of("down"))
+  local later = PhaseFeed.recent_events(0)
+  H.assert.eq(later[1].at, -1, "the same event is now one cell into the past")
+
+  PhaseFeed.record(0, 3, tick_of("down"))
+  H.assert.eq(PhaseFeed.recent_events(0)[1].at, -2, "and two, a tick later")
+end)
+
+H.test("tape: reading it twice without a tick gives the identical picture",
+function()
+  -- A stored scroll offset would advance here. Nothing does, because there is
+  -- no offset to advance -- this is the anti-jitter property stated as a
+  -- purity property, which is the only form of it a spec can see.
+  fresh_feed()
+  PhaseFeed.record(0, 1, tick_of("down"))
+  PhaseFeed.detect_events(0, 1, { attacking = 0, st2 = 0, substate = 0 })
+  PhaseFeed.detect_events(0, 1, { attacking = 0, st2 = 2, substate = 0 })
+  local a = PhaseFeed.recent_events(0)[1]
+  local b = PhaseFeed.recent_events(0)[1]
+  H.assert.eq(a.at, b.at, "same offset")
+  H.assert.eq(a.kind, b.kind, "same event")
+end)
+
+H.test("events: hit and block are the same edge, told apart by the sentinel",
+function()
+  -- GET_HIT_TYPE (+0x054) == 0xFF is the block sentinel -- this thread's own
+  -- [ROM] finding, and the ONLY firm discriminator in the struct. If these two
+  -- ever emit the same kind, the tape is telling a player they got hit when
+  -- they blocked.
+  fresh_feed()
+  PhaseFeed.record(0, 1, tick_of(nil))
+  PhaseFeed.detect_events(0, 1, { attacking = 0, st2 = 0, substate = 0 })
+  PhaseFeed.detect_events(0, 1, { attacking = 0, st2 = 2, substate = 0,
+                                  hit_type = 0xFF })
+  H.assert.eq(PhaseFeed.recent_events(0)[1].kind, "blocked")
+
+  fresh_feed()
+  PhaseFeed.record(1, 1, tick_of(nil))
+  PhaseFeed.detect_events(1, 1, { attacking = 0, st2 = 0, substate = 0 })
+  PhaseFeed.detect_events(1, 1, { attacking = 0, st2 = 2, substate = 0,
+                                  hit_type = 3 })
+  H.assert.eq(PhaseFeed.recent_events(1)[1].kind, "hit")
+end)
+
+H.test("events: an edge fires ONCE, not on every tick it stays true", function()
+  -- Otherwise a 40-tick knockdown paints 40 knockdown marks and the tape is a
+  -- solid band -- which is the difference between an event and a span, lost.
+  fresh_feed()
+  PhaseFeed.record(0, 1, tick_of(nil))
+  PhaseFeed.detect_events(0, 1, { attacking = 0, st2 = 0, substate = 0 })
+  for i = 1, 5 do
+    PhaseFeed.detect_events(0, 1, { attacking = 0, st2 = 0, substate = 4 })
+  end
+  local evs = PhaseFeed.recent_events(0)
+  H.assert.eq(#evs, 1, "one knockdown, not five")
+  H.assert.eq(evs[1].kind, "knockdown")
+end)
+
+H.test("events: the first sample cannot manufacture edges", function()
+  -- With no previous tick to compare against, everything looks like a rising
+  -- edge -- so a fresh ring would emit a burst of phantom events on the first
+  -- tick after every savestate load.
+  fresh_feed()
+  PhaseFeed.record(0, 1, tick_of(nil))
+  PhaseFeed.detect_events(0, 1, { attacking = 1, st2 = 2, substate = 4,
+                                  hit_type = 3 })
+  H.assert.eq(#PhaseFeed.recent_events(0), 0, "the first sample emits nothing")
+end)
+
+H.test("events: they land on the tape, on the correct side of now", function()
+  fresh_feed()
+  local g = S.layout(pub(), allFilters(), {},
+                     { { kind = "hit", at = -12 },
+                       { kind = "knockdown", at = -3 } })
+  H.assert.eq(#g.events, 2, "both events are carried")
+  for _, e in ipairs(g.events) do
+    H.assert.eq(e.side, "past", "an event that happened is fact")
+    H.assert.ok(e.at <= 0, "and sits at or left of now")
+  end
+end)
+
+H.test("blank_tape: nothing to say draws nothing at all", function()
+  -- "The timeline should be blank if there are no events." A layout is only
+  -- produced when there is something on the tape -- no spans, no history, no
+  -- events means nil, and `draw` renders nothing.
+  H.assert.eq(S.layout({ lanes = {} }, allFilters(), {}, {}), nil)
+  H.assert.eq(S.layout(nil, allFilters(), {}, {}), nil)
+  -- An event ALONE is enough: something happened, so the tape exists.
+  local g = S.layout({ lanes = {}, span = 0, skips = {}, skip_span = 0 },
+                     allFilters(), {}, { { kind = "hit", at = -4 } })
+  H.assert.ok(g ~= nil, "an event alone puts the tape on screen")
+  H.assert.eq(#g.bars, 0, "with no spans")
 end)

@@ -96,30 +96,16 @@ WakeupModel.SUBSTATE = { block = 2, knockdown = 4, downed = 10 }
 --   no_block   the animation block could not be walked (PhaseModel's, listed
 --              here so the vocabulary has one home).
 --
--- TWO OF THESE ARE ABOUT A STRETCH OF TIME, NOT ABOUT A PLAYER, and the
--- vocabulary was widened on purpose to hold them rather than growing a second
--- one beside it. `scripts/ui/phase-strip.lua` draws a FIXED 200-tick axis, so
--- most of the strip is usually past the end of the claim -- and an undrawn
--- region there reads as "free from here", which is a claim nobody made. That is
--- the same failure this table exists to end, one axis over.
+-- FOUR CODES WERE ADDED HERE AND THEN RETIRED, and the retirement is worth
+-- recording because it was an argument I lost correctly. `unclaimed`,
+-- `nohistory`, `unrecorded` and `clipped` described stretches of the AXIS
+-- rather than states of a player -- "we did not project this far", "we have not
+-- been running long enough". They existed because on a NORMALISED axis an
+-- undrawn region really did read as "free from here", a claim nobody had made.
 --
---   unclaimed  axis time past where the model's claim ENDS. Not free, not
---              committed: no statement.
---   clipped    the claim runs PAST the axis, so what is drawn is incomplete.
---              A truncated projection that looks complete is the failure this
---              repo keeps paying for, so it is a word rather than a silence.
---
--- AND TWO MORE FOR THE LEFT OF THE PLAYHEAD, because `unclaimed` means
--- something different on each side of `now` and one word for both would be the
--- exact collapse this table exists to prevent. On the right it is "we did not
--- project this far". On the left:
---
---   nohistory  we have not been running long enough to have these ticks -- the
---              first seconds of a match. NOT "nothing happened": that is
---              `free`, which is an observation.
---   unrecorded history exists but does not lead to NOW. A savestate load or a
---              rollout moved the machine, so the older ticks belong to a
---              timeline that was abandoned.
+-- The strip is a scrolling TAPE now, and on a tape blank means "no event here",
+-- which is itself a fact. The distinction those four carried was an artefact of
+-- the coordinate system and left with it. Eight codes, all about the player.
 WakeupModel.REASON = {
   committed  = "committed",
   projected  = "projected",
@@ -129,10 +115,6 @@ WakeupModel.REASON = {
   unmapped   = "unmapped",
   free       = "free",
   no_block   = "no_block",
-  unclaimed  = "unclaimed",
-  clipped    = "clipped",
-  nohistory  = "nohistory",
-  unrecorded = "unrecorded",
 }
 
 -- Build one. `at` is a stable short name for the SITE, never shown to a player

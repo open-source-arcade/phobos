@@ -119,55 +119,45 @@ end
 -- whatever width the current projection makes them, so a duration cannot be
 -- read off the picture at all. → docs/measurement.md, docs/game-loop.md.
 --
--- NOW SITS AT THE CENTRE, AND THE AXIS IS TWO HALVES OF IT.
+-- THE TAPE. Not an axis, and the difference is the whole design.
 --
---   [-100 .. 0)   HISTORY -- what the machine DID. Fact.
---   0             the playhead.
---   (0 .. +100]   HORIZON -- what the model SAYS WILL HAPPEN. Claim.
+--   x = centre + (tick - now) * PX_PER_TICK
 --
--- LEFT IS FACT, RIGHT IS CLAIM, and nothing about this feature matters more.
--- They are different kinds of thing: a past tick was observed, a future tick is
--- a projection, and the projection has been WRONG today -- the airborne
--- `actionable` claimed 45 against a true ~117. A strip that renders the two
--- alike at the moment of crossing is the most dangerous version of this
--- feature, so the playhead is drawn on top of everything (COL.now), every bar
--- carries `side`, and the two empty regions have different names in the reason
--- vocabulary because they are different facts:
+-- The centre line IS the current frame. Time moves past it: every tick the
+-- whole tape shifts left by exactly one cell, ticks enter at the right and
+-- leave at the left, at constant velocity, always. Left of centre is what the
+-- machine DID; right of centre is what the model CLAIMS will happen.
 --
---   right  `unclaimed`  -- we did not project this far
---   left   `nohistory`  -- we have not been running long enough to have this
---   left   `unrecorded` -- history exists but does not lead to now (a savestate
---                          load or a rollout moved the machine under us)
+-- WHAT THIS DELETED, and it deserves naming because it was two rounds of work:
+-- a normalised axis with a `total`, then a fixed 200-tick horizon to stop that
+-- total moving. Both were approximations of a tape. With position computed from
+-- distance-to-now there is no denominator to move, so a cell cannot shift
+-- except by time passing -- the anti-jumping property, exactly, rather than an
+-- arrangement that achieves it.
 --
--- WHY 100 EACH RATHER THAN 200 EACH. The axis must stay a CONSTANT -- that was
--- the whole fix for the jumping, and a past half that grew as history
--- accumulated would reintroduce it on the other side. So the total is pinned at
--- 200 cells, which keeps the pixel geometry exactly as it was (1136px / 200 =
--- 5px per tick, whole pixels, same as before this change). Centring costs
--- future reach: the horizon halves from 200 ticks to 100. That still holds the
--- longest thing the model publishes -- a knockdown in the fifties -- with about
--- 2x headroom, and anything longer is reported through `clipped` rather than
--- cut silently. Two constants, retune either; `axis_ticks()` is the only thing
--- that reads both, so they cannot drift.
+-- IT IS NOT A COUNTDOWN. The earlier design's "P1 45" shrinking toward zero was
+-- the wrong metaphor: a countdown redraws the same span at a new scale every
+-- tick, a tape moves it one cell left and leaves it alone.
 --
--- TICKS, NOT FRAMES, on both sides. At `game_speed` 0 the 100-tick horizon is
--- exactly 100 displayed frames; at speed 8 it is ~75; at 14/15 ~50. A
--- frame-denominated axis silently changes length when the player changes speed
--- (docs/predictive-rerecord-sdd.md §4).
-PhaseStrip.HORIZON_TICKS = 100
-PhaseStrip.HISTORY_TICKS = 100
+-- WHOLE PIXELS, AND THIS MATTERS MORE THAN IT DID STATIC. A fractional cell
+-- rounds differently at different offsets, so on a scrolling tape the cells
+-- would visibly shimmer as they slide -- a defect that a still photograph
+-- cannot show and motion makes obvious.
+--
+-- HOW MUCH TAPE IS VISIBLE is a CONSEQUENCE of this and the surface width, not
+-- a number anyone chooses: `visible_ticks(w)`. On the 1136px training window
+-- the strip gets ~1000px after margins, so 5px per tick shows 200 ticks -- 100
+-- of history and 100 of claim. On the 380px offscreen fixture it shows ~67.
+PhaseStrip.PX_PER_TICK = 5
 
--- The whole axis. Read this rather than adding the two, so a retune of either
--- constant reaches every consumer.
-function PhaseStrip.axis_ticks()
-  return PhaseStrip.HISTORY_TICKS + PhaseStrip.HORIZON_TICKS
-end
-
--- Where `now` falls, in 0..1. Exactly 0.5 while the halves are equal, and
--- correct if they are not -- so an asymmetric retune moves the playhead rather
--- than silently mispositioning every bar against it.
-function PhaseStrip.now_x()
-  return PhaseStrip.HISTORY_TICKS / PhaseStrip.axis_ticks()
+-- Ticks the tape can show at a given drawable width, and how many sit each side
+-- of the playhead. Pure, so "did it fit" is answerable without a screenshot.
+function PhaseStrip.visible_ticks(w)
+  local px = PhaseStrip.PX_PER_TICK
+  if px < 1 then px = 1 end
+  local n = math.floor((w or 0) / px)
+  if n < 1 then n = 1 end
+  return n, math.floor(n / 2)
 end
 
 -- ---------------------------------------------------------------------
@@ -251,7 +241,9 @@ end
 -- Returns segments, and `oldest` (the furthest offset any segment reaches),
 -- and `cut` (the offset at which a discontinuity was found, or nil).
 function PhaseStrip.past_segments(history, limit)
-  limit = limit or PhaseStrip.HISTORY_TICKS
+  -- Bounds the WALK, not the picture: draw_one clips whatever runs off the
+  -- left edge, so this only has to be at least as long as any tape can show.
+  limit = limit or 400
   local n = #history
   local segs, cut = {}, nil
   if n == 0 then return segs, 0, nil end
@@ -306,14 +298,12 @@ end
 --
 -- Extra fields, all in ticks unless named x0/x1:
 --   reach      where the model's claim ENDS -- max(span, actionable)
---   unclaimed  {x0, x1} of the axis past `reach`. NOT free time: time the model
---              says nothing about. See the note at the draw site.
 --   clipped    ticks of claim that fall past the horizon, 0 when none
 --
 -- `history` is scripts/state/phase-feed.lua's ring, oldest first. Omit it and
 -- the past half is simply empty -- which is what an offline caller correctly
 -- gets, and what the first seconds of a match genuinely look like.
-function PhaseStrip.layout(pub, filters, history)
+function PhaseStrip.layout(pub, filters, history, events)
   if not pub or not pub.lanes then return nil end
   local f = filters or PhaseStrip.filters
 
@@ -321,217 +311,102 @@ function PhaseStrip.layout(pub, filters, history)
   for _, l in ipairs(pub.lanes) do
     if visible(l, f) then bars[#bars + 1] = l end
   end
-  local past, past_reach, past_cut = PhaseStrip.past_segments(history or {})
-  -- NOTHING AT ALL means nothing at all: no committed phase AND no history.
-  -- Note this is deliberately NOT "no future bars" -- see the `committed` note
-  -- at the draw site. `bars` stays the MODEL's lanes so every existing probe
-  -- and its neutral control keep measuring what they were written to measure.
-  if #bars == 0 and #past == 0 then return nil end
+  local past = PhaseStrip.past_segments(history or {})
+  local evs = events or {}
+  if #bars == 0 and #past == 0 and #evs == 0 then return nil end
 
-  -- THE `+1` INCLUSIVE-TICK CORRECTION IS GONE, and it is worth saying why
-  -- rather than leaving the reader to wonder where it went.
+  -- EVERYTHING BELOW IS IN TICKS RELATIVE TO NOW. 0 is the playhead, negative is
+  -- the past, positive is the claim. There is no denominator and no width here:
+  -- `draw_one` turns a tick offset into a pixel with
   --
-  -- It existed because the axis WAS the span: sized to N exactly, an actionable
-  -- marker at tick N landed at N/N = 1.0, flush with the right edge, which is
-  -- where a marker goes to be invisible -- and it is the one thing the player
-  -- is looking for. With a fixed horizon the marker lands at N/200, which is
-  -- nowhere near the edge for anything the model publishes (the longest is a
-  -- knockdown in the fifties). The correction was compensating for the moving
-  -- denominator, so removing the denominator removes the need for it.
+  --     x = centre + off * PX_PER_TICK
   --
-  -- The one case it still described -- a claim reaching the axis end -- is now
-  -- reported as `clipped` instead of being papered over with a spare tick.
-  --
-  -- A FLOOR ON `total` WAS ALSO TRIED HERE, BEFORE ALL THIS, AND WAS WRONG for
-  -- a reason that no longer applies but is worth keeping: at the tail (span 1,
-  -- actionable 2) a floor of 12 made the bar one twelfth of the strip and the
-  -- dead space eleven. A floor is a fixed axis with the honesty left out -- it
-  -- does not say the rest is unclaimed. `unclaimed` does.
+  -- and that single rule is what makes the tape a tape. A cell's position
+  -- depends only on its distance from now, so a cell CANNOT MOVE except by time
+  -- passing -- which is the strongest form of the anti-jumping property, and the
+  -- reason the normalised axis is gone rather than having scroll layered on it.
+  local out = { bars = {}, past = {}, events = {}, skips = {},
+                actionable = nil, rows = 1 }
+
   local act = pub.actionable and pub.actionable.frames or nil
-  local total = PhaseStrip.axis_ticks()
-  if total < 1 then total = 1 end
-  local H = PhaseStrip.HISTORY_TICKS
-  local F = PhaseStrip.HORIZON_TICKS
+  out.reach = pub.span or 0
+  if act and act > out.reach then out.reach = act end
+  out.actionable = act
 
-  local reach = pub.span or 0
-  if act and act > reach then reach = act end
-
-  -- `now` is a POSITION on the axis, not a bar. Everything future is measured
-  -- rightward from it and everything past leftward, so a tick offset t maps to
-  -- (H + t) / total and t = 0 lands on the playhead.
-  local out = { total = total, bars = {}, actionable = nil, skips = {},
-                reach = reach, clipped = 0,
-                now = PhaseStrip.now_x(),
-                history_ticks = H, horizon_ticks = F }
   for i, l in ipairs(bars) do
-    local s = l.start or 0
-    -- A lane with no length still occupies the axis from where it starts: it is
-    -- drawn as a marker rather than a bar, so a caller can show "something
-    -- begins here, we cannot say how long" instead of nothing at all.
-    local e = l.frames and (s + l.frames) or s
-    -- CLAMPED TO THE HORIZON, with the overflow counted above rather than
-    -- dropped. A bar drawn past 1.0 is drawn off the strip, which looks exactly
-    -- like a segment that was never there.
-    local cs = s < F and s or F
-    local ce = e < F and e or F
+    local st = l.start or 0
     out.bars[i] = {
-      x0      = (H + cs) / total,
-      x1      = (H + ce) / total,
-      -- FACT OR CLAIM. Every bar the model publishes is a claim: it describes
-      -- ticks from now forwards. History bars are added below with
-      -- side = "past", and the spec asserts the two never mix sides.
-      side    = "future",
-      label   = l.label,
+      label = l.label, kind = l.kind,
+      -- FACT OR CLAIM, structural rather than decorative. Every lane the model
+      -- publishes describes ticks from now forwards.
+      side  = "future",
+      from  = st,
+      to    = l.frames and (st + l.frames) or st,
+      frames = l.frames, start = st,
       pending = l.pending and true or false,
-      -- Anything that has not started is a prediction, not a description. The
-      -- panel ghosts these; so does this, for the same reason.
-      future  = s > 0,
       known   = l.frames ~= nil,
-      -- THE SAME NUMBERS IN TICKS, carried alongside the 0..1 geometry.
-      --
-      -- The caller needs both and they answer different questions: 0..1 is
-      -- where to draw, ticks are what to SAY. Recomputing ticks from x0 * total
-      -- would reintroduce rounding into a figure that is exact, and a label is
-      -- the one place a rounded tick count is indistinguishable from a wrong
-      -- one.
-      frames  = l.frames,
-      start   = s,
-      -- Filled in by the row packing below. A bar always has one.
       row     = 0,
     }
   end
 
-  -- ONE ROW PER CONCURRENT SEGMENT.
+  -- ONE ROW PER CONCURRENT SEGMENT, packed greedily in the model's lane order:
+  -- a bar goes on the first row whose last bar has already ENDED by the time it
+  -- starts. A sequence (startup -> active -> recovery) collapses onto one row
+  -- and costs nothing; only genuine overlap spends a row.
   --
-  -- Everything used to share a single row, which is right for a CHAIN and wrong
-  -- for the shape the defender actually has: `reaction`, `pushback` and
-  -- `blockstun` all start at tick 0 and run together, so on one row they drew
-  -- straight over each other and the last one won. Whatever you saw was
-  -- whichever lane the model happened to emit last.
-  --
-  -- Greedy interval packing, in the model's own lane order: a bar goes on the
-  -- first row whose last bar has already ENDED by the time it starts. So a
-  -- sequence (startup -> active -> recovery) still collapses onto one row and
-  -- costs nothing, and only genuine overlap spends vertical space.
-  --
-  -- IN TICKS, NOT IN 0..1. Two segments a tick apart are distinct in the model
-  -- and can round to the same pixel; packing on the rounded value would merge
-  -- lanes that do not overlap, which is a wrong picture rather than a coarse
-  -- one.
+  -- IN TICKS, which is now the only unit there is -- it used to say "not in
+  -- 0..1, because two segments a tick apart can round to the same pixel". That
+  -- hazard is gone with the normalisation, and the rule it produced was right
+  -- anyway.
   local row_end = {}
   for _, b in ipairs(out.bars) do
-    local s = b.start
-    -- A length-less lane draws as a mark and occupies a single tick, so it can
-    -- share a row with anything that ended before it.
-    local e = b.known and (s + (b.frames or 0)) or (s + 1)
+    local e = b.known and b.to or (b.from + 1)
     local placed = false
     for r = 1, #row_end do
-      if row_end[r] <= s then
-        b.row = r - 1
-        row_end[r] = e
-        placed = true
-        break
+      if row_end[r] <= b.from then
+        b.row = r - 1; row_end[r] = e; placed = true; break
       end
     end
-    if not placed then
-      row_end[#row_end + 1] = e
-      b.row = #row_end - 1
+    if not placed then row_end[#row_end + 1] = e; b.row = #row_end - 1 end
+  end
+  out.rows_wanted = #row_end > 0 and #row_end or 1
+  out.rows_dropped = out.rows_wanted > PhaseStrip.MAX_ROWS
+                     and (out.rows_wanted - PhaseStrip.MAX_ROWS) or 0
+  if out.rows_dropped > 0 then
+    for _, b in ipairs(out.bars) do
+      if b.row > PhaseStrip.MAX_ROWS - 1 then b.row = PhaseStrip.MAX_ROWS - 1 end
     end
   end
-  out.rows = #row_end > 0 and #row_end or 1
+  out.rows = out.rows_wanted < PhaseStrip.MAX_ROWS and out.rows_wanted
+             or PhaseStrip.MAX_ROWS
 
-  if act and act <= F then out.actionable = (H + act) / total end
-
-  -- WHAT THE MODEL SAYS NOTHING ABOUT, drawn rather than left blank.
-  --
-  -- On a fixed axis most of the strip is usually past the end of the claim, and
-  -- an undrawn region reads as "free from here" -- which is a claim, and not one
-  -- the model made. It is the same failure the reason vocabulary exists to end,
-  -- one axis over: three different facts (free / committed / no idea) sharing
-  -- one absence of pixels.
-  --
-  -- So it gets its own region, its own hue and its own legend entry. The NAME
-  -- is `PhaseModel.REASON.unclaimed` rather than a word invented here, so it is
-  -- swept by the spec that fails when two reasons render alike -- one
-  -- vocabulary covering both "why is there nothing to draw for this player" and
-  -- "what is this stretch of axis".
-  if reach < F then
-    out.unclaimed = { x0 = (H + reach) / total, x1 = 1 }
-  end
-
-  -- LONGER THAN THE HORIZON: say so, never clip silently.
-  --
-  -- A truncated projection that looks complete is the failure mode this repo
-  -- keeps paying for. The bars above are already clamped to 1.0, so without
-  -- this the picture would show a claim ending neatly at the right edge when it
-  -- actually runs past it.
-  if reach > F then out.clipped = reach - F end
-
-  -- ---- the past half ------------------------------------------------------
-  out.past = {}
+  -- ---- the past ----------------------------------------------------------
   for i, sg in ipairs(past) do
-    out.past[i] = {
-      x0    = (H + sg.from) / total,
-      x1    = (H + sg.to) / total,
-      label = sg.label, kind = sg.kind, reason = sg.reason,
-      side  = "past",
-      from  = sg.from, to = sg.to,
-      -- THE CLAIM AND THE OUTCOME DISAGREED over these ticks. Drawn as a mark
-      -- on top rather than a different hue: the phase's identity must survive,
-      -- and what is being reported is a property OF those ticks.
-      disagreed = sg.disagreed or false,
-    }
+    out.past[i] = { label = sg.label, kind = sg.kind, reason = sg.reason,
+                    side = "past", from = sg.from, to = sg.to,
+                    disagreed = sg.disagreed or false, row = 0 }
   end
 
-  -- WHAT THE LEFT-HAND EMPTINESS MEANS, and it is two different things.
+  -- ---- events ------------------------------------------------------------
   --
-  --   nohistory   we have not been running long enough to have these ticks.
-  --               The first seconds of a match, and it must not read as
-  --               "nothing happened" -- that is `free`, which is a fact.
-  --   unrecorded  history exists but does not lead to NOW: a savestate load or
-  --               a rollout moved the machine under us, so the older ticks are
-  --               somebody else's timeline.
+  -- AN EVENT IS A THING THAT HAPPENED AT A TICK, not a span: a hit landing, a
+  -- block, a knockdown starting, a move initiating. It is placed by the SAME
+  -- rule as a span -- `centre + (its tick - now) * PX_PER_TICK` -- so it
+  -- scrolls into the past with everything else and there is no special case.
   --
-  -- Same shape as `unclaimed` on the right and deliberately NOT the same word,
-  -- because "we did not project this far" and "we did not record this" are
-  -- different facts. The distinctness sweep in phase_reason_spec covers all
-  -- three.
-  if past_reach < H then
-    local edge = (H - past_reach) / total
-    if past_cut then
-      out.unrecorded = { x0 = 0, x1 = edge }
-    else
-      out.nohistory = { x0 = 0, x1 = edge }
-    end
+  -- HOW THEY ARE TOLD APART VISUALLY, and it is structural so a spec can see it:
+  -- a span is a filled bar across its own row; an event is a full-height
+  -- TICK MARK, one tick wide, drawn across every row on top of the spans. A
+  -- span answers "what am I committed to", an event answers "what just
+  -- happened", and a tall thin mark cannot be read as a duration.
+  for i, e in ipairs(evs) do
+    out.events[i] = { kind = e.kind, label = e.label, at = e.at,
+                      side = (e.at or 0) <= 0 and "past" or "future" }
   end
 
-  -- THE BLACK BETWEEN THE LAST BAR AND THE MARKER IS REAL TIME, so draw it.
-  --
-  -- `span` is where the last lane ends; `actionable` is later. The lanes sum to
-  -- 35 while the actionable tick is 36 -- Demitri's 5HP far ends on a 0x40
-  -- loop-back, so the cursor spends a tick on the terminator that no phase
-  -- duration accounts for. You are still committed for it. The model publishes
-  -- both numbers and the strip simply left the space between them empty, so it
-  -- rendered as a hole, and the first question anyone asked of this strip was
-  -- "why is there a black space before the green line".
-  --
-  -- THIS IS NOT AN INVENTED LANE. It is the interval between two figures the
-  -- model already published, the same way `skips` is geometry rather than a
-  -- lane. The strip is not computing a duration of its own -- if it were, that
-  -- would be the two-surfaces-disagreeing bug this file opens by warning about.
-  --
-  -- It gets its own dim hue and its own legend row, because an unexplained
-  -- coloured region is only marginally better than an unexplained black one.
-  if act and act > (pub.span or 0) then
-    out.tail = { x0 = (pub.span or 0) / total, x1 = act / total }
-  end
-
-  -- Ticks the game will compute but never draw. Only within what was claimed:
-  -- skip_span 0 means nobody looked, which is not the same as none.
   for _, off in ipairs(pub.skips or {}) do
-    if off < (pub.skip_span or 0) and off < F then
-      out.skips[#out.skips + 1] = { x0 = (H + off) / total,
-                                    x1 = (H + off + 1) / total }
+    if off < (pub.skip_span or 0) then
+      out.skips[#out.skips + 1] = { from = off, to = off + 1 }
     end
   end
   return out
@@ -661,20 +536,16 @@ local COL = {
   -- compete with the phases around it.
   tail    = 0x5A4E6EFF,
 
-  -- AXIS TIME THE MODEL SAYS NOTHING ABOUT. Darker than `track` and barely
-  -- above it, because it must read as "outside the picture" rather than as a
-  -- phase -- but it must read as SOMETHING, or it is the blank it replaces.
-  --
-  -- Deliberately NOT `tail`'s hue: the tail is committed time the model
-  -- accounts for, this is time it does not speak about, and confusing the two
-  -- would turn a hedge into a claim.
-  unclaimed = 0x161A24E0,
-
-  -- LEFT OF THE PLAYHEAD, and deliberately not `unclaimed`'s hue: the two mean
-  -- different things (see PhaseModel.REASON) and sharing a colour would undo
-  -- the naming.
-  nohistory  = 0x101828E0,   -- we have not been running long enough
-  unrecorded = 0x2A1420E0,   -- history exists but does not lead to now
+  -- EVENTS -- things that HAPPENED at a tick, as against spans, which are
+  -- things a player is committed to FOR a while. Bright and saturated, because
+  -- an event is a single tick wide and has to survive being one cell.
+  hit       = 0xFF2D2DFF,   -- a hit landed on this player
+  blocked   = 0x2D9BFFFF,   -- ...and this one blocked it
+  knockdown = 0xFFD02DFF,
+  downed    = 0xB86BFFFF,
+  attack    = 0x5CFF8AFF,   -- a move came out
+  reversal  = 0xE855A8FF,
+  event     = 0xE8E8E8FF,   -- an event kind this table has not met
 
   -- THE PLAYHEAD. The single most important pixel column on this surface: it is
   -- what separates fact from claim, and everything else is drawn under it.
@@ -836,121 +707,89 @@ end
 -- absolute, because below ~4px a phase has a colour but no shape.
 local ROW_GAP = 1
 
--- FULL HEIGHT BY DEFAULT. The strip used to take about a fifth of the surface
--- between two players; asked for full height, it now spends everything the
--- vertical stack is not already using for text.
+-- ---------------------------------------------------------------------
+-- THE VERTICAL RESERVE -- the fixed axis, one dimension over
+-- ---------------------------------------------------------------------
 --
--- IT IS A SETTING, NOT A REWRITE. `false` restores the old ninth-of-the-surface
--- budget exactly, because that is the right shape when the strip is sharing the
--- screen with the game and the wrong one when it has a surface to itself.
-PhaseStrip.full_height = true
+-- A LANE IS A BAR, NOT A WALL. Nothing here scales up to fill the surface.
+-- What is constant is the CONTAINER: it reserves room for the most lanes it
+-- could ever need, so a second or third lane appearing changes nothing about
+-- where anything else sits.
+--
+-- THIS IS EXACTLY THE ARGUMENT THE FIXED AXIS MAKES, ROTATED 90 DEGREES.
+-- The axis is a constant so segments do not slide HORIZONTALLY when the span
+-- shrinks; the reserve is a constant so lanes do not shift VERTICALLY when the
+-- lane count changes. A viewer whose geometry moves for reasons unrelated to
+-- the data is unreadable in both directions -- "the phase strip jumps around a
+-- lot" was the horizontal complaint and this is its vertical twin.
+--
+-- WHAT THIS REPLACED, and it was my mistake rather than a design that aged:
+-- "full height" was read as EXPAND TO FILL and implemented as one -- two blocks
+-- that grew to consume the surface and covered the fighters. It was asked for
+-- as RESERVE. The expansion is deleted rather than left behind a flag, because
+-- a flag that restores a wrong idea is an invitation to restore it.
 
--- What one player's block may occupy, derived from the surface rather than from
--- a height anyone saw once. The stack is, bottom-up: baseline, P2 block, P2
--- label, P1 block, P1 label, advantage line -- so the two blocks share whatever
--- is left after three text lines and their gaps.
-local function full_block_budget(H)
-  local baseline = (H or 0) - math.floor((H or 0) * 0.14)
-  local text = 3 * (TEXT_H + TEXT_GAP)
-  local budget = math.floor((baseline - text) / 2) - TEXT_GAP
-  if budget < 4 then budget = 4 end
-  return budget
-end
+-- HOW MANY LANES THE CONTAINER HOLDS.
+--
+-- MEASURED, not guessed -- the model was asked. Replaying `PhaseModel.lanes`
+-- over the committed per-tick recordings and packing each tick through
+-- `layout` gives a maximum of THREE concurrent rows, and both shapes that reach
+-- it are genuinely three things happening at once:
+--
+--   downed     down | roll slide | roll recovery      (wakeup_detail-morrigan,
+--                                                      panel_knockdown-bulleta)
+--   reacting   reaction | pushback | blockstun        (all three start at 0 --
+--                                                      phase-model.lua's own
+--                                                      note on why they cannot
+--                                                      share a row)
+--   attacking  1 row: startup/active/recovery is a CHAIN, and a chain packs
+--              onto one row by construction.
+--
+-- The theoretical ceiling is higher -- `vsav.publishedlanes(player, 8)` caps the
+-- publication at 8, and a 5-window multi-hit could in principle need more rows
+-- if every window reported start 0. It does not, because anim-block gives real
+-- offsets. So this reserves the measured maximum and CLAMPS beyond it, counting
+-- the overflow into `rows_dropped` rather than drawing outside the container or
+-- growing it. Same discipline as `clipped` and `windows_dropped`: a bounded view
+-- that does not say it is bounded reads as complete coverage.
+PhaseStrip.MAX_ROWS = 3
 
-function PhaseStrip.row_height(H, rows, full)
-  rows = (rows and rows > 0) and rows or 1
-  if full == nil then full = PhaseStrip.full_height end
-  if full then
-    -- Share the block between its rows. No cap: the point of full height is
-    -- that a single-row block is TALL, and a cap would quietly undo it.
-    local rh = math.floor(full_block_budget(H) / rows) - ROW_GAP
-    if rh < 2 then rh = 2 end
-    return rh
-  end
-  -- The whole strip area gets about a fifth of the surface, shared by two
-  -- players and their label lines.
-  local budget = math.floor((H or 0) * 0.09)
-  local rh = math.floor(budget / rows) - ROW_GAP
-  local cap = math.floor((H or 0) * 0.032)
-  if cap < 6 then cap = 6 end
-  if rh > cap then rh = cap end
-  if rh < 2 then rh = 2 end          -- below this it is not a bar, it is a line
+-- ONE LANE'S BAR. Modest, and the same height whatever else is on screen.
+--
+-- PROPORTIONAL TO THE SURFACE, which is a fix worth keeping: the flat `BAR_H =
+-- 9` was chosen against a 222px-tall surface and was a hairline on a 662px one
+-- ("P1 35 and its colour bar are a few pixels tall"). A cap that does not move
+-- with the surface is wrong on every surface but one.
+--
+-- IT NO LONGER DIVIDES BY THE ROW COUNT, and that is the whole change. Dividing
+-- is what made a bar thinner the moment a second lane appeared -- the data
+-- changing the size of its own container, which is the shift being complained
+-- about. Bounded both ways: below 6 a phase has a colour but no shape, above 16
+-- two players plus three text lines stop fitting over the game.
+function PhaseStrip.row_height(H)
+  local rh = math.floor((H or 0) * 0.028)
+  if rh < 6 then rh = 6 end
+  if rh > 16 then rh = 16 end
   return rh
 end
 
-function PhaseStrip.block_height(H, rows, full)
-  rows = (rows and rows > 0) and rows or 1
-  return rows * (PhaseStrip.row_height(H, rows, full) + ROW_GAP)
+-- THE RESERVE: constant per surface, and INDEPENDENT OF HOW MANY LANES ARE
+-- ACTUALLY SHOWN. That independence is the property being asked for, and
+-- phase_strip_spec asserts it directly rather than asserting this arithmetic.
+function PhaseStrip.block_height(H)
+  return PhaseStrip.MAX_ROWS * (PhaseStrip.row_height(H) + ROW_GAP)
 end
 
--- A TICK IS A FIXED NUMBER OF PIXELS. Configurable.
+-- `TICK_PX`, `tick_px` AND `axis_px` ARE GONE, and the deletion is the design.
 --
--- The axis is normalised 0..1, so scaling it to the full available width made a
--- tick's PIXEL width a function of how long the projection happened to be: the
--- same 3-tick active window was fat at the end of a move and thin at the start,
--- and the whole strip visibly breathed as `total` shrank. Two segments of equal
--- duration looked different, which is the one thing a timeline must not do.
---
--- Fixed pixels-per-tick moves the variation to where it belongs -- the strip
--- gets LONGER for a longer projection and shorter as it runs down, and a tick
--- is always the same size. That also makes the bar a real countdown: it drains
--- rightward at a constant rate.
-PhaseStrip.TICK_PX = 6
-
--- SIX PIXELS IS NOT THE SAME STRIP ON EVERY WINDOW, though, and the constant
--- above quietly assumed it was. On the 380px surface it was chosen against, a
--- 56-tick knockdown at 6px wants 336 of the 336 available -- the whole width.
--- On the 1136px window this was last photographed in it wants 336 of 1000, so
--- the strip occupied a fifth of the screen and the same phases were a third the
--- size for no reason a player could see.
---
--- The invariant that matters is "a tick is the same width as every other tick",
--- not "6 forever". THE RULE IS NOW THE HORIZON: fit HORIZON_TICKS across the
--- drawable width. It used to be "about 90 ticks", a number chosen so a
--- knockdown in the fifties would fit -- which was the right instinct aimed at
--- the wrong quantity, because the AXIS was still the span and so the tick width
--- was fixed while the thing it measured was not.
---
--- INTEGER PIXELS, DELIBERATELY. A fractional tick width rounds differently
--- along the strip, so two segments of equal duration come out different sizes --
--- the one thing a timeline must never do. Flooring costs a few pixels of unused
--- width at the right (1136px / 200 = 5.68 -> 5, so 1000 of 1136 are used) and
--- buys exact equality between every pair of ticks.
---
--- PURE, and clamped both ways: 2px is the point below which adjacent ticks stop
--- being distinguishable -- below it the honest move is to show fewer ticks and
--- report the truncation, which `axis_px` does -- and 14 the point past which a
--- short move sprawls.
-function PhaseStrip.tick_px(W, horizon)
-  horizon = horizon or PhaseStrip.HORIZON_TICKS
-  if horizon < 1 then horizon = 1 end
-  local px = math.floor((W or 0) / horizon)
-  if px < 2 then px = 2 end
-  if px > 14 then px = 14 end
-  return px
-end
-
--- Set false to pin the tick at PhaseStrip.TICK_PX instead -- for a probe that
--- wants the same pixel geometry on two differently sized windows.
-PhaseStrip.tick_px_auto = true
-
--- How wide the strip WANTS to be, and how many of its ticks actually fit.
---
--- PURE, because the truncation matters: at TICK_PX 6 a 56-tick knockdown wants
--- 336px, which is most of a 380px surface and more than all of a 131px one. A
--- strip that silently compressed to fit would be back to a variable tick; one
--- that silently cut would look complete. So the caller gets both numbers and
--- reports the difference.
-function PhaseStrip.axis_px(total, avail, tick_px)
-  tick_px = tick_px or PhaseStrip.TICK_PX
-  if tick_px < 1 then tick_px = 1 end
-  total = total or 0
-  local want    = total * tick_px
-  local visible = math.floor((avail or 0) / tick_px)
-  if visible > total then visible = total end
-  if visible < 0 then visible = 0 end
-  return want, visible
-end
+-- They existed to fit a chosen number of ticks into the available width by
+-- resizing the tick. A tape does the opposite: the tick is a fixed whole number
+-- of pixels (PhaseStrip.PX_PER_TICK) and the WIDTH decides how many are
+-- visible. `PhaseStrip.visible_ticks(w)` is the replacement and it answers the
+-- only question those three were really being asked -- how much of the tape can
+-- be seen. The reasoning they carried is preserved at PX_PER_TICK, because the
+-- whole-pixel argument got STRONGER on a tape: a fractional cell rounds
+-- differently at different offsets, so the cells shimmer as they slide.
 
 -- One player's strip at (x, y), with `h` the height of ONE ROW.
 --
@@ -965,105 +804,86 @@ end
 -- drawn straight through it.
 function PhaseStrip.draw_one(g, x, y, w, h, label, clip_w, label_y)
   if not g then return end
-  local rows = g.rows or 1
-  local blockh = rows * (h + ROW_GAP)
   clip_w = clip_w or w
-  local edge = x + math.min(w, clip_w)
-  -- Clamp to the visible edge rather than the scaled one, so a bar running past
-  -- the surface stops at it instead of being drawn off-screen.
+  local width = w < clip_w and w or clip_w
+  local blockh = PhaseStrip.MAX_ROWS * (h + ROW_GAP)
+  local px = PhaseStrip.PX_PER_TICK
+  -- THE CENTRE IS NOW, and it is a whole pixel. A half-pixel centre would make
+  -- the two halves round differently and the tape would shimmer as it scrolls --
+  -- far more visible in motion than any static misalignment.
+  local centre = x + math.floor(width / 2)
+  local edge = x + width
+
+  -- One rule, used by every span, every event and the playhead alike.
+  local function px_at(off) return centre + off * px end
   local function cbox(x1, y1, x2, y2, fill)
-    if x1 >= edge then return end
+    if x2 <= x or x1 >= edge then return end
+    if x1 < x then x1 = x end
     if x2 > edge then x2 = edge end
+    if x2 < x1 + 1 then x2 = x1 + 1 end
     box(x1, y1, x2, y2, fill)
   end
+
+  -- THE TAPE IS OPAQUE AND OTHERWISE BLANK. One backdrop, drawn once, and
+  -- nothing else painted where nothing happened.
+  --
+  -- THIS REPLACED THREE DRAWN "EMPTY" REGIONS -- `unclaimed`, `nohistory` and
+  -- `unrecorded` -- and their removal is the point rather than a tidy-up. They
+  -- existed because on a NORMALISED axis an undrawn remainder really did read
+  -- as "free from here", a claim nobody had made. On a tape it does not: blank
+  -- means "no event here", which is itself a fact. The distinction those three
+  -- carried was an artefact of the coordinate system, and it left with it.
   box(x, y, edge, y + blockh, COL.track)
 
-  -- BEFORE the bars: backdrops for the parts of the axis nothing occupies, and
-  -- any bar reaching into them must sit on top.
-  if g.unclaimed then
-    cbox(x + w * g.unclaimed.x0, y, x + w * g.unclaimed.x1, y + blockh,
-         COL.unclaimed)
-  end
-  if g.nohistory then
-    cbox(x + w * g.nohistory.x0, y, x + w * g.nohistory.x1, y + blockh,
-         COL.nohistory)
-  end
-  if g.unrecorded then
-    cbox(x + w * g.unrecorded.x0, y, x + w * g.unrecorded.x1, y + blockh,
-         COL.unrecorded)
-  end
-
-  -- THE PAST, full block height and on every row. History is one sequence, not
-  -- a set of concurrent lanes -- the player was in one phase per tick -- so it
-  -- does not participate in the row packing the future half needs.
+  -- ---- the past: what the machine did ----
   for _, b in ipairs(g.past or {}) do
-    local px0, px1 = x + w * b.x0, x + w * b.x1
-    cbox(px0, y, px1, y + blockh, solid_for(b.label))
-    if b.disagreed then
-      -- A claim made over these ticks did not match what happened. Two pixels
-      -- along the top edge, on top of the phase: the phase is still what it
-      -- was, and this is a note about it.
-      cbox(px0, y, px1, y + 2, COL.disagreed)
-    end
+    local bx0, bx1 = px_at(b.from), px_at(b.to)
+    cbox(bx0, y, bx1, y + blockh, solid_for(b.label))
+    if b.disagreed then cbox(bx0, y, bx1, y + 2, COL.disagreed) end
   end
 
+  -- ---- the future: what the model claims ----
   for _, b in ipairs(g.bars) do
-    local bx0 = x + w * b.x0
-    local bx1 = x + w * b.x1
-    local ry  = y + (b.row or 0) * (h + ROW_GAP)
+    local ry = y + (b.row or 0) * (h + ROW_GAP)
     if not b.known then
-      -- No length: a tick mark where it begins, never a bar of invented width.
-      cbox(bx0, ry, bx0 + 2, ry + h, COL.pending)
+      cbox(px_at(b.from), ry, px_at(b.from) + 2, ry + h, COL.pending)
     else
       local solid, predicted = colours_for(b.label)
-      cbox(bx0, ry, bx1, ry + h, b.future and predicted or solid)
+      cbox(px_at(b.from), ry, px_at(b.to), ry + h,
+           b.from > 0 and predicted or solid)
     end
   end
 
-  -- BEFORE the skips and after the bars: it is committed time like a lane, so
-  -- frameskip shading belongs on top of it exactly as it does on a phase.
-  if g.tail then
-    cbox(x + w * g.tail.x0, y, x + w * g.tail.x1, y + blockh, COL.tail)
+  -- Ticks the game will compute but never draw, across every row.
+  for _, sk in ipairs(g.skips or {}) do
+    cbox(px_at(sk.from), y, px_at(sk.to), y + blockh, COL.skip)
   end
 
-  -- Skips span every row: a tick the game never draws is not drawn for one
-  -- phase and shown for another.
-  for _, s in ipairs(g.skips) do
-    cbox(x + w * s.x0, y, x + w * s.x1, y + blockh, COL.skip)
+  -- ---- events: what just happened ----
+  -- Full height and one tick wide, over the spans. A tall thin mark cannot be
+  -- read as a duration, which is exactly the confusion to avoid.
+  for _, e in ipairs(g.events or {}) do
+    local ex = px_at(e.at or 0)
+    cbox(ex, y - 1, ex + (px < 3 and 2 or px), y + blockh + 1,
+         COL[e.kind] or COL.event)
   end
 
-  -- NOW. Drawn after every bar and every shading, because it is the line that
-  -- says which half of this picture is fact -- and a separator something else
-  -- can paint over is not a separator. Full block height plus a little, so it
-  -- reads as an axis feature rather than as a segment boundary.
-  if g.now then
-    local nx = x + w * g.now
-    if nx <= edge then
-      pcall(gui.hiresline, nx, y - 2, nx, y + blockh + 2, "white", 2)
-    end
+  -- NOW, last and over everything: the line that says which half of this
+  -- picture is fact. A separator something else can paint over is not one.
+  if centre >= x and centre <= edge then
+    pcall(gui.hiresline, centre, y - 2, centre, y + blockh + 2, "white", 2)
   end
 
-  -- LAST, ON TOP OF EVERYTHING: the claim does not end where the strip does.
-  -- Two pixels on the right edge, above the skip shading and the bars, because
-  -- an "incomplete" marker that something else can paint over is not a marker.
-  if (g.clipped or 0) > 0 then
-    box(edge - 2, y, edge, y + blockh, COL.clipped)
-  end
-
-  -- The marker is DROPPED rather than clamped when it falls past the visible
-  -- edge. Clamping would park "you are free HERE" on the right-hand edge at a
-  -- tick that is not the actionable one -- a confident wrong answer, where an
-  -- absent marker is merely an incomplete one.
+  -- The actionable moment, when it is on the visible tape. DROPPED rather than
+  -- clamped when it is not: clamping parks "you are free HERE" on the edge at a
+  -- tick that is not the actionable one.
   if g.actionable then
-    local ax = x + w * g.actionable
-    if ax <= edge then
+    local ax = px_at(g.actionable)
+    if ax <= edge and ax >= x then
       pcall(gui.hiresline, ax, y - 2, ax, y + blockh + 2, "green", 2)
     end
   end
 
-  -- ABOVE the bar with a full line of clearance. At `y - 11 - 2` the glyphs
-  -- landed ON the bar -- the line box is 26px, not 11 -- which is the "P1 35
-  -- sits in its own colour bar" half of the 2026-08-06 screenshot.
   if label then
     plate_text(x, label_y or (y - TEXT_H - TEXT_GAP), label, "white")
   end
@@ -1126,18 +946,19 @@ end
 -- surface at all
 -- (the 131x76 rig: three 26px text lines is more than a third of 76px, and
 -- pretending otherwise is what draws off the top edge).
-function PhaseStrip.stack(H, rows, full)
+function PhaseStrip.stack(H, rows)
   H = H or 0
-  if full == nil then full = PhaseStrip.full_height end
   local baseline = H - math.floor(H * 0.14)
   local out = { H = H, baseline = baseline, text_h = TEXT_H, blocks = {} }
 
   for p = 0, 1 do
     local n = (rows and rows[p]) or 1
     if n < 1 then n = 1 end
+    -- `rows` decides only whether this player is LIVE. It must not reach the
+    -- height, or the stack moves when a lane appears -- which is the bug.
     out.blocks[p] = { rows = n,
-                      row_h = PhaseStrip.row_height(H, n, full),
-                      h     = PhaseStrip.block_height(H, n, full),
+                      row_h = PhaseStrip.row_height(H),
+                      h     = PhaseStrip.block_height(H),
                       live  = (rows and rows[p]) ~= nil }
   end
 
@@ -1374,8 +1195,12 @@ local function build_entries()
   -- The two axis-level entries, last: they describe the STRIP rather than the
   -- player, and an unexplained coloured region is only marginally better than
   -- an unexplained blank one -- which is the argument `tail` already won.
-  rows[#rows + 1] = { key = "unclaimed", col = COL.unclaimed }
-  rows[#rows + 1] = { key = "clipped",   col = COL.clipped   }
+  -- EVENTS get key entries too: they are the other half of what the tape
+  -- carries, and an unexplained bright mark is worse than an unexplained bar.
+  rows[#rows + 1] = { key = "hit",       col = COL.hit       }
+  rows[#rows + 1] = { key = "blocked",   col = COL.blocked   }
+  rows[#rows + 1] = { key = "knockdown", col = COL.knockdown }
+  rows[#rows + 1] = { key = "attack",    col = COL.attack    }
   return rows
 end
 
@@ -1429,7 +1254,8 @@ function PhaseStrip.draw()
     -- C++ change to carry a ring is the wrong trade. The strip still reads the
     -- FUTURE back through the publication so it and the panel cannot disagree.
     gs[player] = PhaseStrip.layout(pubs[player], PhaseStrip.filters,
-                                   PhaseFeed.recent(player))
+                                   PhaseFeed.recent(player),
+                                   PhaseFeed.recent_events(player))
     nrows[player] = gs[player] and gs[player].rows or nil
   end
 
@@ -1437,8 +1263,6 @@ function PhaseStrip.draw()
   -- second strip straight through the life and meter bars along the bottom --
   -- legible in the numbers, unreadable on screen. See PhaseStrip.stack.
   local st = PhaseStrip.stack(H, nrows)
-  local tick = PhaseStrip.tick_px_auto and PhaseStrip.tick_px(W)
-               or PhaseStrip.TICK_PX
 
   for player = 0, 1 do
     local pub, g = pubs[player], gs[player]
@@ -1505,11 +1329,11 @@ function PhaseStrip.draw()
       if not fits(txt, w) then txt = (player == 0 and "P1" or "P2") end
       if not fits(txt, w) then txt = nil end
 
-      -- FIXED PIXELS PER TICK: the axis is scaled to what it WANTS at the
-      -- current tick size, and clipped to what there is. Passing `w` for both
-      -- is what made a tick's width depend on the projection's length.
-      local want_px, vis = PhaseStrip.axis_px(g.total, w, tick)
-      PhaseStrip.draw_one(g, margin, y, want_px, rh, txt, w,
+      -- ONE WIDTH NOW. The tape is not scaled to anything: the tick is a fixed
+      -- whole number of pixels and `w` decides how much of it is visible, so
+      -- there is no "wanted" width distinct from the drawable one.
+      local vis, half = PhaseStrip.visible_ticks(w)
+      PhaseStrip.draw_one(g, margin, y, w, rh, txt, w,
                           st.blocks[player].label_y)
       -- What the last draw actually decided, for a probe to read back. The
       -- geometry is checkable offline; WHERE it was put on a surface of a size
@@ -1532,20 +1356,21 @@ function PhaseStrip.draw()
                            -- strip cut off at the surface edge looks exactly
                            -- like a complete one, so the difference is recorded
                            -- rather than left for a photograph to reveal.
-                           tick_px = tick,
-                           axis_px = want_px, ticks_total = g.total,
-                           ticks_visible = vis,
-                           truncated = math.max(0, (g.total or 0) - vis),
-                           -- TWO DIFFERENT TRUNCATIONS, and keeping them apart
-                           -- is the point. `truncated` is the SURFACE being too
-                           -- narrow for the horizon; `clipped` is the CLAIM
-                           -- being longer than the horizon. One is a window
-                           -- size, the other is a fact about the game, and a
-                           -- probe that conflated them would report a resize as
-                           -- a model error.
-                           reach = g.reach, clipped = g.clipped,
-                           unclaimed = g.unclaimed and
-                             (g.total - (g.reach or 0)) or 0 }
+                           -- THE TAPE, as it was actually drawn. `ticks_visible`
+                           -- is a consequence of the width rather than a choice,
+                           -- and `half` is how far the tape reaches each side of
+                           -- now -- which is what a probe needs to know whether
+                           -- an event it drove was even on screen.
+                           px_per_tick = PhaseStrip.PX_PER_TICK,
+                           ticks_visible = vis, ticks_each_side = half,
+                           reach = g.reach,
+                           -- Off the visible tape to the right. Not a model
+                           -- error and not a window-size error either: simply
+                           -- more claim than there is room for.
+                           beyond = math.max(0, (g.reach or 0) - half),
+                           events = #(g.events or {}),
+                           past_segments = #(g.past or {}),
+                           rows_dropped = g.rows_dropped or 0 }
       drew = true
 
     elseif not v and (FREE[player] or 0) > 0 and not g then

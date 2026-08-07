@@ -104,6 +104,15 @@ end
 function PhaseFeed.record(player, frame, m)
   local r = PhaseFeed.history[player]
   if not r then return end
+  -- THE MACHINE MOVED UNDER US. A backwards jump in the game's own counter,
+  -- beyond what its 0..255 wrap explains, means a savestate load or a rollout:
+  -- the history before it did not lead to now, and the edge detector's `prev`
+  -- belongs to a timeline that no longer exists.
+  local last = r.slot[r.cursor > 0 and r.cursor or r.n]
+  if last and last.frame and frame and frame < last.frame
+     and (last.frame - frame) > 8 then
+    PhaseFeed.forget(player)
+  end
   r.cursor = (r.cursor % r.n) + 1
   local e = r.slot[r.cursor]
   local l = running_lane(m)
@@ -120,6 +129,122 @@ function PhaseFeed.record(player, frame, m)
   -- data structure foreclosing it.
   e.actionable = m.actionable and m.actionable.exact and m.actionable.frames or nil
   if r.count < r.n then r.count = r.count + 1 end
+end
+
+-- ---------------------------------------------------------------------
+-- EVENTS -- things that HAPPENED, as against things being endured
+-- ---------------------------------------------------------------------
+--
+-- A SPAN SAYS WHAT A PLAYER IS COMMITTED TO; AN EVENT SAYS WHAT JUST HAPPENED.
+-- Both live on the tape, both are placed by the same rule (their tick's
+-- distance from now), and together they are what makes this an all-state
+-- viewer rather than a countdown: "you are in 24 ticks of roll slide" and "you
+-- got swept 40 ticks ago" are different questions.
+--
+-- NO NEW FEED, DELIBERATELY. Every byte below is already read by `observe`
+-- above, once per logic tick, for the models. An event is an EDGE in that
+-- existing sample -- which is also why they land on the tick clock for free,
+-- rather than being sampled per frame and missing one tick in two at turbo.
+--
+-- `blocked` vs `hit` is GET_HIT_TYPE (+0x054) == 0xFF, which is this thread's
+-- own [ROM] finding: `move.b #$FF, 0x54(a1)` at 0x0183FC on the block arm,
+-- read back at 0x02381E / 0x02383C. It is the only firm discriminator in the
+-- struct -- the ACTION_STATE dwords cannot separate them, because they differ
+-- only in a phase counter that both states pass through.
+local BLOCK_SENTINEL = 0xFF
+
+PhaseFeed.EVENT_TICKS = 100
+
+local function new_events(n)
+  local r = { n = n, count = 0, cursor = 0, slot = {} }
+  for i = 1, n do r.slot[i] = { seq = nil, kind = nil, label = nil } end
+  return r
+end
+
+PhaseFeed.events = { [0] = new_events(PhaseFeed.EVENT_TICKS),
+                     [1] = new_events(PhaseFeed.EVENT_TICKS) }
+
+local prev = { [0] = {}, [1] = {} }
+
+-- FORGET EVERYTHING ABOUT THIS PLAYER'S PAST.
+--
+-- Called when the machine is moved under us -- a savestate load, a rollout --
+-- and the reason it must exist is that `prev` is what edge detection compares
+-- against. A stale `prev` against a fresh state is not a neutral starting
+-- point: it is a comparison between two unrelated timelines, and EVERY byte
+-- that happens to differ reads as a rising edge. The symptom is a burst of
+-- phantom hits and knockdowns on the first tick after every load, which on the
+-- tape is indistinguishable from a real exchange.
+--
+-- Found by the spec that asserts a first sample emits nothing, which failed
+-- because `prev` had survived from an earlier case.
+function PhaseFeed.forget(player)
+  prev[player] = {}
+  local r = PhaseFeed.events[player]
+  if r then r.count, r.cursor = 0, 0 end
+  local h = PhaseFeed.history[player]
+  if h then h.count, h.cursor = 0, 0 end
+end
+
+local function push_event(player, seq, kind, label)
+  local r = PhaseFeed.events[player]
+  if not r then return end
+  r.cursor = (r.cursor % r.n) + 1
+  local e = r.slot[r.cursor]
+  e.seq, e.kind, e.label = seq, kind, label
+  if r.count < r.n then r.count = r.count + 1 end
+end
+
+-- Edges in this tick's sample against the last. Returns nothing; pushes.
+--
+-- ORDER MATTERS ONLY IN ONE PLACE: `blocked` and `hit` are the same edge
+-- (entering the reaction machine) discriminated by one byte, so they are
+-- emitted from one branch rather than two that could both fire.
+function PhaseFeed.detect_events(player, seq, s)
+  local p = prev[player]
+  local was = p.seen
+  p.seen = true
+
+  if was then
+    -- A MOVE CAME OUT. IS_ATTACKING's own run is the commitment (measured: its
+    -- run equals the animation block's end exactly), so its rising edge is the
+    -- initiation.
+    if (s.attacking or 0) ~= 0 and (p.attacking or 0) == 0 then
+      push_event(player, seq, "attack", nil)
+    end
+    -- CONTACT. Status 1 (+0x005) entering 0x02 is "hurt or block"; the
+    -- sentinel says which.
+    if (s.st2 or 0) == 0x02 and (p.st2 or 0) ~= 0x02 then
+      push_event(player, seq,
+                 (s.hit_type == BLOCK_SENTINEL) and "blocked" or "hit", nil)
+    end
+    -- THE TWO KNOCKDOWN MACHINES, by their own dispatch value.
+    if (s.substate or 0) == 4 and (p.substate or 0) ~= 4 then
+      push_event(player, seq, "knockdown", nil)
+    end
+    if (s.substate or 0) == 10 and (p.substate or 0) ~= 10 then
+      push_event(player, seq, "downed", nil)
+    end
+  end
+
+  p.attacking, p.st2, p.substate = s.attacking, s.st2, s.substate
+end
+
+-- Events as tick OFFSETS from the newest recorded tick -- the shape the tape
+-- wants, since a tape places everything by distance from now. Newest last.
+-- Offsets are <= 0: an event is something that has already happened.
+function PhaseFeed.recent_events(player)
+  local r, h = PhaseFeed.events[player], PhaseFeed.history[player]
+  local out = {}
+  if not (r and h and h.seq) then return out end
+  for i = 1, r.count do
+    local idx = ((r.cursor - r.count + i - 1) % r.n) + 1
+    local e = r.slot[idx]
+    if e.seq then
+      out[#out + 1] = { kind = e.kind, label = e.label, at = e.seq - h.seq }
+    end
+  end
+  return out
 end
 
 -- Oldest-first, as a plain array of at most `count` entries. Pure read; the
@@ -255,7 +380,8 @@ function PhaseFeed.publish()
 
   local models = {}
   for player, base in ipairs({ MemoryMap.P1_BASE, MemoryMap.P2_BASE }) do
-    local m = PhaseModel.lanes(observe(base), read_byte)
+    local obs0 = observe(base)
+    local m = PhaseModel.lanes(obs0, read_byte)
     models[player] = m
     -- WHY THERE IS NOTHING TO DRAW, kept Lua-side.
     --
@@ -271,7 +397,12 @@ function PhaseFeed.publish()
     -- the frozen-projection hazard the top of this file expires publications to
     -- avoid.
     PhaseFeed.reason[player - 1] = m.reason
+    local obs = obs0
     PhaseFeed.record(player - 1, memory.readbyte(Frameskip.COUNTER_ADDR), m)
+    -- AFTER `record`, so the ring's `seq` is this tick's and an event lands on
+    -- the tick it happened rather than the one before it.
+    PhaseFeed.detect_events(player - 1,
+                            PhaseFeed.history[player - 1].seq, obs)
     local lanes = {}
     for i, l in ipairs(m.lanes) do
       lanes[i] = {
