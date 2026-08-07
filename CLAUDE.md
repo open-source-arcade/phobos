@@ -120,6 +120,8 @@ not a hard problem.
 | to check a probe's own run command | `tools/probe_headers.py --check` | trusting the header |
 | to know whether a log is still written | `tools/probe_headers.py --stale-logs` | trusting a file that is simply *there* |
 | a dependency, or a missing binary | `pyproject.toml` + `tools/deps.py --check` | discovering it three steps later |
+| how game-specific a module is | `tools/game_coupling.py` (`--why`, `--check`) | assuming "no hex literals" means portable |
+| whether an address is what it claims | `scripts/core/binding-contract.lua` + `game-bindings.json` | a value someone wrote down once |
 
 `lemalta` has 27 subcommands (`doctor`, `status`, `test`, `launch`,
 `screenshot`, `logs`, `build`, `paths`, `check-links`, …). Its own `CLAUDE.md`
@@ -509,7 +511,16 @@ python3 tools/doc_links.py       # every path a doc names must exist
 python3 tools/deps.py --check    # declared deps present, and no undeclared import
 python3 tools/probe_headers.py --check   # a probe's header must match its Dev.begin
 python3 tools/probe_headers.py --stale-logs   # logs no probe writes any more
+python3 tools/game_coupling.py --check   # the game-agnostic core is still game-agnostic
 ```
+
+`game_coupling.py --check` guards a property that is **invisible in a diff**:
+adding one `require` at the top of a file re-couples it to VSAV, and everything
+downstream of it, with no other visible change. Measured — one require added to
+`scripts/core/ringbuffer.lua` re-couples **7** modules. It compares against
+`tools/game_coupling_baseline.json`; when a file legitimately becomes
+game-specific, re-baseline with `--write-baseline` and say so in the commit,
+rather than deleting the row. → `docs/game-bindings.md`
 
 A falling spec count is not automatically a regression — deleting a mechanism
 should delete the specs that asserted on it, and 1034 became 1017 on 2026-08-06

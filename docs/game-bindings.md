@@ -388,3 +388,81 @@ lemalta test vsavj --alongside \
 
 The probe's log lands at `scripts/probes/engine/clock_binding.log`. Its own
 header states what a pass and each distinct failure look like.
+
+---
+
+## Keeping this integrated (read this before building on it)
+
+An investigation like this rots in a predictable way: the doc stays, the tools
+stop being run, and a year later someone re-derives the same numbers. Three
+things prevent that, in descending order of importance.
+
+### 1. The one gate that must actually run
+
+```bash
+python3 tools/game_coupling.py --check
+```
+
+It is now listed in `CLAUDE.md`'s Tests block. It guards the single property
+here that **cannot be seen in a diff**: one added `require` at the top of a
+file re-couples it, and everything downstream, with no other visible change.
+Everything else in this investigation is a snapshot; this is the only part that
+keeps being true.
+
+When a file *legitimately* becomes game-specific, re-baseline with
+`--write-baseline` and say so in the commit message. Do not delete the row —
+the baseline is the record of what the agnostic core used to be, and silently
+shrinking it is how the core disappears one file at a time.
+
+### 2. Add capabilities the same way, or not at all
+
+The value here is not the `frame_counter` contract. It is the **shape**: a
+capability is a name, a pure judge, an offline spec containing cases that must
+be REFUSED, and a live probe with a positive control. A capability added
+without the refusal cases is worse than none, because it launders a guess into
+a `verified` row. `Contract.CAPABILITIES` carries a `proven` flag and a `probe`
+path for exactly this reason, and `binding_contract_spec.lua` asserts that
+anything marked `proven` names a probe.
+
+The next three worth doing, in cost order — each already has a falsifiable
+definition, none has been built:
+
+- **`round_timer`** — decreases monotonically while a round runs, holds at a
+  sentinel when frozen. Refuses anything that ever increases mid-round.
+  Cheapest, because VSAV's freeze value (`0x63`) gives a known-good control.
+- **`player_base`** — two addresses, stable within a frame, differing between
+  players by a constant stride, where the SAME offset from each reads a
+  plausible pair. The stride is the falsifier: a wrong base gives a stride that
+  does not hold across fields.
+- **`health`** — drops when a hit lands, never rises during a combo. Needs the
+  input-driving pattern from `verify_defender_lanes.lua`, so it is the most
+  expensive and should not be first.
+
+### 3. Do not let `game-bindings.json` and the memory map drift apart
+
+Right now they are independent: `memory-map.lua` has 251 entries with one
+status tag, and `game-bindings.json` has 4 entries with full provenance. That
+is a gap, not a design. The obvious next tool is the one this repo keeps
+finding pays off — **read the authoritative source, audit the committed copy
+against it, report what disagrees, with a `--check` mode**. Concretely: a
+`--check` that fails when `game-bindings.json` names an address the memory map
+does not carry, or contradicts a name it does. Both `0xFF8080` and `0xFFF041`
+would show up today, which is the point.
+
+### What NOT to do next
+
+**Do not start porting.** The measurement says 163 files move when five seams
+are swapped, and that is genuinely encouraging — but it also says 150 files
+need per-game work and that everything ROM-derived does not port at all. A port
+attempted before a second game has even one verified binding would be building
+an abstraction from a sample of one, which is how the per-character bugs in
+this repo happened at a smaller scale.
+
+**The cheap, high-information next move is a second game.** Run
+`investigate_clock_binding.lua` against any other FBNeo driver and report the
+accepted class size. If it is small, the technique generalises and the
+interface is worth building. If it is hundreds, the contract is too weak
+off-VSAV and that is worth knowing before anything is designed around it. Only
+the driver name and the savestate need to change; the probe hardcodes VSAV
+only in its two *controls*, and on another game those checks should be expected
+to fail loudly rather than be edited away.
