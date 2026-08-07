@@ -520,7 +520,8 @@ downstream of it, with no other visible change. Measured — one require added t
 `scripts/core/ringbuffer.lua` re-couples **7** modules. It compares against
 `tools/game_coupling_baseline.json`; when a file legitimately becomes
 game-specific, re-baseline with `--write-baseline` and say so in the commit,
-rather than deleting the row. → `docs/game-bindings.md`
+rather than deleting the row. → `docs/game-bindings.md`, and
+`docs/second-game.md` for what to lift when starting another game.
 
 A falling spec count is not automatically a regression — deleting a mechanism
 should delete the specs that asserted on it, and 1034 became 1017 on 2026-08-06
