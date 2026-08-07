@@ -400,8 +400,14 @@ function Margin.tape_from_layouts(opts)
         n = n + 1
         if n > Margin.TAPE_PAST_PER_LANE then break end
         local k = key_for_label(p.label)
+        -- `or colour.fallback`, as the events branch below already does. A key
+        -- with no legend row -- `key_for` answers with any `COL` name, and
+        -- `pending`/`track`/`now` are in COL and are not legend keys -- would
+        -- otherwise arrive as `col = nil`, which is a cell whose colour the far
+        -- side has to invent. Grey is a wrong answer you can SEE; nil is one
+        -- that looks like whatever the renderer defaults to.
         emit{ from = p.from, to = p.to, lane = lane, row = 0,
-              shape = "full", kind = k, col = colour[k],
+              shape = "full", kind = k, col = colour[k] or colour.fallback,
               disagreed = p.disagreed or false }
       end
       for _, sk in ipairs(g.skips or {}) do
@@ -412,7 +418,7 @@ function Margin.tape_from_layouts(opts)
       for _, b in ipairs(g.bars or {}) do
         local k = key_for_label(b.label)
         emit{ from = b.from, to = b.to, lane = lane, row = b.row or 0,
-              shape = "span", kind = k, col = colour[k],
+              shape = "span", kind = k, col = colour[k] or colour.fallback,
               pending = not b.known }
       end
       -- Events LAST, so a one-tick mark is on top of the spans it happened

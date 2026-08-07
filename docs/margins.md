@@ -504,6 +504,70 @@ the tape does not appear and disappear as a round starts and ends — the band's
 height comes out of the game's, and a height that flickers moves the game image
 while you are playing.
 
+### A label reaches a colour through `key_for`, and it must never answer grey
+
+Every cell's hue comes from one mapping: `PhaseStrip.key_for(label)` returns a
+**legend key**, and `Margin.colour_index(entries)` turns that key into the colour
+the legend chip is drawn in. One palette, read twice, so a cell and its key
+cannot drift apart.
+
+`fallback` (`0x9AA0AD`) means, in the palette's own words, *"a label this table
+has not met"* — an **unclassified** label, which is a defect signal and not a
+state. So a label the models emit routinely resolving to it is the resolution
+failing. `[MEASURED 2026-08-07, offline]` four ways it was:
+
+| what fell through | why | fix |
+|---|---|---|
+| **a neutral tick** — `label = nil` | a tick with no running lane is recorded with no label (`scripts/state/phase-feed.lua:175`), `key_for` answers `fallback` for a non-string, and `past_segments` merges the **whole** neutral run into one segment | `PhaseStrip.layout` drops a phase-less past segment whose reason is `free` |
+| `"attacking"` | `scripts/state/phase-model.lua:457` — attacking with the animation block unreadable; no `LABEL_COL` row | → the `committed` key |
+| `"roll (multi-segment)"` | `scripts/state/wakeup-model.lua:837` — Felicia's second roll hop; no row | → the `slide` key |
+| `committed`, `free`, `skipped` | `key_for`'s self-check is `COL[label] ~= nil`, and those three legend rows read their colour as `COL.tail` / `COL.act` / `COL.skip` — different names, so the check said no | the palette entries are named for the legend key; `COL.skipped` aliases `COL.skip` |
+
+The first one is what the band looked like: a player is neutral most of the time,
+so **both player lanes came back as one undifferentiated grey block spanning
+everything left of the playhead**, colour only during a move.
+
+Two rules the fix rests on, both worth keeping:
+
+- **A free tick is dropped, not recoloured.** The tape's own rule, in
+  `draw_one`: *"THE TAPE IS OPAQUE AND OTHERWISE BLANK … nothing else painted
+  where nothing happened"* — the argument that retired the `unclaimed`,
+  `nohistory` and `unrecorded` bands. A free tick is exactly nothing happening:
+  the model published no lane for it. Painting it in the legend's `free` hue
+  instead is a one-line change in `PhaseStrip.layout`; it would still be a wash,
+  in green.
+- **Only `free` is dropped.** The other seven reasons
+  (`scripts/state/wakeup-model.lua`'s `REASON`) are the model *admitting* it
+  cannot say, and those stay `fallback` grey — turning "I do not know" into
+  "nothing happened" is the substitution the whole reason vocabulary exists to
+  refuse. `past_segments` therefore also breaks a **phase-less** run when its
+  reason changes; a labelled run is deliberately not split that way.
+
+`scripts/tests/phase_strip_spec.lua` sweeps every label literal **read out of the
+two model sources** rather than a list typed into the spec, and every legend key
+back through `key_for`. That is the check that fails the next time a state gains
+a name nobody classified, instead of a lane going grey.
+
+### The past could never be longer than 31 ticks
+
+`[MEASURED 2026-08-07, offline]` Separate defect, same picture. `past_segments`
+stops the walk on a backwards jump in the game's own frame counter — a savestate
+load or a rollout means the older ticks are not the history that led to now. Its
+rule was *"backwards by more than 8"*, and the counter is **masked to 0–31**
+(`scripts/state/frameskip.lua`, `COUNTER_ADDR`), so `31 → 0` satisfied it.
+
+100 contiguous ticks of one phase with `frame = i % 32` came back as **one
+segment reaching 5 ticks**. The visible past was never more than the ticks since
+the last multiple of 32, cycling — a tape that looks like it works and simply
+never remembers much, periodically.
+
+`PhaseFeed.record` had the identical bug and fixed it
+(`scripts/state/phase-feed.lua:129-145`); the copy in `phase-strip.lua` did not
+get the fix. Both now self-calibrate the same way — a jump is a **wrap** when it
+goes from near the highest frame the history has ever held to near zero, and
+anything else is the machine being moved — because the modulus is a property of
+the game rather than something to hardcode twice.
+
 ### The publisher does the hiding; the renderer counts what it was handed anyway
 
 Unticking a lane in the Input Viewer removes it from the tape, and the removal
@@ -513,18 +577,19 @@ branch that forgot to check.
 
 There are two halves to it, and the second is compensating for a real gap:
 
-- `PhaseStrip.layout()` applies `visible()` — and so `filters.hide` — to
-  `pub.lanes` **only**. `out.past` is copied straight out of `past_segments()`
-  and `out.events` straight out of the feed; neither is filtered. So unticking a
+- `PhaseStrip.layout()` used to apply `visible()` — and so `filters.hide` — to
+  `pub.lanes` **only**. `out.past` was copied straight out of `past_segments()`
+  and `out.events` straight out of the feed; neither was filtered. So unticking a
   lane hid it from the CLAIM and left it in the HISTORY. `[MEASURED 2026-08-07]`
   `verify_margin_tape` saw `slide` hidden on 14 of the 42 ticks it was present,
   and the other 28 were past segments. On a strip that was easy to miss; on a
-  tape, where the past is half the picture, it is the whole complaint.
-- `hidden_set` therefore applies the **same** policy to the rows the first pass
-  does not cover. It is not a second filter — it takes the set rather than
-  deciding anything. The proper fix is one line in `phase-strip.lua` (run
-  `visible()` over `past` and `events` too), at which point that argument
-  deletes.
+  tape, where the past is half the picture, it is the whole complaint. **Fixed
+  in `layout` itself**, so every consumer inherits it — the past filters on
+  `label`, events on `kind`, and `key_for` is total over both vocabularies.
+- `hidden_set` on `tape_from_layouts` applies the **same** policy to anything the
+  first pass still does not cover. It is not a second filter — it takes the set
+  rather than deciding anything. With the filter moved into `layout` it now drops
+  nothing in normal operation, and `dropped_here` is 0.
 
 `hidden` on the payload is the **whole** loss from both halves, as one number,
 counted **from the publication rather than from the drawing** — after the fact

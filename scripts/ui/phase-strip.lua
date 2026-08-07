@@ -269,6 +269,15 @@ function PhaseStrip.past_segments(history, limit)
   -- Walk NEWEST first, so the cell nearest the playhead is exact and a
   -- discontinuity simply stops the walk rather than shifting everything.
   local off = 0
+  -- THE HIGHEST FRAME THIS HISTORY HAS EVER SEEN, which is what tells a WRAP of
+  -- the game's counter from the machine being moved. See the wrap note in the
+  -- walk below; `PhaseFeed.record` calibrates the same way off its own `r.hi`.
+  local hi = nil
+  for k = 1, n do
+    local fr = history[k].frame
+    if fr and (hi == nil or fr > hi) then hi = fr end
+  end
+
   local i = n
   while i >= 1 and -off < limit do
     local e = history[i]
@@ -282,14 +291,48 @@ function PhaseStrip.past_segments(history, limit)
         cut = from
         break
       end
-      if p.frame and history[j + 1].frame and p.frame > history[j + 1].frame
-         and (history[j + 1].frame or 0) + 8 < (p.frame or 0) then
-        -- Backwards jump in the GAME's counter, beyond what its 0..255 wrap
-        -- explains. The machine was moved; older ticks are not our history.
-        cut = from
-        break
+      -- A BACKWARDS JUMP IN THE GAME'S COUNTER. The machine was moved -- a
+      -- savestate load or a rollout -- so older ticks are not the history that
+      -- led to now.
+      --
+      -- ...UNLESS IT IS THE COUNTER WRAPPING, and reading a wrap as a load cost
+      -- the whole past half of this tape. The rule here was "backwards by more
+      -- than 8 means the machine moved", which is the exact rule
+      -- `PhaseFeed.record` removed from the ring (phase-feed.lua:129-145) and
+      -- for the same reason: the counter is MASKED TO 0-31
+      -- (scripts/state/frameskip.lua, COUNTER_ADDR), so 31 -> 0 satisfies it and
+      -- the walk stopped at every wrap. `[MEASURED 2026-08-07, offline]` 100
+      -- contiguous ticks of one phase, `frame = i % 32`, came back as ONE
+      -- segment reaching 5 ticks -- so the visible past was never more than the
+      -- ticks since the last multiple of 32, cycling 31 -> 0 -> 31. The symptom
+      -- is a tape that looks like it works and simply never remembers much,
+      -- periodically.
+      --
+      -- SELF-CALIBRATING, exactly as `record` does it, because the modulus is a
+      -- property of the game rather than something to hardcode twice: a jump is
+      -- a WRAP when it goes from near the highest value this history has ever
+      -- held to near zero. Anything else is the machine being moved.
+      local newer = history[j + 1].frame
+      if p.frame and newer and p.frame > newer then
+        local wrap = (hi ~= nil) and (p.frame >= hi - 3) and (newer <= 3)
+        if not wrap then
+          cut = from
+          break
+        end
       end
       if p.label ~= e.label or errors[p.seq] ~= nil then break end
+      -- A PHASE-LESS RUN ALSO BREAKS ON ITS REASON, and only a phase-less one.
+      --
+      -- A tick with no running lane carries `label = nil` (phase-feed.lua:175),
+      -- so `p.label ~= e.label` cannot separate "I was free" from "the model
+      -- could not say" -- eight different states with the same nil. Merging
+      -- them takes the NEWEST entry's reason for the whole run, which is how a
+      -- single unmapped tick would repaint two hundred free ones as an
+      -- admission (and, before the drop in `layout` below, as a grey wash).
+      -- Labelled runs are left alone: `recovery` is `recovery` whether the
+      -- model called it committed or projected, and splitting on that would
+      -- shatter every span the tape draws.
+      if e.label == nil and p.reason ~= e.reason then break end
       from = from - 1
       j = j - 1
     end
@@ -359,9 +402,35 @@ function PhaseStrip.layout(pub, filters, history, events, scrub)
   -- So `hidden` is the whole loss across all three collections, and the
   -- publisher adds only what IT drops on top.
   local hidden_n = 0
+  -- A FREE TICK IS NOT A PHASE, AND IT MUST NOT BE PAINTED AS ONE.
+  --
+  -- This is the whole "grey wash". A tick where the player has no running lane
+  -- is recorded with `label = nil` (phase-feed.lua:175); `key_for` answers
+  -- `fallback` for a non-string, so every neutral tick resolved to the one
+  -- colour that means "a label this table has not met" -- and `past_segments`
+  -- merges the entire neutral run into ONE segment, so the tape drew a single
+  -- grey block over everything left of the playhead. A player is neutral most
+  -- of the time, which is why it read as periodic: colour during a move, wash
+  -- the rest of the time.
+  --
+  -- DROPPED RATHER THAN RECOLOURED. The tape's own rule, in draw_one below:
+  -- "THE TAPE IS OPAQUE AND OTHERWISE BLANK ... nothing else painted where
+  -- nothing happened", which is the argument that retired the `unclaimed`,
+  -- `nohistory` and `unrecorded` bands. A free tick is exactly "nothing
+  -- happened" -- the model published no lane for it. Painting it in the
+  -- legend's `free` hue instead is a one-line change here if the blank ever
+  -- turns out to read as "no record"; it would still be a wash, in green.
+  --
+  -- ONLY `free`. The other seven reasons are the model ADMITTING it cannot
+  -- say (`unmapped`, `no_handler`, `no_block`, ...), and an admission has to
+  -- stay visible -- those keep resolving to `fallback` grey, which is what
+  -- that colour is for. NOT counted into `hidden`: that number is what the
+  -- user's filter removed, and reporting a free stretch there would say a
+  -- checkbox hid something it never showed.
   local past = {}
   for _, p in ipairs(PhaseStrip.past_segments(history or {})) do
-    if shown_label(p.label, f) then past[#past + 1] = p
+    if p.label == nil and p.reason == PhaseModel.REASON.free then -- nothing happened
+    elseif shown_label(p.label, f) then past[#past + 1] = p
     else hidden_n = hidden_n + 1 end
   end
   local evs = {}
@@ -609,7 +678,16 @@ local COL = {
   -- desaturated on purpose: it IS committed time, but it is the model's own
   -- accounting remainder rather than a phase anyone named, and it should not
   -- compete with the phases around it.
-  tail    = 0x5A4E6EFF,
+  --
+  -- NAMED FOR THE LEGEND KEY, not for the region it was invented for. It was
+  -- `tail`, and the legend row built itself as `{ key = "committed", col =
+  -- COL.tail }` -- which broke the "one palette, read twice" claim two comments
+  -- below in the only way that matters: `key_for` asks `COL[label] ~= nil` to
+  -- decide whether a label is already a legend key, so `committed` was not one
+  -- and resolved to `fallback`. Same for `free` and `skipped`. The three keys
+  -- the legend advertises as a group were the three the resolver could not
+  -- name. See the note on `key_for`.
+  committed = 0x5A4E6EFF,
 
   -- EVENTS -- things that HAPPENED at a tick, as against spans, which are
   -- things a player is committed to FOR a while. Bright and saturated, because
@@ -653,7 +731,10 @@ local COL = {
   clipped = 0xF0B429FF,
 
   pending = 0x9AA0ADD0,
-  act     = 0x64E68CFF,
+  -- The player is actionable. Named `act` when it was only the FREE text line's
+  -- ink; it is a legend key, so it carries the legend key's name -- see the
+  -- `committed` note above.
+  free    = 0x64E68CFF,
 
   -- BEHIND TEXT, and behind the legend. White glyphs land on whatever the
   -- stage happens to be doing, which changes every match -- the same argument
@@ -683,6 +764,13 @@ local COL = {
   text    = 0xFFFFFFFF,
 }
 
+-- `skipped` is the legend's name for `skip`. Both are kept because `skip` is
+-- what the drawing calls it (draw_one paints `COL.skip` across the block) while
+-- `skipped` is what the tape's cells and the Input Viewer's checkbox call it --
+-- and `key_for` resolves a legend key by asking this table, so the key has to
+-- BE in it. One value, so the two names cannot come to disagree.
+COL.skipped = COL.skip
+
 -- PREFIX MATCHES, longest first, because the model's labels are phrases:
 -- `active 3/7` for a multi-hit window, `roll slide` and `roll recovery` for the
 -- downed machine. Matching on the whole string would drop every one of them to
@@ -693,7 +781,18 @@ local LABEL_COL = {
   { "startup",       "startup"   },
   { "roll slide",    "slide"     },
   { "roll recovery", "recovery"  },
+  -- Felicia's second roll hop (wakeup-model.lua:837). It is still the roll --
+  -- `KIND.roll_slide` -- and WHICH segment is running is the [OPEN] part, not
+  -- whether she is rolling. Listed in full rather than as a `roll ` catch-all:
+  -- a prefix that swallows every future roll label is exactly how the next
+  -- unnamed one would reach the tape without failing a test.
+  { "roll (multi-segment)", "slide" },
   { "recovery",      "recovery"  },
+  -- Attacking with the animation block unreadable (phase-model.lua:457). The
+  -- model knows the player is committed and cannot name the phase, which is
+  -- what `committed` means -- as against `fallback`, which means "nobody has
+  -- classified this label" and should stay a defect signal.
+  { "attacking",     "committed" },
   { "reaction",      "hurt"      },
   { "pushback",      "pushback"  },
   { "blockstun",     "blockstun" },
@@ -757,6 +856,13 @@ local function key_for(label)
   -- Already a legend key? Then it is its own answer. Checked against the
   -- PALETTE rather than a second list, so a key cannot exist here without a
   -- colour or drift out of the legend.
+  --
+  -- THAT ONLY HOLDS WHILE THE PALETTE SPELLS THE KEY THE WAY THE LEGEND DOES,
+  -- and for three keys it did not: `committed`, `free` and `skipped` were
+  -- `COL.tail`, `COL.act` and `COL.skip`, so this test said no and all three
+  -- resolved to `fallback` -- the Input Viewer's checkboxes for them hid
+  -- nothing, exactly as the events one did before the second half was added.
+  -- `phase_strip_spec` now sweeps every legend key through here.
   if COL[label] ~= nil then return label end
   return "fallback"
 end
@@ -1316,9 +1422,12 @@ local function build_entries()
   for _, k in ipairs(LEGEND_ORDER) do
     rows[#rows + 1] = { key = k, col = COL[k] }
   end
-  rows[#rows + 1] = { key = "committed", col = COL.tail }
-  rows[#rows + 1] = { key = "free",      col = COL.act  }
-  rows[#rows + 1] = { key = "skipped",   col = COL.skip }
+  -- READ BY THEIR OWN NAMES, like every row above. They used to be read as
+  -- `COL.tail` / `COL.act` / `COL.skip`, which is what stopped `key_for`
+  -- recognising them as legend keys at all.
+  rows[#rows + 1] = { key = "committed", col = COL.committed }
+  rows[#rows + 1] = { key = "free",      col = COL.free      }
+  rows[#rows + 1] = { key = "skipped",   col = COL.skipped   }
   -- The two axis-level entries, last: they describe the STRIP rather than the
   -- player, and an unexplained coloured region is only marginally better than
   -- an unexplained blank one -- which is the argument `tail` already won.

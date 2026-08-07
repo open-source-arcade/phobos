@@ -1575,6 +1575,198 @@ H.test("key_for is TOTAL over phase labels AND event kinds", function()
   H.assert.eq(S.key_for(nil), "fallback", "and a non-string does not throw")
 end)
 
+H.test("key_for resolves EVERY legend key to itself", function()
+  -- THE CHECK THAT WOULD HAVE CAUGHT IT. `key_for`'s self-test is
+  -- `COL[label] ~= nil` -- "already a legend key? then it is its own answer" --
+  -- and three of the twenty keys spelled their colour differently in the
+  -- palette: `committed` was `COL.tail`, `free` was `COL.act`, `skipped` was
+  -- `COL.skip`. So the function answered `fallback` for the three keys the
+  -- legend itself advertises, and the Input Viewer's checkboxes for them hid
+  -- nothing -- the same defect the events half of `key_for` was added to fix,
+  -- left half-done.
+  --
+  -- Swept from `legend_entries()` rather than a list typed here, so a key added
+  -- to the legend without a palette entry fails this the day it is added.
+  local n = 0
+  for _, e in ipairs(S.legend_entries()) do
+    H.assert.eq(S.key_for(e.key), e.key,
+                ("legend key %q does not resolve to itself"):format(e.key))
+    H.assert.ok(e.col ~= nil, ("legend key %q has no colour"):format(e.key))
+    n = n + 1
+  end
+  H.assert.ok(n >= 20, ("the legend really has keys to sweep (%d)"):format(n))
+end)
+
+-- Every `lane(KIND.x, "label", ...)` literal in a model, read out of the source
+-- rather than restated here -- a list typed into a spec goes stale the first
+-- time a model gains a label, which is exactly the case that has to fail.
+local function model_labels()
+  local out, seen = {}, {}
+  for _, path in ipairs({ "scripts/state/phase-model.lua",
+                          "scripts/state/wakeup-model.lua" }) do
+    local fh = io.open(path, "r")
+    -- NOT a skip. A sweep whose input is missing must fail, or it reports
+    -- "nothing to check" and reads exactly like a pass.
+    H.assert.ok(fh ~= nil, "cannot read " .. path .. " (run specs from the repo root)")
+    local src = fh:read("*a")
+    fh:close()
+    for label in src:gmatch('lane%s*%(%s*[%w_.]+%s*,%s*"([^"]*)"') do
+      if not seen[label] then seen[label] = true; out[#out + 1] = label end
+    end
+  end
+  return out
+end
+
+H.test("key_for is TOTAL over every label the models actually emit", function()
+  -- THE GREY WASH, AS A CHECK. `fallback` is documented as "a label this table
+  -- has not met", so a label the models emit ROUTINELY resolving to it is the
+  -- resolution failing, not the palette being complete. Two were:
+  --
+  --   "attacking"             phase-model.lua:457 -- attacking, block unreadable
+  --   "roll (multi-segment)"  wakeup-model.lua:837 -- Felicia's second hop
+  --
+  -- and they painted the tape's "unclassified" grey for the whole of those
+  -- states. Read from the source so the next one fails a test instead of
+  -- painting a lane grey.
+  local labels = model_labels()
+  H.assert.ok(#labels >= 12,
+              ("the scan really found labels (%d)"):format(#labels))
+  for _, l in ipairs(labels) do
+    H.assert.ok(S.key_for(l) ~= "fallback",
+                ("model label %q falls through to fallback"):format(l))
+  end
+  -- The one label built at runtime rather than written as a literal, so the
+  -- scan above cannot see it (phase-model.lua:393, ("active %d/%d")).
+  H.assert.eq(S.key_for("active 2/5"), "active")
+end)
+
+H.test("gate: the label sweep can fail -- an unmet label is caught", function()
+  -- Make it fail once. A sweep over a vocabulary that happens to be complete is
+  -- indistinguishable from a sweep that resolves nothing.
+  H.assert.eq(S.key_for("a phase nobody has named"), "fallback",
+              "an unmet label must still reach fallback")
+  local caught = false
+  for _, l in ipairs({ "a phase nobody has named" }) do
+    if S.key_for(l) == "fallback" then caught = true end
+  end
+  H.assert.ok(caught, "the sweep's own condition fires on an unmet label")
+end)
+
+-- ---------------------------------------------------------------------
+-- A FREE TICK IS NOT A PHASE
+-- ---------------------------------------------------------------------
+
+H.test("free_past_is_not_painted: neutral history reaches the tape as nothing",
+function()
+  -- THE REPORTED BUG. A tick with no running lane is recorded with `label =
+  -- nil` (phase-feed.lua:175); `key_for` answers `fallback` for a non-string,
+  -- and `past_segments` merges the whole neutral run into ONE segment -- so the
+  -- tape drew a single grey block over everything left of the playhead, in the
+  -- one colour that means "a label this table has not met".
+  local h = hist("", "", "", "", "roll slide", "roll slide")
+  local g = S.layout(pub(), allFilters(), h, {})
+  H.assert.ok(g ~= nil, "there is a layout to inspect")
+  for _, p in ipairs(g.past) do
+    H.assert.ok(p.label ~= nil,
+                "a free stretch must not reach the past as a phase-less segment")
+    H.assert.ok(S.key_for(p.label) ~= "fallback",
+                ("past segment %q paints the unclassified grey"):format(
+                  tostring(p.label)))
+  end
+  -- NON-VACUITY. Zero past segments would pass every line above by saying
+  -- nothing, and that is precisely what a drop that dropped everything looks
+  -- like: the slides have to survive.
+  local slides = 0
+  for _, p in ipairs(g.past) do
+    if p.label == "roll slide" then slides = slides + 1 end
+  end
+  H.assert.ok(slides > 0, "the phases that DID happen are still on the tape")
+  -- ...and the drop is not the filter. `hidden` is what the user's checkboxes
+  -- removed; counting a free stretch there would say a checkbox hid something
+  -- it never showed.
+  H.assert.eq(g.hidden, 0, "dropping a free stretch is not 'hidden'")
+end)
+
+H.test("free_past: an ADMISSION is not dropped -- only `free` is", function()
+  -- THE CONTROL, and the line that keeps the fix honest. Seven of the eight
+  -- reasons are the model saying it CANNOT say (`unmapped`, `no_handler`,
+  -- `no_block`, ...). Those are phase-less too, and they must stay visible in
+  -- the colour that means "unclassified" -- dropping them would turn "I do not
+  -- know" into "nothing happened", which is the one substitution this whole
+  -- model exists to refuse.
+  local h = {
+    { seq = 1, frame = 1, label = nil, reason = "free"    },
+    { seq = 2, frame = 2, label = nil, reason = "unmapped" },
+  }
+  local g = S.layout(pub(), allFilters(), h, {})
+  H.assert.eq(#g.past, 1, "the admission survives and the free tick does not")
+  H.assert.eq(g.past[1].reason, "unmapped")
+  H.assert.eq(S.key_for(g.past[1].label), "fallback",
+              "and it is still drawn in the unclassified grey, on purpose")
+end)
+
+H.test("past_segments: the counter WRAPPING does not cut the past", function()
+  -- `frame` is the game's own counter and it is masked to 0-31
+  -- (scripts/state/frameskip.lua, COUNTER_ADDR), so it wraps every 32 ticks.
+  -- The walk's rule was "backwards by more than 8 means the machine moved",
+  -- which 31 -> 0 satisfies -- so it stopped at EVERY wrap and the visible past
+  -- was never longer than the ticks since the last multiple of 32, cycling.
+  -- `PhaseFeed.record` had this same bug and fixed it (phase-feed.lua:129-145);
+  -- the copy in this file did not get the fix.
+  local h = {}
+  for i = 1, 100 do
+    h[i] = { seq = i, frame = i % 32, label = "roll slide",
+             reason = "committed" }
+  end
+  local segs, oldest, cut = S.past_segments(h)
+  H.assert.eq(cut, nil, "a wrap is not a discontinuity")
+  H.assert.eq(#segs, 1, "one contiguous run, not one per 32 ticks")
+  H.assert.eq(oldest, 100, "and it reaches all 100 ticks")
+end)
+
+H.test("past_segments: a REAL backwards jump still cuts", function()
+  -- THE CONTROL, and the reason the rule is calibrated rather than removed. A
+  -- savestate load or a rollout moves the machine, and everything older is no
+  -- longer the history that led to now -- drawing it would invent a past. This
+  -- is what tells that apart from the wrap above: it does NOT go from near the
+  -- highest frame seen to near zero.
+  local h = {}
+  for i = 1, 30 do
+    h[i] = { seq = i, frame = i, label = "roll slide", reason = "committed" }
+  end
+  h[31] = { seq = 31, frame = 10, label = "roll slide", reason = "committed" }
+  local segs, oldest, cut = S.past_segments(h)
+  H.assert.ok(cut ~= nil, "the machine moved, so the walk stops there")
+  H.assert.eq(oldest, 1, "and the past is only the tick since the jump")
+  H.assert.eq(#segs, 1)
+end)
+
+H.test("past_segments: a phase-less run breaks when its REASON changes",
+function()
+  -- Without this, `p.label ~= e.label` cannot separate the eight phase-less
+  -- states from each other -- they are all nil -- so a run merges and takes the
+  -- NEWEST entry's reason for the lot. One `unmapped` tick at the recent end
+  -- would repaint two hundred free ones as an admission, which is the grey wash
+  -- coming back intermittently.
+  local h = {}
+  for i = 1, 6 do h[i] = { seq = i, frame = i, label = nil, reason = "free" } end
+  h[7] = { seq = 7, frame = 7, label = nil, reason = "unmapped" }
+  local segs = S.past_segments(h)
+  H.assert.eq(#segs, 2, "two runs, not one merged block")
+  H.assert.eq(segs[1].reason, "unmapped")
+  H.assert.eq(segs[2].reason, "free")
+  H.assert.eq(segs[2].to - segs[2].from, 6, "the free run keeps all six ticks")
+  -- A LABELLED run is deliberately NOT split on reason: `recovery` is still
+  -- `recovery` whether the model called it committed or projected, and
+  -- splitting there would shatter every span the tape draws.
+  local k = {}
+  for i = 1, 4 do
+    k[i] = { seq = i, frame = i, label = "recovery",
+             reason = (i > 2) and "projected" or "committed" }
+  end
+  H.assert.eq(#S.past_segments(k), 1, "a labelled run stays one segment")
+end)
+
 H.test("hidden_on_the_past_too: a switched-off kind leaves the WHOLE tape",
 function()
   -- THE DEFECT THIS SECTION EXISTS FOR. `visible()` was applied to `pub.lanes`

@@ -240,6 +240,45 @@ H.test("transform: a label reaches its legend key and its hue", function()
        "the hue comes from the strip's palette, not a copy of it")
 end)
 
+H.test("transform: a neutral past does not reach the tape as a grey wash",
+function()
+  -- END TO END, because this is where it was SEEN: the band's two player lanes
+  -- came back as one undifferentiated block of 0x9AA0AD, which is `COL.fallback`
+  -- -- "a label this table has not met". Every neutral tick was one: a tick with
+  -- no running lane is recorded with `label = nil` (phase-feed.lua:175),
+  -- `key_for` answers `fallback` for a non-string, and `past_segments` merges
+  -- the whole neutral run into ONE segment. A player is neutral most of the
+  -- time, so most of the tape was that one colour.
+  --
+  -- Driven through PS.layout rather than a hand-built `past`, because the drop
+  -- lives there and a fixture that hands the transform a tidy list would test
+  -- the half that was never broken.
+  local h = {}
+  for i = 1, 8 do h[i] = { seq = i, frame = i, label = nil, reason = "free" } end
+  for i = 9, 12 do h[i] = { seq = i, frame = i, label = "roll slide",
+                            reason = "committed" } end
+  local g = PS.layout({ lanes = { { label = "startup", frames = 6, start = 0 } },
+                        span = 6, skips = {}, skip_span = 0 },
+                      { only = nil, hide = {}, hide_empty = true }, h, {})
+  local p = MG.tape_from_layouts{ layouts = { [0] = g }, entries = ENTRIES,
+                                  key_of = PS.key_for }
+  local fallbacks, ticks, past_cells = 0, 0, 0
+  for _, c in ipairs(p.cells) do
+    if c.kind == "fallback" then
+      fallbacks = fallbacks + 1
+      ticks = ticks + (c.to - c.from)
+    end
+    if c.shape == "full" then past_cells = past_cells + 1 end
+    A.ok(c.col ~= nil, "every cell carries a colour, never nil")
+  end
+  A.eq(fallbacks, 0,
+       ("%d cells covering %d ticks came back as the unclassified grey")
+       :format(fallbacks, ticks))
+  -- NON-VACUITY. Zero past cells passes the line above by saying nothing, and
+  -- is exactly what dropping too much looks like.
+  A.ok(past_cells > 0, "the phases that DID happen are still on the tape")
+end)
+
 H.test("transform: ticks cross the seam unchanged and unnormalised", function()
   local g = fake_layout()
   local p = MG.tape_from_layouts{ layouts = { [0] = g }, entries = ENTRIES,
