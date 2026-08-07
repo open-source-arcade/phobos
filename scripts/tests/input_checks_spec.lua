@@ -150,7 +150,6 @@ H.test("input-checks: the two standalone recognisers sit outside the run", funct
 	end
 	ok(InputChecks.at(0x029DC2).callers > 0,
 	   "control: an in-run recogniser must have callers, or the check above is vacuous")
-	end
 end)
 
 H.test("input-checks: every in-block caller is accounted for as an entry", function()
