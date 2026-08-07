@@ -932,6 +932,43 @@ H.test("pad: it is the ARCADE layout -- LP MP HP over LK MK HK, in two rows of t
     A.eq(c.cells[6].x, c.cells[3].x, "HK is not under HP")
   end)
 
+H.test("pad: COLUMN carries strength, ROW carries punch/kick -- and LP/LK share a colour",
+  function()
+    -- The canonical scheme, and the thing that would silently regress if the
+    -- renderer ever re-derived strength from a button index. Written per cell
+    -- rather than as a loop mirroring the generator.
+    local c = ML.pad_cluster(ML.FIXED_INPUT_COLUMN_PX)
+    local want = { "light", "medium", "heavy", "light", "medium", "heavy" }
+    for i = 1, 6 do
+      A.eq(c.cells[i].strength, want[i], "cell " .. i .. " has the wrong strength")
+    end
+    -- The pair that macro_editor_panel.cpp warns about: same colour here, and
+    -- that is CORRECT because the row tells them apart.
+    A.eq(c.cells[1].strength, c.cells[4].strength, "LP and LK must share a strength")
+    A.eq(c.cells[1].kick, false, "LP is not a kick")
+    A.eq(c.cells[4].kick, true,  "LK is a kick")
+    A.ok(c.cells[1].y ~= c.cells[4].y,
+      "LP and LK share a colour, so they MUST NOT share a row -- that is the "
+      .. "only thing telling them apart")
+    A.eq(#ML.PAD_STRENGTHS, 3, "three strengths, three colours")
+  end)
+
+H.test("pad: START sits right of the cluster and overlaps nothing", function()
+  local c = ML.pad_cluster(ML.FIXED_INPUT_COLUMN_PX)
+  A.eq(c.ok, true)
+  local rightmost = 0
+  for i = 1, 6 do
+    local e = c.cells[i].x + c.cells[i].w
+    if e > rightmost then rightmost = e end
+  end
+  A.ok(c.start_x >= rightmost, "START must start right of every cell")
+  -- Vertically centred on the cluster, so it reads as part of the same panel.
+  A.ok(math.abs((c.start_y + c.start_w / 2) - c.h / 2) < 1e-9,
+    "START is not centred on the cluster")
+  A.ok(c.start_x + c.start_w <= ML.FIXED_INPUT_COLUMN_PX - ML.EDGE_PAD_PX + 1e-9,
+    "START ran past the column's gutter")
+end)
+
 H.test("pad: no two cells overlap, and the whole block stays inside the column", function()
   -- The same property violations() checks for a row, for the block. Swept over
   -- widths because a cluster is correct at the width its author looked at.
@@ -941,7 +978,7 @@ H.test("pad: no two cells overlap, and the whole block stays inside the column",
       local c = ML.pad_cluster(w, nil, mirror)
       A.eq(c.ok, true, string.format("w=%.0f mirror=%s: the block should fit", w,
         tostring(mirror)))
-      local items = { { x = c.dir_x, y = c.dir_y, w = c.dir_w, h = c.dir_w } }
+      local items = { { x = c.start_x, y = c.start_y, w = c.start_w, h = c.start_w } }
       for _, cell in ipairs(c.cells) do items[#items + 1] = cell end
       for i = 1, #items do
         local a = items[i]
@@ -1008,16 +1045,16 @@ H.test("pad: a right-hand column is a true reflection of a left-hand one", funct
   local W = ML.FIXED_INPUT_COLUMN_PX
   local l = ML.pad_cluster(W, nil, false)
   local r = ML.pad_cluster(W, nil, true)
-  A.eq(r.dir_x, W - (l.dir_x + l.dir_w), "the stick was not reflected")
+  A.eq(r.start_x, W - (l.start_x + l.start_w), "START was not reflected")
   for i = 1, 6 do
     A.eq(r.cells[i].x, W - (l.cells[i].x + l.cells[i].w),
       "cell " .. i .. " was not reflected")
     A.eq(r.cells[i].y, l.cells[i].y, "the reflection is horizontal only")
   end
-  -- The stick ends up on the OUTSIDE of a right-hand column, which is the
-  -- point of mirroring: the two panels face each other.
-  A.ok(l.dir_x < l.cells[1].x, "left column: the stick should be inboard-first")
-  A.ok(r.dir_x > r.cells[3].x, "right column: the stick should be at the far edge")
+  -- START ends up on the OUTSIDE of a right-hand column, which is the point of
+  -- mirroring: the two panels face each other.
+  A.ok(l.start_x > l.cells[3].x, "left column: START should sit right of the cluster")
+  A.ok(r.start_x < r.cells[1].x, "right column: START should be at the far edge")
 end)
 
 H.test("pad: a column too narrow shows NO cluster rather than a clipped one", function()

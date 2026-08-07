@@ -95,6 +95,10 @@ MarginLayout.METRICS = {
   -- simply bigger than btn_px because in that mode the cluster IS the display
   -- rather than one field of a row.
   pad_btn_px       = 32.0,
+  -- The START button, right of the cluster. Smaller than a face button because
+  -- it is smaller on a cabinet, and because that is what makes it fit -- see
+  -- pad_block_px, where the arithmetic is the whole reason the stick left.
+  pad_start_px     = 26.0,
   -- Its own gap, not icon_gap_px. Two pixels between 22px icons in a row reads
   -- as a run of buttons, which is what a row wants; two pixels between 32px
   -- cells reads as one block, and the cluster's whole job is to look like six
@@ -256,6 +260,33 @@ end
   Lua writes it.
 ]]
 MarginLayout.PAD_DEFAULT = false
+
+--[[
+  COLOUR CARRIES STRENGTH IN THE PAD, AND ONLY IN THE PAD.
+
+  Yellow / blue / red for light / medium / heavy, applied by COLUMN so LP+LK are
+  yellow, MP+MK blue, HP+HK red. All six buttons are round; nothing is a
+  triangle.
+
+  THIS IS THE SCHEME macro_editor_panel.cpp RECORDS AS HAVING FAILED, and it is
+  right here for a reason that does not transfer. That comment says three
+  strength colours reused across punch and kick "made e.g. LP and LK identical",
+  so it gave each of the six its own colour and made punches circles and kicks
+  triangles.
+
+  In a 2x3 GRID THE ROW IS THE PUNCH/KICK CUE -- top row punches, bottom row
+  kicks -- so position already carries what shape was carrying, and colour is
+  free to mean strength alone. Three colours read faster than six, which is
+  exactly why this is the canonical arcade layout.
+
+  IN THE SCROLLING ROWS THERE IS NO POSITION. A row is a run of icons in
+  whatever order they were pressed, so the same three-colour scheme there really
+  would make LP and LK indistinguishable -- the failure that comment describes.
+  The rows get NAMES instead.
+
+  So the two surfaces use different schemes on purpose. DO NOT UNIFY THEM.
+]]
+MarginLayout.PAD_STRENGTHS = { "light", "medium", "heavy" }
 
 -- Is the pad on, given what the shell published? `input_pad` is a boolean from
 -- a current shell. An OLDER shell has no such field and says so only through
@@ -493,12 +524,33 @@ end
   failure is the one where somebody raises pad_btn_px and the block silently
   stops fitting the column it is drawn in.
 ]]
+--[[
+  THE STICK LEFT THE PAD, AND START TOOK ITS PLACE. `[MEASURED]` and it was not
+  a preference -- there is no arrangement that holds a stick, three 32px columns
+  and a START inside the fixed column:
+
+      inner width (152 - 2x6)                              = 140
+      stick 26 + gap 6 + cluster 104 + gap 6 + START 26     = 168   OVER by 28
+      ... with START shrunk to 18                           = 160   OVER by 20
+      largest cell that fits stick + cluster + START(20)    = 24    (from 32)
+
+  Shrinking the cells to 24 to keep the stick spends 25% of the legibility the
+  pad exists for on a glyph that is already drawn on every history row below it.
+  So the stick is dropped from the PAD only, and START sits on the right:
+
+      cluster (3 x 32, gap 4) 104 + gap 6 + START 26        = 136   FITS, slack 4
+
+  which is the SAME 136px footprint the stick version had, so the committed
+  fixed width and everything specced against it are untouched. The direction is
+  not lost -- the rows underneath carry it, and the newest of them is the
+  current input.
+]]
 function MarginLayout.pad_block_px(metrics)
   local m = metrics or M
-  local cell = num(m.pad_btn_px, M.pad_btn_px)
-  local gap  = num(m.pad_gap_px, M.pad_gap_px)
-  return num(m.dir_px, M.dir_px) + MarginLayout.GROUP_GAP_PX
-       + 3 * cell + 2 * gap
+  local cell  = num(m.pad_btn_px, M.pad_btn_px)
+  local gap   = num(m.pad_gap_px, M.pad_gap_px)
+  local start = num(m.pad_start_px, M.pad_start_px)
+  return 3 * cell + 2 * gap + MarginLayout.GROUP_GAP_PX + start
 end
 
 -- What the pad costs VERTICALLY: two rows of cells, their gap, and one gutter
@@ -528,39 +580,43 @@ function MarginLayout.rows_for_height(region_h, mode, pad_on, metrics)
 end
 
 --[[
-  pad_cluster(region_w, metrics, mirror) -> { ok, w, h, dir_x, dir_y,
-      dir_w, cluster_x, cell_w, cells = { {button, x, y, w, h}, ... } }
+  pad_cluster(region_w, metrics, mirror) -> { ok, w, h, cluster_x, cell_w,
+      start_x, start_y, start_w, cells = { {button, strength, kick, x, y, w, h}, ... } }
 
-  PURE, and a function of the column width and the mode ONLY -- never of what
-  is pressed. `cells` always holds all six, in button order (1..6 = LP MP HP
-  LK MK HK, matching InputHistoryEntry::buttons); WHICH of them is lit is the
-  renderer's business, and keeping the six positions independent of the six
-  states is what stops the cluster reflowing as you play. That is the same
-  property `columns()` has for a row, and for the same reason.
+  The classic arcade panel: six ROUND buttons in two rows of three -- punches
+  over kicks, light to heavy left to right -- and a START button to their right.
 
-  TAKES NO MODE. The pad is a toggle orthogonal to the mode now, so its
-  geometry cannot depend on one -- and passing a mode here was how the two axes
-  were tangled in the first place. Whether to draw it is the CALLER's question
+  PURE, and a function of the column width only -- never of what is pressed.
+  `cells` always holds all six, in button order (1..6 = LP MP HP LK MK HK,
+  matching InputHistoryEntry::buttons); WHICH of them is lit is the renderer's
+  business, and keeping the six positions independent of the six states is what
+  stops the cluster reflowing as you play.
+
+  NOTHING IS A TRIANGLE and nothing here says how to draw a shape. Each cell
+  carries its `strength` (the colour axis) and whether it is a `kick` (the row
+  axis) as facts, so the renderer never re-derives them from an index -- see
+  PAD_STRENGTHS for why colour may carry strength alone here and must not in
+  the scrolling rows.
+
+  TAKES NO MODE. The pad is a toggle orthogonal to the viewer mode, so its
+  geometry cannot depend on one. Whether to draw it is the CALLER's question
   (pad_enabled); this answers only "where would it go".
 
   Returns ok = false when the column is too narrow to hold the block whole. The
   caller draws nothing rather than a clipped cabinet.
 
   `mirror` reflects the block for a right-hand column, item by item, using the
-  same [w - (x + width)] reflection `input_rows` uses -- so the two columns
-  read as a facing pair. Note this reverses the cluster left-to-right, which is
-  correct for the same reason it is correct for a row: P2's panel is the mirror
-  of P1's, and half the point of mirroring is that the two stick glyphs end up
-  on the outside where they can be told apart at a glance.
+  same [w - (x + width)] reflection `input_rows` uses -- so the two columns read
+  as a facing pair.
 ]]
 function MarginLayout.pad_cluster(region_w, metrics, mirror)
   local m  = metrics or M
   local out = { ok = false, w = 0, h = 0, cells = {} }
 
   local pad   = MarginLayout.EDGE_PAD_PX
-  local dir_w = num(m.dir_px, M.dir_px)
   local cell  = num(m.pad_btn_px, M.pad_btn_px)
   local gap   = num(m.pad_gap_px, M.pad_gap_px)
+  local start = num(m.pad_start_px, M.pad_start_px)
 
   out.w = MarginLayout.pad_block_px(m)
   out.h = 2 * cell + gap
@@ -571,28 +627,32 @@ function MarginLayout.pad_cluster(region_w, metrics, mirror)
   if num(region_w, 0) + 1e-9 < out.w + 2 * pad then return out end
   out.ok = true
 
-  out.dir_x = pad
-  out.dir_w = dir_w
-  -- Centred on the cluster's height, so the stick reads as being at the same
-  -- place on the panel as the buttons rather than floating above them.
-  out.dir_y = (out.h - dir_w) / 2
-  out.cluster_x = pad + dir_w + MarginLayout.GROUP_GAP_PX
-
+  out.cluster_x = pad
   for i = 1, 6 do
     local col = (i - 1) % 3
     local row = math.floor((i - 1) / 3)
     out.cells[i] = {
       button = i,
+      -- COLUMN CARRIES STRENGTH, row carries punch/kick. Emitted per cell so
+      -- the renderer never re-derives it, and so a spec can assert LP and LK
+      -- share a strength without reproducing the arithmetic.
+      strength = MarginLayout.PAD_STRENGTHS[col + 1],
+      kick = (row == 1),
       x = out.cluster_x + col * (cell + gap),
       y = row * (cell + gap),
       w = cell, h = cell,
     }
   end
 
+  -- START, right of the cluster and vertically centred on it.
+  out.start_w = start
+  out.start_x = out.cluster_x + 3 * cell + 2 * gap + MarginLayout.GROUP_GAP_PX
+  out.start_y = (out.h - start) / 2
+
   if mirror then
     local rw = num(region_w, 0)
-    out.dir_x = rw - (out.dir_x + out.dir_w)
     out.cluster_x = rw - (out.cluster_x + 3 * cell + 2 * gap)
+    out.start_x   = rw - (out.start_x + start)
     for _, c in ipairs(out.cells) do c.x = rw - (c.x + c.w) end
   end
   return out

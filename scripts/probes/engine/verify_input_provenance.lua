@@ -78,7 +78,7 @@
 
     control: 0 disagreements while nothing wrote input
     non-vacuity: 48 > 0 disagreements under joypad.set
-    macro playback: 0 disagreements                      (see EXPECT)
+    macro playback: 18 > 0 disagreements over 25 frames
     SUMMARY: 3 passed, 0 failed
     INPUT_PROVENANCE_DONE
 
@@ -345,20 +345,33 @@ if macro_delta == nil then
   Dev.check(run, false,
     "macro playback was measurable at all (" .. macro_note .. ")")
 else
-  -- MEASURED, NOT ASSERTED AS A PASS. The engine lane is captured at
-  -- run.cpp:426 and the macro's bytes are not written until SpecInputApply
-  -- inside SpecStep, twelve lines later -- so this is expected to be 0, and a
-  -- check demanding otherwise would be a permanently red line nobody reads.
-  -- It is pinned at its measured value instead, so the day the capture gains a
-  -- lane after SpecStep this probe NOTICES rather than staying quietly green.
+  -- THIS WAS PINNED AT 0, AND THE PIN HAS BEEN PAID OFF. It used to read:
+  -- "the engine lane is captured before SpecInputApply writes the macro's
+  -- bytes, so this is expected to be 0" -- deliberately arranged to go red the
+  -- day a lane was captured after SpecStep. `[MEASURED 2026-08-06]` that lane
+  -- landed (INPUT_LANE_ENGINE, three call sites, one after the CONFIRMED
+  -- SpecStep in each of RunFrame's branches) and this went red at 18/25 exactly
+  -- as designed.
+  --
+  -- NOW ASSERTED NON-ZERO, which is the stronger claim: macro playback MUST
+  -- move the counter, because a macro is an input writer and the whole point of
+  -- the lanes is to see writers. Zero here again would mean the post-SpecStep
+  -- lane stopped being captured -- a silent regression that every other check
+  -- in this file would sail past, since A and B exercise joypad.set only.
+  --
+  -- NOT pinned to 18. The exact number depends on how much of the recorded row
+  -- set differs from neutral, which is a property of the recording rather than
+  -- of the capture; pinning it would make an unrelated change to the recording
+  -- look like a capture defect. `> 0` is the falsifiable claim, and the
+  -- measured value is logged beside it so a reader can see the magnitude.
   log(("# C [MEASURED] macro playback moved the counter by %d over %d frames")
         :format(macro_delta, macro_frames))
-  Dev.check(run, macro_delta == 0,
-    ("macro playback: %d disagreements -- PINNED at 0 because the engine lane "
-     .. "is read BEFORE SpecInputApply writes the macro's bytes. A non-zero "
-     .. "number here means a lane was added after SpecStep, which is the fix "
-     .. "this pin is waiting for: update the header and the TODO thread")
-      :format(macro_delta))
+  Dev.check(run, macro_delta > 0,
+    ("macro playback: %d > 0 disagreements over %d frames -- the engine lane is "
+     .. "read after SpecInputApply, so a macro's staged bytes reach it. Zero "
+     .. "would mean the post-SpecStep capture is gone and phases A and B would "
+     .. "not notice")
+      :format(macro_delta, macro_frames))
 end
 
 -- ---------------------------------------------------------------------
