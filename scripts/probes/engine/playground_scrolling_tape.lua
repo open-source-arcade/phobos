@@ -19,9 +19,43 @@
   its own. The evidence is the PNGs, and they must be several, because a single
   still cannot show jitter.
 
-    lemalta test --alongside --lua scripts/probes/engine/playground_scrolling_tape.lua \
-      --setup 'sleep 14; for i in 1 2 3 4; do DISPLAY=:3 import -window root ~/Documents/screencaps4claude/tape-$i.png; sleep 1; done' \
-      --log scrolling_tape.log --marker TAPE_READY --timeout 300
+    VSAV_TAPE_CYCLES=2 lemalta test --alongside \
+      --lua scripts/probes/engine/playground_scrolling_tape.lua \
+      --setup 'for i in $(seq -w 1 24); do DISPLAY=:3 import -window root ~/Documents/screencaps4claude/tape-$i.png; sleep 0.3; done' \
+      --log scrolling_tape.log --marker TAPE_READY --timeout 200
+
+  A SWEEP, NOT `sleep 14`, AND THE SHOTS ARE JUDGED BY THEIR mtime. This line
+  used to read `--setup 'sleep 14; ...4 shots 1s apart'`, and that number was
+  calibrated for the six-cycle default this header now tells you NOT to run.
+
+  `[MEASURED 2026-08-07]` at `VSAV_TAPE_CYCLES=2` the probe finished at
+  18:40:28 and the four shots landed at 18:40:37-:40 -- NINE TO TWELVE SECONDS
+  AFTER `Dev.finish`. What they photographed was the rig with nothing
+  publishing: `MARGIN_MAX_AGE_TICKS` is 8 (fbneo-rr margin_panels.cpp:30) and
+  `MarginEffectiveConfig` falls back to `DefaultConfig()` once the config
+  publication is older than that, so within 8 ticks of the script ending the
+  shell reverts to its built-in layout -- P1's inputs left, P2's right, NO
+  BANDS. scripts/ui/margin.lua's `detach()` note says exactly this ("put it
+  back is achieved by going quiet"). So the photograph showed a full-size game
+  with no tape anywhere, WHILE THE SAME RUN'S LOG SAID `65 cells drawn`, and
+  that read as the read-back lying about a band nobody had drawn.
+
+  IT WAS NOT LYING. Re-run with the sweep above, all 24 shots inside the run:
+  shots 19-24 show the band, and the geometry matches the log TO THE PIXEL --
+  `track 30.0+1011.0` predicts `centre = 30 + floor(1011/2) = 535`, and the
+  white playhead is at x=535 in every one of the six. `margin.layout().tape`
+  reports what was drawn, and every probe built on it stands.
+
+  SO: BEFORE READING ANYTHING INTO A SHOT, CHECK IT AGAINST THE LOG.
+
+      stat -c '%y %n' scripts/probes/engine/scrolling_tape.log \
+                      ~/Documents/screencaps4claude/tape-*.png
+
+  A shot whose mtime is AFTER the log's last line is a photograph of the
+  default layout and says nothing about this probe. The first shots of a sweep
+  are black (the window has not mapped yet); the ones that matter are the LAST
+  few before the log completes. `VSAV_HOLD` below buys that window outright
+  when the race is not worth running twice.
 
   `import -window root` RATHER THAN A LEMALTA SCREENSHOT, AND DO NOT "FIX" IT
   BACK TO `--which canvas`. Two true facts pull in opposite directions here:
@@ -77,6 +111,26 @@
   cell during real play attributable to the frameskip rather than to a defect
   here. `# ring:` should show a few hundred frames held; 0 means the ring is not
   being captured into, and every cell would then read `gone`.
+
+  WHAT THE RIBBON LOOKS LIKE, now that it has been photographed
+  (`[MEASURED 2026-08-07]`, `VSAV_TAPE_CYCLES=2`, 1041px shell). It is easy to
+  miss: 3px of ink in the tape's top pad, ABOVE P1's block and above P1's
+  label, inside neither block.
+
+    * an unbroken 3px rail in 0x59A7DA -- TAPE_SCRUB_LANDABLE (96,180,235,235)
+      over the band -- from the oldest painted tick to the playhead;
+    * it GROWS LEFTWARD as history accumulates and then stops: measured
+      x = 350 -> 215 -> 65 -> 40 -> 40 -> 40 across six consecutive shots, and
+      40 is offset -99 at `centre + off*5`, i.e. the horizon rather than a clip;
+    * NOTHING right of the playhead. The row covers the past only, so the claim
+      half of the tape carries no ribbon and that is correct.
+
+  `[OBSERVED, one tick, not chased]` there is exactly ONE `gone` pixel, at
+  x = centre (0x8A5158 = TAPE_SCRUB_GONE over the band), in all six shots --
+  the newest tick of the published row reads `gone` while the probe's own
+  `# scrub:` line counts 0 gone. Either the current tick genuinely has no ring
+  entry yet, or `Margin.scrub_row`'s dense packing is off by one at the `hi`
+  end. One tick, consistent across shots, and it does not break the rail.
 
   READ THE `# tape payload:` LINE, because it is what makes a wrong photograph
   recognisable: its `past` and `events` must BOTH be non-zero by the end. A tape
@@ -187,8 +241,18 @@
 
     VSAV_TAPE_CYCLES=2 lemalta test --alongside \
       --lua scripts/probes/engine/playground_scrolling_tape.lua \
-      --setup 'sleep 14; for i in 1 2 3 4; do DISPLAY=:3 import -window root ~/Documents/screencaps4claude/tape-$i.png; sleep 1; done' \
-      --log scrolling_tape.log --marker TAPE_READY --timeout 300
+      --setup 'for i in $(seq -w 1 24); do DISPLAY=:3 import -window root ~/Documents/screencaps4claude/tape-$i.png; sleep 0.3; done' \
+      --log scrolling_tape.log --marker TAPE_READY --timeout 200
+
+  `VSAV_HOLD` (frames, default 0) IS THE OTHER SIDE OF THAT TRADE. The sweep
+  wins the race by outlasting nothing in particular -- it works because the
+  window takes several seconds to map and the shots that land are the last few.
+  VSAV_HOLD keeps the tape LIVE and MOVING for that many extra frames after the
+  cycles and before the measurement, so a capture cannot miss it. It buys
+  determinism with run length, and run length is the spin's only currency: 252
+  frames survives about half the time, +300 is about a quarter. Use it when a
+  picture is the deliverable and you would rather pay in retries than in
+  ambiguity, and leave it at 0 otherwise.
 
   A TIMEOUT HERE IS STILL NOT A RESULT. Re-run before reading anything into it.
 ]]
@@ -326,6 +390,29 @@ for c = 1, CYCLES do
   -- did not come back; a count that completes and then nothing says the
   -- measurement below is where to look.
   log(("# cycle %d/%d done"):format(c, CYCLES))
+end
+
+-- THE PHOTOGRAPH WINDOW. Extra live frames, run BEFORE the measurement so the
+-- numbers below describe the state a capture taken during the hold actually
+-- saw -- a hold placed after `Dev.finish` would be photographing a rig with
+-- nothing publishing, which is the exact failure this exists to prevent (see
+-- the mtime note in the header).
+--
+-- It runs `cycle()`, not an idle loop: CLAUDE.md's rule is that a hold must
+-- lengthen the run AND act more often, so a shot lands on a live moment rather
+-- than in the gap between two. A tape held still is also a tape that cannot be
+-- shown to scroll, which is this playground's whole subject.
+--
+-- Default 0, so the documented short run is unchanged and nobody pays the spin
+-- hazard for a capture they are not taking.
+local HOLD = tonumber(os.getenv("VSAV_HOLD") or "") or 0
+if HOLD > 0 then
+  local target = FRAME + HOLD
+  log(("# hold: %d extra frame(s) so a capture can land on a live tape"):format(HOLD))
+  while FRAME < target do
+    cycle()
+    log(("# hold %d/%d frames"):format(FRAME, target))
+  end
 end
 
 local pub = vsav and vsav.publishedlanes and vsav.publishedlanes(0, 8) or nil
