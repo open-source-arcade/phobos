@@ -81,6 +81,15 @@
    "view": "code"
   }
  },
+ "0x005050": {
+  "comment": "The OTHER top-level loop. Like MainGameLoop (0x008E10) it does `addq.b #1,0x81(a5)` and dispatches through a PC-relative jump table at 0x005084. Ghidra leaves the label blank with the comment 'Frame counter, running number for Logic', which reads as if this were THE tick counter. WHICH LOOP OWNS A LIVE MATCH IS CONTESTED IN THIS REPO'S OWN NOTES: scripts/probes/engine/investigate_tick_exec_site.lua asserts `hits[0x005050] == 0` during a match and concludes MainGameLoop owns the tick, while docs/game-loop.md section 13 still carries it as [OPEN] with a later [MEASURED] note about TWO TCBs each waking once per tick. Do not read either as settled. [ROM] for the instructions, [OPEN] for ownership.",
+  "label": "SecondTopLevelLoop",
+  "source": "phobos docs/game-loop.md + scripts/probes/engine/investigate_tick_exec_site.lua",
+  "verify": {
+   "bytes": "522d00811b7c",
+   "view": "code"
+  }
+ },
  "0x008E10": {
   "comment": "addq.b #1, 0x81(a5) -- increments LOGICAL_FRAME_COUNTER. Hooking here and comparing hit count against the counter's own delta is the airtight test for exec-hook rate; no claim about hook addresses survives it. The counter is a BYTE and wraps, so any recording longer than ~4s must handle that.",
   "label": "Tick_Counter_Increment",
@@ -333,6 +342,15 @@
    "view": "code"
   }
  },
+ "0x014E64": {
+  "comment": "`lsr.b #1,d0 / roxr.w #1,d1` inside BufferInput -- this is where the START bit from 0xFF8060 is rolled through X into BIT 15 of the player's raw input word at +0x394. So bit 15 of the raw word IS start. scripts/state/memory-map.lua said bit 15 was unused; it is unused by the MASKS the recognisers apply (0x770F), which is a different statement. [ROM]",
+  "label": "BufferInput_RollStartIntoBit15",
+  "source": "phobos docs/input-system-decoded.md section 5, 'Pattern word format'",
+  "verify": {
+   "bytes": "e208e251826d",
+   "view": "code"
+  }
+ },
  "0x018230": {
   "comment": "move.b #1, 0x39(a6) on the ATTACKER (a6 is the attacker in this routine; 0x0182D8's annotation records that a1 is the defender). +0x39 is Ghidra's 'Attack Hit Flag' and it is the CHAIN PERMISSION -- the chain path refuses without it at 0x028E66, and 0x028EFA clears it the instant a chain consumes it, so it is one chain per connection. Renda is tested before this gate and never reads it, which is exactly why renda works on whiff.",
   "label": "Attack_Registered_GrantChain",
@@ -366,6 +384,24 @@
   "source": "phobos docs/test-menu-decoded.md; disassembly of .ghidra-cache/program-image-true.bin at this address",
   "verify": {
    "bytes": "102d00a1",
+   "view": "code"
+  }
+ },
+ "0x021264": {
+  "comment": "A SECOND copy of the character-select neighbour table (Ghidra names the first at 0x0211E4 `character_select_neighbors`). tools/css_grid_from_rom.py reads both as NEIGHBORS_ADDR / NEIGHBORS_COPY_ADDR; which one the cursor actually walks is [OPEN], and a generator that picks one silently is the failure this name exists to make visible. [ROM]",
+  "label": "CharSelect_Neighbors_Copy",
+  "source": "phobos tools/css_grid_from_rom.py (NEIGHBORS_COPY_ADDR)",
+  "verify": {
+   "bytes": "0c0608070d060c03",
+   "view": "data"
+  }
+ },
+ "0x0220A0": {
+  "comment": "`btst #0,d0 / bne` on a Get_Next_RNG result, then `lea 0x400(a5),a6 / bsr Input_LatchHistory` -- the game flips a coin each tick and updates P1-then-P2 or P2-then-P1. Anything that assumes a fixed player order within a tick is wrong half the time; this is the site that makes per-tick P1/P2 ordering non-deterministic. [ROM]",
+  "label": "PlayerUpdate_OrderCoinFlip",
+  "source": "phobos docs/game-loop.md line 1054",
+  "verify": {
+   "bytes": "08000000",
    "view": "code"
   }
  },
@@ -470,6 +506,23 @@
    "view": "code"
   }
  },
+ "0x022A24": {
+  "comment": "Five self-relative u16 offsets, read `move.w 0x22a24(pc,d0.w),d1` with d0 = LANDED_STATE (+0x007). Targets 0x022A38 (Jump_Prejump_AwaitAnimEnd), 0x022A6C, 0x022B68, 0x022C02, 0x022CCA. tools/qbee_float_from_rom.py uses this table as its VIEW CONTROL -- if it does not decode to those five, the image view is wrong and every other read in that tool is suspect. [ROM]",
+  "label": "LandedState_JumpTable",
+  "source": "phobos docs/qbee-float-decoded.md + tools/qbee_float_from_rom.py (JUMP_TABLE)",
+  "table": {
+   "count": 5,
+   "element": "u16 self-relative offset",
+   "index_by": "LANDED_STATE (+0x007)",
+   "note": "airborne-options dispatch: prejump / ordinary jump / ... / float",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "00140048014401de02a6",
+   "view": "code"
+  }
+ },
  "0x022A38": {
   "comment": "PREJUMP, for all fourteen characters that are not Anakaris. Runs while LANDED_STATE (+0x007) is 0 and does NOTHING until ANIM_NEW_FLAG (+0x21) goes negative -- so prejump length is the length of the prejump ANIMATION, not a countdown. Only then does it advance LANDED_STATE to 2, set AIR_STATE (+0x038) = 1 and load anim 0x10/0x11/0x12 chosen from ROLL_DIRECTION (+0x00A), which is why the three jump directions have three different prejump animations. AIR_STATE going non-zero HERE is the boundary scripts/state/prejump.lua is denominated against. Anakaris never reaches this: 0x022A0E vectors CHAR_ID 6 to 0x02678C first, and his equivalent (0x0267C4) sets AIR_STATE = 1 unconditionally with no animation gate, so his 3-tick row measures a different event from the other fourteen. Ghidra's auto-generated name was case_0.",
   "label": "Jump_Prejump_AwaitAnimEnd",
@@ -536,12 +589,38 @@
    "view": "code"
   }
  },
+ "0x0237D6": {
+  "comment": "Self-relative u16 offsets read `move.b 0x6(a6),d0 / move.w 0x237d6(pc,d0.w),d1 / jsr 0x237d6(pc,d1.w)` at 0x0237CA/0x0237CE, inside Status1_2 (0x0237C6) and indexed by STATUS 2 (+0x006) -- NOT doubled, so the byte is already even. CORRECTS scripts/state/memory-map.lua, which recorded this sub-table at 0x022614 with 14 entries; the two instructions say 0x0237D6, and anyone who followed the old pointer found a different table. Entry count [OPEN] -- the fifth word (0x0007) is odd and cannot be an offset, so the table is short. [ROM]",
+  "label": "Status2_JumpTable",
+  "source": "phobos docs/wakeup-decoded.md, docs/move-record-notes.md, fbneo-rr/TODO.md (the wakeup / substate threads); targets re-read from the ROM 2026-08-07",
+  "verify": {
+   "bytes": "0006101c27e4102e",
+   "view": "code"
+  }
+ },
  "0x02383C": {
   "comment": "cmpi.b #$FF, 0x54(a6) / beq 0x02393A -- THE hit-vs-block branch, taken on the block sentinel written at 0x0183FC. Everything that is not this and not the curse pre-emption at 0x023846 falls into the 80-entry jump table at 0x02385C, indexed by GET_HIT_TYPE -- which is what makes MOVE_SUBSTATE (+0x140) a FUNCTION of +0x054 rather than of anything the defender did. Ghidra glosses this site 'Get-Hit Type = FF CHEAP FINISH', the same fact seen from the round-end side. Branch target 0x02393A writes MOVE_SUBSTATE 18 (AIR BLOCK) unconditionally and falls through to 0x02395A, which overwrites it with 2 (GROUND BLOCK) when AIR_STATE is 0 -- so 2 and 18 are the two block states.",
   "label": "ReactionDispatch_TestBlocked",
   "source": "phobos 2026-08-06, tools/m68k_english.py 0x023818 and 0x02393A",
   "verify": {
    "bytes": "0c2e00ff0054",
+   "view": "code"
+  }
+ },
+ "0x02385C": {
+  "comment": "The table that decides WHICH REACTION a player is locked into. Read `move.b 0x54(a6),d0 / add.w d0,d0 / move.w 0x2385c(pc,d0.w),d1 / jmp 0x2385c(pc,d1.w)` at 0x02384E..0x023858, indexed by GET_HIT_TYPE (+0x054). 68 of MOVE_SUBSTATE's 70 writer sites are arms of THIS table, so the reaction is a FUNCTION of the attacker's move record, decided once at contact -- the block sentinel (GET_HIT_TYPE == 0xFF) and the curse timer pre-empt it before this point. [ROM]",
+  "label": "GetHitType_To_MoveSubstate_JumpTable",
+  "source": "phobos docs/wakeup-decoded.md, docs/move-record-notes.md, fbneo-rr/TODO.md (the wakeup / substate threads); targets re-read from the ROM 2026-08-07",
+  "table": {
+   "count": 28,
+   "element": "u16 self-relative offset",
+   "index_by": "GET_HIT_TYPE (+0x054) * 2",
+   "note": "count is what decodes to in-range SetSubstate_* handlers; the upper bound of the index is [OPEN]",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "00a000a000a0014c01a401a4",
    "view": "code"
   }
  },
@@ -1223,6 +1302,38 @@
    "view": "code"
   }
  },
+ "0x024A2E": {
+  "comment": "Self-relative u16 offsets, read `move.b 0x7(a6),d0 / move.w <table>(pc,d0.w),d1 / jmp <table>(pc,d1.w)` -- the LANDED_STATE ladder for this MOVE_SUBSTATE handler. 4 entries (LANDED_STATE 0,2,4,6) -> 0x024A36 / 0x024A3A / 0x024ADA / 0x024AFC. These three tables are the whole wake-up timeline: docs/wakeup-decoded.md's A/B/C rows. [ROM]",
+  "label": "BlockRecovery_LandedState_JumpTable",
+  "source": "phobos docs/wakeup-decoded.md, docs/move-record-notes.md, fbneo-rr/TODO.md (the wakeup / substate threads); targets re-read from the ROM 2026-08-07",
+  "table": {
+   "count": 4,
+   "element": "u16 self-relative offset",
+   "index_by": "LANDED_STATE (+0x007)",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "0008000c00ac00ce",
+   "view": "code"
+  }
+ },
+ "0x024B30": {
+  "comment": "Self-relative u16 offsets, read `move.b 0x7(a6),d0 / move.w <table>(pc,d0.w),d1 / jmp <table>(pc,d1.w)` -- the LANDED_STATE ladder for this MOVE_SUBSTATE handler. 8 entries (LANDED_STATE 0..14) -> 0x024B40 / 0x024B60 / 0x024C06 / 0x024C2A / 0x024CA4 / 0x024CCA / 0x024CE0 / 0x024CF6. These three tables are the whole wake-up timeline: docs/wakeup-decoded.md's A/B/C rows. [ROM]",
+  "label": "Knockdown_LandedState_JumpTable",
+  "source": "phobos docs/wakeup-decoded.md, docs/move-record-notes.md, fbneo-rr/TODO.md (the wakeup / substate threads); targets re-read from the ROM 2026-08-07",
+  "table": {
+   "count": 8,
+   "element": "u16 self-relative offset",
+   "index_by": "LANDED_STATE (+0x007)",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "0010003000d600fa0174019a01b001c6",
+   "view": "code"
+  }
+ },
  "0x024D1C": {
   "comment": "MOVE_SUBSTATE (+0x140) == 6 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 218 bytes. Writes: +0x007 LANDED_STATE; +0x105 IS_ATTACKING; +0x121 IS_CROUCHING; +0x038 AIR_STATE; +0x190 DARK_FORCE_ON_CRAB; +0x026 CHARSELECT_TIMER; +0x040 X_VELOCITY; +0x048 X_ACCELERATION; +0x044 Y_VELOCITY; +0x04C Y_ACCELERATION; +0x145; +0x180. Calls: 0x028386, 0x0273E2, 0x06E940, 0x027D1A, 0x00394A, 0x02986A, 0x027D52. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
   "label": "MoveSubstate_06_Handler",
@@ -1512,6 +1623,22 @@
    "view": "code"
   }
  },
+ "0x025D58": {
+  "comment": "Self-relative u16 offsets, read `move.b 0x7(a6),d0 / move.w <table>(pc,d0.w),d1 / jmp <table>(pc,d1.w)` -- the LANDED_STATE ladder for this MOVE_SUBSTATE handler. 4 entries (LANDED_STATE 0,2,4,6) -> 0x025D60 / 0x025D8A / 0x025DA4 / 0x025DF4. These three tables are the whole wake-up timeline: docs/wakeup-decoded.md's A/B/C rows. [ROM]",
+  "label": "MoveSubstate48_LandedState_JumpTable",
+  "source": "phobos docs/wakeup-decoded.md, docs/move-record-notes.md, fbneo-rr/TODO.md (the wakeup / substate threads); targets re-read from the ROM 2026-08-07",
+  "table": {
+   "count": 4,
+   "element": "u16 self-relative offset",
+   "index_by": "LANDED_STATE (+0x007)",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "00080032004c009c",
+   "view": "code"
+  }
+ },
  "0x025E1A": {
   "comment": "MOVE_SUBSTATE (+0x140) == 50 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 130 bytes. Writes: +0x007 LANDED_STATE; +0x145; +0x038 AIR_STATE; +0x016; +0x026 CHARSELECT_TIMER; +0x180; +0x117; +0x054 GET_HIT_TYPE. Calls: 0x027EC0, 0x027D52, 0x02986A. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
   "label": "MoveSubstate_50_Handler",
@@ -1629,6 +1756,15 @@
    "view": "code"
   }
  },
+ "0x02758C": {
+  "comment": "`move.b d0,0x103(a6) / andi.w #0xC,d1 / move.b d1,0x104(a6)` -- the writer of NORMAL_VARIANT_SELECT (+0x103), sourced from `0x123(a6) & 3`, i.e. HELD DIRECTIONS, not distance. It is what selects Zabel's two-slot standing-normal variant: a proximity-SHAPED mechanism driven by something that is not proximity. What the byte means beyond that is [OPEN]. [ROM]",
+  "label": "Write_NormalVariantSelect",
+  "source": "phobos scripts/state/memory-map.lua (the address it names, with the routine cited); bytes re-read from the ROM 2026-08-07",
+  "verify": {
+   "bytes": "1d400103",
+   "view": "code"
+  }
+ },
  "0x027A34": {
   "comment": "TAKEOFF, NOT THE JUMP INPUT -- and Ghidra's comment ('Check if player is human controlled') describes only the first instruction, tst.b 0x3B4 (INPUT_LOCK_2), which merely picks how the direction is chosen. What the routine DOES: select a 16-byte kinematics record from the per-character table at 0x0BDB7A as base + CHAR_ID*48 + dir*16, where dir is 0 neutral / 0x10 forward / 0x20 back, taken from 0x123(a6) (the direction byte of INPUT_HELD) with andi.w #3 and btst #1 -- so bit 1 is FORWARD on both sides, the field being facing-normalised by 0x0221C8. It then reads {X vel, X accel, Y vel, Y accel} and stores them to +0x40/+0x48/+0x44/+0x4C -- note the table's word order is NOT the memory order -- negating BOTH X fields when FACING (+0x0B) is set, and neither Y field. Exactly 5 call sites, all bsr.w, no jsr/jmp/pointer refs: 0x022DD0, 0x026A6C, 0x026C8A, 0x027344, 0x0273A8. *** PREJUMP IS NOT IN THIS ROUTINE OR IN ITS TABLE. *** By the time this runs the character is leaving the ground; the ticks BEFORE it are the prejump, and where their length is encoded is still unidentified. Do not read the 0x0BDB7A row as a jump's startup -- that conflation has cost this project two sessions. Measured per character instead (phobos scripts/state/prejump.lua): 4 ticks for fourteen characters, 3 for Anakaris, who is the only exception and is FASTER despite having the slowest jump physics in the game. The obvious ROM derivation is REFUTED, not merely unfound: the jump phase machine advances on the animation frame mark (+0x23, see 0x026A3A) rather than a countdown, so prejump ought to be an animation-block sum -- but across all 48 shared anim-table indices, under whole-block, ticks-to-first-marked-frame and first-frame rules, no index reproduces the measured table, and ELEVEN of the fifteen characters have ZERO main-table blocks totalling their own prejump value at all. The block pointer the prejump phase loads is not one the main <XX>_anim_table index reaches.",
   "label": "Jump_StartUp",
@@ -1636,6 +1772,24 @@
   "source": "phobos docs/character-move-data.md (prejump section, with the re-runnable scan and its control); tools/m68k_english.py 0x027A34; call sites from a byte scan of .ghidra-cache/000000-060000.json 2026-08-06",
   "verify": {
    "bytes": "4a2e03b46714",
+   "view": "code"
+  }
+ },
+ "0x027A50": {
+  "comment": "`move.b 0x123(a6),d2 / andi.w #3,d2` then d1 := 0x00 / 0x10 / 0x20 -- picks WHICH of the character's three Jump_Kinematics_Table entries (neutral / forward / back) the takeoff will load, from the held direction bits. [ROM]",
+  "label": "Jump_StartUp_SelectDirection",
+  "source": "phobos scripts/state/memory-map.lua (X_VELOCITY..Y_ACCELERATION) + docs/character-move-data.md; [VERIFIED] live by scripts/probes/engine/investigate_jump_table_verify.lua, 8 of 8 fields matched on Demitri",
+  "verify": {
+   "bytes": "142e0123",
+   "view": "code"
+  }
+ },
+ "0x027A64": {
+  "comment": "The table read: CHAR_ID (+0x382) * 48 + the direction index from 0x027A50, into Jump_Kinematics_Table (0x0BDB7A), then four longwords out to +0x40/+0x48/+0x44/+0x4C with the two X fields negated on a left-facing player. Everything about a jump's arc is decided in these 14 instructions. [ROM]",
+  "label": "Jump_StartUp_LoadKinematics",
+  "source": "phobos scripts/state/memory-map.lua (X_VELOCITY..Y_ACCELERATION) + docs/character-move-data.md; [VERIFIED] live by scripts/probes/engine/investigate_jump_table_verify.lua, 8 of 8 fields matched on Demitri",
+  "verify": {
+   "bytes": "102e0382",
    "view": "code"
   }
  },
@@ -1699,6 +1853,15 @@
    "view": "code"
   }
  },
+ "0x027B14": {
+  "comment": "The CLEAR half of the pursuit-restriction pair whose SET half is Pursuit (0x027ACC): `btst #3,0x123(a6)` then the pressed/released button test. Reaching Pursuit means the active side spent its pursuit; reaching here restores it. scripts/state/dummyState.lua set_pursuit_hooks() arms both. [ROM]",
+  "label": "Pursuit_Restriction_Clear",
+  "source": "phobos scripts/state/memory-map.lua (the address it names, with the routine cited); bytes re-read from the ROM 2026-08-07",
+  "verify": {
+   "bytes": "082e00030123",
+   "view": "code"
+  }
+ },
  "0x027B5C": {
   "comment": "movea.l #0x0BD4FA,a0 -- loads Pursuit_Handlers. The table's ONLY reference in the ROM.",
   "label": "Pursuit_Dispatch_LoadTable",
@@ -1726,6 +1889,15 @@
   "source": "phobos commit c9e5fab; verified by disassembly 2026-08-02",
   "verify": {
    "bytes": "4ed070004e75",
+   "view": "code"
+  }
+ },
+ "0x027D3A": {
+  "comment": "`tst.b 0xA(a6)` (ROLL_DIRECTION) picks the down-time table -- clear leaves a0 at RollDownTime_Table_NoRoll (0x028BE0), set loads RollDownTime_Table_RollA (0x028C40) -- then `move.b (a0,d0.w),0x26(a6)` writes DOWN_TIMER from GET_HIT_TYPE (+0x054). This is the instruction that decides how long you are down. [ROM]",
+  "label": "GroundRollCheck_SelectDownTimeTable",
+  "source": "phobos scripts/state/memory-map.lua DOWN_TIMER + docs/wakeup-decoded.md + tools/wakeup_tables_from_rom.py",
+  "verify": {
+   "bytes": "4a2e000a6704",
    "view": "code"
   }
  },
@@ -1767,6 +1939,15 @@
    "view": "code"
   }
  },
+ "0x027E92": {
+  "comment": "`lsl.w #5,d1 / add.w d2,d2 / sub.w d2,d1` -- CHAR_ID*32 minus CHAR_ID*2 = CHAR_ID*30, the STRIDE into special_cancel_timers (0x0BE89A) and EX_cancel_timers. 30, not 32: a consumer that assumes a power-of-two stride reads the wrong character's timers from character 1 onwards. Read out because tools/chain_tables_from_rom.py needed the stride and nothing wrote it down. [ROM]",
+  "label": "CancelTimer_CharStride",
+  "source": "phobos docs/chain-and-renda-decoded.md + tools/chain_tables_from_rom.py + scripts/state/memory-map.lua",
+  "verify": {
+   "bytes": "eb49d4429242",
+   "view": "code"
+  }
+ },
  "0x027EEC": {
   "comment": "`move.l (a0), 0x20(a6)` -- ONE instruction copies the current animation frame record's first long into player +0x20..+0x23. So +0x20 ANIM_TIMER (this frame's duration), +0x21 ANIM_NEW_FLAG (its flags: 0x40 loop, 0x80 stop), +0x22 and +0x23 are all the SAME four bytes of frame data, refreshed whenever the cursor advances. That is why +0x23 changes exactly on frame boundaries -- confirmed by a live write-hook: a single writer, 31 firings, every one on a frame change.",
   "label": "Animate_Frame_LoadRecord",
@@ -1774,6 +1955,32 @@
   "source": "phobos scripts/probes/wakeup/investigate_flag_23.lua",
   "verify": {
    "bytes": "2d5000203028",
+   "view": "code"
+  }
+ },
+ "0x027FE4": {
+  "comment": "`move.l a0,0x68(a4) / move.l (a0),0x94(a4)` -- writes the per-character UNIQUE get-hit animation pointer and its first record into the object. docs/game-loop.md names it UniqueGetHitAnimations; it is three instructions long and Ghidra has no entry for it. [ROM]",
+  "label": "UniqueGetHitAnimations_Store",
+  "source": "phobos docs/game-loop.md line 919",
+  "verify": {
+   "bytes": "2948006829500094",
+   "view": "code"
+  }
+ },
+ "0x0282D4": {
+  "comment": "16 u16 graphics-bank values indexed by CHAR_ID (+0x382)*2, read `move.w 0x282d4(pc,d0.w),0x18(a6)` by SetPlayerGraphicsBank (0x0282B8). tools/anim_names_from_rom.py calls it BANK_TABLE; the tile PAGE is (bank & 0x6000) << 3, which is why the page is NOT the fixed 0x30000 an earlier phase concluded. CODE view. [ROM]",
+  "label": "PlayerGraphicsBank_Table",
+  "source": "phobos docs/per-character-tables.md + docs/animation-pipeline-decoded.md + tools/anim_names_from_rom.py (BANK_TABLE)",
+  "table": {
+   "count": 16,
+   "element": "u16 graphics bank",
+   "index_by": "CHAR_ID (+0x382) * 2",
+   "note": "tile page = (bank & 0x6000) << 3",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "6000600000002000",
    "view": "code"
   }
  },
@@ -1866,6 +2073,24 @@
    "view": "code"
   }
  },
+ "0x028E76": {
+  "comment": "`move.w 0x12E(a6),d0` -- the chain path reads BUTTON_LATCH, NOT this tick's INPUT_PRESSED. That is why a button pressed early still chains: presses were folded into the latch while CHAIN_TIMER ran (0x028E80). Two instructions later CHAIN_TIMER (+0x169) is tested and, if still running, this tick's INPUT_PRESSED is OR'd in as well. [ROM]",
+  "label": "ChainCancel_ReadButtonLatch",
+  "source": "phobos docs/chain-and-renda-decoded.md + tools/chain_tables_from_rom.py + scripts/state/memory-map.lua",
+  "verify": {
+   "bytes": "302e012e",
+   "view": "code"
+  }
+ },
+ "0x028E80": {
+  "comment": "`or.w 0x126(a6),d0` -- folds THIS TICK's INPUT_PRESSED into the value read from BUTTON_LATCH, but only while CHAIN_TIMER (+0x169) is still running. Ghidra's comment here reads 'Mash to escape button indication', which is about a different mechanic entirely; this instruction is the chain window's button-latch OR. [ROM]",
+  "label": "ChainCancel_FoldPressedIntoLatch",
+  "source": "phobos docs/chain-and-renda-decoded.md + tools/chain_tables_from_rom.py + scripts/state/memory-map.lua",
+  "verify": {
+   "bytes": "806e0126",
+   "view": "code"
+  }
+ },
  "0x028E9E": {
   "comment": "Five 10-byte steps decoding the surviving button bit into INCOMING_MOVE_STRENGTH (+0x102, d2) and NORMAL_GROUP_IS_KICK (+0x101, d3): bit 12 LK -> 0/2, bit 9 MP -> 2/0, bit 13 MK -> 2/2, bit 10 HP -> 4/0, bit 14 HK -> 4/2. Bit 8 (LP) is ABSENT and no successor mask contains it: LP can start a chain and can never end one. Re-derived mechanically by tools/chain_tables_from_rom.py.",
   "label": "ChainCancel_PriorityLadder",
@@ -1884,12 +2109,37 @@
    "view": "code"
   }
  },
+ "0x028ED8": {
+  "comment": "`move.b d3,0x101(a6)` -- writes NORMAL_GROUP_IS_KICK, the punch/kick group of the successor normal, immediately after 0x028ED4 writes INCOMING_MOVE_STRENGTH (+0x102). The pair is what the chain hands to the animation loader. [ROM]",
+  "label": "ChainCancel_SetNormalGroupIsKick",
+  "source": "phobos docs/chain-and-renda-decoded.md + tools/chain_tables_from_rom.py + scripts/state/memory-map.lua",
+  "verify": {
+   "bytes": "1d430101",
+   "view": "code"
+  }
+ },
  "0x028F36": {
   "comment": "THE MAGIC SERIES, and it is six 16-bit numbers. Switches on INCOMING_MOVE_STRENGTH (0/2/4) through the 3-entry table at 0x028F44, then folds in one extra button when NORMAL_GROUP_IS_KICK is zero (a punch): LP->0x7600, LK->0x6600, MP->0x6400, MK->0x4400, HP->0x4000, HK->0x0000. Read as an order that is exactly LP < LK < MP < MK < HP < HK with skipping allowed. Extracted with --check by tools/chain_tables_from_rom.py.",
   "label": "ChainCancel_SuccessorMask",
   "source": "phobos docs/chain-and-renda-decoded.md; tools/chain_tables_from_rom.py; ROM read 2026-08-06",
   "verify": {
    "bytes": "7400142e0102343b20064efb2002",
+   "view": "code"
+  }
+ },
+ "0x028F44": {
+  "comment": "Three self-relative u16 offsets (0x0006 / 0x0016 / 0x0026 -> 0x028F4A / 0x028F5A / 0x028F6A) behind ChainCancel_SuccessorMask (0x028F36). Each arm loads a button mask for the next-strength successor (0x6600, 0x4400, 0x0000) and ORs in the kick bit when NORMAL_GROUP_IS_KICK (+0x101) is clear. Three arms, six masks -- this is the whole chain ladder's successor set. [ROM]",
+  "label": "ChainCancel_SuccessorMask_JumpTable",
+  "source": "phobos docs/chain-and-renda-decoded.md + tools/chain_tables_from_rom.py + scripts/state/memory-map.lua",
+  "table": {
+   "count": 3,
+   "element": "u16 self-relative offset",
+   "index_by": "current normal's strength",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "000600160026",
    "view": "code"
   }
  },
@@ -1922,6 +2172,15 @@
    "view": "code"
   }
  },
+ "0x02909E": {
+  "comment": "Interleaved 2-byte entries {INCOMING_MOVE_STRENGTH, ES pair-code} read as two PC-relative byte fetches, 0x02909E for +0x102 and 0x02909F for +0x107, indexed by the OR of INPUT_PRESSED and INPUT_RELEASED masked to one button family. LP 0x00, MP 0x02, HP 0x04, any two/three buttons 0x06 (an ES). A second table at 0x0290AE is the downgrade applied when METER_STOCKS is 0. One routine, CHAR_SPCL_StrengthAllocation, serves all 17 attempt blocks from 128 call sites -- strength is a PARAMETER resolved here, never a key. [ROM]",
+  "label": "StrengthAllocation_Table",
+  "source": "phobos scripts/state/memory-map.lua INCOMING_MOVE_STRENGTH + docs/per-character-tables.md; live check scripts/probes/engine/verify_strength_allocation.lua",
+  "verify": {
+   "bytes": "00ff00ff02ff0600",
+   "view": "code"
+  }
+ },
  "0x0290D4": {
   "comment": "tst.b CHAIN_FLAG (+0x119) inside canPlayerDoSpecialMove (0x0290C4); nonzero branches to return_false (0x029170). THIS IS THE LOCKOUT ITSELF -- the ROM behind 'performing a chain locks you out of special move cancels'. The sibling test in Reversal-Super_Check is 0x02925C. Neither routine reads RENDA_FLAG (+0x11A), which is why a renda re-cancel KEEPS your special cancel where a chain loses it. Verified by an exhaustive a6-displacement scan of 0x000000-0x080000: +0x11A has 15 references and none is here. Ghidra had the bare comment 'Chain Flag' and no label.",
   "label": "CanDoSpecial_ChainLockout",
@@ -1938,6 +2197,15 @@
   "source": "phobos commit f3504bb; verified by disassembly 2026-08-02",
   "verify": {
    "bytes": "1d7c00010194",
+   "view": "code"
+  }
+ },
+ "0x0298A6": {
+  "comment": "`tst.b 0x20D(a6) / bne` then `addq.b #1,0x20D(a6)` -- CPU_ROLL_LATCH, a once-per-knockdown gate on the CPU/RNG roll path. It is set on the first pass so the AI cannot re-roll the same knockdown, which is why a probe that watches for repeated roll decisions sees exactly one. [ROM]",
+  "label": "CpuRoll_OncePerKnockdown_Gate",
+  "source": "phobos scripts/state/memory-map.lua (the address it names, with the routine cited); bytes re-read from the ROM 2026-08-07",
+  "verify": {
+   "bytes": "4a2e020d6666522e",
    "view": "code"
   }
  },
@@ -2055,12 +2323,57 @@
    "view": "code"
   }
  },
+ "0x02A528": {
+  "comment": "`jsr Get_Next_RNG` -- the SECOND ENTRY DOOR into Input_ArmMotionWindow, four bytes in, taken by callers that want a fresh window WITHOUT advancing the pattern index at +1. Check360720Input only ever uses this door, which is why a 360 tracker's +1 does not step the way an arc tracker's does. Naming it separately matters because a probe that hooks 0x02A524 misses every arm that comes through here. [ROM]",
+  "label": "Input_ArmMotionWindow_Draw",
+  "source": "phobos docs/input-system-decoded.md + docs/input-shape-measurement-plan.md section 2 (bytes confirmed 2026-08-07 with tools/m68k_english.py --max-insns 10 0x02A524); tools/input_checks_from_rom.py",
+  "verify": {
+   "bytes": "4eb900014e8a",
+   "view": "code"
+  }
+ },
+ "0x02A532": {
+  "comment": "`move.b Input_MotionWindow_Table(pc,d0.w),0x4(a4)` -- THE WRITE. a4 is the move's 8-byte tracker slot, d0 is Get_Next_RNG()&0x1F, and 4(a4) is the window in ticks. This is the instruction docs/input-shape-measurement-plan.md section 3 arms instead of polling: a hook here reads the slot from a4 and the RNG index from d0, so it cannot be a tick late by construction, which a per-frame poll of 4(a4) always can be. [ROM]",
+  "label": "Input_ArmMotionWindow_Write",
+  "source": "phobos docs/input-system-decoded.md + docs/input-shape-measurement-plan.md section 2 (bytes confirmed 2026-08-07 with tools/m68k_english.py --max-insns 10 0x02A524); tools/input_checks_from_rom.py",
+  "verify": {
+   "bytes": "197b00260004",
+   "view": "code"
+  }
+ },
+ "0x02A53A": {
+  "comment": "Byte-identical second copy of Input_ArmMotionWindow (0x02A524): `addq.b #2,0x1(a4)` / `jsr Get_Next_RNG` / `andi.w #0x1F,d0` / `move.b table(pc,d0.w),0x4(a4)` / `bra Input_Motion_NoMatch`. Its own no-index door is 0x02A53E and its write is 0x02A548. Two copies exist, so anything arming ONE arm site and reporting a count is undercounting. [ROM]",
+  "label": "Input_ArmMotionWindow_Copy2",
+  "source": "phobos docs/input-system-decoded.md + docs/input-shape-measurement-plan.md section 2 (bytes confirmed 2026-08-07 with tools/m68k_english.py --max-insns 10 0x02A524); tools/input_checks_from_rom.py",
+  "verify": {
+   "bytes": "542c0001",
+   "view": "code"
+  }
+ },
+ "0x02A548": {
+  "comment": "The window write of the second copy -- same instruction as 0x02A532, different PC-relative displacement to the same table at Input_MotionWindow_Table. A probe measuring window arms must hook BOTH writes. [ROM]",
+  "label": "Input_ArmMotionWindow_Write2",
+  "source": "phobos docs/input-system-decoded.md + docs/input-shape-measurement-plan.md section 2 (bytes confirmed 2026-08-07 with tools/m68k_english.py --max-insns 10 0x02A524); tools/input_checks_from_rom.py",
+  "verify": {
+   "bytes": "197b00100004",
+   "view": "code"
+  }
+ },
  "0x02A550": {
   "comment": "`addq.b #2,(a4)` then `move.b #12,0x4(a4)`: advance the dash state machine and arm a FIXED 12-tick window. Reached only from Check6644Input (0x02A4C8). This is the whole reason dash timing is consistent while special-move timing is not -- every other engine arms its window from the RNG table at Input_ArmMotionWindow (0x02A524). [ROM]",
   "label": "Input_ArmDashWindow",
   "source": "phobos docs/input-system-decoded.md; re-derived by tools/input_checks_from_rom.py --engines/--precedence, gated by --check",
   "verify": {
    "bytes": "5414197c000c",
+   "view": "code"
+  }
+ },
+ "0x02A552": {
+  "comment": "`move.b #12,0x4(a4)` -- the dash window, a LITERAL 12, not an RNG draw. Both halves of a dash (tap -> neutral, neutral -> tap) get 12 ticks from here, so a dash is at most 24 ticks end to end and is the only motion in the game with a deterministic window. A hook here confirms the constant is reached rather than measuring it. [ROM]",
+  "label": "Input_ArmDashWindow_Write",
+  "source": "phobos docs/input-system-decoded.md + docs/input-shape-measurement-plan.md section 2 (bytes confirmed 2026-08-07 with tools/m68k_english.py --max-insns 10 0x02A524); tools/input_checks_from_rom.py",
+  "verify": {
+   "bytes": "197c000c0004",
    "view": "code"
   }
  },
@@ -2079,6 +2392,15 @@
   "source": "phobos docs/input-system-decoded.md; re-derived by tools/input_checks_from_rom.py --engines/--precedence, gated by --check",
   "verify": {
    "bytes": "42147000",
+   "view": "code"
+  }
+ },
+ "0x02A57C": {
+  "comment": "`moveq #0,d0; rts` -- the shared NO-MATCH / NOT-YET return, entered by falling through Input_Motion_Reset (0x02A57A) after an expiry and branched to directly from every arm tail. THE LOAD-BEARING FACT ABOUT THIS GAME'S INPUT: reaching here on a mismatch leaves the tracker's state (+0) and pattern index (+1) UNTOUCHED, so a recogniser matches a SUBSEQUENCE of the stick path -- garbage between elements is free as long as no single gap outlives that element's window. Only expiry (0x02A57A) resets. [ROM]",
+  "label": "Input_Motion_NoMatch",
+  "source": "phobos docs/input-system-decoded.md + docs/input-shape-measurement-plan.md section 2 (bytes confirmed 2026-08-07 with tools/m68k_english.py --max-insns 10 0x02A524); tools/input_checks_from_rom.py",
+  "verify": {
+   "bytes": "70004e75",
    "view": "code"
   }
  },
@@ -2119,12 +2441,73 @@
    "view": "code"
   }
  },
+ "0x02A610": {
+  "comment": "0004 0018 0F00 -- the pattern for INPUT_P-Vic-DF_Check (0x029DC2), and the FIRST entry of the motion PATTERN-TABLE REGION. tools/input_checks_from_rom.py takes 0x02A610 as the boundary where the recogniser code run (from 0x029DC2) ends and the pattern data begins. READ IN THE DATA VIEW -- code view returns plausible-looking garbage here, unlike Input_MotionWindow_Table which is fetched PC-relative and is a code-view read. [ROM]",
+  "label": "INPUT_P-Vic-DF_Pattern",
+  "source": "phobos docs/input-system-decoded.md + docs/input-shape-measurement-plan.md section 2 (bytes confirmed 2026-08-07 with tools/m68k_english.py --max-insns 10 0x02A524); tools/input_checks_from_rom.py",
+  "verify": {
+   "bytes": "000400180f00",
+   "view": "data"
+  }
+ },
  "0x02CFD2": {
   "comment": "ADDS 5 to REVERSAL (+0x174), then copies +0x120 into FACING (+0x0B). Ghidra called it 'Unknown Timer'; the field is REVERSAL and the sibling sites are 0x025FCA and 0x04A77C. See 0x022478 for why the ladder does not tell you what this field means.",
   "label": "Reversal_Window_Add5_Facing",
   "source": "phobos docs/handoff-phases-and-reversal.md #3",
   "verify": {
    "bytes": "5a2e0174",
+   "view": "code"
+  }
+ },
+ "0x02D6F0": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Bulleta's punch L/M/H threshold table at 0x02D702; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "BU_ProximityNormal_Punch_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x02D702": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [16, 48, 48], read PC-relative by 0x02D6F0 as `move.w 0x02D702(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "BU_ProximityNormal_Punch_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "001000300030",
+   "view": "code"
+  }
+ },
+ "0x02D834": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Bulleta's kick L/M/H threshold table at 0x02D846; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "BU_ProximityNormal_Kick_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x02D846": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [16, 48, 48], read PC-relative by 0x02D834 as `move.w 0x02D846(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "BU_ProximityNormal_Kick_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "001000300030",
    "view": "code"
   }
  },
@@ -2158,6 +2541,58 @@
    "view": "code"
   }
  },
+ "0x02FB2E": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Demitri's punch L/M/H threshold table at 0x02FB40; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "DE_ProximityNormal_Punch_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x02FB40": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [28, 32, 36], read PC-relative by 0x02FB2E as `move.w 0x02FB40(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "DE_ProximityNormal_Punch_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "001c00200024",
+   "view": "code"
+  }
+ },
+ "0x02FBAC": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Demitri's kick L/M/H threshold table at 0x02FBBE; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "DE_ProximityNormal_Kick_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x02FBBE": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [40, 52, 60], read PC-relative by 0x02FBAC as `move.w 0x02FBBE(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "DE_ProximityNormal_Kick_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "00280034003c",
+   "view": "code"
+  }
+ },
  "0x02FF44": {
   "comment": "Demitri's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x01/0x11. 8 entries (3 super, 5 special), ends 0x02FFB0 rts. THIS LABEL IS NOT A DISPATCHER -- it names the block and sits on an ordinary recogniser, whose move is DE_EX_MidnightBliss (INPUT_263+PP_Check -> 0x0300C4). Reading the head as a dispatcher loses one move, and in most blocks that move is a SUPER.",
   "label": "DE_Handle_Special_Attempt",
@@ -2175,6 +2610,58 @@
   "source": "phobos docs/wakeup-decoded.md #17",
   "verify": {
    "bytes": "102e0007323b",
+   "view": "code"
+  }
+ },
+ "0x0314A2": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Gallon's punch L/M/H threshold table at 0x0314B4; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "GA_ProximityNormal_Punch_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x0314B4": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [36, 36, 32], read PC-relative by 0x0314A2 as `move.w 0x0314B4(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "GA_ProximityNormal_Punch_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "002400240020",
+   "view": "code"
+  }
+ },
+ "0x031532": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Gallon's kick L/M/H threshold table at 0x031544; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "GA_ProximityNormal_Kick_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x031544": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [36, 36, 36], read PC-relative by 0x031532 as `move.w 0x031544(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "GA_ProximityNormal_Kick_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "002400240024",
    "view": "code"
   }
  },
@@ -2198,6 +2685,58 @@
    "view": "code"
   }
  },
+ "0x0338E4": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Victor's punch L/M/H threshold table at 0x033914; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "VI_ProximityNormal_Punch_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x033914": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [32, 64, 64], read PC-relative by 0x0338E4 as `move.w 0x033914(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "VI_ProximityNormal_Punch_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "002000400040",
+   "view": "code"
+  }
+ },
+ "0x0339CE": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Victor's kick L/M/H threshold table at 0x0339FE; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "VI_ProximityNormal_Kick_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x0339FE": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [32, 64, 64], read PC-relative by 0x0339CE as `move.w 0x0339FE(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "VI_ProximityNormal_Kick_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "002000400040",
+   "view": "code"
+  }
+ },
  "0x034462": {
   "comment": "Victor's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x03/0x13. 10 entries (2 super, 8 special), ends 0x0344E6 rts. THIS LABEL IS NOT A DISPATCHER -- it names the block and sits on an ordinary recogniser, whose move is VI_EX_720 (INPUT_720+K_Check -> 0x034612). Reading the head as a dispatcher loses one move, and in most blocks that move is a SUPER.",
   "label": "VI_Handle_Special_Attempt",
@@ -2205,6 +2744,32 @@
   "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
   "verify": {
    "bytes": "49ee03584eb9",
+   "view": "code"
+  }
+ },
+ "0x0358B2": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Zabel's dash L/M/H threshold table at 0x0358C8; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "ZA_ProximityNormal_Dash_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b46e0130",
+   "view": "code"
+  }
+ },
+ "0x0358C8": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [48, 80, 80], read PC-relative by 0x0358B2 as `move.w 0x0358C8(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "ZA_ProximityNormal_Dash_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "003000500050",
    "view": "code"
   }
  },
@@ -2255,6 +2820,58 @@
   "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
   "verify": {
    "bytes": "4eb9000290b2",
+   "view": "code"
+  }
+ },
+ "0x038994": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Morrigan's punch L/M/H threshold table at 0x0389A6; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "MO_ProximityNormal_Punch_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x0389A6": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [36, 36, 32], read PC-relative by 0x038994 as `move.w 0x0389A6(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "MO_ProximityNormal_Punch_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "002400240020",
+   "view": "code"
+  }
+ },
+ "0x038A12": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Morrigan's kick L/M/H threshold table at 0x038A24; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "MO_ProximityNormal_Kick_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x038A24": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [36, 36, 36], read PC-relative by 0x038A12 as `move.w 0x038A24(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "MO_ProximityNormal_Kick_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "002400240024",
    "view": "code"
   }
  },
@@ -2314,6 +2931,58 @@
   "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
   "verify": {
    "bytes": "386e00324a2c",
+   "view": "code"
+  }
+ },
+ "0x03EA74": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Felicia's punch L/M/H threshold table at 0x03EA86; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "FE_ProximityNormal_Punch_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x03EA86": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [36, 36, 32], read PC-relative by 0x03EA74 as `move.w 0x03EA86(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "FE_ProximityNormal_Punch_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "002400240020",
+   "view": "code"
+  }
+ },
+ "0x03EAE0": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Felicia's kick L/M/H threshold table at 0x03EAF2; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "FE_ProximityNormal_Kick_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x03EAF2": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [36, 36, 36], read PC-relative by 0x03EAE0 as `move.w 0x03EAF2(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "FE_ProximityNormal_Kick_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "002400240024",
    "view": "code"
   }
  },
@@ -2387,6 +3056,58 @@
    "view": "code"
   }
  },
+ "0x0410CE": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Bishamon's punch L/M/H threshold table at 0x0410E0; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "BI_ProximityNormal_Punch_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x0410E0": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [36, 36, 32], read PC-relative by 0x0410CE as `move.w 0x0410E0(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "BI_ProximityNormal_Punch_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "002400240020",
+   "view": "code"
+  }
+ },
+ "0x041164": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Bishamon's kick L/M/H threshold table at 0x041176; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "BI_ProximityNormal_Kick_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x041176": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [36, 36, 36], read PC-relative by 0x041164 as `move.w 0x041176(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "BI_ProximityNormal_Kick_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "002400240024",
+   "view": "code"
+  }
+ },
  "0x0416EE": {
   "comment": "Bishamon move-condition gate: tst.b REVERSAL (+0x174), beq skip, else take the move. One of only TWO sites in the image that read +0x174 for its meaning (the other is 0x041800) -- and both are Bishamon, which is the open question this decode leaves. Ghidra's auto-label was case_0. A shared routine reading the field through a register-computed offset would be invisible to a (d16,A6) displacement scan, so 'only Bishamon reads it' is bounded by the method, not established.",
   "label": "BI_Reversal_Window_Gate",
@@ -2456,6 +3177,58 @@
    "view": "code"
   }
  },
+ "0x043836": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Aulbath's punch L/M/H threshold table at 0x043850; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "AU_ProximityNormal_Punch_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x043850": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [40, 40, 40], read PC-relative by 0x043836 as `move.w 0x043850(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "AU_ProximityNormal_Punch_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "002800280028",
+   "view": "code"
+  }
+ },
+ "0x0439B0": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Aulbath's kick L/M/H threshold table at 0x0439C2; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "AU_ProximityNormal_Kick_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x0439C2": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [40, 40, 40], read PC-relative by 0x0439B0 as `move.w 0x0439C2(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "AU_ProximityNormal_Kick_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "002800280028",
+   "view": "code"
+  }
+ },
  "0x044AD6": {
   "comment": "Aulbath's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x09/0x19. 11 entries (5 super, 5 special), ends 0x044B6C bra.w 0x44b92. THIS LABEL IS NOT A DISPATCHER -- it names the block and sits on an ordinary recogniser, whose move is AU_EX_WaterJail (INPUT_623+P_Check -> 0x044D52). Reading the head as a dispatcher loses one move, and in most blocks that move is a SUPER.",
   "label": "AU_Handle_Special_Attempt",
@@ -2493,6 +3266,58 @@
   "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
   "verify": {
    "bytes": "4a2d79be6700",
+   "view": "code"
+  }
+ },
+ "0x0460BE": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Sasquatch's punch L/M/H threshold table at 0x0460D0; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "SA_ProximityNormal_Punch_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x0460D0": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [36, 36, 32], read PC-relative by 0x0460BE as `move.w 0x0460D0(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "SA_ProximityNormal_Punch_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "002400240020",
+   "view": "code"
+  }
+ },
+ "0x046120": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Sasquatch's kick L/M/H threshold table at 0x046132; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "SA_ProximityNormal_Kick_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x046132": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [36, 36, 36], read PC-relative by 0x046120 as `move.w 0x046132(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "SA_ProximityNormal_Kick_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "002400240024",
    "view": "code"
   }
  },
@@ -2536,6 +3361,58 @@
    "view": "code"
   }
  },
+ "0x048612": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against QBee's punch L/M/H threshold table at 0x048624; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "QB_ProximityNormal_Punch_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x048624": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [36, 36, 32], read PC-relative by 0x048612 as `move.w 0x048624(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "QB_ProximityNormal_Punch_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "002400240020",
+   "view": "code"
+  }
+ },
+ "0x0486D4": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against QBee's kick L/M/H threshold table at 0x0486E6; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "QB_ProximityNormal_Kick_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x0486E6": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [36, 36, 36], read PC-relative by 0x0486D4 as `move.w 0x0486E6(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "QB_ProximityNormal_Kick_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "002400240024",
+   "view": "code"
+  }
+ },
  "0x0491F8": {
   "comment": "Q-Bee's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x0C/0x1C. 8 entries (2 super, 5 special), ends 0x049264 rts. THIS LABEL IS NOT A DISPATCHER -- it names the block and sits on an ordinary recogniser, whose move is QB_EX_QJ (INPUT_623+P_Check -> 0x049308). Reading the head as a dispatcher loses one move, and in most blocks that move is a SUPER.",
   "label": "QB_Handle_Special_Attempt",
@@ -2565,6 +3442,58 @@
    "view": "code"
   }
  },
+ "0x04AE82": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against LeiLei's punch L/M/H threshold table at 0x04AE94; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "LE_ProximityNormal_Punch_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x04AE94": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [40, 40, 48], read PC-relative by 0x04AE82 as `move.w 0x04AE94(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "LE_ProximityNormal_Punch_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "002800280030",
+   "view": "code"
+  }
+ },
+ "0x04AEFE": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against LeiLei's kick L/M/H threshold table at 0x04AF10; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "LE_ProximityNormal_Kick_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x04AF10": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [40, 40, 40], read PC-relative by 0x04AEFE as `move.w 0x04AF10(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "LE_ProximityNormal_Kick_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "002800280028",
+   "view": "code"
+  }
+ },
  "0x04B30E": {
   "comment": "Lei-Lei's special-move input-recogniser block, reached from Special_Attempt_Handlers (0x0BD57A) slot 0x0D/0x1D. 8 entries (3 super, 4 special), ends 0x04B378 rts. THIS LABEL IS NOT A DISPATCHER -- it names the block and sits on an ordinary recogniser, whose move is LE_SPCL_Pendulum (INPUT_623+P_Check -> 0x04B3FA). Reading the head as a dispatcher loses one move, and in most blocks that move is a SUPER.",
   "label": "LE_Handle_Special_Attempt",
@@ -2585,6 +3514,84 @@
    "view": "code"
   }
  },
+ "0x04D772": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Lilith's punch L/M/H threshold table at 0x04D784; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "LI_ProximityNormal_Punch_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x04D784": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [36, 36, 32], read PC-relative by 0x04D772 as `move.w 0x04D784(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "LI_ProximityNormal_Punch_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "002400240020",
+   "view": "code"
+  }
+ },
+ "0x04D7C6": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Lilith's kick L/M/H threshold table at 0x04D7D8; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "LI_ProximityNormal_Kick_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x04D7D8": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [36, 36, 36], read PC-relative by 0x04D7C6 as `move.w 0x04D7D8(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "LI_ProximityNormal_Kick_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "002400240024",
+   "view": "code"
+  }
+ },
+ "0x04D988": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Lilith's dash L/M/H threshold table at 0x04D9C6; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "LI_ProximityNormal_Dash_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b46e0130",
+   "view": "code"
+  }
+ },
+ "0x04D9C6": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [36, 36, 36], read PC-relative by 0x04D988 as `move.w 0x04D9C6(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "LI_ProximityNormal_Dash_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "002400240024",
+   "view": "code"
+  }
+ },
  "0x04DB5A": {
   "comment": "TIMER-kind roll handler, same shape as Morrigan's. MEASURED slide 24, in LANDED_STATE 6.",
   "label": "Roll_Handler_Lilith",
@@ -2602,6 +3609,67 @@
   "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
   "verify": {
    "bytes": "49ee03484eb9",
+   "view": "code"
+  }
+ },
+ "0x04F4F2": {
+  "comment": "`andi.w #0x1F,d1 / lea 0x04FBEC(pc),a0 / move.b (a0,d1.w),d1` -- selects WHICH Gloomy Puppet Show variant comes out, from Ghidra's LI_Gloomy-Dance_Chance-Table (0x04FBEC), then stores it to +0x040. scripts/state/vsav-character-quirks.lua set_lilith_gloomy_puppet_show() hooks HERE and overwrites d1, which is why the hook address is worth a name of its own even though the table already has one. [ROM]",
+  "label": "Lilith_GloomyPuppetShow_Select",
+  "source": "phobos scripts/state/memory-map.lua (the address it names, with the routine cited); bytes re-read from the ROM 2026-08-07",
+  "verify": {
+   "bytes": "0241001f",
+   "view": "code"
+  }
+ },
+ "0x05067A": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Jedah's punch L/M/H threshold table at 0x05068C; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "JE_ProximityNormal_Punch_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x05068C": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [16, 48, 48], read PC-relative by 0x05067A as `move.w 0x05068C(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "JE_ProximityNormal_Punch_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "001000300030",
+   "view": "code"
+  }
+ },
+ "0x050716": {
+  "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Jedah's kick L/M/H threshold table at 0x050728; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
+  "label": "JE_ProximityNormal_Kick_Dispatch",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "verify": {
+   "bytes": "b26e0130",
+   "view": "code"
+  }
+ },
+ "0x050728": {
+  "comment": "Three u16 distance thresholds (L/M/H) = [16, 48, 48], read PC-relative by 0x050716 as `move.w 0x050728(pc,d0.w),d1` with d0 = INCOMING_MOVE_STRENGTH (+0x102). CODE view -- the operand is fetched alongside the instruction. [ROM]",
+  "label": "JE_ProximityNormal_Kick_Thresholds",
+  "source": "phobos scripts/state/memory-map.lua MemoryMap.ProximityDispatch + docs/character-move-data.md section 3; re-read from the ROM 2026-08-06 with tools/box_tables_from_rom.py --inventory",
+  "table": {
+   "count": 3,
+   "element": "u16 distance threshold",
+   "index_by": "INCOMING_MOVE_STRENGTH (+0x102)",
+   "note": "L/M/H; within -> close slot, beyond -> close slot + 1",
+   "stride": 2,
+   "view": "code"
+  },
+  "verify": {
+   "bytes": "001000300030",
    "view": "code"
   }
  },
