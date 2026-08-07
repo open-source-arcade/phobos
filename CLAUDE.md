@@ -30,8 +30,11 @@ you leave it in the state you would want to find it.
 Run these in order. Most of this repo's expensive mistakes are a skipped gate,
 not a hard problem.
 
-1. **Read the RE that already exists.** 16,453 Ghidra annotations, 12,582
-   labelled. Most of this game is decoded. → gate 1 below
+1. **Read the RE that already exists.** 16,453 annotations, 12,582 labelled.
+   Most of this game is decoded. **The ROM is the source of truth; an
+   annotation is one input and a hypothesis** — labels have been wrong here
+   repeatedly, and a decode that cites only a label has cited nothing.
+   → gate 1 below
 2. **Reuse before you build.** Check the inventory. Extend a tool with a flag
    before adding a tool; a one-off is the last resort, not the first.
 3. **Verify the premise before you build on it.** If the task rests on "artifact
@@ -204,6 +207,17 @@ Two more ways a search fails, both cheap to avoid:
   surface", and `m68k_set_pc_changed_callback(CallLuaExec)`
   (`src/cpu/m68000_intf.cpp:1198`) fires per instruction in every build. That
   false claim was repeated into a plan before anyone grepped.
+- **An annotation is ONE INPUT, not the source of truth. The ROM is.** A label
+  is somebody's hypothesis, exported from whatever tool produced it, and it has
+  been wrong here more than once — `0x027D52` carried the name `Air_Hit` and
+  misled two sessions. Measured 2026-08-07, both from the anim viewers:
+  a label's `frames` disagreed with the terminator-bounded run on **20 of 111**
+  blocks, because a label's extent is the ANNOTATOR'S span and one run is
+  sometimes labelled as two halves — so terminator ⊇ label, and neither number
+  should be forced to match the other. And a generator that trusted a label's
+  pointer without testing the record header wrote **33 pieces of nothing** into
+  `anim-names.lua`. **Cite bytes.** A decode resting only on a label has cited
+  a guess, and the fix for a wrong one belongs in the generator, not the copy.
 - **Measure before explaining.** State what was observed, then measure the
   explanation before asserting it. → `docs/measurement.md`
 - **Announce a run before making it**: what it proves, and what a pass looks
