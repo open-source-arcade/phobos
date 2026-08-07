@@ -755,6 +755,92 @@ drawn as reachable that nobody claimed — cannot happen by omission.** "Unknown
 and "outside the row" being indistinguishable is correct; they are the same
 fact.
 
+### The ribbon's key — five chips at the end of the legend
+
+`[2026-08-07]` The ribbon shipped with **no key**, and four marks with nothing
+on screen saying what they meant. `Margin.SCRUB_KEY_CHIPS`
+(`scripts/ui/margin.lua`) is the answer, appended by `Margin.legend_chips`
+after every lane chip:
+
+| chip | kind | |
+|---|---|---|
+| `scrub:` | `accent` | the heading — `margin_publish.h` says `accent` is the kind "a legend needs for *this is the key/heading chip*" |
+| `rail=landable` | `info` | |
+| `thin=near` | `info` | |
+| `comb=gone` | `info` | |
+| `blank=unknown` | `info` | |
+
+**It is words, and the band gives no other choice.** A chip is a translucent
+rounded rect with TEXT tinted by one of five `kind` colours — that is the whole
+of `DrawBand` (`AddRectFilled` + `AddText(ChipColour(kind))`,
+`src/intf/video/win32/margin_panels.cpp`). There is **no swatch, no shape, no
+per-chip colour**, so a colour-swatch chip is not merely the wrong instrument
+for a distinction that is *thickness* — it does not exist on this band at all.
+The phase legend does not show its own hues either: `KIND_FOR_KEY` maps 6 of the
+20 keys and the other 14 draw grey. The marks are shapes, shapes have names, and
+`rail` / `thin` / `comb` / `blank` are the implementer's own words from
+`c7fb4efa2`.
+
+**Five chips and not one sentence, because `MARGIN_CHIP_TEXT_MAX` is 40** and
+`CopyField` cuts at `len >= 40` — 39 bytes is the longest uncut text. The
+one-sentence version (`scrub: rail=landable thin=near comb=gone blank=unknown`,
+54 bytes) would arrive cut to 36 chars plus `...` with a red `0 dropped, 1 cut`
+under the band. `Margin.CHIP_TEXT_MAX` mirrors the limit and a spec sweeps
+every chip against it.
+
+**`unknown` gets a chip**, which is the one worth arguing about since it paints
+nothing. It is in because the blank is *also* exactly what an absent publication
+looks like, and that identity is the feature rather than a gap. A key listing
+three marks teaches the reader that blank means "not reachable" — the inverse of
+the claim this design refuses to make. Naming it keeps the blank a refusal. It
+is also what makes a **permanent** key honest: when nothing publishes a scrub
+row the ribbon is entirely blank, and `blank=unknown` is true of that picture,
+so the key never describes a mark that is not on screen.
+
+**Permanent, like the rest of the legend** (since `e41c945`). A chip that came
+and went would change the chip line count at most band widths, and a band whose
+height follows its content **moves the game rect while you are playing**.
+
+**Last, after every lane chip**, for two reasons: the reading order is the lanes
+and then the thing drawn above them, and `DrawBand`'s overflow (`+N`) drops from
+the END — so a band too short to show everything sacrifices the key before it
+sacrifices a lane name.
+
+**Only onto a non-empty legend.** `set_legend({})` means "the legend is empty
+right now", a different fact from "no publisher"; appending unconditionally
+would make that state unreachable. It is also why
+`verify_margin_tape.lua`'s pinned `chips 0.0` still holds — that probe never
+publishes a legend.
+
+**What it costs the game.** `[MEASURED 2026-08-07, offline]` swept over band
+widths 600..2000 against the 20-entry legend: **exactly one chip line (+25px =
+`chip_h` 22 + `gap_y` 3) at 600–643, 702–969 and 1410–1899, and nothing
+elsewhere** — bounded at +25px, never more. **At the rig's measured 1041px shell
+it is free**: the second chip line goes 390px → 880px of 1041. For scale, *any*
+added chip at all costs a line at 702–727 and 1410–1435, so a slice of that
+range is irreducible rather than this key's doing.
+`margin_layout_spec.lua` asserts both halves — free at 1041, never more than one
+line anywhere — so a lane added later that pushes the key over a boundary fails
+a spec instead of silently taking 25px off the play area.
+
+**Rejected.** Routing the key through `PhaseStrip.legend_entries()`: that table
+is *also* the tape's hide vocabulary (`kinds`, in `Margin.tape_from_layouts`)
+and the palette `Margin.colour_index` builds, so a row added there becomes a
+bogus Input Viewer checkbox and a bogus palette key. And the band's `title`
+field: `DrawBand` reserves `chipH + CHIP_GAP_Y` for a title while
+`MarginLayout.chips_height_for` does **not** measure one, so a title costs 25px
+the height request never asks for and pushes the last chips into the `+N`
+overflow — see the `[OPEN]` below.
+
+**`[OPEN]` unphotographed**, on the same run as the ribbon itself.
+
+**`[OPEN]` two meanings for `accent` on one band.** `KIND_FOR_KEY.skipped` is
+also `accent`, so the heading chip and the `skipped` lane chip share a tint.
+
+**`[OPEN]` a band `title` is unbudgeted.** `MarginLayout.chips_height_for`
+measures items only; `DrawBand` adds a title line on top. Nothing publishes a
+title today (`margin.lua` sends `title = ""` deliberately), so it is latent.
+
 **The wire.** `MarginTape` carries `scrub_from` / `scrub_count` /
 `scrub[MARGIN_MAX_SCRUB]` (`src/burner/margin_publish.h`), read by
 `margin.publishtape`'s `scrub` key and stored by `MarginTapeSetScrub`

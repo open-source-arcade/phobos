@@ -63,12 +63,100 @@ function Margin.set_legend(rows)
   legend_rows = rows or {}
 end
 
+--[[
+  THE SCRUB RIBBON'S KEY, and it is the only thing on this band that the lane
+  vocabulary cannot name.
+
+  The ribbon is 3px of ink above both player blocks answering "can the machine
+  be put back on this tick?" (fbneo-rr `c7fb4efa2`, inside MarginLayout.TAPE's
+  4px `pad_y`, costing the game no height). It carries FOUR marks and nothing
+  on screen said what they meant.
+
+  IT IS WORDS, AND NOT BECAUSE WORDS WERE EASIER. A chip is a translucent
+  rounded rect with TEXT tinted by one of five `kind` colours -- that is the
+  whole of it (margin_panels.cpp's DrawBand: AddRectFilled + AddText with
+  ChipColour(kind)). There is no swatch, no shape, no per-chip colour. So a
+  colour-swatch chip is not merely the wrong instrument for a distinction that
+  is THICKNESS -- it does not exist on this band at all, and inventing one
+  means C++. The marks are shapes, shapes have names, and the names below are
+  the implementer's own from `c7fb4efa2`: an unbroken RAIL, the same rail
+  THINNED, a COMB with gaps, and no ink.
+
+  FIVE CHIPS, NOT ONE SENTENCE. `MARGIN_CHIP_TEXT_MAX` is 40 and CopyField cuts
+  at len >= 40, so 39 bytes is the most a chip can carry uncut; a one-sentence
+  key ("scrub: rail=landable thin=near comb=gone blank=unknown", 54 bytes)
+  comes out cut to 36 chars plus "..." with a red "0 dropped, 1 cut" under it.
+  Every text here is well inside 39 and `margin_layout_spec` sweeps them.
+
+  `unknown` GETS A CHIP, and it is the one worth arguing about because it
+  paints NOTHING. It is in for the reason the blank is load-bearing: blank is
+  also exactly what an ABSENT publication looks like, and that identity is the
+  feature rather than a gap ("unknown and outside the row are the same fact").
+  A key that lists three marks teaches the reader that blank is the fourth
+  answer -- "not reachable" -- which is the inverse of the claim this whole
+  design refuses to make. Naming it is what keeps the blank a refusal.
+
+  It is also what makes a PERMANENT key honest. The legend has been permanent
+  since `e41c945`, and a chip that came and went would change the chip line
+  count at most band widths, which moves the game rect while you are playing --
+  the defect margin-layout.lua's THICK_PX note exists to prevent. When nothing
+  publishes a scrub row the ribbon is entirely blank, and `blank=unknown` is
+  true of that picture, so the key never describes a mark that is not there.
+
+  `accent` ON THE HEADING because margin_publish.h says that is what it is for
+  -- "a legend needs [accent] for 'this is the key/heading chip'". (`skipped`
+  also maps to accent above; that collision is pre-existing and `[OPEN]`.)
+
+  NOT ROUTED THROUGH PhaseStrip.legend_entries(). That table is also the tape's
+  HIDE VOCABULARY (`kinds`, in tape_from_layouts below) and the palette index
+  `colour_index` builds, so a row added there becomes a bogus Input Viewer
+  checkbox and a bogus palette key. The ribbon is drawn by the band from the
+  row THIS module packs, so its caption belongs here.
+
+  WHAT IT COSTS. `[MEASURED 2026-08-07, offline]` swept over band widths
+  600..2000 against the 20-entry legend: exactly one chip line (+25px =
+  chip_h 22 + gap_y 3) at 600-643, 702-969 and 1410-1899, and nothing
+  elsewhere. Bounded at +25px, never more. At the rig's measured 1041px shell
+  it is FREE -- the second chip line goes 390px -> 880px of 1041. For scale,
+  ANY added chip at all costs a line at 702-727 and 1410-1435, so a slice of
+  that is irreducible rather than this key's doing.
+]]
+Margin.SCRUB_KEY_CHIPS = {
+  { text = "scrub:",        kind = "accent" },
+  { text = "rail=landable", kind = "info"   },
+  { text = "thin=near",     kind = "info"   },
+  { text = "comb=gone",     kind = "info"   },
+  { text = "blank=unknown", kind = "info"   },
+}
+
+-- Mirrored from MARGIN_CHIP_TEXT_MAX (40) in fbneo-rr's margin_publish.h:
+-- CopyField cuts when len >= cap, so 39 bytes is the longest uncut text. Here
+-- so a spec can assert it rather than a screenshot discovering it.
+Margin.CHIP_TEXT_MAX = 39
+
 -- The legend rows as chips, in order. Pure, so the mapping is checkable.
 function Margin.legend_chips(rows)
   local chips = {}
   for _, r in ipairs(rows or {}) do
     local key = r.key or tostring(r)
     chips[#chips + 1] = { text = key, kind = KIND_FOR_KEY[key] or "info" }
+  end
+  -- LAST, after every lane chip, and only onto a legend that has something in
+  -- it. Two separate rules:
+  --
+  --   last     the reading order is the lanes and then the thing drawn above
+  --            them -- and DrawBand's overflow ("+N") drops from the END, so a
+  --            band too short to show everything sacrifices the scrub key
+  --            before it sacrifices a lane name, which is the right priority.
+  --   non-empty  `set_legend({})` means "the legend is empty right now", which
+  --            is a different fact from "no publisher" and the band draws it as
+  --            an empty band. Appending here unconditionally would make that
+  --            state unreachable and turn an empty legend into a one-line one.
+  if #chips > 0 then
+    for _, c in ipairs(Margin.SCRUB_KEY_CHIPS) do
+      -- Copied, not shared: the constant must survive a caller mutating a chip.
+      chips[#chips + 1] = { text = c.text, kind = c.kind }
+    end
   end
   return chips
 end

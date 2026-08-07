@@ -1384,7 +1384,10 @@ H.test("publisher: legend rows become chips in order, with a kind per phase", fu
     { key = "startup" }, { key = "active" }, { key = "recovery" },
     { key = "free" }, { key = "committed" }, { key = "skipped" },
   })
-  A.eq(#chips, 6)
+  -- Six lane chips, then the scrub key. The count is written as the sum so a
+  -- change on either side names itself in the failure rather than reading as
+  -- "the number moved".
+  A.eq(#chips, 6 + #MG.SCRUB_KEY_CHIPS)
   A.eq(chips[1].text, "startup")
   A.eq(chips[1].kind, "warn")
   A.eq(chips[2].kind, "bad")
@@ -1403,7 +1406,107 @@ end)
 
 H.test("publisher: no legend rows is an empty chip list, not nil", function()
   -- "Running and showing nothing" has to be expressible, or the band cannot
-  -- tell it apart from "no publisher".
+  -- tell it apart from "no publisher". THE SCRUB KEY MUST NOT RESURRECT IT:
+  -- appending unconditionally would make an empty legend a one-line legend and
+  -- that state unreachable.
   A.eq(#MG.legend_chips(nil), 0)
   A.eq(#MG.legend_chips({}), 0)
+end)
+
+-- ------------------------------------------------- the scrub ribbon's key --
+--
+-- The ribbon (fbneo-rr c7fb4efa2) is 3px of ink above both player blocks and
+-- carries four marks: a solid rail, a thinned rail, a comb, and NO INK. The
+-- band can only say that in words -- a chip is text tinted by one of five
+-- kinds, with no swatch and no shape -- so these check the words.
+
+H.test("scrub key: all four marks are named, unknown included, after the lanes",
+function()
+  local chips = MG.legend_chips({ { key = "startup" }, { key = "active" } })
+  local n = #chips
+  local k = #MG.SCRUB_KEY_CHIPS
+  A.eq(n, 2 + k, "the key is appended, not merged into the lanes")
+
+  -- The heading first, in `accent` -- which margin_publish.h says is the kind
+  -- "a legend needs for 'this is the key/heading chip'".
+  A.eq(chips[n - k + 1].text, "scrub:")
+  A.eq(chips[n - k + 1].kind, "accent")
+
+  -- EVERY state `Scrub.STATE` can return has to appear, and `unknown` is the
+  -- one this asserts for: the blank is what an ABSENT publication looks like
+  -- too, and a key listing only three marks teaches the reader that blank
+  -- means "not reachable" -- the inverse of the claim the design refuses to
+  -- make. Read out of the scrub module rather than typed here, so a fifth
+  -- state cannot be added without this failing.
+  local Scrub = require("scripts.state.scrub")
+  local said = {}
+  for i = n - k + 1, n do said[#said + 1] = chips[i].text end
+  local joined = table.concat(said, " ")
+  for _, state in pairs(Scrub.STATE) do
+    A.ok(joined:find(state, 1, true) ~= nil,
+      "the scrub key never names the state '" .. state .. "'")
+  end
+
+  -- LAST, not first. DrawBand's overflow ("+N") drops from the end, so a band
+  -- too short to show everything must sacrifice the key before a lane name.
+  A.eq(chips[n].text, MG.SCRUB_KEY_CHIPS[k].text)
+end)
+
+H.test("scrub key: no chip text can be cut by the shell's 40-byte field",
+function()
+  -- MARGIN_CHIP_TEXT_MAX is 40 and CopyField cuts at len >= 40, replacing the
+  -- tail with "..." and printing a red "N cut" under the band. This is the
+  -- check that killed the one-sentence version of this key (54 bytes) before
+  -- a pixel was drawn -- the same discipline as the ADV width sweep.
+  local PhaseStrip = require("scripts.ui.phase-strip")
+  local chips = MG.legend_chips(PhaseStrip.legend_entries())
+  A.ok(#chips > 0, "the legend is empty, so this check would pass vacuously")
+  for _, c in ipairs(chips) do
+    A.ok(#c.text <= MG.CHIP_TEXT_MAX,
+      "chip '" .. c.text .. "' is " .. #c.text .. " bytes, over "
+        .. MG.CHIP_TEXT_MAX)
+  end
+end)
+
+H.test("scrub key: it costs the game no height at the rig's width, and at most one line elsewhere",
+function()
+  -- HEIGHT IS THE BINDING CONSTRAINT and this is the tripwire on it. The band
+  -- asks for `chips_height_for(chips) + tape_px()` and the game gets what is
+  -- left, so an extra chip LINE is 25px taken off the play area. The ribbon
+  -- itself was fitted into pad_y precisely to cost nothing; its key must not
+  -- quietly undo that.
+  --
+  -- Measured against the REAL legend, not a copy: if someone adds a lane and
+  -- pushes the key over a line boundary, this fails and they get to decide,
+  -- rather than the game silently losing 25px.
+  local PhaseStrip = require("scripts.ui.phase-strip")
+  local rows = PhaseStrip.legend_entries()
+  local lanes_only = {}
+  for _, r in ipairs(rows) do
+    lanes_only[#lanes_only + 1] = { text = r.key }
+  end
+  local with_key = MG.legend_chips(rows)
+
+  local function h(items, bw)
+    return ML.chips_height_for(bw, items)
+  end
+
+  -- 1041 is the shell width this rig was measured at (CLAUDE.md's screenshot
+  -- note). Free there.
+  A.eq(h(with_key, 1041), h(lanes_only, 1041),
+    "the scrub key costs a chip line at the rig's 1041px band width")
+
+  -- And BOUNDED everywhere else. One chip line is 25px (chip_h 22 + gap_y 3);
+  -- the sweep asserts the key can never cost two, which is what a key that
+  -- wrapped badly at some width would do.
+  local one_line = 22 + 3
+  local worst, worst_at = 0, 0
+  for bw = 600, 2000, 1 do
+    local d = h(with_key, bw) - h(lanes_only, bw)
+    A.ok(d >= 0, "the key cannot make the legend shorter (band_w " .. bw .. ")")
+    if d > worst then worst, worst_at = d, bw end
+  end
+  A.eq(worst, one_line,
+    "worst case is " .. worst .. "px at band_w " .. worst_at
+      .. ", expected exactly one chip line")
 end)
