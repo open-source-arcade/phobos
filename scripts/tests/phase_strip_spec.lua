@@ -907,6 +907,124 @@ H.test("tape: a cell's position depends only on its distance from now",
     H.assert.eq(half, 100, "100 each side of now")
   end)
 
+-- ---------------------------------------------------------------------
+-- visible_ticks AT EVERY WIDTH, INCLUDING THE ONES THAT CLAMP
+--
+-- The case above pinned exactly one width, 1000px, which is the only width at
+-- which NEITHER of the function's two guards runs. Both clamps were therefore
+-- unasserted, including on the 380px offscreen fixture this spec file's own
+-- notes keep citing -- so a regression that deleted either of them left the
+-- suite green.
+--
+-- What the clamps are actually protecting is not a crash. `vis` and `half` are
+-- published on `PhaseStrip.last` as `ticks_visible` / `ticks_each_side`, and
+-- `beyond = max(0, reach - half)`. A zero would tell every probe that reads
+-- them the tape shows nothing and that the whole claim is off-screen -- a
+-- confident wrong readout rather than an error, which is the shape that gets
+-- believed.
+-- ---------------------------------------------------------------------
+
+H.test("visible_ticks: at least one tick at ANY width, and the sweep is not all clamp",
+function()
+  -- Below 5px there is no whole tick to show, and the honest answer is still 1
+  -- rather than 0: the playhead's own cell always exists.
+  local clamped = { [0] = true, [1] = true, [2] = true, [4] = true }
+  local n_clamped = 0
+  for _, w in ipairs({ 0, 1, 2, 4 }) do
+    local n, half = S.visible_ticks(w)
+    H.assert.eq(n, 1, ("%dpx still shows one cell, never zero"):format(w))
+    H.assert.eq(half, 0, "with nothing either side of it")
+    if clamped[w] then n_clamped = n_clamped + 1 end
+  end
+  H.assert.eq(n_clamped, 4, "four widths really did hit the clamp")
+
+  -- A MISSING WIDTH IS A ZERO WIDTH, not an arithmetic error on nil.
+  local nn, nh = S.visible_ticks(nil)
+  H.assert.eq(nn, 1, "nil width clamps like 0 rather than throwing")
+  H.assert.eq(nh, 0)
+
+  -- ...AND THE OTHER SIDE OF THE CLAMP, which is what stops the case above
+  -- passing against a function that returns 1 for everything.
+  for _, case in ipairs({ { 5, 1, 0 }, { 9, 1, 0 }, { 10, 2, 1 },
+                          { 380, 76, 38 }, { 1000, 200, 100 },
+                          { 1136, 227, 113 } }) do
+    local n, half = S.visible_ticks(case[1])
+    H.assert.eq(n, case[2], ("%dpx shows %d ticks"):format(case[1], case[2]))
+    H.assert.eq(half, case[3],
+      ("...%d each side -- floor, so an odd count keeps the playhead centred")
+      :format(case[3]))
+  end
+end)
+
+H.test("visible_ticks: the two surfaces the module's own notes quote",
+function()
+  -- The header says "on the 1136px training window the strip gets ~1000px after
+  -- margins, so 5px per tick shows 200 ticks -- 100 of history and 100 of
+  -- claim. On the 380px offscreen fixture it shows ~67." Those are the numbers
+  -- a reader trusts and nothing checked them, and neither is `visible_ticks(W)`
+  -- -- both are `visible_ticks(W - 2*margin)`, which is a different figure (76,
+  -- not 67, at 380). Same margin rule as PhaseStrip.draw: floor(W*0.06), min 2.
+  local function drawable(W)
+    local m = math.floor(W * 0.06)
+    if m < 2 then m = 2 end
+    return W - m * 2
+  end
+  H.assert.eq(drawable(1136), 1000, "the training window's drawable width")
+  local n, half = S.visible_ticks(drawable(1136))
+  H.assert.eq(n, 200, "which is the 200 ticks the notes claim")
+  H.assert.eq(half, 100, "100 of history and 100 of claim")
+
+  H.assert.eq(drawable(380), 336, "the offscreen fixture's drawable width")
+  local n2, half2 = S.visible_ticks(drawable(380))
+  H.assert.eq(n2, 67, "and the ~67 the notes claim, exactly")
+  H.assert.eq(half2, 33)
+  H.assert.ok(n2 < n, "the small surface really does show less tape")
+end)
+
+H.test("visible_ticks: PX_PER_TICK below 1 is clamped, or the answer is infinite",
+function()
+  -- THE SECOND CLAMP, unreachable from any width -- only from the constant. It
+  -- looks like belt-and-braces and is not: at px 0, `math.floor(1000/0)` is
+  -- `inf` and `math.floor(0/0)` is nan, and nan compares FALSE against every
+  -- bound, so the `n < 1` guard does not catch it either. The tape would
+  -- publish `ticks_visible = inf` and `beyond = nan` and draw without error.
+  --
+  -- RESTORED BEFORE ASSERTING. The assert helpers raise, so a constant left at
+  -- 0 here would reach every spec that runs after this file.
+  local saved = S.PX_PER_TICK
+  S.PX_PER_TICK = 0
+  local wide_n, wide_half = S.visible_ticks(1000)
+  local zero_n, zero_half = S.visible_ticks(0)
+  S.PX_PER_TICK = saved
+
+  H.assert.eq(S.PX_PER_TICK, saved, "the constant is back before anything raises")
+  H.assert.eq(wide_n, 1000, "px<1 is treated as 1px per tick, not as a division by zero")
+  H.assert.eq(wide_half, 500)
+  H.assert.eq(zero_n, 1, "and the width clamp still applies on top of it")
+  H.assert.eq(zero_half, 0)
+end)
+
+-- ---------------------------------------------------------------------
+-- THE TWO MODULE DEFAULTS
+--
+-- Neither was pinned, and one of them is load-bearing for a PROBE'S OWN
+-- CONCLUSION rather than for the drawing: scripts/probes/engine/
+-- playground_scrolling_tape.lua:33 tells its reader "THE TAPE IS IN THE BOTTOM
+-- MARGIN BAND, not over the game: `draw_on_game` is false". Flip the default
+-- and that probe passes identically while what it photographs has moved back
+-- over the fighters -- the evidence inverts and nothing says so.
+-- ---------------------------------------------------------------------
+
+H.test("defaults: the tape does not draw over the game, and the legend is on",
+function()
+  H.assert.eq(S.draw_on_game, false,
+    "false EXACTLY -- nil is falsy too, and would mean the flag was renamed "
+    .. "out from under the draw site and the probe that cites it")
+  H.assert.eq(S.legend_on, true,
+    "the legend publishes by default; `margin_legend = off` is the user-facing "
+    .. "switch, and this is the module-level kill switch behind it")
+end)
+
 
 
 H.test("strip: drawing with a scaling width past the surface does not throw",

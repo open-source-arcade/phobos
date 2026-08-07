@@ -20,6 +20,11 @@
   ever comes back with no message; and the round-trip test fails on a
   truncating `cell_at`, which is the half-cell bias that is invisible at 5px.
 
+  A fourth, added later and in a different place: `scrub_reaches_the_strip` and
+  the two cases beside it fail if `PhaseStrip.layout`'s fifth argument stops
+  carrying these verdicts faithfully -- see the section header down at the
+  bottom of this file for why that join had no coverage at all.
+
     lua scripts/tests/run.lua      # register as "scrub_spec"
 ]]
 
@@ -320,4 +325,146 @@ H.test("...but a jump to mid-range still forgets", function()
   for f = 0, 31 do PhaseFeed.record(0, f, tick(), 4000 + f) end
   PhaseFeed.record(0, 15, tick(), 4032)         -- 31 -> 15 is not a wrap
   eq(#PhaseFeed.recent(0), 1, "forgotten")
+end)
+
+-- ---------------------------------------------------------------------
+-- THE JOIN INTO THE STRIP -- classify_all -> layout -> the wire
+-- ---------------------------------------------------------------------
+--
+-- WHY THIS SECTION EXISTS, AND WHAT IT COVERS THAT NOTHING ELSE DID.
+--
+-- Everything above tests the classifier against literals. `margin_tape_spec`
+-- tests the wire against a hand-written scrub row. NEITHER of them crosses
+-- `PhaseStrip.layout`'s fifth argument, and that is the only place the two
+-- meet -- five lines that read
+--
+--     out.scrub = {}
+--     if scrub then
+--       for off, c in pairs(scrub) do out.scrub[off] = c.state end
+--     end
+--
+-- so a regression there -- the wrong key, the record instead of its state, one
+-- state written for all of them -- leaves both spec files green. What reaches
+-- the user is a cell that says it can be landed on and cannot, which is
+-- precisely the failure this file's header is about: a scrubber that lands the
+-- user somewhere they did not point, says nothing, and looks like it worked.
+--
+-- It is worse than a plain silence, because `Margin.scrub_row` packs a name it
+-- does not recognise as `unknown` (margin.lua:397) rather than throwing. A
+-- layout emitting the wrong vocabulary therefore arrives on the wire as "no
+-- information anywhere", which is a legal payload and draws a legal tape.
+
+local PS = require("scripts.ui.phase-strip")
+local Margin = require("scripts.ui.margin")
+
+-- A publication with something on it, because `layout` answers nil when there
+-- are no bars, no past and no events -- a scrub map alone does not put a tape
+-- on screen.
+local function pub()
+  return { lanes = { { label = "roll slide", frames = 24, start = 0 } },
+           span = 24, actionable = { frames = 25, exact = true },
+           skips = {}, skip_span = 0, dropped = 0 }
+end
+
+local function filters()
+  return { only = nil, hide = {}, hide_empty = true }
+end
+
+-- ALL FOUR STATES ON ONE TAPE, which is what makes the join assertable at all:
+-- with one state present, an implementation writing a constant passes.
+--
+--   off -5  frame 700 first   -> landable
+--   off -4  frame 700 later   -> near      (second tick of a held frame)
+--   off -3  frame 701 first   -> landable
+--   off -2  frame 702         -> gone      (never in the ring)
+--   off -1  no stamp          -> unknown
+--   off  0  frame 703 first   -> landable
+local function four_state_tape()
+  return cells({ { 700, true }, { 700, false }, { 701, true },
+                 { 702, true }, { nil, true },  { 703, true } }),
+         ring(700, 701, 703)
+end
+
+H.test("scrub_reaches_the_strip: every verdict arrives, on its own tick offset",
+function()
+  local c, r = four_state_tape()
+  local map = S.classify_all(c, r)
+
+  -- NON-VACUITY FIRST, and it is the reason the fixture is built the way it is.
+  -- A join asserted over a map of one state -- or of none -- passes against an
+  -- implementation that writes a constant, or against one that writes nothing.
+  local present, n_map = {}, 0
+  for _, v in pairs(map) do n_map = n_map + 1; present[v.state] = true end
+  eq(n_map, 6, "six cells were classified -- not zero")
+  ok(present.landable and present.near and present.gone and present.unknown,
+     "and all four states are really on the tape before the trip")
+
+  local g = PS.layout(pub(), filters(), {}, {}, map)
+  ok(g ~= nil, "the strip laid out")
+  ok(type(g.scrub) == "table", "and carries a scrub row")
+
+  -- FORWARDS: nothing is lost, nothing is altered.
+  local n_out = 0
+  for off, st in pairs(g.scrub) do
+    n_out = n_out + 1
+    ok(map[off] ~= nil,
+       ("offset %s is on the strip and was never classified"):format(tostring(off)))
+    eq(st, map[off].state, ("offset %d keeps its verdict"):format(off))
+    eq(type(st), "string", "as a STATE NAME, not the classify record")
+  end
+  -- BACKWARDS: nothing is invented. Both directions, because a map that gained
+  -- an entry and a map that lost one are different defects with the same
+  -- symptom on screen.
+  eq(n_out, n_map, "the same number of cells came out as went in")
+
+  -- THE OFFSETS ARE THE TAPE'S, signed from the playhead, not 1..n. A reindex
+  -- would put the oldest cell's verdict under the newest cell -- every cell
+  -- labelled, none of them right, and the strip still draws.
+  eq(g.scrub[0],  S.STATE.landable, "now")
+  eq(g.scrub[-1], S.STATE.unknown,  "one back was never stamped")
+  eq(g.scrub[-2], S.STATE.gone,     "two back has aged out of the ring")
+  eq(g.scrub[-3], S.STATE.landable)
+  eq(g.scrub[-4], S.STATE.near,     "four back is a second tick: it lands early")
+  eq(g.scrub[-5], S.STATE.landable)
+  eq(g.scrub[1], nil, "and the future carries no verdict at all")
+end)
+
+H.test("the four states stay DISTINGUISHABLE the whole way to the wire",
+function()
+  -- The end of the trip, and the reason it is worth walking. `Margin.scrub_row`
+  -- maps an unrecognised name to `unknown` rather than failing, so the two ways
+  -- the join can break -- wrong vocabulary, or one state for all of them --
+  -- both arrive as a well-formed row that says nothing. Counting DISTINCT names
+  -- out is the assertion that separates "carried" from "carried faithfully".
+  local c, r = four_state_tape()
+  local g = PS.layout(pub(), filters(), {}, {}, S.classify_all(c, r))
+  local row = Margin.scrub_row(g.scrub)
+  ok(row ~= nil, "there is a row on the wire to read back")
+
+  local names = {}
+  for _, off in ipairs({ 0, -1, -2, -3, -4, -5 }) do
+    local n = Margin.scrub_at(row, off)
+    eq(n, g.scrub[off], ("offset %d reads back as itself"):format(off))
+    names[n] = true
+  end
+  local distinct = 0
+  for _ in pairs(names) do distinct = distinct + 1 end
+  eq(distinct, 4, "four states in, four out -- none collapsed into another")
+end)
+
+H.test("no scrub argument is NO INFORMATION, and never all-landable", function()
+  -- The offline and early-match case: nothing has been classified yet. The
+  -- dangerous shape here is a default, and the only safe default is absence --
+  -- a caller reading a missing verdict as `landable` offers a seek that the
+  -- ring cannot honour.
+  local g = PS.layout(pub(), filters(), {}, {})
+  ok(type(g.scrub) == "table", "the field is always present")
+  local n = 0
+  for _, st in pairs(g.scrub) do
+    n = n + 1
+    ok(st ~= S.STATE.landable, "no cell claims to be reachable")
+  end
+  eq(n, 0, "because there are no cells at all")
+  eq(Margin.scrub_row(g.scrub), nil,
+     "which the band publishes as nothing, rather than as a row of defaults")
 end)
