@@ -93,15 +93,70 @@
      does, the ranking is reading something that is not a consequence of the
      input. `answer` over that pair must report ONE signature.
 
-  3. THE ORDER IS PREDICTED FROM ROM, NOT READ OFF THE RUN. Demitri's standing
-     normals have startups LP 3, LK 4, MP 5-6, MK 5-6, HP 7-8, HK 9
-     (box_tables_from_rom.py --phases). Both chains are strictly increasing
-     across close/far, so the connect steps must satisfy
+  3. THE ORDER IS PREDICTED FROM ROM, NOT READ OFF THE RUN — and the
+     prediction is derived per arm from THE BLOCK THAT ACTUALLY FIRED.
+     `AnimBlock.walk`/`ahead` walk the 24-byte frame records from that block's
+     base and report the ticks before its first active frame. Checked offline
+     against the independently-written `box_tables_from_rom.py --phases` on all
+     twelve of Demitri's standing normals — 3,3,5,6,7,8 punches and 4,4,5,6,9,9
+     kicks, exact on every one. Nothing is typed in here, so there is no table
+     to go stale, no close/far assumption to be wrong about, and it works on a
+     character whose numbers nobody has written down.
 
-         LP < MP < HP      and      LK < MK < HK
+     Every strictly-ordered pair is then checked: lighter startup must connect
+     strictly earlier. Demitri's CLOSE normals are LP 3, LK 4, MP 5, MK 5,
+     HP 7, HK 9 — fourteen strictly-ordered pairs and one genuine tie (MP/MK,
+     reported not asserted). A shuffle satisfies fourteen of them about one
+     time in sixteen thousand.
 
-     A ranking off a column that varies for unrelated reasons has no reason to
-     come out in that order; four adjacent pairs is a 1-in-16 coincidence.
+  ---------------------------------------------------------------------------
+  WHAT THE FIRST LIVE RUN FOUND, AND WHY IT IS THE POINT
+
+  `[MEASURED 2026-08-07]` first revision: `SUMMARY: 37 passed, 4 failed`.
+
+    FAIL TIE-BREAK: six DISTINCT animation pointers (2 shared: MP=HP MK=HK)
+    FAIL CAUSALITY: MP->Back_Throw  HP->Back_Throw
+                    MK->Ground_K_Throw  HK->Ground_K_Throw
+    FAIL all 15 pairs differ (2 identical: MP=HP MK=HK)
+    FAIL ROM startup order (1 violation: MK@25 !< HK@25)
+    ok   TIE CONTROL: LP run twice is EQUAL | 1 signature
+
+  ONE CAUSE, FOUR SYMPTOMS: `4 or 6 plus MP or HP, or MK/HK if your character
+  also has a kick throw` IS THE GROUND THROW COMMAND (vsav-knowledge
+  `Vampire_Savior_Controls.md` §Ground Throws; Demitri's own page lists
+  `6MP or 6HP` -> P THROW and `6MK or 6HK` -> K THROW). The take held FORWARD
+  at the varied step, so four of the six candidates were throws: MP and HP are
+  the same P throw, MK and HK are the same K throw, `MK@25 == HK@25` because
+  it was one move measured twice, and there is no light throw, which is why LP
+  and LK were the two that behaved.
+
+  THE DIRECTION IS THE KNOB, NOT THE DISTANCE. Backing further off would only
+  work inside whatever band is beyond throw range and still within striking
+  range — narrow, per-character, and nowhere written down — while centring the
+  stick works at any distance and lets the take stay point-blank, which is what
+  makes the hit predicate evaluable at all. So the take now walks for
+  `WALK_ROWS` rows and RELEASES, and `base.rows[VARIANT_STEP].p1.dir == 5` is
+  asserted BEFORE any rollout runs: that failure is decidable from the recorded
+  row and never needed an emulator to catch.
+
+  This is also the result that says the design works. `p1anim` did not merely
+  break the tie — it reported that the input produced a DIFFERENT MOVE from the
+  one being ranked, and named it. A column that only varied would have ranked
+  six throws confidently and said nothing was wrong. The causality check is why
+  that run is a finding instead of a wrong answer, and TIE CONTROL passing rules
+  out the noise explanation.
+
+  A DEAD END, recorded so nobody pays for it twice: `Throw_ThrowRanges?`
+  (0x01923C) is NOT a range table. It is thirteen instructions that fill six
+  longs and three words off A5 with 0 and 0xFF and return — a clear-block
+  routine. The `?` in the Ghidra label was doing real work, again.
+
+  ALSO CORRECTED BY THAT RUN: `HIT_MIN`, marked `[OPEN]` as a guess in the
+  first revision, PASSED at `4 of 6 CONNECTED (need 3)` while two of the four
+  connections were throws. A count of connections cannot be the non-vacuity
+  gate, because connecting says the candidate did something and not that it was
+  the move being ranked. It is now `RANK_MIN`: an arm counts only if its block
+  NAMES its own button, it has a ROM startup, and it connected.
 
   ---------------------------------------------------------------------------
   WHAT IT ACTUALLY DOES
@@ -155,37 +210,45 @@
   ---------------------------------------------------------------------------
   EXPECT
 
-  PASS is `SUMMARY: 41 passed, 0 failed`. The count is NOT the pass condition
+  PASS is `SUMMARY: 42 passed, 0 failed`. The count is NOT the pass condition
   -- the verdict lines are. A different total means someone added or removed a
   check; a different ANSWER line means something broke.
 
-  `[NOT YET RUN 2026-08-07]` -- this revision has not been run live, because
-  the session that wrote it was barred from launching anything. The numbered
-  expectations below are PREDICTIONS from ROM plus the 2026-08-06 measurement,
-  and the first run should be read as testing them. Say so if they disagree;
-  do not quietly adjust them.
+  `[PARTLY MEASURED]` -- the first revision RAN (37 passed, 4 failed, diagnosed
+  above) so the rig figures below are real; the six-normal outcome is the
+  PREDICTION this second revision makes and has not itself been run. Read the
+  next run as testing it, and say so if it disagrees rather than adjusting it.
 
-    # approach: gap 218 -> 62 over 84 frame(s), wall after 8 stalled
-    # take: 48 row(s), x 245 -> 302, gap at anchor 62 -> 74 -> 60
+    # approach: gap 218 -> 62 over 84 frame(s), 8 stalled at the end
+    # take: 48 row(s) over 48 driven frames (6 walking, then neutral)
     plan: 40 step(s) | taken 40 | padded 0 | truncated 9 | closed 0
-    DETERMINISM: EQUAL over 40 step(s) x 6 watch(es)
+    DETERMINISM: EQUAL over 40 step(s) x 7 watch(es)
     BASELINE:    P1 never attacks in the take (atk stays 0 for 40 step(s))
     BASELINE HP: P2's health never moves in the take
-    ARM none  EQUAL over 40 step(s) x 6 watch(es)   | no attack | no hit
-    ARM LP    DIVERGE at step 13, watch 5 (p1anim)  | attack at 13 | HIT at 16
-    ARM MP    DIVERGE at step 13, watch 5 (p1anim)  | attack at 13 | HIT at 18
-    ARM HP    ...                                   | attack at 13 | HIT at 20
-    ARM LK/MK/HK likewise, connecting later than their punch counterparts
-    TIE-BREAK at step 13: old columns 13/1/302/0 on all six; p1anim
-              LP 5LP@0x12D272  MP 5MP@0x12D302  HP 5HP@0x12D40A
-              LK 5LK@0x12D55A  MK 5MK@0x12D61A  HK 5HK@0x12D752
-    TIE CONTROL: LP run twice is EQUAL over 40 step(s) x 6 watch(es) | 1 sig
-    ROM ORDER: 4 adjacent pair(s) checked, 0 out of order
-    ANSWER: LP at step 16 | landed 6, missed 1, refused 0 | 7 distinct
+    ARM none  EQUAL over 40 step(s) x 7 watch(es)   | no attack | no hit
+    ARM LP    DIVERGE at step 13, watch 5 (p1anim)  | attack at 13 | HIT at ~16
+    ARM LK    ...                                   | attack at 13 | HIT at ~17
+    ARM MP/MK ...                                   | attack at 13 | HIT at ~18
+    ARM HP    ...                                   | attack at 13 | HIT at ~20
+    ARM HK    ...                                   | attack at 13 | HIT at ~22
+    TIE-BREAK at step 13: old columns 13/1/302/0 on all six; dist NN;
+              p1anim LP 5LP@0x12D272+0/3   MP 5MP@0x12D302+0/5
+                     HP 5HP@0x12D40A+0/7   LK 5LK@0x12D55A+0/4
+                     MK 5MK@0x12D61A+0/5   HK 5HK@0x12D752+0/9
+    RANKABLE: 6 of 6
+    TIE CONTROL: LP run twice is EQUAL over 40 step(s) x 7 watch(es) | 1 sig
+    ROM ORDER: 14 strictly-ordered pair(s) checked, 0 out of order
+               [equal startups: MP=MK startup 5, steps 18/18]
+    ANSWER: LP at step 16 | landed 6, missed 1, refused 0 | N distinct
     # the answer: macro row 11 -> press LP
 
-  The exact step numbers, the gap figures and the x values are rig-dependent
-  and are NOT the expectation. These are:
+  (The `+0/N` in the p1anim line is `frame index / ROM startup`. Whether each
+  arm lands in the CLOSE block or the FAR one is rig-dependent and fine either
+  way -- the startup used by the order check comes from whichever fired. The
+  addresses above are the close variants.)
+
+  The exact step numbers, the gap figures, the x values and the distance are
+  rig-dependent and are NOT the expectation. These are:
 
     * the six arms are PAIRWISE DISTINCT over the six columns, and at the
       attack's first step they are identical on the OLD four and distinct on
@@ -199,10 +262,15 @@
     * the tie control: one arm run twice is EQUAL, and `answer` over the pair
       reports ONE signature. This is the check that would go red if a column
       were carrying something that is not a function of the input.
-    * at least 3 of the six CONNECTED. Fewer means the take did not end in
-      range and every ranking below it is about startup that never mattered.
-    * `LP < MP < HP` and `LK < MK < HK` on the connect steps, with at least 2
-      adjacent pairs evaluable.
+    * `the varied row holds NO DIRECTION (dir = 5)`. This one is decided
+      before any rollout runs and it is the whole 2026-08-07 defect. A red here
+      means the take is still holding forward at step 12 and four of the six
+      candidates are about to be throws.
+    * at least 4 arms RANKABLE -- named as their own button AND connected. Not
+      a hit count: `4 of 6 connected` passed on 2026-08-07 with two of the four
+      being throws.
+    * the connect steps follow the ROM startup order over every strictly-
+      ordered pair, with at least 2 such pairs evaluable. Expect 14 of them.
     * the control arm `none` neither attacked nor hit.
     * `answer().vacuous = false`, and MORE THAN ONE distinct signature -- the
       point of the whole change is that it is no longer 1.
@@ -221,12 +289,16 @@
       ITSELF, so at least one watched address is not a function of the input
       and every ranking in the run is noise. This is the most important red
       line in the file.
-    * `fewer than 3 arms connected` -- the approach did not put them in range.
-      Read nothing into the ranking; the answer is about attacks that whiffed.
-    * `ROM ORDER: N out of order` -- the measured order contradicts the ROM
-      startups. Either the labels are wrong, the close/far variant assumption
-      is wrong, or the connect step is not the first active frame. All three
-      are findings; none of them is "adjust the check".
+    * `CAUSALITY: ... MP->Back_Throw` -- the 2026-08-07 failure. The stick is
+      held at the varied step and the sweep has become a throw sweep. Check the
+      `dir = 5` line first; it fires earlier and says it plainly.
+    * `RANKING NON-VACUITY: N of 6 ... are BOTH` -- either the approach did not
+      put them in range, or the candidates are not the moves being ranked. The
+      RANKABLE line above it separates those two.
+    * `ROM ORDER: N out of order` -- the measured order contradicts startups
+      read from the blocks that fired. Either the connect step is not the first
+      active frame, or a label is wrong. Both are findings; neither is "adjust
+      the check".
     * `VACUOUS: ... 1 distinct outcome between them` -- every arm did the same
       thing. Suspect injection: `macro.drives(0)`, or open rows (an open row is
       skipped per player at inject time; MacroOracle.plan closes them and
@@ -319,6 +391,11 @@ local TICK = MemoryMap.SYSTEM_BASE + MemoryMap.Match.LOGICAL_FRAME_COUNTER
 --   p1anim  ADDED 2026-08-07. THE DISCRIMINATOR -- see the header. A longword,
 --           because the field is a pointer and a byte of it is a coincidence.
 --   p2hp    ADDED 2026-08-07. THE HIT PREDICATE, and the ranking.
+--   dist    ADDED 2026-08-07 (second revision). DISTANCE_TO_OPPONENT (+0x130),
+--           the word the game's OWN proximity dispatch compares against each
+--           character's close/far thresholds. Reported, never asserted: it is
+--           what tells a reader why an arm whiffed, and inventing a threshold
+--           for it here would be restating a per-character ROM table.
 --
 -- ORDER IS LOAD-BEARING TWICE OVER: MacroOracle.watch pairs names to columns
 -- positionally, and the four ORIGINAL columns are deliberately first so the
@@ -326,12 +403,13 @@ local TICK = MemoryMap.SYSTEM_BASE + MemoryMap.Match.LOGICAL_FRAME_COUNTER
 -- prefix rather than by naming addresses a second time.
 local OLD_WATCHES = 4
 local WATCH_SPEC = {
-  { key = "tick",   addr = TICK,                    size = 1 },
-  { key = "atk",    addr = P1 + P.IS_ATTACKING,     size = 1 },
-  { key = "x",      addr = P1 + P.X_POS,            size = 2 },
-  { key = "p2sub",  addr = P2 + P.MOVE_SUBSTATE,    size = 1 },
-  { key = "p1anim", addr = P1 + P.ANIM_FRAME_PTR,   size = 4 },
-  { key = "p2hp",   addr = P2 + P.WHITE_LIFE,       size = 2 },
+  { key = "tick",   addr = TICK,                        size = 1 },
+  { key = "atk",    addr = P1 + P.IS_ATTACKING,         size = 1 },
+  { key = "x",      addr = P1 + P.X_POS,                size = 2 },
+  { key = "p2sub",  addr = P2 + P.MOVE_SUBSTATE,        size = 1 },
+  { key = "p1anim", addr = P1 + P.ANIM_FRAME_PTR,       size = 4 },
+  { key = "p2hp",   addr = P2 + P.WHITE_LIFE,           size = 2 },
+  { key = "dist",   addr = P1 + P.DISTANCE_TO_OPPONENT, size = 2 },
 }
 local WARG, WNAMES = MO.watch(WATCH_SPEC)
 
@@ -343,8 +421,15 @@ for i, n in ipairs(WNAMES) do COL[n] = i end
 local STEPS        = math.min(spec.max_steps(), 40)
 local VARIANT_STEP = 12          -- well inside the window, so startup has room
 local RECORD_LEN   = STEPS + 8   -- longer than the plan, so `truncated` is real
-local HIT_MIN      = 3           -- below this the ranking is not a measurement
-local BACKOFF      = 6           -- frames of retreat, so the take has room to walk
+local RANK_MIN     = 4           -- arms that must be BOTH right and connected
+local BACKOFF      = 4           -- live frames of retreat, so the take can walk
+-- THE STICK MUST BE NEUTRAL AT THE VARIED STEP, and this constant is the whole
+-- reason the 2026-08-07 run failed. `4 or 6 plus MP or HP, or MK/HK` IS THE
+-- GROUND THROW COMMAND in this game, so a take that is still holding forward at
+-- the varied step turns four of the six candidates into throws. The take walks
+-- for WALK_ROWS rows and then RELEASES, leaving VARIANT_STEP - WALK_ROWS ticks
+-- of neutral stick before the button is added.
+local WALK_ROWS    = 6
 
 local function frames(n) for _ = 1, n do emu.frameadvance() end end
 local function settle(fn, ...) fn(...); frames(3); return macro.last_error() end
@@ -451,15 +536,18 @@ Dev.check(run, macro.is_recording(),
 
 local x_before = x_of()
 for i = 1, RECORD_LEN do
-  pcall(joypad.set, (i <= RECORD_LEN - 8) and { [toward] = true } or {})
+  -- FORWARD FOR `WALK_ROWS`, THEN NOTHING. Not "forward until the tail": the
+  -- stick has to be centred at VARIANT_STEP or the sweep is a throw sweep.
+  pcall(joypad.set, (i <= WALK_ROWS) and { [toward] = true } or {})
   emu.frameadvance()
 end
 pcall(joypad.set, {})
 settle(macro.stop)
 
 local rows = macro.row_count()
-log(("# take: %d row(s) over %d driven frames; x %d -> %d; gap %d -> %d")
-    :format(rows, RECORD_LEN, x_before, x_of(), gap_anchor, gap()))
+log(("# take: %d row(s) over %d driven frames (%d walking, then neutral); "
+     .. "x %d -> %d; gap %d -> %d")
+    :format(rows, RECORD_LEN, WALK_ROWS, x_before, x_of(), gap_anchor, gap()))
 
 Dev.check(run, rows >= STEPS,
   ("the take covers the whole plan window (%d rows, need %d)"):format(rows, STEPS))
@@ -491,6 +579,34 @@ Dev.check(run, #base.rows == STEPS and base.taken == STEPS and base.padded == 0,
   ("the plan is %d rows entirely from the take (taken %d, padded %d) -- padding "
    .. "would mean the tail is neutral filler and not the recording")
   :format(STEPS, base.taken, base.padded))
+
+-- THE CHECK THAT COST A LIVE RUN TO LEARN, and it is decidable here, before a
+-- single rollout, from the recorded row alone.
+--
+-- `4 or 6 plus MP or HP, or MK/HK if your character also has a kick throw` is
+-- the GROUND THROW command (vsav-knowledge Vampire_Savior_Controls.md, and
+-- Demitri's own page lists `6MP or 6HP` -> P throw, `6MK or 6HK` -> K throw).
+-- MacroOracle.with_button deliberately KEEPS the recorded direction -- its own
+-- comment says "HP while walking forward and HP from neutral are different
+-- moves in this game", which the 2026-08-07 run then proved the expensive way:
+-- the take held forward at step 12, so MP and HP both produced Back_Throw and
+-- MK and HK both produced Ground_K_Throw. Four of six candidates were not the
+-- moves being ranked, MP=HP and MK=HK collapsed into shared blocks, and the
+-- kick chain reported MK@25 !< HK@25 because it was ONE move measured twice.
+--
+-- The direction is the knob, NOT the distance. Backing further off would only
+-- work inside whatever band is beyond throw range and still within striking
+-- range -- narrow, per-character, and unknown -- while centring the stick works
+-- at any distance and lets the take stay point-blank, which is what makes the
+-- hit predicate evaluable in the first place.
+local varied_dir = base.rows[VARIANT_STEP].p1.dir
+Dev.check(run, varied_dir == 5,
+  ("the varied row holds NO DIRECTION (dir = %d, want 5 = neutral) -- `4 or 6 "
+   .. "plus MP/HP/MK/HK` is the ground throw command, so a held forward here "
+   .. "turns four of the six candidates into throws and the sweep ranks moves "
+   .. "nobody asked about. The take walks for %d rows and releases, leaving %d "
+   .. "neutral tick(s) before the varied step")
+  :format(varied_dir, WALK_ROWS, VARIANT_STEP - WALK_ROWS))
 
 -- THE ANCHOR HAS TO BE THE TAKE'S OWN. After recording the machine sits at the
 -- END of the take; rolling out from there applies the take's inputs to a state
@@ -722,6 +838,11 @@ Dev.check(run, TIE_STEP ~= nil,
   :format(tostring(atk_step_common),
           tostring(atk_step_common and atk_step_common + 3)))
 
+-- Per-arm facts the order check downstream needs, filled in while the blocks
+-- are being resolved. Declared out here so a run that never reached TIE_STEP
+-- leaves them empty and the order check refuses rather than ranking on nils.
+local named_ok, startup_of, block_label = {}, {}, {}
+
 if TIE_STEP then
   -- (1) THE TIE, REPRODUCED. On the four columns the 2026-08-06 run watched,
   -- all six arms are the same tuple at this step.
@@ -770,18 +891,39 @@ if TIE_STEP then
     if not blk then
       unnamed[#unnamed + 1] = ("%s@0x%06X"):format(b, anim_at[b])
     else
-      named[#named + 1] = ("%s %s@0x%06X+%d"):format(b, blk.label, blk.addr, idx - 1)
-      if not blk.label:find(b, 1, true) then
-        mislabelled[#mislabelled + 1] = ("%s->%s"):format(b, blk.label)
-      end
+      block_label[b] = blk.label
+      -- THE STARTUP COMES OUT OF THE ROM, and out of the block that ACTUALLY
+      -- FIRED rather than a table typed in here. AnimBlock walks the 24-byte
+      -- frame records from the block's base and reports the ticks before its
+      -- first active frame; that is the same figure
+      -- `tools/box_tables_from_rom.py --phases` prints, from an independently
+      -- written walker -- checked offline on all twelve of Demitri's standing
+      -- normals (3,3,5,6,7,8 punches / 4,4,5,6,9,9 kicks, exact).
+      --
+      -- Doing it this way also settles the close/far question for free: the
+      -- proximity dispatch picks the variant, and whichever block it picked is
+      -- the one being measured here.
       local walked_blk = AnimBlock.walk(rb, blk.addr)
       if not (walked_blk and walked_blk.terminator) then
         unwalkable[#unwalkable + 1] = ("%s@0x%06X"):format(blk.label, blk.addr)
+      else
+        local ah = AnimBlock.ahead(rb, blk.addr, rb(blk.addr))
+        startup_of[b] = ah and ah.startup or nil
       end
+      if blk.label:find(b, 1, true) then
+        named_ok[b] = true
+      else
+        mislabelled[#mislabelled + 1] = ("%s->%s"):format(b, blk.label)
+      end
+      named[#named + 1] = ("%s %s@0x%06X+%d/%s"):format(
+        b, blk.label, blk.addr, idx - 1, tostring(startup_of[b]))
     end
   end
-  log(("TIE-BREAK at step %d: old columns %s on all six; p1anim %s")
-      :format(TIE_STEP, tostring(old_sig), table.concat(named, "  ")))
+  log(("TIE-BREAK at step %d: old columns %s on all six; dist %s; "
+       .. "p1anim (button block@addr+frame/ROM startup) %s")
+      :format(TIE_STEP, tostring(old_sig),
+              tostring(a.rows[VARIANT_STEP] and a.rows[VARIANT_STEP][COL.dist]),
+              table.concat(named, "  ")))
 
   Dev.check(run, #unnamed == 0,
     ("every arm's animation pointer falls inside a KNOWN Demitri block (%d "
@@ -843,13 +985,38 @@ for _, b in ipairs(MO.BUTTONS) do
   if hit_of[b] and hit_of[b].ok and hit_of[b].landed then hits[#hits + 1] = b
   else whiffs[#whiffs + 1] = b end
 end
-Dev.check(run, #hits >= HIT_MIN,
-  ("HIT NON-VACUITY: %d of 6 buttons CONNECTED (need %d; missed: %s) -- 0 hits "
-   .. "passes every downstream check by saying nothing, and fewer than %d means "
-   .. "the take did not end in range, so the ranking is about startup that "
-   .. "never mattered")
-  :format(#hits, HIT_MIN,
-          #whiffs > 0 and table.concat(whiffs, ",") or "-", HIT_MIN))
+
+-- A COUNT OF CONNECTIONS IS NOT A NON-VACUITY GATE, and the 2026-08-07 run is
+-- the proof: `4 of 6 CONNECTED (need 3)` passed while two of those four were
+-- THROWS. Connecting says the candidate did something; it does not say the
+-- candidate was the move being ranked. So the gate is the conjunction --
+-- an arm counts only if its animation block NAMES its own button, it has a ROM
+-- startup, and it connected.
+local rankable = {}
+for _, b in ipairs(MO.BUTTONS) do
+  if named_ok[b] and startup_of[b]
+     and hit_of[b] and hit_of[b].ok and hit_of[b].landed then
+    rankable[#rankable + 1] = b
+  end
+end
+log(("RANKABLE: %d of 6 -- named %s | connected %s")
+    :format(#rankable,
+            (function()
+               local t = {}
+               for _, b in ipairs(MO.BUTTONS) do
+                 t[#t + 1] = b .. "=" .. tostring(block_label[b])
+               end
+               return table.concat(t, ",")
+             end)(),
+            #hits > 0 and table.concat(hits, ",") or "-"))
+
+Dev.check(run, #rankable >= RANK_MIN,
+  ("RANKING NON-VACUITY: %d of 6 arms are BOTH the move their button names AND "
+   .. "connected (need %d; connected %d, missed %s). A bare hit count is not "
+   .. "this check -- 2026-08-07 passed `4 of 6 connected` with two of the four "
+   .. "being throws, which is exactly the run whose ranking meant nothing")
+  :format(#rankable, RANK_MIN, #hits,
+          #whiffs > 0 and table.concat(whiffs, ",") or "-"))
 
 Dev.check(run, not (atk_of["none"] and atk_of["none"].landed),
   "CONTROL: the `none` arm did NOT start an attack -- pressing nothing must not, "
@@ -860,39 +1027,58 @@ Dev.check(run, not (hit_of["none"] and hit_of["none"].landed),
   .. "nothing means P2's health is moving for a reason this run does not model, "
   .. "and every ranking below it is measuring that reason")
 
--- THE ROM ORDER. Demitri's standing normals, from
--- tools/box_tables_from_rom.py --phases --char demitri: LP 3, LK 4, MP 5-6,
--- MK 5-6, HP 7-8, HK 9 ticks of startup. Both chains are strictly increasing
--- across the close/far pair, so the connect steps must be too. This is the
--- check that separates a ranking from a shuffle: a column varying for reasons
--- unrelated to the button has no reason to come out in the ROM's order.
-local CHAINS = { { "LP", "MP", "HP" }, { "LK", "MK", "HK" } }
-local order_pairs, order_bad = 0, {}
-for _, chain in ipairs(CHAINS) do
-  for k = 1, #chain - 1 do
-    local lo, hi = chain[k], chain[k + 1]
-    local sl = hit_of[lo] and hit_of[lo].ok and hit_of[lo].landed and hit_of[lo].step
-    local sh = hit_of[hi] and hit_of[hi].ok and hit_of[hi].landed and hit_of[hi].step
-    if sl and sh then
+-- THE ROM ORDER, over EVERY strictly-ordered pair rather than two hardcoded
+-- chains. Each arm's startup came out of the block that actually fired, so
+-- there is no table here to go stale, no close/far assumption to be wrong
+-- about, and this works on a character whose numbers nobody has written down.
+--
+-- It is also much sharper than the chain version it replaces: Demitri's close
+-- normals are LP 3, LK 4, MP 5, MK 5, HP 7, HK 9, which is 14 strictly-ordered
+-- pairs out of 15 and one genuine tie (MP/MK). A shuffle satisfies 14 of them
+-- about one time in sixteen thousand. The previous form checked 4.
+--
+-- EQUAL startups are REPORTED, not checked: two moves that share a startup
+-- should share a connect step at point-blank, but making that an assertion
+-- would fail on any spacing effect and teach the reader to ignore a red line.
+local order_pairs, order_bad, order_ties = 0, {}, {}
+for i = 1, #rankable do
+  for j = i + 1, #rankable do
+    local x, y = rankable[i], rankable[j]
+    local sx, sy = startup_of[x], startup_of[y]
+    local tx, ty = hit_of[x].step, hit_of[y].step
+    if sx == sy then
+      order_ties[#order_ties + 1] =
+        ("%s=%s startup %d, steps %d/%d"):format(x, y, sx, tx, ty)
+    else
+      local lo, hi, slo, shi, tlo, thi
+      if sx < sy then lo, hi, slo, shi, tlo, thi = x, y, sx, sy, tx, ty
+      else            lo, hi, slo, shi, tlo, thi = y, x, sy, sx, ty, tx end
       order_pairs = order_pairs + 1
-      if not (sl < sh) then
-        order_bad[#order_bad + 1] = ("%s@%d !< %s@%d"):format(lo, sl, hi, sh)
+      if not (tlo < thi) then
+        order_bad[#order_bad + 1] =
+          ("%s(startup %d)@%d !< %s(startup %d)@%d")
+          :format(lo, slo, tlo, hi, shi, thi)
       end
     end
   end
 end
-log(("ROM ORDER: %d adjacent pair(s) checked, %d out of order%s")
+log(("ROM ORDER: %d strictly-ordered pair(s) checked, %d out of order%s%s")
     :format(order_pairs, #order_bad,
-            #order_bad > 0 and (" -- " .. table.concat(order_bad, " ")) or ""))
+            #order_bad > 0 and (" -- " .. table.concat(order_bad, " ")) or "",
+            #order_ties > 0
+              and ("  [equal startups: " .. table.concat(order_ties, "; ") .. "]")
+              or ""))
 
 Dev.check(run, order_pairs >= 2,
-  ("the ROM startup order is EVALUABLE on at least 2 adjacent pairs (%d were) "
-   .. "-- with fewer, 'no violations' is a statement about an empty loop")
-  :format(order_pairs))
+  ("the ROM startup order is EVALUABLE on at least 2 strictly-ordered pairs "
+   .. "(%d were, from %d rankable arm(s)) -- with fewer, 'no violations' is a "
+   .. "statement about an empty loop")
+  :format(order_pairs, #rankable))
 Dev.check(run, #order_bad == 0,
-  ("the connect steps follow the ROM startup order LP<MP<HP and LK<MK<HK (%d "
-   .. "violation(s): %s) -- a ranking that contradicts the ROM is ranking "
-   .. "something other than the move that came out")
+  ("the connect steps follow the ROM startup order derived from the blocks that "
+   .. "FIRED (%d violation(s): %s) -- a ranking that contradicts the ROM is "
+   .. "ranking something other than the move that came out, which is precisely "
+   .. "what `MK@25 !< HK@25` was saying on 2026-08-07 when both were one throw")
   :format(#order_bad, #order_bad > 0 and table.concat(order_bad, " ") or "none"))
 
 -- --------------------------------------------------------------- answer ----

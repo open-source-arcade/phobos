@@ -83,6 +83,16 @@ H.test("sweep: with_button ADDS a button and keeps the stick", function()
   -- holding forward" and "HP from neutral" are different moves in this game,
   -- so a sweep that neutralised the stick would be comparing the wrong six
   -- things and reporting them under the right six names.
+  --
+  -- THAT SENTENCE IS NOW MEASURED, and it cuts both ways `[2026-08-07]`.
+  -- `4 or 6 plus MP or HP, or MK/HK` is the GROUND THROW command
+  -- (vsav-knowledge Vampire_Savior_Controls.md; Demitri's page: `6MP or 6HP`
+  -- -> P throw, `6MK or 6HK` -> K throw). verify_button_oracle.lua ran a sweep
+  -- on a take that was still holding forward and got MP and HP both producing
+  -- Back_Throw and MK and HK both producing Ground_K_Throw -- four of six
+  -- candidates were not the moves being ranked. So keeping the stick is
+  -- correct AND the caller owes the sweep a row whose stick is what it meant;
+  -- that probe now asserts `dir == 5` at the varied step before it rolls out.
   local r = MO.with_button(walk_row(), "p1", "HP")
   H.assert.eq(r.p1.dir, 6, "the direction the take was holding survives")
   H.assert.eq(pressed(r, "p1"), "HP")
