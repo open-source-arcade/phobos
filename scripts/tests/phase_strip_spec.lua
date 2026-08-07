@@ -32,19 +32,31 @@ local function allFilters(over)
 end
 
 H.test("strip: the axis reaches the ACTIONABLE moment, not just the last segment", function()
-  -- span is where the last segment ENDS; actionable is one tick later, because
-  -- the trailing tick belongs to no lane. Using span as the axis puts the
-  -- actionable marker exactly on the right edge -- which is where a marker goes
-  -- to be invisible, and it is the one thing the player is looking for.
+  -- REWRITTEN 2026-08-06 WHEN THE AXIS BECAME A CONSTANT, and the original
+  -- reasoning is kept because it explains why the old `+1` existed:
+  --
+  --   "span is where the last segment ENDS; actionable is one tick later,
+  --    because the trailing tick belongs to no lane. Using span as the axis
+  --    puts the actionable marker exactly on the right edge -- which is where a
+  --    marker goes to be invisible, and it is the one thing the player is
+  --    looking for."
+  --
+  -- All true, and all a symptom: the axis WAS the span, so it shrank every tick
+  -- and every rectangle slid with it. That is the "the phase strip jumps around
+  -- a lot" complaint. The axis is now a fixed horizon in ticks, so the marker
+  -- lands at 46/200 and needs no headroom to stay visible.
   local g = S.layout(pub(), allFilters())
-  -- Ticks 0..46 is 47 ticks of time. The +1 is inclusivity, not padding.
-  H.assert.eq(g.total, 47, "the axis covers the actionable tick INCLUSIVELY")
+  H.assert.eq(g.total, S.HORIZON_TICKS, "the axis is the horizon, not the span")
   H.assert.ok(g.actionable < 1.0, "so the marker is inside the strip")
-  H.assert.ok(g.actionable > 0.9, "...but near the end of it")
+  H.assert.eq(g.reach, 46, "reach is where the claim ends -- actionable, not span")
 
-  -- And the axis is driven by ACTIONABLE, not by the last segment. With span
-  -- alone (45) the marker would sit past the right edge entirely.
-  H.assert.ok(g.total > 45 + 1, "actionable, not span, sets the extent")
+  -- THE PROPERTY THAT MATTERS NOW, and it is the one the old test could not
+  -- state: the same lanes at a SHORTER remaining span must not move. Under the
+  -- old axis this was the whole bug.
+  local later = S.layout(pub{ span = 20,
+                              actionable = { frames = 21, exact = true } },
+                         allFilters())
+  H.assert.eq(later.total, g.total, "the denominator does not move")
 end)
 
 H.test("strip: segments keep their order and do not overlap", function()
@@ -195,9 +207,8 @@ H.test("phase-strip: an ATTACK publication lays out as a chain", function()
   }, allFilters())
 
   H.assert.eq(#g.bars, 3, "all three phases drawn")
-  -- The axis carries one tick of headroom, so the last bar must not be flush
-  -- with the right edge -- the same rule the actionable marker needs.
-  H.assert.eq(g.total, 36, "span 35 plus the inclusive tick")
+  H.assert.eq(g.total, S.HORIZON_TICKS, "the axis is the horizon")
+  H.assert.eq(g.reach, 35, "and the claim reaches 35 of it")
   H.assert.ok(g.bars[1].x0 == 0, "startup begins now")
   H.assert.ok(g.bars[2].x0 > g.bars[1].x0,
     "the active window opens AFTER the startup, not from the left edge -- "
@@ -245,7 +256,10 @@ H.test("phase-strip: concurrent defender lanes share an origin", function()
   }, allFilters())
   H.assert.eq(g.bars[1].x0, 0, "both begin now")
   H.assert.eq(g.bars[2].x0, 0, "both begin now")
-  H.assert.eq(g.total, 21, "and the axis is the LONGER of them, not the sum")
+  -- The EXTENT rule still holds; it just lives on `reach` now that the axis is
+  -- a constant. 20 and 9 concurrent is a reach of 20, never 29.
+  H.assert.eq(g.reach, 20, "the reach is the LONGER of them, not the sum")
+  H.assert.eq(g.total, S.HORIZON_TICKS, "and the axis is the horizon")
 end)
 
 H.test("phase-strip: a capped multi-hit move keeps its i/n labels", function()
@@ -653,15 +667,19 @@ H.test("legend: it does not depend on the frame, or on anything at all", functio
   end
 end)
 
-H.test("legend: the three NON-LANE entries come last, in their own group", function()
+H.test("legend: the NON-LANE entries come last, in their own group", function()
   -- `committed`, `free` and `skipped` are properties OF the timeline rather
   -- than phases on it, so they read as a separate group without needing a rule
-  -- to say so -- which only works if they are actually last.
+  -- to say so -- which only works if they are actually last. `unclaimed` and
+  -- `clipped` joined them when the axis became a fixed horizon: they describe
+  -- the STRIP rather than the player, which is the same kind of thing.
   local keys = legend_keys()
   local n = #keys
-  H.assert.eq(keys[n - 2], "committed")
-  H.assert.eq(keys[n - 1], "free")
-  H.assert.eq(keys[n], "skipped")
+  H.assert.eq(keys[n - 4], "committed")
+  H.assert.eq(keys[n - 3], "free")
+  H.assert.eq(keys[n - 2], "skipped")
+  H.assert.eq(keys[n - 1], "unclaimed")
+  H.assert.eq(keys[n], "clipped")
 end)
 
 H.test("legend: every entry carries the colour the strip really draws", function()
@@ -1096,4 +1114,134 @@ H.test("phase-strip: draw_one runs with a caller-supplied label line", function(
   H.assert.ok(ok2, "runs with one off the surface: " .. tostring(err2))
   H.assert.ok(before > 0, "the label really was drawn the first time")
   H.assert.eq(texts, before, "and refused rather than drawn off the top")
+end)
+
+-- ---------------------------------------------------------------------
+-- THE FIXED HORIZON -- "the phase strip jumps around a lot"
+-- ---------------------------------------------------------------------
+--
+-- The complaint, and its cause: every rectangle was normalised against
+-- `pub.span`, and `span` shrinks by one every tick. So every segment slid every
+-- tick even when the state under it had not changed. Nothing in the game was
+-- moving; the coordinate system was.
+--
+-- The fix is a constant axis denominated in TICKS -- not frames, because VSAV
+-- computes one to two logic ticks per emulated frame and a frame-denominated
+-- horizon silently changes length when the player changes speed
+-- (docs/predictive-rerecord-sdd.md §4). Fixed tick width also makes that
+-- ambiguity VISIBLE: a frame that computed two ticks is two cells wide.
+
+H.test("axis_is_stable: a segment does not move as the projection drains",
+function()
+  -- THE LOAD-BEARING TEST IN THIS FILE. It is written against the SAME lane at
+  -- two different remaining spans, which is exactly the situation that made the
+  -- strip jump: under the old span-normalised axis a lane at start 0 with 24
+  -- frames occupied 0..0.52 when the span was 45 and 0..0.96 when it was 24 --
+  -- the same 24 ticks, twice the width, one tick apart.
+  local wide = S.layout(pub{ span = 45,
+                             actionable = { frames = 46, exact = true } },
+                        allFilters())
+  local narrow = S.layout(pub{
+      lanes = { { label = "roll slide", frames = 24, start = 0 } },
+      span = 24, actionable = { frames = 25, exact = true },
+    }, allFilters())
+  H.assert.eq(wide.bars[1].x0, narrow.bars[1].x0, "the same lane starts here")
+  H.assert.eq(wide.bars[1].x1, narrow.bars[1].x1, "...and ends here, both times")
+  H.assert.eq(wide.total, narrow.total, "because the denominator is a constant")
+end)
+
+H.test("axis: a tick is the same width wherever it falls", function()
+  -- Two segments of equal duration must be equal width, or a duration cannot be
+  -- read off the picture -- which is the whole argument for a fixed axis. Under
+  -- a variable denominator this held WITHIN a frame and failed between frames;
+  -- now it holds absolutely.
+  local g = S.layout({
+    lanes = {
+      { label = "startup",  frames = 6, start = 0  },
+      { label = "recovery", frames = 6, start = 40 },
+    },
+    span = 46, actionable = { frames = 46, exact = true },
+    skips = {}, skip_span = 0, dropped = 0,
+  }, allFilters())
+  local a = g.bars[1].x1 - g.bars[1].x0
+  local b = g.bars[2].x1 - g.bars[2].x0
+  H.assert.eq(a, b, "six ticks is six ticks at either end of the axis")
+end)
+
+H.test("unclaimed: the axis past the claim is DRAWN, not left blank", function()
+  -- On a fixed axis most of the strip is usually past the end of the claim, and
+  -- an undrawn region there reads as "free from here" -- a claim the model never
+  -- made. Same failure as the reason vocabulary's, one axis over.
+  local g = S.layout(pub(), allFilters())
+  H.assert.ok(g.unclaimed, "there is an unclaimed region")
+  H.assert.eq(g.unclaimed.x0, 46 / S.HORIZON_TICKS, "it begins where the claim ends")
+  H.assert.eq(g.unclaimed.x1, 1, "and runs to the right edge")
+end)
+
+H.test("unclaimed: a claim filling the horizon leaves none", function()
+  local g = S.layout(pub{ span = S.HORIZON_TICKS,
+                          actionable = { frames = S.HORIZON_TICKS, exact = true },
+                          lanes = { { label = "roll slide",
+                                      frames = S.HORIZON_TICKS, start = 0 } } },
+                     allFilters())
+  H.assert.eq(g.unclaimed, nil, "nothing is unclaimed")
+  H.assert.eq(g.clipped, 0, "and nothing is cut")
+end)
+
+H.test("clipped: a projection longer than the horizon SAYS SO", function()
+  -- A truncated projection that looks complete is the failure mode this repo
+  -- keeps paying for. The bar is clamped so it is not drawn off the strip, and
+  -- the overflow is reported rather than dropped with it.
+  local over = S.HORIZON_TICKS + 30
+  local g = S.layout({
+    lanes = { { label = "roll slide", frames = over, start = 0 } },
+    span = over, actionable = { frames = over, exact = true },
+    skips = {}, skip_span = 0, dropped = 0,
+  }, allFilters())
+  H.assert.eq(g.clipped, 30, "thirty ticks fall past the axis")
+  H.assert.eq(g.bars[1].x1, 1, "and the bar stops at the edge rather than past it")
+  H.assert.eq(g.actionable, nil,
+    "the marker is withheld rather than parked on the edge at a wrong tick")
+  H.assert.eq(g.unclaimed, nil, "nothing is unclaimed when the claim overflows")
+end)
+
+H.test("clipped: a bar starting beyond the horizon is clamped, not negative",
+function()
+  local g = S.layout({
+    lanes = { { label = "roll slide",    frames = 4, start = 0 },
+              { label = "roll recovery", frames = 9,
+                start = S.HORIZON_TICKS + 5 } },
+    span = S.HORIZON_TICKS + 14,
+    actionable = { frames = S.HORIZON_TICKS + 14, exact = true },
+    skips = {}, skip_span = 0, dropped = 0,
+  }, allFilters())
+  H.assert.eq(g.bars[2].x0, 1, "clamped to the edge")
+  H.assert.eq(g.bars[2].x1, 1, "and zero width there, never past 1.0")
+  H.assert.ok(g.clipped > 0, "and the overflow is reported")
+end)
+
+H.test("tick_px: the horizon sets the tick width, in whole pixels", function()
+  -- Fractional widths round differently along the strip, so two segments of
+  -- equal duration come out different sizes. Flooring costs a few pixels at the
+  -- right and buys exact equality.
+  H.assert.eq(S.tick_px(1000, 200), 5, "1000px / 200 ticks")
+  H.assert.eq(S.tick_px(1136, 200), 5, "1136 / 200 is 5.68 -- floored, not rounded")
+  H.assert.eq(S.tick_px(0, 200), 2, "clamped at the floor rather than vanishing")
+  H.assert.eq(S.tick_px(9999, 200), 14, "and at the ceiling rather than sprawling")
+  H.assert.eq(S.tick_px(1000), S.tick_px(1000, S.HORIZON_TICKS),
+              "the horizon is the default")
+end)
+
+H.test("tick_px: a surface too narrow for the horizon TRUNCATES visibly",
+function()
+  -- 380px at the 2px floor shows 190 of 200 ticks. That must surface as a
+  -- number the probe can read, not as a strip that looks complete -- and it is
+  -- a DIFFERENT fact from `clipped`, which is about the claim rather than the
+  -- window.
+  local px = S.tick_px(380, 200)
+  H.assert.eq(px, 2, "the floor binds on a small surface")
+  local want, vis = S.axis_px(200, 336, px)
+  H.assert.eq(want, 400, "the horizon wants 400px")
+  H.assert.eq(vis, 168, "and 168 ticks of it fit in 336px")
+  H.assert.ok(want > 336, "so the caller can see it did not all fit")
 end)

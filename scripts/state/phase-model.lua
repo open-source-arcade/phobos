@@ -96,6 +96,8 @@ local REASON_TEXT = {
   unmapped   = "state not decoded",
   free       = "free",
   no_block   = "animation block unreadable",
+  unclaimed  = "no claim about this time",
+  clipped    = "runs past the axis",
 }
 
 -- TOKENS, and the width is a hard constraint rather than a style. The overlay
@@ -116,6 +118,12 @@ local REASON_SHORT = {
   unmapped   = "?STATE",
   free       = "FREE",
   no_block   = "?ANIM",
+  -- The two that describe a stretch of the axis rather than a player. `?PAST`
+  -- keeps the `?` convention -- it IS an admission, the model saying nothing
+  -- about those ticks. `MORE` does not: the claim past the edge is real and
+  -- known, it simply does not fit, which is a fact and not a gap.
+  unclaimed  = "?PAST",
+  clipped    = "MORE",
 }
 
 -- `r` is a `lanes()` result's `.reason`, or a bare code string. Returns nil for
@@ -135,7 +143,8 @@ end
 -- silently miss one that was added later.
 function PhaseModel.reason_codes()
   return { "committed", "projected", "pending", "no_record",
-           "no_handler", "unmapped", "free", "no_block" }
+           "no_handler", "unmapped", "free", "no_block",
+           "unclaimed", "clipped" }
 end
 
 PhaseModel.ROLE = {

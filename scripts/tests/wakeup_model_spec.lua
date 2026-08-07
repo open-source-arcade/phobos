@@ -167,16 +167,30 @@ H.test("wakeup: airborne makes no exact claim", function()
   ok(k.airborne.pending, "and it is marked pending")
 end)
 
-H.test("wakeup: airborne IS exact while the hit-freeze is counting", function()
+H.test("wakeup: the airborne ARC is exact while the hit-freeze is counting",
+function()
   -- Measured, record_animation_roll-bulleta.ndjson, KNOCKDOWN_TYPE 0. The
   -- first AIR_STATE run is 45 ticks and decomposes against an observable:
   -- HITFREEZE counts 11 -> 0 over 12 ticks with Y_POS not moving at all, then
   -- the launch flies. The landing tick is 213; at tick 168 freeze reads 11 and
   -- 45 ticks remain, and freeze + launch held for every one of the twelve.
+  --
+  -- IT IS THE LANE THAT CARRIES 45, NOT `actionable`. `[CORRECTED 2026-08-06]`
+  -- This test used to assert `m.actionable.frames == 45, exact`. That was an
+  -- instrument answering a different question from the one in its name: 45 is
+  -- where the launch ARC ends, and `actionable` means "ticks until this player
+  -- can act". Landing from the launch leads to a bounce, then the down-timer,
+  -- then the whole downed machine -- in wakeup_detail-morrigan-roll.ndjson the
+  -- airborne run starts at row 39 and the machine does not hand back until past
+  -- row 156, so the true figure is around 117. The strip rendered the 45 as
+  -- "P1 45", which reads as *free in 45*.
   local m = M.lanes(landed({ air = 0xFF, timer = 0, freeze = 11 }))
-  eq(m.actionable.frames, 11 + Rom.AIRBORNE[0].launch)
-  eq(m.actionable.frames, 45, "which is the measured 45")
-  ok(m.actionable.exact)
+  local k = kinds(m)
+  eq(k.airborne.frames, 11 + Rom.AIRBORNE[0].launch)
+  eq(k.airborne.frames, 45, "which is the measured 45")
+  ok(k.airborne.exact, "the ARC length is exact")
+  eq(m.actionable.frames, nil, "but no time-to-actionable claim is made")
+  ok(not m.actionable.exact)
 end)
 
 H.test("wakeup: airborne goes pending once the freeze reaches 0", function()
@@ -198,9 +212,15 @@ H.test("wakeup: the launch and the bounce are never summed", function()
   -- At freeze 11 the two decompositions give the SAME number, which is why the
   -- original result looked confirmed. No assertion on that value can tell them
   -- apart. Vary the freeze instead: a model that sums would still say 45.
-  eq(M.lanes(landed({ air = 0xFF, timer = 0, freeze = 11 })).actionable.frames, 45)
-  eq(M.lanes(landed({ air = 0xFF, timer = 0, freeze = 5 })).actionable.frames, 39)
-  eq(M.lanes(landed({ air = 0xFF, timer = 0, freeze = 1 })).actionable.frames, 35)
+  -- Read off the LANE, which is where the arc length lives now -- see the
+  -- correction above. A model that summed launch + bounce would answer 45 for
+  -- every one of these instead of tracking the freeze down.
+  local function arc(f)
+    return kinds(M.lanes(landed({ air = 0xFF, timer = 0, freeze = f }))).airborne.frames
+  end
+  eq(arc(11), 45)
+  eq(arc(5), 39)
+  eq(arc(1), 35)
 end)
 
 H.test("wakeup: the mid-slide countdown reaches ACTIONABLE, not the animation", function()

@@ -95,6 +95,19 @@ WakeupModel.SUBSTATE = { block = 2, knockdown = 4, downed = 10 }
 --              on; it must never be confusable with the six above.
 --   no_block   the animation block could not be walked (PhaseModel's, listed
 --              here so the vocabulary has one home).
+--
+-- TWO OF THESE ARE ABOUT A STRETCH OF TIME, NOT ABOUT A PLAYER, and the
+-- vocabulary was widened on purpose to hold them rather than growing a second
+-- one beside it. `scripts/ui/phase-strip.lua` draws a FIXED 200-tick axis, so
+-- most of the strip is usually past the end of the claim -- and an undrawn
+-- region there reads as "free from here", which is a claim nobody made. That is
+-- the same failure this table exists to end, one axis over.
+--
+--   unclaimed  axis time past where the model's claim ENDS. Not free, not
+--              committed: no statement.
+--   clipped    the claim runs PAST the axis, so what is drawn is incomplete.
+--              A truncated projection that looks complete is the failure this
+--              repo keeps paying for, so it is a word rather than a silence.
 WakeupModel.REASON = {
   committed  = "committed",
   projected  = "projected",
@@ -104,6 +117,8 @@ WakeupModel.REASON = {
   unmapped   = "unmapped",
   free       = "free",
   no_block   = "no_block",
+  unclaimed  = "unclaimed",
+  clipped    = "clipped",
 }
 
 -- Build one. `at` is a stable short name for the SITE, never shown to a player
@@ -648,24 +663,32 @@ function WakeupModel.lanes(s)
         add(lane(WakeupModel.KIND.airborne, "airborne", nil, { pending = true }))
         out.reason = why(R.pending, "airborne_arming")
       end
-      -- THE ACTIONABLE CLAIM IS UNCHANGED, AND IT IS SUSPECT. `[OPEN]`
+      -- NO TIME-TO-ACTIONABLE CLAIM IS MADE HERE ANY MORE, and the retraction
+      -- is the point. `[MEASURED 2026-08-06]`
       --
-      -- While the freeze counts this reports `freeze + launch` marked EXACT,
-      -- and the strip renders that as "P1 45" -- which reads as "free in 45".
-      -- It is not: 45 is where the LAUNCH ARC ends, and landing from it leads to
-      -- a bounce, a down-timer and the whole downed machine. The spec that pins
-      -- 45 cites a measurement of the AIR_STATE run, not of time-to-actionable,
-      -- and `verify_actionable_total.lua` scores only ticks where MOVE_SUBSTATE
-      -- is 10 -- so nothing has ever checked this branch against an oracle.
+      -- This used to report `freeze + launch` marked EXACT, which the strip
+      -- rendered as "P1 45" -- reading as *free in 45*. It is not. 45 is where
+      -- the LAUNCH ARC ends; landing from it leads to a bounce, then the
+      -- down-timer, then the whole downed machine. In
+      -- wakeup_detail-morrigan-roll.ndjson the airborne run starts at row 39
+      -- and the downed machine does not hand back until past row 156, so the
+      -- true figure is around 117, not 45. The spec that pinned 45 cited a
+      -- measurement of the AIR_STATE RUN and the field it pinned it to means
+      -- time-to-actionable -- an instrument answering a different question from
+      -- the one in its name.
       --
-      -- Left alone deliberately: correcting it is a change to a published
-      -- figure and wants its own measurement, not a drive-by. The lane above is
-      -- the part that was blank, and it is now derived.
-      if type(freeze) == "number" and freeze > 0 and a.launch then
-        out.actionable = { frames = freeze + a.launch, exact = true }
-      else
-        out.actionable = { frames = nil, exact = false }
-      end
+      -- It went unnoticed because `verify_actionable_total.lua` scores only
+      -- ticks where MOVE_SUBSTATE is 10, so this branch has never had an oracle.
+      --
+      -- WHY IT IS BEING FIXED NOW RATHER THAN LEFT AS AN `[OPEN]`: the strip's
+      -- axis is fixed as of the same change, so a wrong number no longer slides
+      -- about -- it sits still and reads as authoritative. A steady wrong figure
+      -- is worse than a moving one.
+      --
+      -- The ARC length is not lost: the lane above carries it, exactly, which
+      -- is the honest home for it. What is withheld is the one number that
+      -- would read as "you are free HERE".
+      out.actionable = { frames = nil, exact = false }
     else
       -- No `a` -> unknown knockdown type -> no lane at all (rule 3). The TYPE is
       -- what is missing, not the character and not the length: 0x028756 has no
