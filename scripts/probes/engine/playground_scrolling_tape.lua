@@ -142,7 +142,13 @@
   FAIL LOOKS LIKE: `# tape payload: ... past 0` -- the history ring is being
   cleared, so something is moving the machine. `# tape payload: none (stale)` --
   a tape was published once and then the ticks stopped. `# lanes published: -1`
-  -- publishedlanes returned nothing. A playhead that MOVES between shots --
+  -- publishedlanes returned nothing, or returned a publication with no `lanes`
+  field at all. **`0` IS NOT A FAILURE**: `lanes` are the segments a player is
+  CURRENTLY committed to, so both players standing neutral when the probe reads
+  is honestly zero, and the line says so in words when it happens. The sample
+  below shows `2` because that take was still mid-move at read time. Judge the
+  tape's substance from `# tape payload:` and `# band tape:`, which are
+  separately non-vacuity-checked. A playhead that MOVES between shots --
   position is being accumulated per draw instead of computed from the tick
   distance, which is the jitter this design exists to prevent.
 
@@ -415,8 +421,32 @@ if HOLD > 0 then
   end
 end
 
+-- THREE OUTCOMES, NOT TWO, and the old line could not tell two of them apart.
+--
+-- `# lanes published: 0` was being printed for BOTH "the publication arrived
+-- carrying no running lanes" and "the publication arrived malformed", while the
+-- only check on it -- `Dev.check(pub ~= nil)` -- passed on either, because a
+-- table with an empty `lanes` is still a table. So a reader comparing 0 against
+-- this header's sample `2` had no way to tell a quiet moment from a defect, and
+-- the probe asserted nothing about which it was. `[MEASURED 2026-08-07]`
+--
+-- ZERO IS LEGITIMATE, and that is why this is not simply `> 0`. `lanes` are the
+-- segments a player is CURRENTLY committed to -- they become the tape's `bars`
+-- -- so both players standing neutral at read time is honestly 0. This run
+-- measured 65 cells as 48 past + 6 events with no bars, which is exactly that.
+-- The header's `2` came from a take still mid-move when it read. Asserting
+-- `> 0` would invent a pass condition and fail a healthy rig for being calm.
+--
+-- What IS assertable is the shape: the publication either arrived with a
+-- `lanes` table or it did not, and "did not" is the real failure the header
+-- calls `-1`.
 local pub = vsav and vsav.publishedlanes and vsav.publishedlanes(0, 8) or nil
-log(("# lanes published: %d"):format(pub and #(pub.lanes or {}) or -1))
+local pub_lanes = (type(pub) == "table" and type(pub.lanes) == "table")
+                  and #pub.lanes or nil
+log(("# lanes published: %s%s"):format(
+      pub_lanes or -1,
+      pub_lanes == 0 and "  (none RUNNING -- both players neutral at read time;"
+                     .. " the past is measured separately below)" or ""))
 
 -- THE BAND IS THE HOME NOW, so the evidence comes from the publication rather
 -- than from `Strip.last` -- which is nil by design, because the tape no longer
@@ -498,7 +528,15 @@ Dev.check(run, (cov and cov.landable or 0) > 0,
   ("and some of the tape is actually landable (%d)")
     :format(cov and cov.landable or 0))
 
-Dev.check(run, pub ~= nil, "the publication reached the strip")
+-- WAS `pub ~= nil`, WHICH COULD NOT FAIL THE WAY IT READ. `vsav.publishedlanes`
+-- returns a table whenever it returns anything, so the old check passed on a
+-- publication with no `lanes` field at all -- the one shape that would mean the
+-- strip is being fed something it cannot read. Assert the FIELD, not the table.
+Dev.check(run, pub_lanes ~= nil,
+  ("the publication reached the strip with a lanes table (%s)")
+    :format(pub_lanes and ("%d lane(s)"):format(pub_lanes)
+            or (pub == nil and "publishedlanes returned nothing"
+                            or "a publication with no lanes field")))
 Dev.check(run, band ~= nil,
   ("the shell laid out a tape band in the bottom region (%s)")
     :format(band and ("%d cells"):format(band.cells or -1) or "absent"))
