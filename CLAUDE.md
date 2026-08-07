@@ -285,6 +285,31 @@ which is always more useful than the rule.
 
 ### Live probes
 
+> **A TIMEOUT IS NOT A RESULT. Only a PASS is trustworthy — re-run before you
+> believe anything.**
+>
+> `[MEASURED 2026-08-07]` The emulator has an intermittent **spin**: the main
+> thread sits at ~103% CPU with every worker parked in `futex_wait`, the window
+> still mapped and the process alive. Counted across probes in one hour: **4
+> passes, 10 spin timeouts, 1 no-window in 15 launches.** Failure probability
+> tracks **run length**, not which probe. `scripts/probes/engine/investigate_savestate_stall.lua`
+> is the cheap reproducer (~90 frames, ~30s) and its header lists every
+> ruled-out branch.
+>
+> This inverts the usual reading of a red result, which is why it needs saying:
+> **a timeout says nothing about your change.** Two threads chased it for a day
+> as separate bugs — one recorded "three stalls at frames 16, 17, 16" as a tight
+> cluster, when a proper count showed an intermittent event and a small sample.
+>
+> Two instrument traps that produced confident wrong answers, both cheap to
+> avoid:
+>
+> - **`pgrep -f "fbneo-active.exe vsavj"` matches the zsh that launched it**, so
+>   a CPU reading taken that way describes the shell. Get the pid from
+>   `lemalta status`.
+> - **A spun instance stays in `lemalta status` and stalls the next run** until
+>   nuked by pid.
+
 - **Never invent joypad key names.** `Dev.begin` discovers them; use
   `local function key(n) return (KEYS and KEYS[n]) or n end` against `run.keys`.
   A probe that pressed `"hp P2"` ran to completion, passed its neutral control,
@@ -314,6 +339,23 @@ which is always more useful than the rule.
   back as bare game frames while the probe reported 65 healthy draws, which
   reads exactly like a broken overlay. `--which any` resolves back to the game
   window and is no better. Shots land in `~/Documents/screencaps4claude/`.
+- **`--which canvas` also CROPS silently at some rig sizes.** `[MEASURED
+  2026-08-06]` it returned 712x806 against a 1041x791 shell, cutting the P2
+  margin off entirely — which read as "P2 has no column". `DISPLAY=:3 import
+  -window root <path>` returns the full frame. Prefer it for anything whose
+  edges matter.
+- **Say `--display :1` explicitly when launching for a human to look at.**
+  `[MEASURED 2026-08-06]` a plain `lemalta training vsavj --alongside` landed on
+  the headless `:3` twice, where the user saw nothing and reported the feature
+  missing. `lemalta --display :1 training vsavj --alongside`.
+- **A UI panel reached by a dock tab may be unphotographable in practice.**
+  Four attempts on the Input Viewer, four on the arcade pad and three on the
+  Video menu category all failed: held presses did not change tab selection and
+  `xdotool windowactivate` destroyed the dock layout. **Do not read an empty
+  capture as evidence about the feature** — say it is unphotographed and ask a
+  human, rather than concluding the panel is broken. A bare `gui.box` canary in
+  the same callback separates "callback never fired" from "drawing does not
+  reach this capture".
 - **A short run cannot be photographed.** ~180 frames at speed 0 is about three
   seconds; no `sleep` can be timed against it. Gate a `VSAV_HOLD` env var that
   lengthens the run *and* acts more often, so a capture lands on a live moment
@@ -508,14 +550,29 @@ be wrong · `verify_` = asserts a known answer · `record_` = produces an artifa
 ### Tests
 
 ```bash
-lua scripts/tests/run.lua        # must stay 100% passing (1017 on 2026-08-06)
+lua scripts/tests/run.lua        # must stay 100% passing (1249 on 2026-08-07)
 luac -p <file>                   # syntax-check any touched Lua
 python3 tools/doc_links.py       # every path a doc names must exist
 python3 tools/deps.py --check    # declared deps present, and no undeclared import
 python3 tools/probe_headers.py --check   # a probe's header must match its Dev.begin
 python3 tools/probe_headers.py --stale-logs   # logs no probe writes any more
 python3 tools/game_coupling.py --check   # the game-agnostic core is still game-agnostic
+python3 tools/selftest_check.py --check  # in-process C++ self-tests still perfect
 ```
+
+> **RUN A GATE ON ITS OWN LINE. `checker | tail -3 && git commit` COMMITS ON
+> RED** — the pipeline's exit status is `tail`'s, so a failing checker exits 0
+> and the `&&` proceeds. `[MEASURED 2026-08-06]`, and it is the second time a
+> failing `todo-check` was walked past here. Piping a checker through `tail` to
+> shorten its output is the specific habit that does it. Test `$?`.
+
+`selftest_check.py` exists because a check can be **green, correct, and read by
+nobody**. The provenance panel's C++ self-test printed its score to the panel and
+a log file and to nothing else, so when a lane count changed from 2 to 3 it went
+**16/25 and stayed there** — noticed only because it appeared in a screenshot.
+It fails on a bad score, a stale log, a zero-assertion run, **or a missing log**:
+a tool that says "nothing to check" when its input is absent is the exact failure
+it exists to close.
 
 `game_coupling.py --check` guards a property that is **invisible in a diff**:
 adding one `require` at the top of a file re-couples it to VSAV, and everything
@@ -529,6 +586,17 @@ rather than deleting the row. → `docs/game-bindings.md`, and
 A falling spec count is not automatically a regression — deleting a mechanism
 should delete the specs that asserted on it, and 1034 became 1017 on 2026-08-06
 when the derived legend was retired. Say which it is when the number moves.
+
+**A spec that passes alone and fails in the suite is state leaking between
+specs, and it is a real defect rather than a test-ordering annoyance.**
+`[MEASURED 2026-08-07]` `scrub_spec` passed 18/0 standalone and failed 2
+registered, because another spec's fixture assigned hand-rolled 8-slot rings over
+a module's real ones and never restored them. **Both failures pointed at the
+wrong code** — one read as a seek-rule bug, one as a wrap-rule bug, and neither
+was. Fix it on both sides: the spec reached into module internals, *and* the
+module made that the easiest thing to do by exposing no "give me clean state"
+call. A reset helper should take **no size parameter** — a test that can ask for
+a small ring is a test that can leak one.
 
 **None of these compile C++.** A bad edit deleted 120 lines of
 `margin_publish.cpp` on 2026-08-06 and survived every line above, plus a 6/6
