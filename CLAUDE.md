@@ -109,6 +109,7 @@ not a hard problem.
 | character ids | `game_memory.get_character()` | a hand-written table |
 | match/CSS phase | `scripts/state/game-phase.lua` | a byte you guessed |
 | an animation block's frames | `scripts/state/anim-block.lua` | your own terminator rule |
+| a character's moves, or what fires when one starts | `scripts/state/move-index.lua` (`tools/move_index.py --check`) | joining four datasets by hand |
 | what a player is committed to | `scripts/state/phase-model.lua` | reading state bytes yourself |
 | attack startup/active/recovery | `tools/box_tables_from_rom.py --phases` | a hand-summed block |
 | to render a recording | `tools/timeline.py` | a new renderer |

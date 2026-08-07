@@ -7,6 +7,12 @@ Sources: `tools/attempt_tables_from_rom.py`, `tools/input_checks_from_rom.py`,
 `scripts/state/breakpoint-catalog.lua`, `scripts/state/input-checks.lua`,
 `scripts/probes/moves/verify_move_breakpoints.lua`.
 
+**To look one up rather than derive it**, use `scripts/state/move-index.lua` —
+the join of this catalogue with the motion decode, the move lists and the
+animation names, keyed `character -> move`. `MoveIndex.trigger(char, move)`
+returns the handler address *and* its confidence, and refuses an unverified one
+unless the caller opts in. → `docs/move-index.md`
+
 ---
 
 ## 1. The `_Attempt` addresses are a poll, not an event `[ROM]`

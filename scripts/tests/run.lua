@@ -100,6 +100,7 @@ local specs = {
   "margin_layout_spec",
   "provenance_row_spec",
   "phase_reason_spec",
+  "move_index_spec",
 }
 
 for _, s in ipairs(specs) do
