@@ -107,6 +107,90 @@
   reaching the measurement at all, and the `# cycle N/M` lines exist to tell
   the two apart -- if they stop mid-count, the emulator did not come back (the
   intermittent spin in CLAUDE.md), not the tape.
+
+  THE `# cycle N/M` LINES WERE NOT FINE ENOUGH, so there is a FRAME TRACE under
+  them. A cycle is 126 frames, and a run that dies on frame 3 produces exactly
+  the same eight-line log as one that dies on frame 125 -- which is what was
+  observed twice on 2026-08-07 at a 300s timeout, with no cycle marker at all.
+  `VSAV_TAPE_TRACE` is the stride (default 20; 0 turns it off), and the first
+  three frames are always traced. Each traced frame writes four lines naming
+  the statement about to run:
+
+    # f1 joypad.set / # f1 Feed.publish / # f1 Margin.tick / # f1 advance
+
+  READ THE LAST ONE, because it names the failing statement rather than the
+  failing frame. `advance` last means the emulator did not come back -- the
+  intermittent spin, not this probe. `Margin.tick` last means the C++ seam did.
+  Nothing at all after `# toward:` means the run died before the first frame.
+
+  ---------------------------------------------------------------------------
+  `[MEASURED 2026-08-07]` THIS PROBE IS NOT DEFECTIVE. IT IS TOO LONG.
+
+  It had never been observed to reach a SUMMARY, and that was being read as a
+  defect in the probe. It is not: at `VSAV_TAPE_CYCLES=1` it passes, twice,
+  byte-identically --
+
+    # cycle 1/1 done
+    # lanes published: 2
+    # band tape: 52 cells drawn (0 unfiltered), track 30.0+1011.0 at y=30.0
+    # tape payload: 52 cells, 0 hidden, 0 dropped, age 1 -- P1 past 7 events 4
+    # scrub: 100 cells -- 100 landable, 0 near, 0 gone
+    # ring: 128 frames held, 2.1s of 15.0s
+    SUMMARY: 8 passed, 0 failed
+
+  -- which is every check this file asks for, including the two non-vacuity
+  ones (`past 7`, `events 4`) and the `landable == cells` best case the header
+  pins above.
+
+  WHAT STOPS IT IS THE DOCUMENTED SPIN, and it was identified rather than
+  assumed. The trace's last line is `advance` on every stalled run, and the
+  instance measured at that moment (pid from `lemalta status`, NOT from
+  `pgrep -f`, which matches the launching shell):
+
+      ps -L -o pid,tid,pcpu,stat,wchan -p <pid>
+      main thread  98-101% CPU  STAT R      every worker  0.0%  futex_wait_queue
+
+  That is CLAUDE.md's spin signature exactly, and it is NOT the savestate block
+  investigate_savestate_stall.lua chases -- that one was measured at 0.0% CPU.
+  Same machine, different failure.
+
+  AND IT TRACKS RUN LENGTH, WHICH IS WHY THIS PROBE LOOKED CURSED. Counted
+  2026-08-07 on one binary (build 14:32) with one savestate
+  (vsavj_p1_morrigan.fs), rig confirmed empty before the launches marked
+  certified:
+
+    investigate_savestate_stall     60 frames    5 passes / 6 launches
+    this probe, VSAV_TAPE_CYCLES=1  126 frames   3 passes / 4 launches
+    this probe, VSAV_TAPE_CYCLES=6  756 frames   0 passes / 11 launches
+
+  (7 of those 11 were launched with the rig CONFIRMED empty; the rest are
+  reported because they agree, not counted on. The furthest any of them got was
+  `# cycle 1/6 done`.)
+
+  One per-frame hazard of about 0.25% fits all three rows, so nothing
+  probe-specific is needed to explain the zero: 0.9975^756 is ~15%, and eleven
+  failures in a row at 15% has probability 0.17 -- unremarkable. THE DEFAULT SIX
+  CYCLES IS A COIN THAT COMES UP ~1 IN 7. Budget retries, or shorten the run.
+
+  `Strip.attach()` WAS RULED OUT, and it was the best theory at the time --
+  this is the only probe that runs `PhaseStrip.draw` inside a gui layer every
+  frame, and no currently-passing probe does. `VSAV_TAPE_STRIP=off` stalls
+  identically (`# f11 advance`). Do not re-run that one.
+
+  ALSO RULED OUT, so nobody pays for them again: the `--setup` screenshot loop
+  (it stalls with no `--setup` at all), the savestate (the control loads the
+  same one and passes), and `Dev.hold` (investigate_savestate_stall never calls
+  it and passes).
+
+  SO RUN IT SHORT, AND RETRY. For a photograph, two cycles is ~4s of live
+  action and roughly a coin-flip per launch:
+
+    VSAV_TAPE_CYCLES=2 lemalta test --alongside \
+      --lua scripts/probes/engine/playground_scrolling_tape.lua \
+      --setup 'sleep 14; for i in 1 2 3 4; do DISPLAY=:3 import -window root ~/Documents/screencaps4claude/tape-$i.png; sleep 1; done' \
+      --log scrolling_tape.log --marker TAPE_READY --timeout 300
+
+  A TIMEOUT HERE IS STILL NOT A RESULT. Re-run before reading anything into it.
 ]]
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'
@@ -147,13 +231,59 @@ local P = MemoryMap.Player
 -- says nothing on a build with no margin seam, which would reproduce exactly
 -- the bug above in silence. `step()` calls `Margin.tick(nil)` instead, which is
 -- the pattern verify_margin_tape.lua uses to pass 12/0.
-Strip.attach()
+-- THE CONTROL LADDER, borrowed from verify_margin_tape.lua for the same reason
+-- it has one: "the overlay layer stops the frame clock" and "the rig is
+-- spinning" look identical from a single timeout, and this probe had four of
+-- them (2026-08-07) with nothing to tell them apart.
+--
+--   VSAV_TAPE_STRIP=off   Strip.attach() is NOT called, so PhaseStrip.draw
+--                         never runs and nothing fills Margin.set_tape. The
+--                         tape checks below then FAIL on purpose -- an `off`
+--                         run is diagnostic, and reaching SUMMARY at all is
+--                         its result.
+--   VSAV_TAPE_STRIP=on    the real thing (default)
+local STRIP = (os.getenv("VSAV_TAPE_STRIP") or "on"):lower()
+
+-- NOT `Strip.attach() ~= nil`, WHICH READS AS A FAILURE WHEN IT SUCCEEDED.
+-- `gui.registerlayer` returns the PREVIOUS callback for the layer
+-- (fbneo-rr src/burner/lua/lua_gui.cpp:1194 -> LuaRegisterCallback), so a
+-- first registration returns nil on every healthy run. The falsifiable fact is
+-- whether the seam exists at all, which is what PhaseStrip.attach tests before
+-- it registers.
+local can_attach = type(gui) == "table" and gui.registerlayer ~= nil
+if STRIP ~= "off" then Strip.attach() end
+log(("# strip: VSAV_TAPE_STRIP=%s, gui.registerlayer %s")
+    :format(STRIP,
+            can_attach and "present" or "ABSENT -- no overlay layer in this build"))
 
 local toward = (memory.readword(P2 + P.X_POS) > memory.readword(P1 + P.X_POS))
                and "Left" or "Right"
+log(("# toward: P2 walks %s"):format(toward))
 
+-- THE FRAME TRACE, and it is here because the `# cycle N/M` lines were not
+-- fine enough to localise anything. A cycle is 126 frames; a run that dies on
+-- frame 3 and a run that dies on frame 125 both produce a log that stops at
+-- `# preconditions ok`, and that is exactly what was observed on 2026-08-07 --
+-- twice, at a 300s timeout, with not one cycle marker.
+--
+-- Four sub-stage lines per traced frame, because the four things `step` does
+-- fail differently: `joypad.set` cannot (it is pcall'd), `Feed.publish` reads
+-- the machine, `Margin.tick` crosses the C++ seam, and `emu.frameadvance` is
+-- the one the intermittent spin stops inside. A log whose last line is
+-- `advance` says the emulator did not come back; a log whose last line is
+-- `margin.tick` says the seam did.
+--
+-- VSAV_TAPE_TRACE is the stride (default 20, 0 turns it off). The first three
+-- frames are always traced: the first frame through a hand-driven step is
+-- where a missing hook shows up, and it is one line of log.
+local FRAME = 0
+local TRACE = tonumber(os.getenv("VSAV_TAPE_TRACE") or "") or 20
 local function step(set)
+  FRAME = FRAME + 1
+  local t = (FRAME <= 3) or (TRACE > 0 and FRAME % TRACE == 0)
+  if t then log(("# f%d joypad.set"):format(FRAME)) end
   pcall(joypad.set, set or {})
+  if t then log(("# f%d Feed.publish"):format(FRAME)) end
   Feed.publish()
   -- THE PUBLICATION, once per frame. Ordering: the gui layer runs during
   -- `emu.frameadvance()`, so the payload this tick hands the shell is the one
@@ -163,7 +293,9 @@ local function step(set)
   --
   -- `nil` options, deliberately: a bare probe loads no globals.config, so this
   -- resolves MarginLayout's defaults rather than a half-initialised table.
+  if t then log(("# f%d Margin.tick"):format(FRAME)) end
   Margin.tick(nil)
+  if t then log(("# f%d advance"):format(FRAME)) end
   emu.frameadvance()
 end
 
