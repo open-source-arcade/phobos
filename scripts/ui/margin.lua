@@ -731,6 +731,11 @@ function Margin.tick(options)
     payload[key] = {
       content = err and "error" or (CONTENT_FOR_PANEL[cfg.content[key]] or "none"),
       want_px = cfg.want[key] or 0,
+      -- MAY THIS SIDE ABSORB WHAT THE GAME DID NOT TAKE? resolve() decides it
+      -- from the thickness choice -- Auto and a band's Default were always
+      -- derived from content, a fixed step is an instruction -- so it travels
+      -- with want_px rather than being a second decision made here.
+      fill    = cfg.fill[key] or false,
       error   = err,
     }
   end

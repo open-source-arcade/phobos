@@ -361,9 +361,21 @@ local function compare()
     want[r] = (cfg[r] and cfg[r].content ~= 'none') and (cfg[r].want_px or 0) or 0
   end
   local aspect = 384 / 224
+  -- FILL AND THE COMMITTED SIZE, both read from the shell rather than assumed.
+  -- They are the layout's other two inputs, and a mirror missing an input does
+  -- not compute a wrong layout by a small amount -- it computes a DIFFERENT
+  -- layout and reports the difference as the rule having drifted. `commit` is
+  -- absent before the shell has a texture, and absent means "no commitment" on
+  -- both sides, so nil passes straight through.
+  local fill = {}
+  for _, r in ipairs(REGIONS) do
+    fill[r] = (cfg[r] and cfg[r].fill) and true or false
+  end
   local mine = MarginLayout.compute{
     avail_w = g.avail.w, avail_h = g.avail.h, aspect = aspect,
-    want = want, allow_shrink = cfg.allow_shrink,
+    want = want, fill = fill, allow_shrink = cfg.allow_shrink,
+    game_w = g.commit and g.commit.w or nil,
+    game_h = g.commit and g.commit.h or nil,
   }
 
   samples = samples + 1

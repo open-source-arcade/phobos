@@ -159,9 +159,19 @@ local function compare()
   for _, r in ipairs(REGIONS) do
     want[r] = (cfg[r] and cfg[r].content ~= 'none') and (cfg[r].want_px or 0) or 0
   end
+  -- The layout's other two inputs, read from the shell for the same reason
+  -- `want` is: a mirror missing one does not compute a slightly wrong layout,
+  -- it computes a different one, and every reason it derives is then about a
+  -- window nobody was looking at.
+  local fill = {}
+  for _, r in ipairs(REGIONS) do
+    fill[r] = (cfg[r] and cfg[r].fill) and true or false
+  end
   local mine = MarginLayout.compute{
     avail_w = g.avail.w, avail_h = g.avail.h, aspect = 384 / 224,
-    want = want, allow_shrink = cfg.allow_shrink,
+    want = want, fill = fill, allow_shrink = cfg.allow_shrink,
+    game_w = g.commit and g.commit.w or nil,
+    game_h = g.commit and g.commit.h or nil,
   }
 
   samples = samples + 1
