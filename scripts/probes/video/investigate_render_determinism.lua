@@ -53,41 +53,46 @@
 
   Log lands beside this script (scripts/probes/video/render_determinism.log).
 
-  PASS is SUMMARY: 7 passed, 0 failed, and a log line reading
-  `VERDICT: replay is deterministic -- an offline render pass is sound`.
+  PASS is SUMMARY: 6 passed, 0 failed, and a log line reading
+  `VERDICT: replay is deterministic on every shared row`.
 
-  The seven checks, and what each one stops:
+  The six checks, and what each one stops:
 
-    1  this build exposes macro.* and gui.gdscreenshot
+    1  this build exposes macro.* (including playhead) and gui.gdscreenshot
     2  the take actually recorded rows (>= 24). Zero rows replays nothing and
        every later check would pass by saying nothing.
     3  both replays actually started (macro.is_playing() went true). A deferred
        macro.play() that never took looks exactly like a silent pass.
-    4  NON-VACUITY: replay A produced at least 24 frames AND at least 8
-       DISTINCT fingerprints. This is the check that matters most -- a capture
-       returning the same blank frame forever is perfectly "deterministic" and
-       completely useless. Distinct fingerprints prove the picture moved.
+    4  NON-VACUITY: at least 8 rows captured in BOTH replays, and at least 6
+       DISTINCT fingerprints across them. Two ways to say nothing, both caught
+       here -- a thin overlap makes "no mismatch" a claim about a handful of
+       frames, and a capture returning the same stale frame forever is
+       perfectly "deterministic" and completely useless.
     5  the grabbed frame is 384x224 -- the GAME framebuffer, not the 1041x791
        composited window. If this reports the window size, gdscreenshot is
        reading the wrong surface and the clean-frame premise is wrong.
-    6  both replays produced the SAME NUMBER of frames
-    7  the two fingerprint sequences are identical element-wise
+    6  every row captured in BOTH replays has the same fingerprint
 
   FAIL LOOKS LIKE, and each means something different:
 
-    check 4 quiet (few distinct fingerprints)  -> the capture is not seeing the
-       game move; nothing downstream is trustworthy. Most likely the recording
-       drove no input, or every grab returned the same stale XBuf.
+    check 4 failing -> the run is INCONCLUSIVE and says nothing about
+       determinism. Most likely the two lossy captures barely overlapped. This
+       is a limit of Lua-side capture, not a finding about the renderer.
     check 5 reporting 1041x791 (or any non-384x224) -> the clean-game-frame
        premise is WRONG and the whole capture design changes.
-    check 6/7 failing -> replay is NOT deterministic at the pixel level. The
-       log prints the first differing frame index. That kills the "render it
-       offline afterwards" design and forces capture at play time instead,
-       which is the finding worth having.
+    check 6 failing (with 4 passing) -> replay is NOT deterministic at the
+       pixel level. The log prints the first differing ROW. That kills the
+       "render it offline afterwards" design and forces capture at play time
+       instead, which is the finding worth having.
 
-  NOT YET RUN LIVE -- written 2026-08-07 against an occupied rig. Replace this
-  paragraph with the measured SUMMARY and the distinct-fingerprint count on the
-  first clean run.
+  FIRST LIVE RUN, 2026-08-08: `SUMMARY: 4 passed, 3 failed`, and it was WRONG
+  in a way worth recording. It compared the two capture sequences element-wise
+  while capturing only 13 and 15 frames of 48 -- a different subset each time --
+  so index 1 of A and index 1 of B were different moments and divergence was
+  guaranteed. It then printed `VERDICT: replay is NOT reproducible` while its
+  own non-vacuity check was failing, i.e. drew a conclusion from an instrument
+  that had just reported it could not measure. Both are fixed here: the join is
+  by macro ROW, and a vacuous run returns INCONCLUSIVE.
 ]]
 
 local Dev = require 'scripts.dev.harness'
@@ -107,8 +112,12 @@ local have = type(macro) == "table"
              and type(macro.play) == "function"
              and type(macro.is_playing) == "function"
              and type(macro.row_count) == "function"
+             -- playhead is what keys every grab to a row; without it the join
+             -- this probe is built on cannot be made at all.
+             and type(macro.playhead) == "function"
              and type(gui.gdscreenshot) == "function"
-Dev.check(run, have, "this build exposes macro.* and gui.gdscreenshot")
+Dev.check(run, have,
+  "this build exposes macro.* (including playhead) and gui.gdscreenshot")
 if not have then Dev.finish(run); return end
 
 local function key(n) return (KEYS and KEYS[n]) or n end
@@ -133,16 +142,42 @@ local function fingerprint(gd)
   return h
 end
 
--- One grab per drawn frame, appended to whichever sequence is armed. Armed by
--- assignment rather than by registering/unregistering, so the callback itself
--- is registered exactly once and cannot race a replay boundary.
+-- KEYED BY MACRO ROW, NOT BY ARRIVAL ORDER, and that is the whole correction.
+--
+-- `[MEASURED 2026-08-08]` the first live run of this probe compared the two
+-- sequences element-wise: `for i = 1, math.min(#A, #B)`. That is only valid if
+-- both replays capture the SAME frames, and they do not -- 48 driven frames
+-- produced 13 grabs in one replay and 15 in the other, a different subset each
+-- time. So A[1] and B[1] were photographs of different moments, and a mismatch
+-- at index 1 was GUARANTEED even under perfect determinism. The run reported
+-- `FIRST DIVERGENCE at frame 1` and a verdict of "not reproducible"; that
+-- verdict was an artefact of the pairing, not a finding about the renderer.
+--
+-- WHY THE COVERAGE IS PARTIAL, AND WHY IT CANNOT BE FIXED FROM LUA. The grab
+-- must happen inside gui.register -- see the XBuf note in the header, the
+-- pointer dangles anywhere else. gui.register fires per DRAWN frame, which is a
+-- different and smaller population than the frames the emulator computes. So a
+-- Lua-side capture is inherently lossy here and the loss is not reproducible.
+-- Tagging each grab with the row it belongs to is what makes the two runs
+-- comparable ANYWAY: rows captured in both are compared, rows captured in
+-- neither or only one are ignored rather than silently misaligned.
 local sink, seen_w, seen_h = nil, nil, nil
 gui.register(function()
   if not sink then return end
+  -- Only while a replay is actually running: playhead() is meaningless
+  -- otherwise, and a grab tagged with a stale row would corrupt the join.
+  if not macro.is_playing() then return end
+  local row = macro.playhead()
+  if type(row) ~= "number" then return end
   local gd = gui.gdscreenshot()
   if type(gd) ~= "string" then return end
   if not seen_w then seen_w, seen_h = dims(gd) end
-  sink[#sink + 1] = fingerprint(gd)
+  -- First grab for a row wins. A row drawn twice would otherwise depend on
+  -- arrival order, which is the very thing this keying exists to remove.
+  if sink.fp[row] == nil then
+    sink.fp[row] = fingerprint(gd)
+    sink.n = sink.n + 1
+  end
 end)
 
 local function settle(n) for _ = 1, (n or 8) do Dev.hold(run); emu.frameadvance() end end
@@ -151,7 +186,13 @@ local function settle(n) for _ = 1, (n or 8) do Dev.hold(run); emu.frameadvance(
 -- A fixed, hand-written pattern rather than anything reactive: the take only
 -- has to make the picture MOVE, and a deterministic pattern keeps the two
 -- replays comparing like for like.
-local TAKE = 48
+-- 96 rather than 48. Capture is lossy (see the callback note) and the two
+-- replays lose DIFFERENT frames, so the comparable set is the intersection of
+-- two ~30% samples -- about 9% of the take. At 48 that was ~4 rows, too few to
+-- conclude anything from. Doubling the take doubles the expected overlap.
+-- It is not free: run length is what predicts the emulator's intermittent spin
+-- (5/6 passes at 60 frames, 0/11 at 756), and this is now ~250 frames.
+local TAKE = 96
 local PATTERN = {
   { f = 1,  k = "right" }, { f = 8,  k = "right" }, { f = 12, k = "lp" },
   { f = 16, k = "left"  }, { f = 22, k = "mp"    }, { f = 28, k = "down" },
@@ -162,8 +203,14 @@ settle(12)
 macro.record_frames(TAKE)
 for f = 1, TAKE do
   local press = {}
+  -- CYCLED over the pattern's 48-frame span. The pattern is hand-written and
+  -- ends at frame 48; without this, every frame past it would drive no input,
+  -- the picture would settle to idle, and the distinct-fingerprint count would
+  -- collapse -- failing non-vacuity for a reason that has nothing to do with
+  -- the question being asked.
+  local pf = ((f - 1) % 48) + 1
   for _, p in ipairs(PATTERN) do
-    if f >= p.f and f < p.f + 4 then press[key(p.k)] = true end
+    if pf >= p.f and pf < p.f + 4 then press[key(p.k)] = true end
   end
   joypad.set(press)
   Dev.hold(run)
@@ -178,7 +225,7 @@ Dev.check(run, rows >= 24,
 
 -- --- replay twice, capturing each frame --------------------------------------
 local function replay(label)
-  local seq = {}
+  local seq = { fp = {}, n = 0 }
   macro.play(false)
   -- macro.play is DEFERRED (applied between frames by MacroProcessPending), so
   -- poll for it to take rather than assuming the next frame is row 0.
@@ -193,8 +240,8 @@ local function replay(label)
     Dev.hold(run); emu.frameadvance(); h = h + 1
   end
   sink = nil
-  log(string.format("# replay %s: started=%s, %d frame(s) captured",
-      label, tostring(started), #seq))
+  log(string.format("# replay %s: started=%s, %d row(s) captured of %d",
+      label, tostring(started), seq.n, rows))
   return seq, started
 end
 
@@ -205,39 +252,72 @@ local B, b_started = replay("B")
 Dev.check(run, a_started and b_started,
   "both replays actually started (macro.is_playing went true)")
 
--- --- non-vacuity -------------------------------------------------------------
-local distinct = {}
-local ndistinct = 0
-for _, v in ipairs(A) do
+-- --- the join: rows captured in BOTH replays ---------------------------------
+local shared = {}
+for row in pairs(A.fp) do
+  if B.fp[row] ~= nil then shared[#shared + 1] = row end
+end
+table.sort(shared)
+
+local distinct, ndistinct = {}, 0
+for _, row in ipairs(shared) do
+  local v = A.fp[row]
   if not distinct[v] then distinct[v] = true; ndistinct = ndistinct + 1 end
 end
-log(string.format("# replay A: %d frames, %d distinct fingerprints",
-    #A, ndistinct))
-Dev.check(run, #A >= 24 and ndistinct >= 8, string.format(
-  "NON-VACUITY: replay A produced frames that actually differ "
-  .. "(%d frames, %d distinct; want >= 24 and >= 8)", #A, ndistinct))
+
+log(string.format("# coverage: A %d rows, B %d rows, %d in BOTH (of %d)",
+    A.n, B.n, #shared, rows))
+log(string.format("# %d distinct fingerprints across the shared rows",
+    ndistinct))
+
+-- --- non-vacuity -------------------------------------------------------------
+-- Two ways this probe can say nothing, and both have to be caught before the
+-- comparison means anything:
+--   too few SHARED rows -> the two runs barely overlap, so "no mismatch found"
+--     is a statement about a handful of frames, and with zero shared rows the
+--     mismatch loop below is empty and passes vacuously.
+--   too few DISTINCT fingerprints -> a capture returning the same stale frame
+--     forever is perfectly "deterministic" and completely useless.
+local vacuous = not (#shared >= 8 and ndistinct >= 6)
+Dev.check(run, not vacuous, string.format(
+  "NON-VACUITY: enough shared rows, and the picture moved across them "
+  .. "(%d shared, %d distinct; want >= 8 and >= 6)", #shared, ndistinct))
 
 Dev.check(run, seen_w == 384 and seen_h == 224, string.format(
   "the grab is the GAME framebuffer, 384x224 (got %sx%s)",
   tostring(seen_w), tostring(seen_h)))
 
 -- --- the actual question -----------------------------------------------------
-Dev.check(run, #A == #B, string.format(
-  "both replays produced the same frame count (%d vs %d)", #A, #B))
-
-local first_diff = nil
-for i = 1, math.min(#A, #B) do
-  if A[i] ~= B[i] then first_diff = i; break end
+-- ROW BY ROW. Never index by index -- see the note on the capture callback.
+local mismatches, first_diff = 0, nil
+for _, row in ipairs(shared) do
+  if A.fp[row] ~= B.fp[row] then
+    mismatches = mismatches + 1
+    if not first_diff then first_diff = row end
+  end
 end
 if first_diff then
-  log(string.format("# FIRST DIVERGENCE at frame %d: A=%d B=%d",
-      first_diff, A[first_diff], B[first_diff]))
+  log(string.format("# FIRST DIVERGENCE at ROW %d: A=%d B=%d (%d of %d differ)",
+      first_diff, A.fp[first_diff], B.fp[first_diff], mismatches, #shared))
 end
-Dev.check(run, first_diff == nil and #A == #B,
-  "the two replays are identical frame for frame")
+-- `#shared > 0` is load-bearing: with no shared rows the loop above never runs
+-- and `mismatches == 0` would report agreement that was never tested.
+Dev.check(run, #shared > 0 and mismatches == 0,
+  "every row captured in both replays has the same fingerprint")
 
-if first_diff == nil and #A == #B and #A >= 24 and ndistinct >= 8 then
-  log("VERDICT: replay is deterministic -- an offline render pass is sound")
+-- --- the verdict, WHICH A VACUOUS RUN IS NOT ENTITLED TO ----------------------
+-- The first live run printed "NOT reproducible" while its own non-vacuity check
+-- was FAILING. That is the most expensive shape of wrong here: a conclusion
+-- drawn from an instrument that had just reported it could not measure. A
+-- failed non-vacuity check must SUPPRESS the verdict, not merely accompany it.
+if vacuous then
+  log("VERDICT: INCONCLUSIVE -- the two replays did not overlap on enough "
+      .. "rows to compare. This says NOTHING about determinism. Lua-side "
+      .. "capture is limited to drawn frames (see the callback note); "
+      .. "answering this needs capture in C++, one grab per RunFrame.")
+elseif mismatches == 0 then
+  log("VERDICT: replay is deterministic on every shared row -- "
+      .. "an offline render pass is sound")
 else
   log("VERDICT: replay is NOT reproducible at the pixel level -- "
       .. "an offline render pass cannot be trusted as written")
