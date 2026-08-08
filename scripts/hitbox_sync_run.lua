@@ -9,12 +9,13 @@
   MAME-era script and never measured here. This measures it.
 
   WATCH IT (desktop, so the HUD is visible):
-    lemalta test --target desktop \
+    lemalta test --alongside --target desktop \
       --lua /home/nbee/dev/anita/phobos/scripts/hitbox_sync_run.lua \
       --log hitbox_sync.log --marker HITBOX_SYNC_DONE --timeout 600
 
   HEADLESS (streams to hitbox_sync.ndjson, no window needed):
-    lemalta test --lua /home/nbee/dev/anita/phobos/scripts/hitbox_sync_run.lua \
+    lemalta test --alongside \
+      --lua /home/nbee/dev/anita/phobos/scripts/hitbox_sync_run.lua \
       --log hitbox_sync.log --marker HITBOX_SYNC_DONE --timeout 300
 
   Env:

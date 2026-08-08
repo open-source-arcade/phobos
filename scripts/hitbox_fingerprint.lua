@@ -34,7 +34,8 @@
   its assets relative to cwd.
 
   RUN (writes hitbox_fingerprint.ndjson beside this file):
-    lemalta test --lua /home/nbee/dev/anita/phobos/scripts/hitbox_fingerprint.lua \
+    lemalta test --alongside \
+      --lua /home/nbee/dev/anita/phobos/scripts/hitbox_fingerprint.lua \
       --log hitbox_fingerprint.log --marker HITBOX_FP_DONE --timeout 240
 
   Compare two runs by diffing the `sum` column of the ndjson. Identical

@@ -83,7 +83,122 @@ PROBE_DIR = os.path.join(ROOT, "scripts", "probes")
 # could never fire), and investigate_move_advantage_sweep.lua had no runnable
 # command at all. A checker that silently skips is the shape it exists to catch.
 RE_BEGIN = re.compile(r"(?:Dev\.begin|Timeline\.run)\s*\{(.*?)\}", re.S)
+RE_BEGIN_OPEN = re.compile(r"(Dev\.begin|Timeline\.run)\s*\{")
 RE_NAME_FIELD = re.compile(r"""\bname\s*=\s*["']([^"']+)["']""")
+
+
+# THE CALL, NOT THE FIRST MENTION OF ONE, AND NOT THE FIRST `}` AFTER IT.
+#
+# `[MEASURED 2026-08-08]` RE_BEGIN above is `\{(.*?)\}` fed to `.search()`, and
+# both halves of that are wrong in the same direction -- they under-read, and an
+# under-read body means `want_log` comes back None and the --log comparison is
+# SKIPPED ENTIRELY. A checker that silently skips is the shape this file exists
+# to catch, and it is now the third time that lesson has been paid for here
+# (Timeline.run, then string.format, now this).
+#
+#   FIRST MENTION. `.search()` returns the FIRST match in the file, and a probe
+#   header is prose that TALKS ABOUT its own harness call. Four probes matched a
+#   sentence rather than their code:
+#
+#     investigate_savestate_stall.lua:17   "through Dev.begin{savestate=...}."
+#     record_animation_roll.lua:58         "`--log` names ... and `Dev.begin{log=}`"
+#     verify_button_oracle.lua:195         "own Dev.begin{log=} exactly"
+#     verify_strength_allocation.lua:274   the real call, truncated (below)
+#
+#   The captured "body" was then `savestate=...` or `log=` -- which parses to no
+#   log at all, so all four had their --log and --marker unchecked while the
+#   report said `0 with a disagreeing header`.
+#
+#   FIRST BRACE. `.*?` is non-greedy, so a body containing ANY nested table or
+#   braced construct ends at the inner `}`. Everything after it -- typically
+#   `log =` and `marker =`, which conventionally come last -- is unread.
+#
+# THE SECOND-ORDER COST IS WORSE THAN THE FIRST. `log_matchers()` uses the same
+# extraction, so a probe whose body was under-read contributes NO matcher, and
+# `--stale-logs` then reports that probe's LIVE logs as orphans "no probe can
+# produce any more" -- about a file the probe wrote yesterday. That is the same
+# "a stale log reads as a live failure" defect the tool was written to prevent,
+# manufactured by the tool.
+#
+# So: strip Lua comments first (a mention in prose is not a call), then balance
+# the braces.
+def strip_lua_comments(text):
+    """Blank out Lua comments, preserving length and newlines.
+
+    Length is preserved so any offset computed here still indexes the original
+    text -- a stripped copy with different offsets is how a fix like this
+    introduces an off-by-a-lot in the error messages.
+
+    Long-bracket forms (`--[[ ]]`, `--[==[ ]==]`) and line comments both go.
+    String literals are walked rather than skipped, so a `--` inside a quoted
+    command line -- which EVERY probe header contains, as `--alongside` -- is
+    not mistaken for the start of a comment.
+    """
+    out = list(text)
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c in "\"'":
+            quote = c
+            i += 1
+            while i < n and text[i] != quote:
+                if text[i] == "\\":
+                    i += 1
+                if i < n and text[i] == "\n":
+                    break          # unterminated; Lua would not allow it either
+                i += 1
+            i += 1
+            continue
+        if c == "-" and text.startswith("--", i):
+            long_open = re.compile(r"--\[(=*)\[").match(text, i)
+            if long_open:
+                close = "]" + long_open.group(1) + "]"
+                end = text.find(close, long_open.end())
+                end = n if end < 0 else end + len(close)
+            else:
+                end = text.find("\n", i)
+                end = n if end < 0 else end
+            for j in range(i, end):
+                if out[j] != "\n":
+                    out[j] = " "
+            i = end
+            continue
+        if c == "[":
+            long_str = re.compile(r"\[(=*)\[").match(text, i)
+            if long_str:
+                close = "]" + long_str.group(1) + "]"
+                end = text.find(close, long_str.end())
+                i = n if end < 0 else end + len(close)
+                continue
+        i += 1
+    return "".join(out)
+
+
+def find_begin(text):
+    """Return (matched_call_text, body) for the probe's real harness call.
+
+    (None, None) when the file makes no such call. `matched_call_text` is only
+    used to tell Dev.begin from Timeline.run, exactly as `begin.group(0)` was.
+    """
+    code = strip_lua_comments(text)
+    open_m = RE_BEGIN_OPEN.search(code)
+    if not open_m:
+        return None, None
+    start = code.index("{", open_m.start())
+    depth, i, n = 0, start, len(code)
+    while i < n:
+        ch = code[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return open_m.group(1), code[start + 1:i]
+        i += 1
+    # Unbalanced. Say so by falling back to the old behaviour rather than
+    # silently returning nothing -- an unparseable file is a finding, not an
+    # exemption, and the caller reports "no harness call" either way.
+    return open_m.group(1), code[start + 1:]
 RE_MARKER_FIELD = re.compile(r"""\bmarker\s*=\s*["']([^"']+)["']""")
 
 # `log =` is NOT always a bare literal. Seven probes name their log after the
@@ -191,11 +306,46 @@ RE_OPT_LUA = re.compile(r"--lua\s+(\S+)")
 RE_TEST_CMD = re.compile(r"\btest\b")
 
 
+# THE HARNESSES THAT ARE NOT UNDER scripts/probes/, AND THEY ARE THE DANGEROUS
+# ONES.
+#
+# `[MEASURED 2026-08-08]` This walk was `scripts/probes/` alone. CLAUDE.md's
+# layout section deliberately keeps a handful of harnesses at `scripts/` root
+# -- "these STAY at scripts/ root: they load the stack, which reads images/
+# relative to cwd, and FBNeo chdir()s to the script's dir" -- so the one
+# directory the checker did not look in is the one the repo's own conventions
+# guarantee will hold harnesses.
+#
+# Three were there, and all three carried the defect with the widest blast
+# radius this checker knows about:
+#
+#     scripts/hitbox_fingerprint.lua:37    lemalta test --lua ...   no --alongside
+#     scripts/alloc_profile_run.lua:45     lemalta test --lua ...   no --alongside
+#     scripts/hitbox_sync_run.lua:12,17    lemalta test ...         no --alongside
+#
+# Pasting any of them tears down every instance of this checkout on any display,
+# including the game a live session has open -- the failure the docstring says
+# is "checked on EVERY form". It was checked on every command form, in a subset
+# of files. A checker's scope is part of its claim.
+#
+# Matched by CONTENT rather than by a filename list: a file at scripts/ root
+# that calls Dev.begin/Timeline.run is a harness whatever it is called, and a
+# list would go stale the first time one was added.
 def probe_files():
     for dirpath, _dirnames, filenames in os.walk(PROBE_DIR):
         for name in sorted(filenames):
             if name.endswith(".lua"):
                 yield os.path.join(dirpath, name)
+    scripts_dir = os.path.join(ROOT, "scripts")
+    for name in sorted(os.listdir(scripts_dir)):
+        if not name.endswith(".lua"):
+            continue
+        path = os.path.join(scripts_dir, name)
+        if not os.path.isfile(path):
+            continue
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            if RE_BEGIN_OPEN.search(strip_lua_comments(handle.read())):
+                yield path
 
 
 def audit(path):
@@ -204,10 +354,9 @@ def audit(path):
     with open(path, "r", encoding="utf-8", errors="replace") as handle:
         text = handle.read()
 
-    begin = RE_BEGIN.search(text)
-    if not begin:
+    kind, body = find_begin(text)
+    if kind is None:
         return [], None  # not a harness; nothing to compare
-    body = begin.group(1)
 
     want_log, want_log_re = parse_log_expr(body)
     want_marker_m = RE_MARKER_FIELD.search(body)
@@ -218,7 +367,7 @@ def audit(path):
     # requirement -- the probe still writes a log and still emits a marker, and
     # a header that names neither is exactly as unrunnable.
     name_m = RE_NAME_FIELD.search(body)
-    if name_m and "Timeline.run" in begin.group(0):
+    if name_m and kind == "Timeline.run":
         if not want_log:
             want_log = name_m.group(1) + ".log"
             want_log_re = re.compile(re.escape(want_log))
@@ -300,17 +449,17 @@ def log_matchers():
     for path in probe_files():
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
             text = handle.read()
-        begin = RE_BEGIN.search(text)
-        if not begin:
+        kind, body = find_begin(text)
+        if kind is None:
             continue
-        _display, matcher = parse_log_expr(begin.group(1))
+        _display, matcher = parse_log_expr(body)
         # Timeline.run DERIVES its log from `name`, exactly as audit() allows
         # for. Missing that here would report every Timeline probe's live log
         # as an orphan -- a checker that misreads, which is the thing this file
         # exists to stop.
         if matcher is None:
-            name_m = RE_NAME_FIELD.search(begin.group(1))
-            if name_m and "Timeline.run" in begin.group(0):
+            name_m = RE_NAME_FIELD.search(body)
+            if name_m and kind == "Timeline.run":
                 matcher = re.compile(re.escape(name_m.group(1) + ".log"))
         if matcher is not None:
             matchers.append(matcher)
