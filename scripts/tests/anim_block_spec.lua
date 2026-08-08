@@ -284,3 +284,34 @@ H.test("anim-block: the extra tick applies ON the terminator too", function()
   H.assert.eq(z.remaining, 0, "no duration left")
   H.assert.eq(z.block_end, 1, "but the move ends on the NEXT tick, not this one")
 end)
+
+-- ---------------------------------------------------------------------------
+-- ptr_plausible -- extracted from two inline `memory.readbyte` guards for the
+-- one reason that matters: inside a memory reader no spec could reach it, and a
+-- perturbation of the condition changed nothing in the suite. A check that
+-- cannot fail reads exactly like a passing one.
+-- ---------------------------------------------------------------------------
+
+H.test("anim block: ptr_plausible rejects what is not a dereferenceable pointer",
+function()
+  local A = H.assert
+  A.eq(AnimBlock.ptr_plausible(nil), false, "nil")
+  A.eq(AnimBlock.ptr_plausible(0), false, "zero -- nothing loaded")
+  A.eq(AnimBlock.ptr_plausible(-1), false, "negative")
+  A.eq(AnimBlock.ptr_plausible(0xFF), false, "a small counter, not an address")
+  A.eq(AnimBlock.ptr_plausible("0x12D1AE"), false, "a string that looks like one")
+  A.eq(AnimBlock.ptr_plausible(0x12D1AE + 0.5), false,
+       "a fraction -- arithmetic was done on a read")
+end)
+
+H.test("anim block: ptr_plausible accepts a real animation block address",
+function()
+  -- THE CONTROL, and without it the test above passes for a predicate that
+  -- rejects everything -- which would silently withhold the guard byte on every
+  -- tick and look exactly like "nobody ever blocks".
+  local A = H.assert
+  A.eq(AnimBlock.ptr_plausible(0x12CC5A), true, "Demitri's guard run (guard.lua)")
+  A.eq(AnimBlock.ptr_plausible(0x18C054), true, "Anakaris's")
+  A.eq(AnimBlock.ptr_plausible(0x204066), true, "Q-Bee's")
+  A.eq(AnimBlock.ptr_plausible(0x000100), true, "the floor itself is in")
+end)

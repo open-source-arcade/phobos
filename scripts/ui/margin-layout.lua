@@ -1605,7 +1605,100 @@ MarginLayout.TAPE = {
   -- The "P1"/"P2" column, left of the track. Costs WIDTH, which a full-width
   -- band has to spare, rather than height, which comes out of the game's.
   gutter_px  = 30,
+  -- One player's BODY ribbon -- crouching / guarding, per tick. See
+  -- MarginLayout.body_row_y for where it goes and why that costs nothing.
+  body_h     = 3,
 }
+
+--[[
+  ------------------------------------------------------ the body ribbons ----
+
+  A ROW PER PLAYER THAT COSTS THE BAND NOTHING, because it is drawn in room
+  `tape_px()` already reserves and nothing paints.
+
+  WHY THAT CONSTRAINT IS THE DESIGN. `[MEASURED 2026-08-07, offline]` the
+  bottom band at the rig's 1041px asks `band_height_for` for 129px (47px of
+  chips + 82px of tape) and, with `margin_shrink_game` set to Never, cannot be
+  granted it -- margin_panels.cpp computes the vertical budget from "the
+  letterbox the aspect-fit was already wasting" (:140-150), marks the band
+  `clamped` (:162), prints `narrowed` (:1263), and gives the chips
+  `r.h - TapePx()` (:1088-1092), which comes to one chip line. So the band is
+  ALREADY dropping chips, and a design that added a tape ROW would cost
+  `row_h + row_gap` per row PER PLAYER -- 24px -- straight out of a budget that
+  is already short. A row is not affordable. Three pixels of padding are free.
+
+  WHERE THE FREE PIXELS ARE. `tape_px()` is 82: 4px pad, a 34px block, a 6px
+  gap, a 34px block, 4px pad. Two of those five are unpainted, and the third is
+  spoken for:
+
+      y  0.. 4   pad     -- the SCRUB ribbon lives here (3px, TAPE_SCRUB_H)
+      y  4..38   P1 block
+      y 38..44   block_gap   <- free
+      y 44..78   P2 block
+      y 78..82   pad         <- free
+
+  MINUS ONE PIXEL AT EACH BLOCK EDGE, which is not padding-pedantry: an `event`
+  cell is deliberately drawn a pixel PROUD of its block on both sides
+  (tape_cell_rect: `y1, y2 = by - 1, by + block + 1`), so a lane-1 event
+  already reaches y 43 and a lane-0 event already reaches y 39. The usable runs
+  are therefore y 39..43 and y 79..82, and a 3px ribbon fits in both with the
+  block-edge pixel left clear.
+
+  ONE RULE, STATED ONCE: a player's body ribbon sits directly BENEATH that
+  player's own block. P1's lands in the gap between the blocks, P2's in the
+  bottom pad. That is not two rules -- it is the same rule producing two
+  positions, which is why the ribbon can be read without a caption telling you
+  whose it is.
+
+  IT DOES NOT CHANGE `tape_px()`, AND THE SPEC ASSERTS THAT rather than this
+  comment claiming it. If a future change makes the ribbon need real height,
+  `tape_px()` moves, `band_height_for` moves, the band asks for more, and the
+  game gets smaller -- so the invariant is the feature, not a detail.
+]]
+
+-- The ribbon for one player's block, relative to the top of the TAPE area --
+-- the same origin tape_block_y() uses. Returns { y1, y2 }.
+--
+-- Deliberately NOT clamped to the tape: an out-of-range lane returns the
+-- position that lane WOULD have, so a caller passing 7 gets an obviously wrong
+-- rectangle instead of a plausible one silently stacked on lane 1's.
+function MarginLayout.body_row_y(lane, t)
+  t = t or MarginLayout.TAPE
+  if lane < 0 then lane = 0 end
+  local block = MarginLayout.tape_block_px(t)
+  -- One pixel clear of the block's bottom edge, which is where an `event` cell
+  -- is allowed to reach. See the note above.
+  local y1 = MarginLayout.tape_block_y(lane, t) + block + 1
+  return { y1 = y1, y2 = y1 + t.body_h }
+end
+
+-- True when every player's ribbon fits inside tape_px() without touching a
+-- block, an event's one-pixel bleed, or the scrub ribbon.
+--
+-- THIS IS A CHECK THAT CAN FAIL, and it is here rather than only in the spec so
+-- that a change to row_h, rows, pad_y or block_gap is caught by whoever changes
+-- it. Raising `rows` to 4, for instance, makes the last ribbon run past the
+-- tape and this returns false -- which is the honest answer, because at that
+-- point the ribbon DOES cost height and the design decision has to be retaken.
+function MarginLayout.body_rows_fit(t, scrub_h)
+  t = t or MarginLayout.TAPE
+  scrub_h = scrub_h or 3
+  local total = MarginLayout.tape_px(t)
+  local block = MarginLayout.tape_block_px(t)
+  for lane = 0, t.lanes - 1 do
+    local r = MarginLayout.body_row_y(lane, t)
+    if r.y2 > total then return false end
+    -- Clear of the scrub ribbon at the very top.
+    if r.y1 < scrub_h then return false end
+    -- Clear of every block, and of the pixel an event is allowed to bleed into
+    -- on either side of one.
+    for other = 0, t.lanes - 1 do
+      local by = MarginLayout.tape_block_y(other, t)
+      if r.y1 < by + block + 1 and r.y2 > by - 1 then return false end
+    end
+  end
+  return true
+end
 
 -- One player's block: MARGIN_TAPE_ROWS rows and the gaps between them.
 function MarginLayout.tape_block_px(t)
@@ -1628,6 +1721,59 @@ function MarginLayout.band_height_for(band_w, chips, with_tape, metrics)
   local h = MarginLayout.chips_height_for(band_w, chips, metrics)
   if with_tape then h = h + MarginLayout.tape_px() end
   return h
+end
+
+--[[
+  band_overflow(band_w, band_h, chips, with_tape, [metrics])
+      -> { asked, granted, shortfall, chip_lines, chips_shown, chips_dropped }
+
+  HOW MUCH OF THE BAND'S CONTENT DID NOT FIT -- as a NUMBER, computed from the
+  height the shell actually granted.
+
+  WHY THIS EXISTS, and it is the same failure `selftest_check.py` exists to
+  close. The shell already knows both answers and publishes NEITHER: a clamped
+  band prints the word `narrowed` (margin_panels.cpp:1263) and a band whose
+  chips ran out of room prints `+N` (:1124-1134), and both are `AddText` and
+  nothing else. `MarginGeometry` carries no `clamped` field and no chip-overflow
+  field, and `margin.readback` reports what the STORE kept, never what the
+  RENDERER failed to fit. So "9 of the 25 chips are missing, including the whole
+  scrub key" was a fact discoverable only by photographing the band -- which is
+  how it was in fact discovered, and which is why nothing regressed on it for as
+  long as it did.
+
+  Everything needed to compute it IS readable from Lua: `band_w`/`band_h` come
+  from `margin.layout().regions.<r>`, and the chips are ours. So this reproduces
+  DrawBand's own arithmetic -- `chipsH = r.h - TapePx()` (:1088-1092), then the
+  same wrap -- and hands back the count. `Margin.band_fit()` is the live caller.
+
+  IT MUST AGREE WITH THE RENDERER OR IT IS WORSE THAN NOTHING, which is the
+  standing risk with any mirrored rule in this repo. It is computed through
+  `MarginLayout.chips()` -- the same function the band's layout already goes
+  through, not a second copy of the wrap -- so the only mirrored line is the
+  subtraction of `tape_px()`, and the spec pins that against `band_height_for`.
+]]
+function MarginLayout.band_overflow(band_w, band_h, chips, with_tape, metrics)
+  local asked = MarginLayout.band_height_for(band_w, chips, with_tape, metrics)
+  local granted = num(band_h, 0)
+  local tape = with_tape and MarginLayout.tape_px() or 0
+  local room = granted - tape
+  if room < 0 then room = 0 end
+  local laid = MarginLayout.chips{
+    band_w = band_w, band_h = room, items = chips, metrics = metrics,
+  }
+  local shown = 0
+  for _, line in ipairs(laid.lines) do shown = shown + #line end
+  return {
+    asked         = asked,
+    granted       = granted,
+    -- 0 when the band got everything it asked for. Positive is the gap the
+    -- shell draws `narrowed` for; it is never negative, because a band granted
+    -- MORE than it asked for has no shortfall to report.
+    shortfall     = (asked > granted) and (asked - granted) or 0,
+    chip_lines    = #laid.lines,
+    chips_shown   = shown,
+    chips_dropped = laid.overflow,
+  }
 end
 
 -- The track a tape's cells are placed in, inside a band of `band_w`.

@@ -39,6 +39,9 @@ local PhaseModel  = require 'scripts.state.phase-model'
 -- The scrub adapter. Returns nil on a build with no rewind surface, which the
 -- strip renders as "no marks" rather than as "everything is landable".
 local ScrubLive   = require 'scripts.state.scrub-live'
+-- The body ribbons' vocabulary and the ring -> row walker. Pure; the two bytes
+-- it derives from are sampled once per logic tick by phase-feed's `observe`.
+local BodyLane    = require 'scripts.state.body-lane'
 
 local PhaseStrip = {}
 
@@ -698,6 +701,20 @@ local COL = {
   -- happened in the match.
   scrub_near = 0xC8A02EC0,   -- the frame is held, but this tick is inside it
   scrub_gone = 0x60303CC0,   -- aged out of the ring, or never happened
+
+  -- THE BODY RIBBON -- what the player's own body was doing, per tick, from
+  -- scripts/state/body-lane.lua. Like the scrub marks these are ANNOTATIONS on
+  -- the tape rather than phases on it: they are drawn in the padding beneath a
+  -- player's block, never as a bar inside one, so they are desaturated on
+  -- purpose and must not compete with `active` or `hurt` for attention.
+  --
+  -- `guard` is the brighter of the two because it is the fact a player acts on
+  -- ("why did that not hit me"); `crouch` is the detail. Both are deliberately
+  -- outside the saturated red/green/blue families every phase already uses --
+  -- bone and ochre are not colours this palette spends anywhere else, which is
+  -- what lets a 3px ribbon be identified at a glance without a shape.
+  guard   = 0xD8D0C0E6,
+  crouch  = 0xB0862AC0,
 
   hit       = 0xFF2D2DFF,   -- a hit landed on this player
   blocked   = 0x2D9BFFFF,   -- ...and this one blocked it
@@ -1437,6 +1454,24 @@ local function build_entries()
   rows[#rows + 1] = { key = "blocked",   col = COL.blocked   }
   rows[#rows + 1] = { key = "knockdown", col = COL.knockdown }
   rows[#rows + 1] = { key = "attack",    col = COL.attack    }
+  -- THE BODY RIBBON'S TWO KEYS, and there are exactly two on purpose.
+  --
+  -- `[MEASURED 2026-08-07, offline]` at the rig's 1041px band the 25 existing
+  -- chips lay out in two lines with 161px of slack on the second. `crouch`
+  -- (60px) and `guard` (52px) with their gaps spend 118px of it, so the band
+  -- asks for NO more height than it already did. A THIRD chip -- any third
+  -- chip, measured over `low`, `guard hi`, `guard air` and `air block` --
+  -- wraps to a third line and takes the ask from 129px to 154px. That is why
+  -- the ribbon's vocabulary is two states and not five: the hi/lo/air
+  -- distinction is real, is carried by BodyLane.detail(), and has no chip to
+  -- be named by. See scripts/state/body-lane.lua for what that costs.
+  --
+  -- LAST BUT ONE, ahead only of Margin.SCRUB_KEY_CHIPS. DrawBand's overflow
+  -- drops from the END, so the order here IS the sacrifice order, and the
+  -- ribbons are the two things on this band that are neither a phase nor an
+  -- event -- they go with the scrub key, not among the lanes.
+  rows[#rows + 1] = { key = "guard",     col = COL.guard     }
+  rows[#rows + 1] = { key = "crouch",    col = COL.crouch    }
   return rows
 end
 
@@ -1730,6 +1765,17 @@ function PhaseStrip.draw()
       -- would invent a case where they can differ. Falls back to P2's only
       -- because P1's layout can be absent, not because they disagree.
       scrub      = (gs[0] and gs[0].scrub) or (gs[1] and gs[1].scrub),
+      -- BOTH PLAYERS', unlike `scrub` directly above, and the contrast is the
+      -- point: reachability is a fact about the MACHINE at a tick, so one row
+      -- serves both seats; a body state is a fact about a PLAYER, so P1's and
+      -- P2's genuinely differ and taking either one for both would draw one
+      -- player's guard under the other's block.
+      --
+      -- Straight off the same history ring the past segments come from, so a
+      -- ribbon tick and the cell above it are the same recorded tick rather
+      -- than two samples that agree most of the time.
+      body       = { [0] = BodyLane.row_from(PhaseFeed.recent(0), 200),
+                     [1] = BodyLane.row_from(PhaseFeed.recent(1), 200) },
     })
     -- `last_legend` no longer reports how many chips were DRAWN, and with a
     -- fixed set there is nothing left to observe -- the content is known in

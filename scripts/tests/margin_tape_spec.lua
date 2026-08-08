@@ -598,3 +598,275 @@ H.test("tape scrub: a payload without scrub is still a valid payload", function(
   A.eq(p.scrub, nil, "absent, not an empty row that would read as unknown-everywhere")
   A.ok(p.cells ~= nil, "the rest of the tape is unaffected")
 end)
+
+-- ---------------------------------------------------------------------------
+-- THE BODY RIBBONS -- one per player, drawn in padding the tape already
+-- reserves. scripts/state/body-lane.lua owns the vocabulary (and has its own
+-- spec); everything here is about GEOMETRY and PACKING, which is what decides
+-- whether the feature costs the game any pixels.
+--
+-- THE ASSERTION THE WHOLE DESIGN RESTS ON is the first one: tape_px() must not
+-- move. If it does, band_height_for() grows, the band asks for more, and -- at
+-- the rig's already-clamped bottom band -- more chips fall off the end. So it
+-- is asserted against a literal AND against the pre-ribbon arithmetic, because
+-- a constant compared only against itself agrees with itself perfectly while
+-- being wrong (the LINE_H defect this module's METRICS block records).
+-- ---------------------------------------------------------------------------
+
+local BL = require("scripts.state.body-lane")
+
+local function tape_variant(over)
+  local t = {}
+  for k, v in pairs(ML.TAPE) do t[k] = v end
+  for k, v in pairs(over) do t[k] = v end
+  return t
+end
+
+H.test("tape body: the ribbons cost the band NOTHING -- tape_px is unmoved",
+function()
+  -- Recomputed from the parts rather than compared to a remembered 82, so this
+  -- fails if a part moves as well as if the total does.
+  local t = ML.TAPE
+  local expect = t.pad_y * 2 + t.lanes * ML.tape_block_px(t)
+                 + (t.lanes - 1) * t.block_gap
+  A.eq(ML.tape_px(), expect, "tape height is still exactly its own parts")
+  A.eq(ML.tape_px(), 82, "and that is still 82px")
+  -- The band's ask is the chips plus the tape and nothing else.
+  local chips = { { text = "a" }, { text = "b" } }
+  A.eq(ML.band_height_for(1041, chips, true),
+       ML.chips_height_for(1041, chips) + ML.tape_px(),
+       "band_height_for gained no body term")
+end)
+
+H.test("tape body: each ribbon sits directly beneath its OWN player's block",
+function()
+  -- One rule, two positions. P1's lands in the gap between the blocks and P2's
+  -- in the bottom pad; both are one pixel clear of the block above them, which
+  -- is the pixel an `event` cell is allowed to bleed into.
+  local block = ML.tape_block_px()
+  for lane = 0, ML.TAPE.lanes - 1 do
+    local r = ML.body_row_y(lane)
+    A.eq(r.y1, ML.tape_block_y(lane) + block + 1, "lane " .. lane .. " sits under its block")
+    A.eq(r.y2 - r.y1, ML.TAPE.body_h, "and is body_h tall")
+  end
+  A.eq(ML.body_row_y(0).y1, 39, "P1's ribbon is in the 6px block gap")
+  A.eq(ML.body_row_y(1).y2, 82, "P2's ends flush with the tape's bottom pad")
+end)
+
+H.test("tape body: a ribbon never overlaps a block, an event bleed or the scrub row",
+function()
+  -- The check itself, on the shipped constants.
+  A.eq(ML.body_rows_fit(), true, "the shipped geometry fits")
+  -- AND IT CAN FAIL -- three different ways, each a change someone might
+  -- plausibly make. Without these the check reads as evidence while being
+  -- incapable of reporting anything.
+  A.eq(ML.body_rows_fit(tape_variant{ pad_y = 2 }), false,
+       "halving the pad pushes P2's ribbon past the tape")
+  A.eq(ML.body_rows_fit(tape_variant{ block_gap = 3 }), false,
+       "a 3px gap makes P1's ribbon collide with P2's block")
+  A.eq(ML.body_rows_fit(tape_variant{ body_h = 8 }), false,
+       "a ribbon that wants real height does not fit in padding")
+  -- The control: a no-op override still passes, so the three above are failing
+  -- because of what they changed and not because an override table is rejected.
+  A.eq(ML.body_rows_fit(tape_variant{ block_gap = ML.TAPE.block_gap }), true,
+       "an override that changes nothing still fits")
+end)
+
+H.test("tape body: an event's one-pixel bleed really is what forces the gap",
+function()
+  -- The +1 in body_row_y is not padding-taste: tape_cell_rect draws an event a
+  -- pixel proud of its block on both sides. This pins the two together, so
+  -- removing one without the other is caught.
+  local track = ML.tape_track(1041)
+  local ev = ML.tape_cell_rect({ from = 0, to = 1, lane = 0, shape = "event" }, track, 0)
+  local blk = ML.tape_cell_rect({ from = 0, to = 1, lane = 0, shape = "full" }, track, 0)
+  A.eq(ev.y2, blk.y2 + 1, "an event reaches one pixel below its block")
+  A.ok(ML.body_row_y(0).y1 >= ev.y2, "and the ribbon starts at or after that")
+end)
+
+-- ------------------------------------------------------------ the packing --
+
+H.test("tape body: body_row packs a sparse map into a dense row, oldest first",
+function()
+  local row = MG.body_row{ [-3] = "crouch", [-2] = "guard", [0] = "crouch" }
+  A.eq(row.from, -3, "from is the oldest offset")
+  A.eq(#row.states, 4, "and the row is dense across the whole span")
+  A.eq(MG.body_at(row, -3), "crouch", "oldest")
+  A.eq(MG.body_at(row, -2), "guard", "next")
+  A.eq(MG.body_at(row, -1), "none", "the hole in the middle says nothing")
+  A.eq(MG.body_at(row, 0), "crouch", "the playhead")
+end)
+
+H.test("tape body: an offset outside the row answers `none`, not nil", function()
+  -- A caller treating nil as false would read "no information" as "not
+  -- guarding", which is a claim we did not make.
+  local row = MG.body_row{ [0] = "guard" }
+  A.eq(MG.body_at(row, -50), "none", "before the row")
+  A.eq(MG.body_at(row, 50), "none", "after it")
+  A.eq(MG.body_at(nil, 0), "none", "no row at all")
+end)
+
+H.test("tape body: an unknown state name becomes `none` on the wire", function()
+  -- PERTURBED: mapping an unknown name to `guard` instead makes this row solid.
+  local row = MG.body_row{ [0] = "airborne", [1] = "guard" }
+  A.eq(MG.body_at(row, 0), "none", "a state that does not exist yet paints nothing")
+  A.eq(MG.body_at(row, 1), "guard", "and the real one is untouched")
+end)
+
+H.test("tape body: nothing to say is nil, not an all-zero row", function()
+  A.eq(MG.body_row(nil), nil, "no map")
+  A.eq(MG.body_row({}), nil, "an empty one")
+end)
+
+H.test("tape body: a long row is truncated from the OLDEST end", function()
+  -- The same rule the scrub row keeps, and now literally the same code -- the
+  -- ticks nearest the playhead are the ones a user reaches for.
+  local src = {}
+  for off = -400, 0 do src[off] = "crouch" end
+  local row = MG.body_row(src)
+  A.eq(#row.states, MG.BODY_MAX, "bounded")
+  A.eq(row.from, -MG.BODY_MAX + 1, "and it is the recent end that survived")
+  A.eq(MG.body_at(row, 0), "crouch", "the playhead is still there")
+end)
+
+H.test("tape body: scrub and body rows share one packer and one drop rule",
+function()
+  -- They were written twice and are now written once. This asserts the property
+  -- that mattered: both truncate the same END. A scrub row that dropped the
+  -- recent end and a body row that dropped the old one would each look correct
+  -- alone.
+  local s, b = {}, {}
+  for off = -400, 0 do s[off] = "landable"; b[off] = "guard" end
+  A.eq(MG.scrub_row(s).from, -MG.SCRUB_MAX + 1, "scrub keeps the recent end")
+  A.eq(MG.body_row(b).from, -MG.BODY_MAX + 1, "and so does body")
+end)
+
+H.test("tape body: tape_from_layouts hangs the row on the lane it describes",
+function()
+  local p = MG.tape_from_layouts{
+    layouts = { [0] = { past = {}, bars = {}, events = {}, skips = {} },
+                [1] = { past = {}, bars = {}, events = {}, skips = {} } },
+    entries = {},
+    body = { [0] = { [0] = "guard" }, [1] = { [0] = "crouch" } },
+  }
+  A.eq(MG.body_at(p.lanes[1].body, 0), "guard", "P1's row is on P1's lane")
+  A.eq(MG.body_at(p.lanes[2].body, 0), "crouch", "P2's on P2's")
+  -- The two players genuinely disagree, which is the whole reason this is per
+  -- lane and the scrub row is not.
+  A.ok(MG.body_at(p.lanes[1].body, 0) ~= MG.body_at(p.lanes[2].body, 0),
+       "and they are allowed to differ")
+end)
+
+H.test("tape body: a lane with no body published carries nil, not an empty row",
+function()
+  local p = MG.tape_from_layouts{
+    layouts = { [0] = { past = {}, bars = {}, events = {}, skips = {} } },
+    entries = {},
+  }
+  A.eq(p.lanes[1].body, nil, "absent, so the renderer draws no ribbon at all")
+  A.ok(p.cells ~= nil, "and the rest of the tape is unaffected")
+end)
+
+-- ------------------------------------------------------------ the legend ---
+
+H.test("tape body: the ribbon's two keys are on the legend, with colours",
+function()
+  -- A mark whose key is not on the band is an undecodable colour. Asserted
+  -- through the real legend, not a fixture.
+  local keys = {}
+  for _, e in ipairs(PS.legend_entries()) do keys[e.key] = e.col end
+  A.ok(keys.guard ~= nil, "guard has a legend row")
+  A.ok(keys.crouch ~= nil, "crouch has one")
+  A.ok(keys.guard ~= keys.crouch, "and they are different colours")
+end)
+
+H.test("tape body: the two keys are exactly what the band affords, and a third is not",
+function()
+  -- `[MEASURED 2026-08-07, offline]` THE CONSTRAINT THAT SIZED THE VOCABULARY.
+  -- At the rig's 1041px band the legend already wraps to two lines; the two
+  -- ribbon chips fit in the slack on the second, so the band asks for no more
+  -- height than before. Any THIRD chip wraps to a third line and takes the ask
+  -- from 129px to 154px -- out of a budget that is already short.
+  local chips = MG.legend_chips(PS.legend_entries())
+  local with_tape = ML.band_height_for(1041, chips, true)
+  A.eq(with_tape, 129, "the ask at the rig width is unchanged by the two keys")
+
+  local plus_one = {}
+  for _, c in ipairs(chips) do plus_one[#plus_one + 1] = c end
+  plus_one[#plus_one + 1] = { text = "guard hi", kind = "info" }
+  A.eq(ML.band_height_for(1041, plus_one, true), 154,
+       "and a third chip would cost a whole 25px line")
+end)
+
+H.test("tape body: adding the keys did not make the palette inversion ambiguous",
+function()
+  -- Margin.key_resolver inverts colour -> key, and two keys sharing a hue make
+  -- it pick one arbitrarily. Adding rows to the legend is exactly how that
+  -- would happen, so it is checked at the point of the change.
+  local _, info = MG.key_resolver(PS.legend_entries(), PS.colours_for)
+  A.eq(#info.ambiguous, 0, "every legend colour is still distinct")
+end)
+
+H.test("tape body: the ribbon keys are part of the tape's HIDE vocabulary",
+function()
+  -- The user asked for a hide checkbox per lane, and the checkbox list is the
+  -- payload's `kinds`. If these are absent the ribbon cannot be switched off.
+  local p = MG.tape_from_layouts{ layouts = {}, entries = PS.legend_entries() }
+  local kinds = {}
+  for _, k in ipairs(p.kinds) do kinds[k] = true end
+  A.eq(kinds.guard, true, "guard is a hideable kind")
+  A.eq(kinds.crouch, true, "so is crouch")
+end)
+
+-- -------------------------------------------------- what did NOT fit -------
+
+H.test("band overflow: a band granted everything drops nothing", function()
+  -- The control, and it is the one that makes the next test mean something: a
+  -- counter that always reports losses is as useless as one that never does.
+  local chips = MG.legend_chips(PS.legend_entries())
+  local asked = ML.band_height_for(1041, chips, true)
+  local o = ML.band_overflow(1041, asked, chips, true)
+  A.eq(o.shortfall, 0, "nothing short")
+  A.eq(o.chips_dropped, 0, "and nothing dropped")
+  A.eq(o.chips_shown, #chips, "every chip is on the band")
+end)
+
+H.test("band overflow: the rig's clamped band drops the scrub key, countably",
+function()
+  -- `[MEASURED 2026-08-07]` the photographed defect, as a number. At 1041px the
+  -- band asks 129 and, with margin_shrink_game set to Never, is granted only
+  -- the letterbox slack -- one chip line once the tape's 82px is taken out.
+  local chips = MG.legend_chips(PS.legend_entries())
+  local o = ML.band_overflow(1041, 104, chips, true)
+  A.eq(o.asked, 129, "it asked for 129")
+  A.eq(o.shortfall, 25, "and was 25px -- exactly one chip line -- short")
+  A.eq(o.chip_lines, 1, "so one line of chips rendered")
+  A.ok(o.chips_dropped >= #MG.SCRUB_KEY_CHIPS,
+       "and at least the whole scrub key fell off the end")
+  A.eq(o.chips_shown + o.chips_dropped, #chips, "every chip is accounted for")
+end)
+
+H.test("band overflow: it tracks the grant, in both directions", function()
+  -- PERTURBED: returning a constant passes the two tests above and fails this.
+  local chips = MG.legend_chips(PS.legend_entries())
+  local tight = ML.band_overflow(1041, 90, chips, true)
+  local loose = ML.band_overflow(1041, 129, chips, true)
+  A.ok(tight.chips_dropped > loose.chips_dropped, "a shorter band drops more")
+  A.eq(loose.chips_dropped, 0, "and a satisfied one drops none")
+  -- A band with no room left for chips at all still reports honestly rather
+  -- than dividing by something.
+  local none = ML.band_overflow(1041, ML.tape_px(), chips, true)
+  A.eq(none.chips_shown, 0, "no room, no chips")
+  A.eq(none.chips_dropped, #chips, "and all of them counted as lost")
+end)
+
+H.test("band overflow: the tape's 82px is what the chips lose", function()
+  -- Mirrors DrawBand's `chipsH = r.h - TapePx()`. Pinned against the tape
+  -- constant rather than a literal, so the two move together.
+  local chips = MG.legend_chips(PS.legend_entries())
+  local h = 129
+  local with = ML.band_overflow(1041, h, chips, true)
+  local without = ML.band_overflow(1041, h - ML.tape_px(), chips, false)
+  A.eq(with.chips_shown, without.chips_shown,
+       "the same chips fit in a band 82px taller that also carries a tape")
+end)

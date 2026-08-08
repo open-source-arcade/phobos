@@ -33,6 +33,10 @@ local PhaseModel  = require 'scripts.state.phase-model'
 local WakeupModel = require 'scripts.state.wakeup-model'
 local MemoryMap   = require 'scripts.state.memory-map'
 local Frameskip   = require 'scripts.state.frameskip'
+-- For the frame-entry offset of the guard-kind byte, and for the body
+-- vocabulary. Both are pure; nothing here restates an address or a rule.
+local AnimBlock   = require 'scripts.state.anim-block'
+local BodyLane    = require 'scripts.state.body-lane'
 
 local PhaseFeed = {}
 
@@ -114,7 +118,7 @@ end
 -- error this repo keeps paying for, arriving through the back door. It is used
 -- only for the one thing it is reliable for: a BACKWARDS jump means the machine
 -- was moved under us, so everything older is no longer history that led to now.
-function PhaseFeed.record(player, frame, m, cframe)
+function PhaseFeed.record(player, frame, m, cframe, obs_body)
   local r = PhaseFeed.history[player]
   if not r then return end
   -- THE MACHINE MOVED UNDER US. A backwards jump in the game's own counter,
@@ -181,6 +185,19 @@ function PhaseFeed.record(player, frame, m, cframe)
   -- the player actually became free. Not built; recording it is what stops the
   -- data structure foreclosing it.
   e.actionable = m.actionable and m.actionable.exact and m.actionable.frames or nil
+  -- WHAT THIS PLAYER'S BODY WAS DOING ON THIS TICK, as one word from
+  -- scripts/state/body-lane.lua -- or nil, which is standing-and-not-guarding
+  -- AND an unreadable byte, deliberately (see that module).
+  --
+  -- STORED RESOLVED rather than as the two raw bytes. The alternative is
+  -- keeping both bytes on every ring entry and deriving on the way out, which
+  -- doubles this ring's per-tick cost to preserve a distinction nothing
+  -- downstream uses: the tape draws the state, and `BodyLane.detail` is for
+  -- probes, which read the live bytes rather than the ring.
+  --
+  -- A FIFTH ARGUMENT, optional, so the four existing callers in scripts/probes
+  -- keep working unchanged and simply record no body state.
+  e.body = obs_body
   if r.count < r.n then r.count = r.count + 1 end
 end
 
@@ -381,7 +398,7 @@ PhaseFeed.lane_kind = lane_kind
 -- code path rather than a paraphrase of it.
 local function observe(base)
   local P = MemoryMap.Player
-  return {
+  local o = {
     char      = memory.readbyte(base + P.CHAR_ID),
     substate  = memory.readbyte(base + P.MOVE_SUBSTATE),
     landed    = memory.readbyte(base + P.LANDED_STATE),
@@ -423,7 +440,32 @@ local function observe(base)
     pushback  = memory.readword(base + P.PUSHBACK_TIMER),
     strength  = memory.readbyte(base + P.MOVE_STRENGTH_RECEIVED),
     blockstun = memory.readbyte(base + P.BLOCK_STUN_TIMER),
+    -- THE TWO BYTES THE BODY RIBBON IS DERIVED FROM. Read here rather than in
+    -- a second sampler for the reason `detect_events` gives about itself: this
+    -- function already runs once per LOGIC TICK, so anything derived from it
+    -- lands on the tick clock for free, and a per-frame sampler would miss one
+    -- tick in two at turbo.
+    --
+    -- `crouch` is IS_CROUCHING (+0x121), a plain player byte.
+    crouch    = memory.readbyte(base + P.IS_CROUCHING),
   }
+  -- `guard_frame` IS A DEREFERENCE, not a player offset, which is the whole
+  -- reason it is read here instead of in the table above. It is frame+0x0B of
+  -- the animation entry ANIM_FRAME_PTR is pointing at -- data in ROM, so it
+  -- never changes for a given frame; what changes is which frame you are on.
+  --
+  -- THE POINTER IS TESTED FIRST. `anim` is sampled a field earlier and can be
+  -- 0 (nothing loaded) or mid-write, and reading through a bad pointer returns
+  -- a byte that looks exactly like a real guard kind -- a value of 1, 2 or 3
+  -- from anywhere in the bus would paint "you were blocking" over a tick
+  -- nobody blocked on. So an implausible pointer yields NIL, and every module
+  -- downstream of this treats a non-byte as "not readable" rather than as
+  -- "not guarding". The floor is the start of ROM; below it the value is not a
+  -- pointer into an animation table at all.
+  if AnimBlock.ptr_plausible(o.anim) then
+    o.guard_frame = memory.readbyte(o.anim + AnimBlock.OFF.GUARD)
+  end
+  return o
 end
 
 PhaseFeed.observe = observe
@@ -488,7 +530,13 @@ function PhaseFeed.publish()
     local obs = obs0
     PhaseFeed.record(player - 1, memory.readbyte(Frameskip.COUNTER_ADDR), m,
                      (type(emu) == "table" and emu.frame_confirmed)
-                       and emu.frame_confirmed() or nil)
+                       and emu.frame_confirmed() or nil,
+                     -- The body state for THIS tick, derived from the same
+                     -- sample the models were built from -- not a second read,
+                     -- so the ribbon cannot disagree with the lanes about which
+                     -- tick it is describing.
+                     BodyLane.of{ crouch_byte = obs0.crouch,
+                                  frame_guard_byte = obs0.guard_frame })
     -- AFTER `record`, so the ring's `seq` is this tick's and an event lands on
     -- the tick it happened rather than the one before it.
     PhaseFeed.detect_events(player - 1,

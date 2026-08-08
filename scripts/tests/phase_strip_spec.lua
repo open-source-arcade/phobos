@@ -727,15 +727,27 @@ H.test("legend: the NON-LANE entries come last, in their own group", function()
   -- the STRIP rather than the player, which is the same kind of thing.
   local keys = legend_keys()
   local n = #keys
-  H.assert.eq(keys[n - 6], "committed")
-  H.assert.eq(keys[n - 5], "free")
-  H.assert.eq(keys[n - 4], "skipped")
-  -- The four EVENT keys close the list. Events are the other thing the tape
-  -- carries, and an unexplained bright mark is worse than an unexplained bar.
-  H.assert.eq(keys[n - 3], "hit")
-  H.assert.eq(keys[n - 2], "blocked")
-  H.assert.eq(keys[n - 1], "knockdown")
-  H.assert.eq(keys[n], "attack")
+  H.assert.eq(keys[n - 8], "committed")
+  H.assert.eq(keys[n - 7], "free")
+  H.assert.eq(keys[n - 6], "skipped")
+  -- The four EVENT keys. Events are the other thing the tape carries, and an
+  -- unexplained bright mark is worse than an unexplained bar.
+  H.assert.eq(keys[n - 5], "hit")
+  H.assert.eq(keys[n - 4], "blocked")
+  H.assert.eq(keys[n - 3], "knockdown")
+  H.assert.eq(keys[n - 2], "attack")
+  -- The two BODY RIBBON keys close the list, and their position is a decision
+  -- rather than an accident. They are annotations drawn in the tape's padding
+  -- (scripts/ui/margin-layout.lua, body_row_y) rather than cells on it -- the
+  -- same kind of thing as Margin.SCRUB_KEY_CHIPS, which are appended after
+  -- these and are therefore their neighbours on the band.
+  --
+  -- IT IS ALSO THE SACRIFICE ORDER. DrawBand's `+N` overflow drops from the
+  -- END, so a band too short to show everything gives up the scrub key first,
+  -- then these, and only then a phase or event name. Moving them earlier would
+  -- silently demote a lane key, which is why this is asserted positionally.
+  H.assert.eq(keys[n - 1], "guard")
+  H.assert.eq(keys[n], "crouch")
 end)
 
 H.test("legend: every entry carries the colour the strip really draws", function()

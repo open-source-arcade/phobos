@@ -391,6 +391,12 @@ function Margin.tape_from_layouts(opts)
     lanes[lane + 1] = {
       label = (opts.labels and opts.labels[lane]) or ("P" .. (lane + 1)),
       actionable = g and g.actionable or nil,
+      -- THE BODY RIBBON, per player, packed here so it travels with the lane it
+      -- describes rather than as a parallel array the two sides could index
+      -- differently. nil when the caller published nothing for this player,
+      -- which the renderer must draw as no ribbon at all -- NOT as a run of
+      -- "standing".
+      body = Margin.body_row(opts.body and opts.body[lane] or nil),
     }
     if g then
       -- THE PAST first, so everything else is drawn over it -- the same order
@@ -435,11 +441,18 @@ function Margin.tape_from_layouts(opts)
   local kinds = {}
   for _, e in ipairs(entries) do kinds[#kinds + 1] = e.key end
 
+  -- THE BODY RIBBON'S TWO HUES, taken from the SAME palette index the cells
+  -- use, so the ribbon and its legend row cannot end up different colours for
+  -- the same state. The shell has a visible grey fallback if these are absent
+  -- (an unpublished colour would otherwise be alpha 0, i.e. a ribbon that
+  -- silently does not draw, which reads as the feature being broken).
+  local body_cols = { crouch = colour.crouch, guard = colour.guard }
+
   -- `hidden` is the WHOLE loss, from both halves: what the strip's own filter
   -- removed before this saw it, plus what the pass above removed. One number,
   -- because the tape draws one number and a partial count is worse than none.
   return { cells = cells, lanes = lanes, kinds = kinds,
-           scrub = Margin.scrub_row(opts.scrub),
+           scrub = Margin.scrub_row(opts.scrub), body_cols = body_cols,
            hidden = (opts.hidden or 0) + dropped, dropped_here = dropped }
 end
 
@@ -467,15 +480,22 @@ Margin.SCRUB_NAME = { [0] = "unknown", [1] = "landable", [2] = "near", [3] = "go
 -- to, with room, and a longer past is truncated rather than silently wrapped.
 Margin.SCRUB_MAX = 256
 
--- `scrub` is PhaseStrip.layout()'s `out.scrub`: a SPARSE map of tick offset ->
--- state name, covering the past only (offsets <= 0). Returns a DENSE row the
--- far side can index without a search: { from = <lowest offset>, states = {…} },
--- states[1] being the state at `from`. nil when there is nothing to say, which
--- a reader must treat as "no scrub information" and NOT as "all landable".
-function Margin.scrub_row(scrub)
-  if type(scrub) ~= "table" then return nil end
+--[[
+  ONE PACKER, TWO ROWS. `dense_row` is what `scrub_row` was; the body ribbons
+  need byte-for-byte the same transform (a sparse map of tick offset -> name
+  into a dense array the far side can index without searching, truncated from
+  the OLDEST end) and writing it twice is how the two would come to disagree
+  about which end gets dropped -- which is the one decision in here that matters
+  and the one a reader would never think to check.
+
+  `code_of` is passed in rather than a table, so a caller can bring a vocabulary
+  whose unknown-name rule is its own. Both callers map an unrecognised name to
+  their 0 -- "nothing to say" -- never to a state the far side would paint.
+]]
+local function dense_row(map, code_of, max)
+  if type(map) ~= "table" then return nil end
   local lo, hi
-  for off in pairs(scrub) do
+  for off in pairs(map) do
     if type(off) == "number" then
       if not lo or off < lo then lo = off end
       if not hi or off > hi then hi = off end
@@ -484,13 +504,68 @@ function Margin.scrub_row(scrub)
   if not lo then return nil end
   -- Truncate from the OLDEST end: the ticks nearest the playhead are the ones a
   -- user is most likely to reach for, so a bounded row keeps those.
-  if (hi - lo + 1) > Margin.SCRUB_MAX then lo = hi - Margin.SCRUB_MAX + 1 end
+  if (hi - lo + 1) > max then lo = hi - max + 1 end
   local states = {}
-  for off = lo, hi do
-    local name = scrub[off]
-    states[#states + 1] = Margin.SCRUB_CODE[name] or Margin.SCRUB_CODE.unknown
-  end
+  for off = lo, hi do states[#states + 1] = code_of(map[off]) end
   return { from = lo, states = states }
+end
+
+-- ------------------------------------------------------- the body ribbon ----
+--
+-- WHAT THE PLAYER'S OWN BODY WAS DOING, per tick, per player: crouching, or
+-- guarding, or nothing to say. scripts/state/body-lane.lua owns the rule and
+-- the vocabulary; this is only the packing.
+--
+-- PER PLAYER, unlike the scrub row, and that is the whole difference between
+-- them. Reachability is a property of the MACHINE at a tick, so it is one row
+-- over the shared axis and P1 and P2 cannot legitimately disagree. A body state
+-- is a property of a PLAYER, so there are two rows and they disagree constantly
+-- -- that is what the tape is for.
+--
+-- SAME BOUND AS THE SCRUB ROW, for the same reason: a fixed-size array on the
+-- far side, covering the 200-tick horizon with room.
+Margin.BODY_MAX = 256
+
+-- `scrub` is PhaseStrip.layout()'s `out.scrub`: a SPARSE map of tick offset ->
+-- state name, covering the past only (offsets <= 0). Returns a DENSE row the
+-- far side can index without a search: { from = <lowest offset>, states = {…} },
+-- states[1] being the state at `from`. nil when there is nothing to say, which
+-- a reader must treat as "no scrub information" and NOT as "all landable".
+function Margin.scrub_row(scrub)
+  return dense_row(scrub, function(name)
+    return Margin.SCRUB_CODE[name] or Margin.SCRUB_CODE.unknown
+  end, Margin.SCRUB_MAX)
+end
+
+--[[
+  body_row(map) -> { from = <lowest offset>, states = { code, ... } } or nil
+
+  `map` is a SPARSE map of tick offset -> BodyLane state name ("guard",
+  "crouch") for ONE player. Offsets are signed tick offsets from the playhead,
+  the same axis every cell on this tape uses.
+
+  nil when there is nothing to say, which a reader must treat as "no body
+  information" and NOT as "this player was standing the whole time" -- the same
+  refusal `scrub_row` makes, and it matters more here because "standing, not
+  guarding" is genuinely the commonest state and its code is also 0. An absent
+  row and an all-zero row draw identically ON PURPOSE (see body-lane.lua), but
+  they are different publications and only the ROW is a measurement.
+]]
+function Margin.body_row(map)
+  local BodyLane = require 'scripts.state.body-lane'
+  return dense_row(map, BodyLane.code_of, Margin.BODY_MAX)
+end
+
+-- What the row says about one tick offset, by name -- the inverse of the
+-- packing, so a probe reads the tape back in the vocabulary the model used
+-- rather than comparing integers. An offset outside the row answers "none",
+-- which is the same word an unset byte gets: outside the row we have nothing to
+-- say, and that is exactly what `none` means.
+function Margin.body_at(row, off)
+  local BodyLane = require 'scripts.state.body-lane'
+  if type(row) ~= "table" or type(row.states) ~= "table" then return "none" end
+  local i = off - (row.from or 0) + 1
+  return BodyLane.NAME[row.states[i]] or "none"
 end
 
 -- What the row says about one tick offset, by name. The inverse of the packing
@@ -502,6 +577,51 @@ function Margin.scrub_at(row, off)
   if type(row) ~= "table" or type(row.states) ~= "table" then return "unknown" end
   local i = off - (row.from or 0) + 1
   return Margin.SCRUB_NAME[row.states[i]] or "unknown"
+end
+
+--[[
+  band_fit() -> nil, or MarginLayout.band_overflow's table plus `region`
+
+  WHAT THE BAND ACTUALLY GOT, against what it asked for. The live half of
+  MarginLayout.band_overflow: it reads the granted geometry back from the shell
+  (`margin.layout().regions.<r>`) and the current chip list from here, and
+  returns the numbers the renderer draws as `narrowed` and `+N` but publishes
+  nowhere.
+
+  nil before the shell has laid out once, or on a build with no margin seam, or
+  when the legend is in no region -- never a zero-filled table, because "the
+  band fits perfectly" and "there is no band" must not be the same answer. That
+  distinction is the entire value of the function: a check that reports 0
+  dropped when it cannot see the band is the failure it exists to catch.
+
+  READ-ONLY, and it changes nothing about what is published. It is here so a
+  probe or a spec can assert on the overflow instead of a human finding it in a
+  photograph, and so `Margin.tick` stays a publisher rather than becoming a
+  thing that reacts to its own output -- a band that shrank its own content to
+  fit would change height as the content changed, which moves the game rect
+  mid-play and is the defect the permanent legend was introduced to end.
+]]
+function Margin.band_fit()
+  if type(margin) ~= "table" or type(margin.layout) ~= "function" then return nil end
+  local ok, geom = pcall(margin.layout)
+  if not ok or type(geom) ~= "table" or type(geom.regions) ~= "table" then return nil end
+
+  local cfg_ok, cfg = pcall(margin.publishedconfig)
+  if not cfg_ok or type(cfg) ~= "table" then return nil end
+
+  for _, key in ipairs({ "top", "bottom", "left", "right" }) do
+    local c = cfg[key]
+    if type(c) == "table" and c.content == "band" then
+      local r = geom.regions[key]
+      if type(r) ~= "table" or not r.shown then return nil end
+      local out = MarginLayout.band_overflow(r.w, r.h,
+                                             Margin.legend_chips(legend_rows),
+                                             tape_payload ~= nil)
+      out.region = key
+      return out
+    end
+  end
+  return nil
 end
 
 -- Which region, if any, the legend was placed in by the current config.
@@ -636,6 +756,10 @@ function Margin.tick(options)
         -- nil until the shell carries it; an older binary ignores the key
         -- rather than failing, which is why this is a key and not a new arg.
         scrub  = tape_payload.scrub,
+        -- The body ribbons' palette. The ROWS themselves travel on
+        -- `lanes[i].body`, hung on the lane they describe; only the two hues
+        -- are tape-wide. An older binary ignores both keys.
+        body_cols = tape_payload.body_cols,
       }
     end
   end

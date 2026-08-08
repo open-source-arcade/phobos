@@ -69,8 +69,47 @@ AnimBlock.OFF = {
   DURATION = 0x00,
   FLAGS    = 0x01,
   SLOT     = 0x0A,   -- attack-box id; non-zero == an active frame
+  -- THE GUARD KIND, and it is the guard predicate of the whole game.
+  -- [ROM 2026-08-07] `?_Get-Hit` (0x018230) reads it off the DEFENDER's own
+  -- ANIM_FRAME_PTR and branches on it before it looks at any state byte:
+  --     0x0182F2  movea.l $1C(a1),a0
+  --     0x0182F6  move.b  $0B(a0),d0
+  --     0x0182FA  ble.w   $01840C     ; <= 0 (SIGNED) -> HIT
+  -- 0 not a guard frame, 1 standing, 2 crouching, 3 air. THE TEST IS SIGNED --
+  -- scripts/state/guard.lua owns the predicate and the trap; this is only the
+  -- offset, kept beside the other frame-entry fields because that is where a
+  -- reader looks for one. Also recorded in scripts/state/memory-map.lua.
+  GUARD    = 0x0B,
   MARK     = 0x23 - 0x20,  -- byte 3 of the first long; the per-frame cue
 }
+
+--[[ Is this ANIM_FRAME_PTR worth dereferencing at all?
+
+  A PURE PREDICATE, and it is pure so that it is CHECKABLE. Every caller that
+  reads a field out of a frame entry has to make this judgement, and the two
+  that did made it inline inside a `memory.readbyte` wrapper -- where no spec
+  can reach it, so an edit to the condition is silent. It was extracted the
+  moment a perturbation of one of those inline tests changed nothing in the
+  suite: a check that cannot fail reads exactly like a passing one.
+
+  WHY IT MATTERS MORE FOR SOME FIELDS THAN OTHERS. `walk()` reads a duration
+  and a terminator and gets a runaway guard for free -- garbage does not
+  terminate. A single-byte read like the guard kind (+0x0B) has no such
+  backstop: a byte from anywhere on the bus that happens to be 1, 2 or 3 is
+  indistinguishable from a real guard frame, and it would paint "you were
+  blocking" over a tick nobody blocked on.
+
+  THE FLOOR IS DELIBERATELY LOW AND THIS IS NOT A ROM-EXTENT CHECK. 0x100 only
+  rejects zero, small counters and a pointer sampled mid-write; a plausible-
+  looking address inside RAM still passes. Claiming more would be inventing a
+  memory map here, and the caller's real defence is that a rejected pointer
+  yields NIL rather than a byte -- every module downstream treats a non-byte as
+  "not readable" instead of as "not guarding".
+]]
+function AnimBlock.ptr_plausible(ptr)
+  return type(ptr) == "number" and ptr == ptr
+     and ptr >= 0x000100 and ptr % 1 == 0
+end
 
 AnimBlock.FLAG_LOOP = 0x40   -- loop back; this frame's duration counts
 AnimBlock.FLAG_STOP = 0x80   -- stop; this frame's duration does not
