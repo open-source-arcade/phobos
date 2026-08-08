@@ -34,11 +34,12 @@
   WHAT A SCRUB REACHES, AND WHAT IT DOES NOT.
 
   A rewind seek declares history_survives = true, anchors_survive = false,
-  session_survives = true (machine-jump.lua). So of the sixteen entries below,
+  session_survives = true (machine-jump.lua). So of the seventeen entries below,
   a scrub runs exactly the four gated on `anchors_survive` plus phase-feed's
   `on_kept` branch. It does NOT close the menu, reload config, re-enable both
-  players, or reload a macro slot -- which is precisely what firing
-  registerload on a seek would have done, and why that was not the fix.
+  players, reload a macro slot, or re-read the savestate's carried take --
+  which is precisely what firing registerload on a seek would have done, and
+  why that was not the fix.
 
   ---------------------------------------------------------------------------
   TWO CONSUMERS ARE NEW HERE, and both were found by auditing what registerLoad
@@ -77,6 +78,7 @@ local frameDataModule   = require 'scripts.trainers.framedata'
 local vsavScriptModule  = require 'scripts.legacy.vsavscriptv2'
 local cps2HitboxModule  = require 'scripts.state.cps2-hitboxes'
 local macroLuaModule    = require 'scripts.vendor.macro'
+local takeLiveModule    = require 'scripts.state.savestate-take-live'
 local snapshotHistory   = require 'scripts.state.snapshot-history'
 local inputStreamModule = require 'scripts.state.input-stream'
 local frameskipService  = require 'scripts.core.frameskip-service'
@@ -119,7 +121,9 @@ Policy.STAT_STAMPS = {
   what the three facts mean.
 
   The first fourteen are registerLoad's body, in its order, each re-attached to
-  the fact it depends on. Entries 15 and 16 are new.
+  the fact it depends on. Entries 15 and 16 were added with the seam itself.
+  Entry 17 ("savestate take") is the prepopulation path, and it sits beside
+  "macro slot" because it reads the same sidecar the same way.
 ]]
 function Policy.entries()
   return {
@@ -170,6 +174,25 @@ function Policy.entries()
       end },
     { name = "macro slot", fact = "session_survives", on_lost = function(ev)
         if ev.slot ~= nil then macroLuaModule.registerLoad(ev.slot) end
+      end },
+    --[[ THE TAKE THAT CAME WITH THE SAVESTATE.
+
+      `session_survives` is exactly the right fact and it is worth saying why,
+      because `history_survives` looks plausible and is wrong. The loaded take
+      is a property of WHICH SAVESTATE YOU ARE IN, not of the retained window: a
+      rewind seek moves the machine inside the same savestate, so the take that
+      came with it is still the take that came with it and must survive. A
+      savestate load replaces the session, so the take is replaced too -- with
+      whatever the new state carries, INCLUDING with `none`, which is the common
+      case and must overwrite a previously loaded take rather than leave it on
+      screen belonging to a state that is no longer loaded.
+
+      Guarded on `ev.slot` like the two above: a jump with no slot cannot be
+      read from, and blanking to `none` on one would report "this savestate
+      carries no take" about no savestate.
+    ]]
+    { name = "savestate take", fact = "session_survives", on_lost = function(ev)
+        if ev.slot ~= nil then takeLiveModule.adopt_from_slot(ev.slot) end
       end },
     { name = "damage readout", fact = "session_survives", on_lost = function()
         globals.state.dmg_calc.red_life = 0

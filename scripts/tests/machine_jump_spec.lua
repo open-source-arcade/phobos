@@ -175,7 +175,7 @@ H.test("machine-jump: the producer's own fields ride along", function()
   MachineJump.announce{ reason = "savestate_load", slot = "quicksave" }
   fresh()
   A.eq(got, "quicksave",
-    "two policy entries need the slot, and the broker must not have to know "
+    "three policy entries need the slot, and the broker must not have to know "
     .. "what a slot is")
 end)
 
