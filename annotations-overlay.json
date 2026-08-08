@@ -1453,6 +1453,105 @@
       "view": "code"
     }
   },
+  "0x024B40": {
+    "comment": "LANDED_STATE 0 of the knockdown machine (0x024B24), and it is ONE TICK: `addq.b #2,0x7(a6)` steps LANDED_STATE 0 -> 2, `moveq #0,d0` selects the LAUNCH record, `bsr 0x028386 (Knockdown_LoadLaunchKinematics)` writes X/Y velocity and acceleration, then `move.b #0xFF,0x38(a6)` sets AIR_STATE. THE PHYSICS FIELDS ARE STALE UNTIL THIS RUNS -- they still describe whatever the character was doing when the hit landed -- which is why scripts/state/wakeup-model.lua declines to integrate on this tick and returns `pending` instead (49 ticks sampled, 0 correct if it does). The mirror of 0x024C06, which does the same thing with d0=1 for the bounce. [ROM]",
+    "label": "Knockdown_LandedState0_ArmLaunch",
+    "source": "phobos docs/wakeup-decoded.md, docs/dasm/roll.asm; bytes re-read from the ROM 2026-08-08 with tools/ghidra_rom.py --code",
+    "verify": {
+      "bytes": "542e000770006100383e",
+      "view": "code"
+    }
+  },
+  "0x024B60": {
+    "comment": "LANDED_STATE 2 of the knockdown machine (0x024B24): the LAUNCH FLIGHT. `bsr 0x0273E2 (Physics_IntegrateAndGroundTest)` each tick and `bcc` back to Animate_Frame while still in the air; when the integrator reports the floor it steps LANDED_STATE 2 -> 4, clears AIR_STATE (+0x038) and snaps Y_POS (+0x014) to FLOOR_Y (+0x03A). The arc is DETERMINISTIC, so its remaining length is derivable from the live velocity/position by running the same integrator forward -- 1617 of 1617 recorded launch ticks exact. THE LANDING TICK ALREADY READS AIR_STATE 0, so an `air ~= 0` test undercounts the arc by one. [ROM]",
+    "label": "Knockdown_LandedState2_LaunchFlight",
+    "source": "phobos docs/wakeup-decoded.md, scripts/state/wakeup-model.lua (the offline replay over every per-tick recording carrying air/y_vel/y_acc/floor); bytes re-read from the ROM 2026-08-08",
+    "verify": {
+      "bytes": "610028806400340a",
+      "view": "code"
+    }
+  },
+  "0x024C06": {
+    "comment": "LANDED_STATE 4 of the knockdown machine (0x024B24): NOT the bounce, the WAIT BEFORE IT. `tst.b 0x21(a6) (ANIM_NEW_FLAG) / bpl` holds here, grounded and with AIR_STATE 0, until the landing animation block finishes; only THEN does it step LANDED_STATE 4 -> 6, `moveq #1,d0` to select the BOUNCE record, `bsr 0x028386 (Knockdown_LoadLaunchKinematics)`, and `move.b #0xFF,0x38(a6)` to go airborne again. MEASURED 7 ticks for a Demitri 2HK on Morrigan (KNOCKDOWN_TYPE 0), matching docs/wakeup-decoded.md's `2(34t) 4(7t) 6(11t) 8(10t)` row. THE DOWN-TIMER DOES NOT EXIST YET on these ticks -- GroundRollCheck does not run until 0x024C52, two phases later -- so a viewer reading +0x026 here is reading a stale byte, and scripts/ui/phase-strip.lua drew these 7 ticks as `down`. Ghidra's label was the auto-generated case_2, and the existing note on 0x024B24 calls state 4 'bounce', which is true of the tick it EXITS on and wrong for every tick it spends. [ROM]",
+    "label": "Knockdown_LandedState4_WaitThenArmBounce",
+    "source": "phobos docs/wakeup-decoded.md line 116 and docs/dasm/roll.asm; segment lengths re-measured 2026-08-08 off the phase tape in ~/Documents/screencaps4claude/2026-08-08_12-04*.png at 5px/tick; bytes re-read with tools/ghidra_rom.py --code",
+    "verify": {
+      "bytes": "4a2e00216a14542e0007700161003772",
+      "view": "code"
+    }
+  },
+  "0x024C20": {
+    "comment": "`jsr 0x02986A (Set_Player_Roll_Data)` on EVERY tick of LANDED_STATE 4. Together with the identical call at 0x024CC0 in the down-time countdown, this is why the roll-vs-getup fork cannot be predicted: ROLL_DIRECTION (+0x00A) is latched from INPUT_HELD (+0x122) & 3 while INPUT_PRESSED (+0x126) is non-zero, so the DEFENDER can still choose to roll at any point up to the down-timer expiring. Set_Player_Roll_Data's own first instruction (`tst.b 0xa(a6) / bne -> rts`) makes it sticky once set, so the fork latches ONCE and never flips back. [ROM]",
+    "label": "Knockdown_LandedState4_RollDataPoll",
+    "source": "phobos docs/dasm/roll.asm; 0x02986A disassembled with tools/m68k_english.py 2026-08-08; bytes re-read with tools/ghidra_rom.py --code",
+    "verify": {
+      "bytes": "4eb90002986a",
+      "view": "code"
+    }
+  },
+  "0x024C2A": {
+    "comment": "LANDED_STATE 6 of the knockdown machine (0x024B24): the BOUNCE FLIGHT. Same shape as the launch at 0x024B60 -- `bsr 0x0273E2 (Physics_IntegrateAndGroundTest)` per tick -- flown on the bounce record 0x028386 loaded one phase earlier. On landing: an explicit `cmpi.b #0x3B,0x54(a6) (GET_HIT_TYPE)` carve-out to 0x024C74, otherwise LANDED_STATE 6 -> 8, AIR_STATE cleared, Y_POS snapped to FLOOR_Y, +0x180 = 1, and `bsr 0x027D1A (GroundRollCheck)` at 0x024C52. MEASURED 11 ticks for KNOCKDOWN_TYPE 0 (bounce record 1: Y vel 2.06 px, Y acc -0.375 px), which is the SECOND `airborne` run a phase tape shows after a sweep -- the sprite bounce, a state the game publishes rather than an animation flourish. Integrator replay: 539 of 539 recorded bounce ticks exact. [ROM]",
+    "label": "Knockdown_LandedState6_BounceFlight",
+    "source": "phobos docs/wakeup-decoded.md sections 9 and 11, scripts/state/wakeup-model.lua; re-measured 2026-08-08 off ~/Documents/screencaps4claude/2026-08-08_12-04_3.png (11 ticks at 5px/tick between two `downtime` runs); bytes re-read with tools/ghidra_rom.py --code",
+    "verify": {
+      "bytes": "610027b6643a0c2e003b0054",
+      "view": "code"
+    }
+  },
+  "0x024C52": {
+    "comment": "`bsr 0x027D1A (GroundRollCheck)` on the tick the BOUNCE lands -- the single moment +0x026 (DOWN_TIMER) comes into existence for a swept player. Everything before this (the launch, the 7-tick landing wait, the 11-tick bounce) happens with no readable down-time, which is why a projection made earlier can only come from the ROM tables at 0x028BE0 / 0x028C40 / 0x028CA0 and not from the live byte. [ROM]",
+    "label": "Knockdown_BounceLanded_LoadDownTimer",
+    "source": "phobos docs/wakeup-decoded.md line 455; GroundRollCheck disassembled with tools/m68k_english.py 0x027D1A 2026-08-08; bytes re-read with tools/ghidra_rom.py --code",
+    "verify": {
+      "bytes": "610030c6",
+      "view": "code"
+    }
+  },
+  "0x024CA4": {
+    "comment": "LANDED_STATE 8 of the knockdown machine (0x024B24): THE DOWN-TIME COUNTDOWN, and the only phase of the four a sweep runs whose remaining length can simply be READ. `subq.b #1,0x26(a6)` per tick; while non-zero it falls to 0x024CC0 and animates. At zero, two guards (`tst.w 0x52(a6)` and `tst.w 0x50(a6)`, both `bmi` to 0x027CE8) and then `bsr 0x027D52 (Enter_Downed_State)`, which writes MOVE_SUBSTATE 10 and hands to the per-character roll/getup dispatch at 0x024E5C. MEASURED 10 ticks for GET_HIT_TYPE 73 with no roll, matching the RollDownTime_Table_NoRoll row. [ROM]",
+    "label": "Knockdown_LandedState8_DownTimeCountdown",
+    "source": "phobos docs/dasm/roll.asm:143, docs/wakeup-decoded.md line 116; re-measured 2026-08-08 off ~/Documents/screencaps4claude/2026-08-08_12-04_3.png; bytes re-read with tools/ghidra_rom.py --code",
+    "verify": {
+      "bytes": "532e0026660000164a6e0052",
+      "view": "code"
+    }
+  },
+  "0x024CC0": {
+    "comment": "`jsr 0x02986A (Set_Player_Roll_Data)` on EVERY tick of the down-time countdown, including the tick it expires. THIS IS WHY THE ROLL/GETUP FORK IS NOT PREDICTABLE: the defender latches ROLL_DIRECTION (+0x00A) by mashing a button with back or forward held, and they may do it on the last tick before the machine hands to MOVE_SUBSTATE 10. Any projection of the slide, the roll recovery or the getup published while ROLL_DIRECTION is still 0 is PROVISIONAL -- it is a claim about a branch the opponent has not taken yet, not a claim about a timer. Pairs with 0x024C20. [ROM]",
+    "label": "Knockdown_DownTime_RollDataPoll",
+    "source": "phobos docs/dasm/roll.asm:150; 0x02986A disassembled with tools/m68k_english.py 2026-08-08; bytes re-read with tools/ghidra_rom.py --code",
+    "verify": {
+      "bytes": "4eb90002986a",
+      "view": "code"
+    }
+  },
+  "0x024CCA": {
+    "comment": "LANDED_STATE 10 of the knockdown machine (0x024B24): the NO-KNOCKDOWN exit. Waits on `tst.b 0x21(a6) (ANIM_NEW_FLAG) / bpl`, then `move.l #0x02020400,0x4(a6)` -- the four-byte write that returns Status1/Status2/MOVE_SUBSTATE to neutral AND silently zeroes LANDED_STATE (+0x007), because the last byte of that longword IS +0x007 -- and clears +0x18E. No down-timer, no roll, no getup: this is the arm a reaction takes when it does not put the player on the floor. [ROM]",
+    "label": "Knockdown_LandedState10_AnimWaitRecover",
+    "source": "phobos docs/wakeup-decoded.md (the 0x02020400 four-byte-write note), docs/dasm/roll.asm; bytes re-read with tools/ghidra_rom.py --code 2026-08-08",
+    "verify": {
+      "bytes": "4a2e00216a0032a02d7c02020400",
+      "view": "code"
+    }
+  },
+  "0x024CE0": {
+    "comment": "LANDED_STATE 12 of the knockdown machine (0x024B24): a countdown on +0x146, NOT on +0x026. `subq.b #1,0x146(a6)`, and at zero the same `move.l #0x02020400,0x4(a6)` neutral-return that LANDED_STATE 10 uses. +0x146 is the byte the item / ES-guard-cancel stun handler (MOVE_SUBSTATE 42) loads from the strength table at 0x02429C, so a viewer that reads only +0x026 has no countdown at all on this phase. [ROM]",
+    "label": "Knockdown_LandedState12_Stun146Countdown",
+    "source": "phobos docs/dasm/roll.asm, scripts/state/memory-map.lua (+0x146 via the MOVE_SUBSTATE 42 note); bytes re-read with tools/ghidra_rom.py --code 2026-08-08",
+    "verify": {
+      "bytes": "532e0146660c2d7c02020400",
+      "view": "code"
+    }
+  },
+  "0x024CF6": {
+    "comment": "LANDED_STATE 14 of the knockdown machine (0x024B24): a SECOND +0x026 countdown that runs BEFORE the down-time proper. `subq.b #1,0x26(a6)`; at zero it forces `move.b #8,0x7(a6)` -- jumping straight to the LANDED_STATE 8 down-time countdown -- calls `bsr 0x027D1A (GroundRollCheck)` to load the real down-timer, and picks a hurt animation through the GET_HIT_TYPE table at 0x028D00 (+2) via 0x027EC0. So +0x026 is counted down by TWO different phases of one knockdown, which is why its live value alone does not tell you which stage a player is in; LANDED_STATE does. [ROM]",
+    "label": "Knockdown_LandedState14_PreDownCountdown",
+    "source": "phobos docs/dasm/roll.asm; disassembled with tools/m68k_english.py 0x024CF6 2026-08-08; bytes re-read with tools/ghidra_rom.py --code",
+    "verify": {
+      "bytes": "532e0026660032741d7c00080007",
+      "view": "code"
+    }
+  },
   "0x024D1C": {
     "comment": "MOVE_SUBSTATE (+0x140) == 6 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 218 bytes. Writes: +0x007 LANDED_STATE; +0x105 IS_ATTACKING; +0x121 IS_CROUCHING; +0x038 AIR_STATE; +0x190 DARK_FORCE_ON_CRAB; +0x026 CHARSELECT_TIMER; +0x040 X_VELOCITY; +0x048 X_ACCELERATION; +0x044 Y_VELOCITY; +0x04C Y_ACCELERATION; +0x145; +0x180. Calls: 0x028386, 0x0273E2, 0x06E940, 0x027D1A, 0x00394A, 0x02986A, 0x027D52. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
     "label": "MoveSubstate_06_Handler",
@@ -2071,6 +2170,15 @@
     "source": "phobos scripts/state/memory-map.lua DOWN_TIMER + docs/wakeup-decoded.md + tools/wakeup_tables_from_rom.py",
     "verify": {
       "bytes": "4a2e000a6704",
+      "view": "code"
+    }
+  },
+  "0x027D4A": {
+    "comment": "`move.b (a0,d0.w),0x26(a6)` -- the WRITE itself: a0 is one of the three down-time tables selected at 0x027D3A, d0 is GET_HIT_TYPE (+0x054), and +0x026 (DOWN_TIMER) receives the row. This is the ONLY instruction that gives a swept player a readable down-time, and on the sweep path it is reached from 0x024C52, i.e. on the tick the BOUNCE lands -- three phases and roughly 60 ticks after the hit. Before it runs, +0x026 holds whatever the previous machine left there, so a viewer that reads the byte early gets a stale number rather than a short one. `rts` immediately after. [ROM]",
+    "label": "GroundRollCheck_WriteDownTimer",
+    "source": "phobos scripts/state/memory-map.lua DOWN_TIMER, docs/wakeup-decoded.md; disassembled with tools/m68k_english.py 0x027D1A and bytes re-read with tools/ghidra_rom.py --code 2026-08-08",
+    "verify": {
+      "bytes": "1d70000000264e75",
       "view": "code"
     }
   },
