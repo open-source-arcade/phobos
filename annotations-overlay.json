@@ -370,8 +370,8 @@
     }
   },
   "0x0182E8": {
-    "label": "Unblockable_HitType_Check",
     "comment": "cmpi.b #$2D,$17(a3) / beq $01840C -- the attack hit type that is NEVER blocked. Tested BEFORE the defender's guard frame is even read, so no stance, no guard and no air-block can stop it. 0xFF8017 is the current attack's hit-type byte, the value that becomes GET_HIT_TYPE (+0x054) on a hit and that indexes Determine_Get-Hit_Type's table at 0x018468. Recorded because 'unblockable' in this game is ONE hit-type comparison, not a flag on the move record. [ROM]",
+    "label": "Unblockable_HitType_Check",
     "source": "phobos scripts/state/guard.lua + docs/guardability-decoded.md -- ?_Get-Hit (0x018230) read end to end; guard-kind values confirmed against the animation tables of Demitri (0x12CC5A), Anakaris (0x18C054) and Q-Bee (0x204066)",
     "verify": {
       "bytes": "0c2b002d0017",
@@ -379,8 +379,8 @@
     }
   },
   "0x0182F6": {
-    "label": "GuardKind_FromAnimFrame",
     "comment": "move.b $0B(a0),d0 where a0 := $1C(a1) two instructions earlier -- a1 is the DEFENDER, so this reads frame+0x0B of the 24-byte ANIMATION FRAME ENTRY that ANIM_FRAME_PTR (+0x01C) points at. *** THIS IS THE GUARD PREDICATE OF THE WHOLE GAME. *** A player blocks IF AND ONLY IF the animation frame they are currently DISPLAYING is a guard frame; the block/hit decision is not a function of any state byte. Values, read out of the animation tables rather than from any label: 1 STANDING guard, 2 CROUCHING guard, 3 AIR guard, 0 not a guard frame. Every character's table holds one contiguous 4/4/1 run of them, whose four-frame halves are sprite-pointer PALINDROMES (A B B A) and which carry +0x0A == 0 (no attack box) and +0x17 == 0xFF (not an attacking frame). BEWARE: +0x0B is FACING in the PLAYER struct and a disassembler that assumes a6/a1 is the player base renders this as FACING -- it is not, a0 is an animation frame entry. [ROM 2026-08-07]",
+    "label": "GuardKind_FromAnimFrame",
     "source": "phobos scripts/state/guard.lua + docs/guardability-decoded.md -- ?_Get-Hit (0x018230) read end to end; guard-kind values confirmed against the animation tables of Demitri (0x12CC5A), Anakaris (0x18C054) and Q-Bee (0x204066)",
     "verify": {
       "bytes": "1028000b",
@@ -388,8 +388,8 @@
     }
   },
   "0x0182FA": {
-    "label": "NotAGuardFrame_IsAHit",
     "comment": "ble.w $01840C -- the guard gate, and the test is SIGNED. A guard-kind byte of 0x80..0xFF is NEGATIVE and is NOT a guard frame: Demitri's Knocked_Down? entry (0x130D1C) holds 0xFE, so a predicate written as `!= 0` reports a knocked-down player as guarding, which is exactly backwards. The predicate is 0 < v < 0x80. Falling through means the defender is guarding and the remaining question is only whether THIS attack gets through (high/low at 0x018352, air at 0x01830E); branching means a hit, via the combo counter at 0x01841C. The two exits of this routine are $0183FC (blocked, GET_HIT_TYPE := 0xFF) and $01840C (hit). [ROM]",
+    "label": "NotAGuardFrame_IsAHit",
     "source": "phobos scripts/state/guard.lua + docs/guardability-decoded.md -- ?_Get-Hit (0x018230) read end to end; guard-kind values confirmed against the animation tables of Demitri (0x12CC5A), Anakaris (0x18C054) and Q-Bee (0x204066)",
     "verify": {
       "bytes": "6f000110",
@@ -397,8 +397,8 @@
     }
   },
   "0x01830E": {
-    "label": "AirGuard_RequiresAirborneAttacker",
     "comment": "cmpi.b #3,d0 -- guard kind 3 is the AIR guard, and it is resolved here rather than by the high/low tables below. Two ways it loses: $1D(a3) non-zero, a per-move property that refuses air guard (0x018314 -> hit); and the ATTACKER's AIR_STATE (+0x038) being zero (0x018322/0x018326 -> hit). So an air guard stops an AIRBORNE attacker and nothing else -- this is the ROM behind the community line that you cannot air-block ground normals. 0x01831C tests the attacker's +0x008 and bypasses the airborne requirement when it is non-zero; that byte is unnamed and [OPEN]. [ROM]",
+    "label": "AirGuard_RequiresAirborneAttacker",
     "source": "phobos scripts/state/guard.lua + docs/guardability-decoded.md -- ?_Get-Hit (0x018230) read end to end; guard-kind values confirmed against the animation tables of Demitri (0x12CC5A), Anakaris (0x18C054) and Q-Bee (0x204066)",
     "verify": {
       "bytes": "0c000003",
@@ -406,8 +406,8 @@
     }
   },
   "0x018352": {
-    "label": "GuardHeight_SelectByStance",
     "comment": "tst.b $121(a1) -- picks the high/low arm by the DEFENDER's IS_CROUCHING, not by the guard-kind byte (the two agree in practice but are separate reads; see phobos scripts/state/stance.lua). Each arm is a run of cmpi.b against the attack hit type at 0xFF8017, and a match means the guard is BEATEN: STANDING guard loses to {0x02, 0x03, 0x38, 0x39} (0x018358..0x01837C) -- the lows; CROUCHING guard loses to {0x4D, 0x4A, 0x2C, 0x37, 0x42, 0x48} (0x018384..0x0183BC) -- the overheads. The two sets are disjoint, which is what makes every non-unblockable attack blockable from one stance or the other. [ROM]",
+    "label": "GuardHeight_SelectByStance",
     "source": "phobos scripts/state/guard.lua + docs/guardability-decoded.md -- ?_Get-Hit (0x018230) read end to end; guard-kind values confirmed against the animation tables of Demitri (0x12CC5A), Anakaris (0x18C054) and Q-Bee (0x204066)",
     "verify": {
       "bytes": "4a290121",
@@ -429,6 +429,33 @@
     "source": "phobos docs/test-menu-decoded.md; disassembly of .ghidra-cache/program-image-true.bin at this address",
     "verify": {
       "bytes": "102d00a1",
+      "view": "code"
+    }
+  },
+  "0x01BA2A": {
+    "comment": "First of TWO draw passes over the six HUD slots (0xFFE800, stride 0x200). tst.b 0x1(a6) / beq skip, then tst.b 0x9(a6) / BNE skip -- so this pass draws slots whose +0x09 is ZERO. 0x01BA4E (HUD_DrawPass_B) is the identical loop with that second test inverted. +0x01 IS A PURE DRAW ENABLE: it is read only here and at 0x01BA52, nothing else in the image reads it, and the logic handler is gated on the SEPARATE byte +0x00 at 0x088FF2. So clearing +0x01 suppresses drawing and changes no game state. Ghidra had no label. [ROM]",
+    "label": "HUD_DrawPass_A",
+    "source": "phobos docs/hud-elements-decoded.md (ROM decode of the HUD task array, its sprite-program interpreter and the top-HUD list at 0xFF5D92)",
+    "verify": {
+      "bytes": "4ded6800",
+      "view": "code"
+    }
+  },
+  "0x01BA4E": {
+    "comment": "Second HUD draw pass. Identical to 0x01BA2A (HUD_DrawPass_A) except that the +0x09 test is BEQ rather than BNE, so this one draws the slots the other skips. The top-HUD object sets +0x09 to 2 at 0x0891D4 and is therefore drawn here. Ghidra had no label. [ROM]",
+    "label": "HUD_DrawPass_B",
+    "source": "phobos docs/hud-elements-decoded.md (ROM decode of the HUD task array, its sprite-program interpreter and the top-HUD list at 0xFF5D92)",
+    "verify": {
+      "bytes": "4ded6800",
+      "view": "code"
+    }
+  },
+  "0x01BB0A": {
+    "comment": "Arm 2 of the object sprite-program interpreter reached from 0x01BA6A via the UNSCALED word table at 0x01BA88 -- so a program whose first word is 4 lands here. Reads a CAPACITY RESERVATION word and refuses to draw anything if the hardware list has less room (bcs at 0x01BB0E); then an ENTRY COUNT MINUS ONE (a dbra counter at 0x01BB44); then that many 8-byte entries of {tile, attr, Xoff, Yoff}. Position: screen_x = (Xoff + 0x40 + objX) & 0x3FF, screen_y = (Yoff + 0x100 - objY) & 0x3FF; tile gets += 0x3800. NOTE 0x1A(a6) is OR-ed into the word FBNeo reads the sprite PRIORITY BAND from (ps[0] >> 13) -- the top HUD sets it to 0xE000 at 0x0891DA, i.e. band 7, which is where the band sweep measured every VSAV object to be. Ghidra's name was case_2. [ROM]",
+    "label": "Sprite_Program_EmitEntryList",
+    "source": "phobos docs/hud-elements-decoded.md (ROM decode of the HUD task array, its sprite-program interpreter and the top-HUD list at 0xFF5D92)",
+    "verify": {
+      "bytes": "3a18be456538",
       "view": "code"
     }
   },
@@ -552,8 +579,8 @@
     }
   },
   "0x0225C4": {
-    "label": "Status2_Dispatch",
     "comment": "move.b $06(A6),d0 / move.w $225EE(pc,d0.w),d1 / jsr $225EE(pc,d1.w) -- THE ACTION_SUB_STATE (+0x006) DISPATCH. Word-offset table at 0x0225EE indexed UNSCALED, so arm N is sub-state 2N: 0 -> 0x02260C neutral GROUND machine, 2 -> 0x02275A, 4 -> 0x02289E, 6 -> 0x022A0E the AIRBORNE machine (Ghidra Status2_6_AN_Unique_AirOptions), 8 -> 0x022EF4 (Status2_8), then 0x022FC0, 0x022FDA, 0x0231DC, 0x0231F4, 0x02321C, 0x023244, 0x023258. Recorded because 'which machine is this player in' is the qualifier every phase-dependent player byte needs and it was not written down anywhere: LANDED_STATE (+0x007) means STANDING in arm 0 and AIRBORNE in arm 6, which is the trap scripts/state/stance.lua and docs/qbee-float-decoded.md both describe from the other end. Ghidra's comment here is the bare 'Status 2 value'. [ROM]",
+    "label": "Status2_Dispatch",
     "source": "phobos scripts/state/airborne.lua; decoded 2026-08-07 by an opcode-pattern scan of .ghidra-cache/program-image-true.bin for every instruction addressing (0x38,A6), each site classified by whether A6 holds a player, a projectile object or the camera struct, then disassembled with r2",
     "verify": {
       "bytes": "102e0006323b0024",
@@ -588,9 +615,9 @@
     }
   },
   "0x022A6C": {
+    "comment": "The AIRBORNE arm of the shared jump machine -- LANDED_STATE (+0x007) == 2 in Status2_6 (0x022A0E), reached through that machine's own table at 0x022A24. `bsr.w $273E2` (Physics_IntegrateAndGroundTest) then `bcc.b $22ADC` to stay in the air; falling through means the floor was reached, and the landing block snaps Y to FLOOR_Y (`move.w $3A(A6),$14(A6)`) and clears AIR_STATE at 0x022A7C. THIS IS THE END OF THE AIRBORNE INTERVAL, the other side of the takeoff at 0x022A48 (Jump_Prejump_AwaitAnimEnd). It also clears +0x197, +0x175, +0x23B and CHAINS_DISABLED (+0x1B2) and sets +0x174 to 10. Ghidra's auto-generated name was case_1. [ROM]",
     "label": "Jump_Airborne_IntegrateAndLand",
     "override": true,
-    "comment": "The AIRBORNE arm of the shared jump machine -- LANDED_STATE (+0x007) == 2 in Status2_6 (0x022A0E), reached through that machine's own table at 0x022A24. `bsr.w $273E2` (Physics_IntegrateAndGroundTest) then `bcc.b $22ADC` to stay in the air; falling through means the floor was reached, and the landing block snaps Y to FLOOR_Y (`move.w $3A(A6),$14(A6)`) and clears AIR_STATE at 0x022A7C. THIS IS THE END OF THE AIRBORNE INTERVAL, the other side of the takeoff at 0x022A48 (Jump_Prejump_AwaitAnimEnd). It also clears +0x197, +0x175, +0x23B and CHAINS_DISABLED (+0x1B2) and sets +0x174 to 10. Ghidra's auto-generated name was case_1. [ROM]",
     "source": "phobos scripts/state/airborne.lua; decoded 2026-08-07 by an opcode-pattern scan of .ghidra-cache/program-image-true.bin for every instruction addressing (0x38,A6), each site classified by whether A6 holds a player, a projectile object or the camera struct, then disassembled with r2",
     "verify": {
       "bytes": "61004974646a3d6e",
@@ -598,8 +625,8 @@
     }
   },
   "0x022A7C": {
-    "label": "Jump_ClearAirState_OnLanding",
     "comment": "clr.b $38(A6) -- AIR_STATE goes to zero HERE, on the tick Physics_IntegrateAndGroundTest (0x0273E2) reports the floor, two instructions after Y is snapped to FLOOR_Y. This is the landing IDIOM, not one instance of it: of the 119 `clr.b $38(A6)` sites in the image, 77 sit within 40 bytes of `move.w $3A(A6),$14(A6)` and 65 within 40 bytes of a call to 0x0273E2. Anakaris's separate machine repeats it at 0x026A00, 0x026ACA, 0x026C16 and 0x026E18 (each `moveq #0,D0` then `move.b D0,$38(A6)`). Predicate: scripts/state/airborne.lua. [ROM]",
+    "label": "Jump_ClearAirState_OnLanding",
     "source": "phobos scripts/state/airborne.lua; decoded 2026-08-07 by an opcode-pattern scan of .ghidra-cache/program-image-true.bin for every instruction addressing (0x38,A6), each site classified by whether A6 holds a player, a projectile object or the camera struct, then disassembled with r2",
     "verify": {
       "bytes": "422e0038422e0197",
@@ -718,8 +745,8 @@
     }
   },
   "0x023954": {
-    "label": "Block_SelectAirOrGroundByAirState",
     "comment": "tst.b $38(A6) / bne.b $23984 -- the block handler asks AIR_STATE whether this is an AIR BLOCK or a GROUND BLOCK, and nothing else. Non-zero keeps the MOVE_SUBSTATE (+0x140) 18 written unconditionally at 0x02393A (air block, anim 0x0E); zero falls through to 0x02395A which writes 2 (ground block, anim 0x0C standing / 0x0D crouching) and arms BLOCK_STUN_TIMER and TECH_HIT_TIMER to 14. Recorded because it is the cleanest demonstration that `~= 0` is the GAME's airborne predicate and not a convention this project chose -- a value of 2 (Lilith, 0x04EB42) or 0xFF (a hit launch) takes the air arm exactly as 1 does. Ghidra's comment is the bare 'check if player is in an air-state'. [ROM]",
+    "label": "Block_SelectAirOrGroundByAirState",
     "source": "phobos scripts/state/airborne.lua; decoded 2026-08-07 by an opcode-pattern scan of .ghidra-cache/program-image-true.bin for every instruction addressing (0x38,A6), each site classified by whether A6 holds a player, a projectile object or the camera struct, then disassembled with r2",
     "verify": {
       "bytes": "4a2e0038662a1d7c",
@@ -1706,8 +1733,8 @@
     }
   },
   "0x025C72": {
-    "label": "GetHit_LaunchIntoAir_SetAirStateFF",
     "comment": "move.b #0xFF,$38(A6) -- a representative of the 39 sites that mark AIR_STATE with 0xFF instead of 1. This one is the clearest because the launch is visible in one straight line: +0x026 := 10, Y_VELOCITY (+0x044) := 0x60000, +0x180 cleared, AIR_STATE := 0xFF, then X_VELOCITY (+0x040) := +/-0x80000 chosen by FACING. 0xFF IS AIRBORNE -- every zero-test reader sees it -- and it is cleared by the same landing idiom as 1. What it marks is HOW the player got airborne: a hit reaction (this cluster runs 0x0239BA..0x025C72, inside the MOVE_SUBSTATE handler block, ten of them within thirty instructions of the launch-kinematics call `bsr.w $28386`) or a ballistic character move (0x02DEBC Bulleta, 0x0310D4 Demitri, 0x035A94 Zabel, 0x0408DC and 0x040972 Felicia, 0x042FB0 Bishamon, each clearing it again after its own ground test). Only 0x02920C ever tests the difference. [ROM]",
+    "label": "GetHit_LaunchIntoAir_SetAirStateFF",
     "source": "phobos scripts/state/airborne.lua; decoded 2026-08-07 by an opcode-pattern scan of .ghidra-cache/program-image-true.bin for every instruction addressing (0x38,A6), each site classified by whether A6 holds a player, a projectile object or the camera struct, then disassembled with r2",
     "verify": {
       "bytes": "1d7c00ff0038",
@@ -1800,8 +1827,8 @@
     }
   },
   "0x0267CC": {
-    "label": "AN_Jump_SetAirState",
     "comment": "move.b #1,$38(A6) -- ANAKARIS's takeoff, in HIS OWN airborne machine (0x02678C), which 0x022A0E vectors him into with `cmpi.b #6,$382(A6)` before the shared machine's dispatch. His machine has a separate LANDED_STATE table at 0x0267BA, and its arm 0 (0x0267C4) writes the SAME pair as the shared arm at 0x022A44/0x022A48: `addq.b #2,$07(A6)`, `clr.b $121(A6)`, `move.b #1,$38(A6)`. So AIR_STATE's convention is global BY CONSTRUCTION rather than by sampling -- the one character who does not run the shared machine re-implements it. Note the contrast with prejump, where being vectored out DOES change the measured event. [ROM]",
+    "label": "AN_Jump_SetAirState",
     "source": "phobos scripts/state/airborne.lua; decoded 2026-08-07 by an opcode-pattern scan of .ghidra-cache/program-image-true.bin for every instruction addressing (0x38,A6), each site classified by whether A6 holds a player, a projectile object or the camera struct, then disassembled with r2",
     "verify": {
       "bytes": "1d7c00010038",
@@ -1819,8 +1846,8 @@
     }
   },
   "0x0270FC": {
-    "label": "Enter_Crouch_State",
     "comment": "ENTER CROUCH. Writes ACTION_STATE's four bytes as move.l #$02000200,$4(a6) (+0x004=2, +0x006=2 'Stand/Crouch Transition', +0x007 LANDED_STATE=0), then move.b #1,$121(a6) (IS_CROUCHING := 1, the crouch STANCE value) and falls into LoadNonAttackAnimation (0x027EC8) with d0=9, the crouch animation. Reached by `bsr Crouching (0x0270DC) / bne` from every arm of the neutral ground machine and from ANAKARIS's separate machine too (0x026A28, 0x026BE4, 0x026BFC, 0x026C46), which is why the crouch rule is global despite his 0x022A0E vector-out. Paired with Return_To_Standing_State (0x027110).",
+    "label": "Enter_Crouch_State",
     "source": "phobos scripts/state/stance.lua (full decode in its header) + scripts/probes/physics/verify_crouch_state.lua -- exhaustive scan of the true image for every instruction touching $121(a6) (141 sites: 122 writers, 15 readers, 4 read-modify), 2026-08-07",
     "verify": {
       "bytes": "2d7c020002000004",
@@ -1828,8 +1855,8 @@
     }
   },
   "0x027110": {
-    "label": "Return_To_Standing_State",
     "comment": "RETURN TO STANDING. move.l #$02000204,$4(a6) then clr.b $121(a6) (IS_CROUCHING := 0) and falls into LoadNonAttackAnimation (0x027EC8) with d0=6, the stand animation. The exit half of Enter_Crouch_State (0x0270FC); reached when `Crouching` (0x0270DC) reports DOWN no longer held (0x022732 beq) or a global disarm flag is set (0x022714 bne).",
+    "label": "Return_To_Standing_State",
     "source": "phobos scripts/state/stance.lua (full decode in its header) + scripts/probes/physics/verify_crouch_state.lua -- exhaustive scan of the true image for every instruction touching $121(a6) (141 sites: 122 writers, 15 readers, 4 read-modify), 2026-08-07",
     "verify": {
       "bytes": "2d7c020002040004",
@@ -1885,8 +1912,8 @@
     }
   },
   "0x027502": {
-    "label": "Crouch_Attack_SetStanceAndIndicator",
     "comment": "THE PAIRED WRITE THAT MAKES IS_CROUCHING 2 RATHER THAN 1. move.b d0,$121(a6) then move.b d0,$100(a6) -- one register into IS_CROUCHING and CROUCH_ATTACK_INDICATOR in adjacent instructions. d0 is 0 or 2, set just above by `moveq #0,d0 / bsr Crouching (0x0274FA) / beq / moveq #2,d0`. So a crouching NORMAL leaves +0x121 == 2, and any predicate testing `== 1` for crouching silently drops every low attack; the correct test is `~= 0`. Nothing in the image distinguishes the two values -- all 15 readers of +0x121 are a bare tst.b, and there are ZERO cmpi.b/btst forms against it. 0x02754C is the same pair on the alpha-counter path.",
+    "label": "Crouch_Attack_SetStanceAndIndicator",
     "source": "phobos scripts/state/stance.lua (full decode in its header) + scripts/probes/physics/verify_crouch_state.lua -- exhaustive scan of the true image for every instruction touching $121(a6) (141 sites: 122 writers, 15 readers, 4 read-modify), 2026-08-07",
     "verify": {
       "bytes": "1d4001211d400100",
@@ -1903,8 +1930,8 @@
     }
   },
   "0x02768C": {
-    "label": "ProximityBlock_StayGuardingWhileGuardFrame",
     "comment": "tst.b $0B(a1) where a1 := $1C(a6) -- the SAME animation-frame guard-kind byte the contact gate reads at 0x0182F6, tested here on THIS player inside the proximity-guard machinery. Non-zero branches to 0x027770, keeping proximity block engaged. This is the ROM's own statement that a player already in a guard frame stays guarding -- i.e. it is the mechanism of blockstring JAILING, and it is why guardable and actionable are different sets: a defender in blockstun is not actionable but is still guarding. Entering guard in the first place is 0x027694 / 0x02777C (ACTION_SUB_STATE 0x0C), which is where holding back is consumed (0x02769C). [ROM]",
+    "label": "ProximityBlock_StayGuardingWhileGuardFrame",
     "source": "phobos scripts/state/guard.lua + docs/guardability-decoded.md -- ?_Get-Hit (0x018230) read end to end; guard-kind values confirmed against the animation tables of Demitri (0x12CC5A), Anakaris (0x18C054) and Q-Bee (0x204066)",
     "verify": {
       "bytes": "4a29000b",
@@ -2265,8 +2292,8 @@
     }
   },
   "0x028F1C": {
-    "label": "Neutral_RederiveCrouchFromInput",
     "comment": "Re-derives BOTH crouch fields from the stick when a player returns to neutral on the ground: clr.b $100(a6); clr.b $121(a6); btst #2,$123(a6); beq out; addq.b #2,$100(a6); addq.b #1,$121(a6). Two things worth citing here. (1) It is why the four addq.b #1 sites on +0x121 do NOT make it a counter -- each increments a zero the same straight line just cleared. (2) Ghidra's comments disagree about bit 2 of +0x123, calling it 'Back' at 0x0270F0 and 'Towards' at 0x028F24; the comment at 0x024A9A says 'Check if player is holding Down' and the instructions agree with THAT one -- 0x02713E uses bit 1 for towards and 0x02745A uses bit 3 for up.",
+    "label": "Neutral_RederiveCrouchFromInput",
     "source": "phobos scripts/state/stance.lua (full decode in its header) + scripts/probes/physics/verify_crouch_state.lua -- exhaustive scan of the true image for every instruction touching $121(a6) (141 sites: 122 writers, 15 readers, 4 read-modify), 2026-08-07",
     "verify": {
       "bytes": "422e0100422e0121",
@@ -2346,8 +2373,8 @@
     }
   },
   "0x02920C": {
-    "label": "AN_AirOption_RequiresNegativeAirState",
     "comment": "tst.b $38(A6) / bpl.w $29170 -- THE ONLY SIGNED READ OF AIR_STATE IN THE GAME. 96 of the 97 player-context reads of +0x038 are a bare `tst.b` and 95 branch on Z; this one branches on N, so it falls through ONLY for 0x80..0xFF. CORRECTS GHIDRA'S OWN COMMENT HERE, which reads 'check if player is in an air-state, 0xFF8438 = 0x01' -- 0x01 is exactly the value `bpl` REJECTS. The gate chain is 0x029202 `cmpi.w #$202,$04(A6)` (Status1 2 and BLOCKING_OR_HIT_FLAG 2, i.e. in a hit or block reaction), this sign test, +0x11F clear, +0x117 set, then 0x029224 `cmpi.b #6,$382(A6)` -- ANAKARIS -- before setting +0x194 and calling the kick-strength allocator at 0x029062. So it is an Anakaris-only option requiring him to be airborne BY REACTION (the 39 `move.b #0xFF,$38(A6)` sites) rather than by jump (#1). A predicate written `== 0xFF` is narrower than this test and `~= 0` is wider; scripts/state/airborne.lua's is_launched() is `>= 0x80`. Same shape as the `ble` at 0x0182FA. [ROM]",
+    "label": "AN_AirOption_RequiresNegativeAirState",
     "source": "phobos scripts/state/airborne.lua; decoded 2026-08-07 by an opcode-pattern scan of .ghidra-cache/program-image-true.bin for every instruction addressing (0x38,A6), each site classified by whether A6 holds a player, a projectile object or the camera struct, then disassembled with r2",
     "verify": {
       "bytes": "4a2e00386a00ff5e",
@@ -3731,8 +3758,8 @@
     }
   },
   "0x04D8CE": {
-    "label": "LI_AirThrow_TestAirState2",
     "comment": "cmpi.b #2,$38(A6) / bne.b $4D8DC -- THE ONLY `cmpi` AGAINST AIR_STATE IN THE IMAGE, in LI_Air-Throw (0x04D8AA). When the byte is exactly 2 it re-faces Lilith from INPUT_SIDE (`move.b $120(A6),$0B(A6)`) before picking the throw animation (0x12, or 0x18 when ROLL_DIRECTION +0x00A is set). 2 is written by one site in the whole game -- 0x04EB42, also Lilith -- so this is a private handshake between two of her routines rather than a general air-state value. It matters to a PREDICATE because it proves the byte is not a boolean: `~= 0` still reports 2 as airborne, which is correct, but `== 1` would not, and enumerating 'the airborne values' as {1, 0xFF} would miss it. [ROM]",
+    "label": "LI_AirThrow_TestAirState2",
     "source": "phobos scripts/state/airborne.lua; decoded 2026-08-07 by an opcode-pattern scan of .ghidra-cache/program-image-true.bin for every instruction addressing (0x38,A6), each site classified by whether A6 holds a player, a projectile object or the camera struct, then disassembled with r2",
     "verify": {
       "bytes": "0c2e00020038",
@@ -3786,8 +3813,8 @@
     }
   },
   "0x04EB42": {
-    "label": "LI_EnterAir_AirState2",
     "comment": "move.b #2,$38(A6) -- the single site in the program image that writes 2 to AIR_STATE, and it is Lilith's. The instruction before it (0x04EB3A `move.l #$02000602,$04(A6)`) puts her into the shared AIRBORNE machine: ACTION_SUB_STATE (+0x006) 6 selects 0x022A0E through the dispatch at 0x0225C4, and LANDED_STATE (+0x007) 2 selects that machine's airborne arm (0x022A6C) -- so she is genuinely in the air, marked 2 rather than 1. Read back only at 0x04D8CE (her air throw). 2 is non-zero, so all 95 zero-test readers treat it as airborne, and non-negative, so Anakaris's sign test at 0x029210 correctly excludes it. WHICH Lilith move this is remains [OPEN]: the block is Ghidra's `case_1` at 0x04EB2E with no character-prefixed label, entered when ANIM_NEW_FLAG (+0x021) goes negative. [ROM]",
+    "label": "LI_EnterAir_AirState2",
     "source": "phobos scripts/state/airborne.lua; decoded 2026-08-07 by an opcode-pattern scan of .ghidra-cache/program-image-true.bin for every instruction addressing (0x38,A6), each site classified by whether A6 holds a player, a projectile object or the camera struct, then disassembled with r2",
     "verify": {
       "bytes": "1d7c00020038",
@@ -3923,6 +3950,78 @@
     "verify": {
       "bytes": "4ef900042f2e",
       "view": "code"
+    }
+  },
+  "0x088FE8": {
+    "comment": "lea 0x6800(a5),a6 / move.b #6,0xB5(a5) -- THE HUD TASK DRIVER. Six object slots at 0xFFE800, stride 0x200. Per slot: tst.b (a6) and skip when zero, so +0x00 is the LOGIC enable; then +0x02 indexes the 7-entry longword handler table at 0x089014 (HUD_Handler_Table). Handler 1 (0x089162) is the top HUD -- life bars, name plates, ornament, round timer; handler 2 (0x08B1D6) is the super/ES meter. WHICH SLOT RUNS WHICH HANDLER IS [OPEN]: +0x02 is written by the allocator that pops the free list at 0xFF797E, built by 0x016E94. Consumers should locate an object by its +0x1C program pointer instead. [ROM]",
+    "label": "HUD_TaskArray_Tick",
+    "source": "phobos docs/hud-elements-decoded.md (ROM decode of the HUD task array, its sprite-program interpreter and the top-HUD list at 0xFF5D92)",
+    "verify": {
+      "bytes": "4ded68001b7c",
+      "view": "code"
+    }
+  },
+  "0x089014": {
+    "comment": "Seven longwords, then code at 0x089030: 0x089030, 0x089162 (the TOP HUD), 0x08B1D6 (super/ES meter), 0x08C0B2 (holds the FREE PLAY indicator at 0x08C134), 0x08C1CA, 0x08C3A2, 0x08C744. Indexed by a HUD slot's +0x02 scaled by 4 at 0x088FF8..0x089000. Entries 0 and 4-6 are [OPEN]. [ROM]",
+    "label": "HUD_Handler_Table",
+    "source": "phobos docs/hud-elements-decoded.md (ROM decode of the HUD task array, its sprite-program interpreter and the top-HUD list at 0xFF5D92)",
+    "verify": {
+      "bytes": "00089030",
+      "view": "code"
+    }
+  },
+  "0x0891E0": {
+    "comment": "lea -0x226E(a5),a1 (0xFF5D92) / move.l a1,0x1C(a6) -- publishes the TOP HUD's sprite program, which is built in WORK RAM rather than read from ROM. Header written immediately after: 0xFF5D92 = 4 (the program opcode 0x01BB0A (Sprite_Program_EmitEntryList) dispatches on), 0xFF5D94 = capacity reservation, 0xFF5D96 = entry count MINUS ONE, then the entries from 0xFF5D98. This instruction is the ONLY writer of that pointer in the image, which makes +0x1C == 0xFF5D92 an exact signature for the top-HUD object. [ROM]",
+    "label": "HUD_TopStrip_BuildProgram",
+    "source": "phobos docs/hud-elements-decoded.md (ROM decode of the HUD task array, its sprite-program interpreter and the top-HUD list at 0xFF5D92)",
+    "verify": {
+      "bytes": "43eddd922d49",
+      "view": "code"
+    }
+  },
+  "0x089370": {
+    "comment": "Writes the first TWELVE entries of the top-HUD list at 0xFF5D98: one name plate per player (tile from the per-character table at 0x089884 (HUD_CharNameTile_Table), then attr/X/Y constants 0x112A/0xFFC8/0xFFF8 for P1 and 0x1110/0x0018/0xFFF8 for P2), then twenty move.l of the fixed block at 0x089834 (HUD_FixedBlock_Entries) = 80 bytes = 10 entries. Sets 0xFF5D94 := 0x48 and 0xFF5D96 := 0x0B (12 entries) rather than adding. IT EARLY-OUTS at 0x08938E when neither CHAR_ID has changed against the mirrors at 0xFF6198/0xFF6199, jumping to 0x0893F4 (HUD_Emit_SkipFixedRegion) -- so THESE TWELVE ENTRIES ARE NOT REBUILT EVERY FRAME, unlike the gauges. [ROM]",
+    "label": "HUD_Emit_NamePlates_And_FixedBlock",
+    "source": "phobos docs/hud-elements-decoded.md (ROM decode of the HUD task array, its sprite-program interpreter and the top-HUD list at 0xFF5D92)",
+    "verify": {
+      "bytes": "3b7c0048dd94",
+      "view": "code"
+    }
+  },
+  "0x0893F4": {
+    "comment": "lea 0x60(a1),a1 / rts -- the early-out target of 0x089370 (HUD_Emit_NamePlates_And_FixedBlock) when neither character changed. 0x60 = 96 bytes = exactly the 12 entries that routine would have written, which is the layout confirming itself: the skip-forward equals the region. [ROM]",
+    "label": "HUD_Emit_SkipFixedRegion",
+    "source": "phobos docs/hud-elements-decoded.md (ROM decode of the HUD task array, its sprite-program interpreter and the top-HUD list at 0xFF5D92)",
+    "verify": {
+      "bytes": "43e900604e75",
+      "view": "code"
+    }
+  },
+  "0x0893FA": {
+    "comment": "ONE PLAYER'S LIFE GAUGE -- nine 8-byte entries appended to the top-HUD list, called twice from 0x089304/0x08930C with A4 = 0xFF8400 (P1) then 0xFF8800 (P2). Adds 9 to both 0xFF5D94 and 0xFF5D96. Reads RED_LIFE (+0x052), computes 0x90 - health clamped at 0, and indexes a nine-word row (stride 0x12) of the tile table at 0x089D72 or 0x08A7A4 -- bit 0 of 0xFF80B4 picks between them, which is the bar's two-frame animation. Per piece: tile from the table, attr = the flip constant in D3, X/Y from D1 stepping by D2 (one side X from +0x20 step +0x10, the other from -0x30 step -0x10, both Y -9). REBUILT EVERY FRAME. [ROM]",
+    "label": "HUD_Emit_LifeGauge",
+    "source": "phobos docs/hud-elements-decoded.md (ROM decode of the HUD task array, its sprite-program interpreter and the top-HUD list at 0xFF5D92)",
+    "verify": {
+      "bytes": "066d0009dd94",
+      "view": "code"
+    }
+  },
+  "0x089834": {
+    "comment": "Ten 8-byte sprite entries {tile, attr, Xoff, Yoff} block-copied verbatim into the top-HUD list by 0x089370 (HUD_Emit_NamePlates_And_FixedBlock). DATA view. Two mirrored groups: entries 0-2 and 3-5 are a three-piece stack (tiles 0490/04A0/04B0, Y -16/0/+16) at X -96/-64/-48 and X 0, differing only in the 0x20 attribute flip bit; entries 6-7 and 8-9 are a pair (tiles 0610/0698, Y -11/-27) at X -200 and X +24/+72. WHAT THEY DEPICT IS [OPEN] -- unphotographed, and a tile number does not name a picture. [ROM]",
+    "label": "HUD_FixedBlock_Entries",
+    "source": "phobos docs/hud-elements-decoded.md (ROM decode of the HUD task array, its sprite-program interpreter and the top-HUD list at 0xFF5D92)",
+    "verify": {
+      "bytes": "04900520ffa0fff0",
+      "view": "data"
+    }
+  },
+  "0x089884": {
+    "comment": "Per-character name-plate TILE ids for the top HUD, one word each indexed by CHAR_ID*2 at 0x08939C/0x0893B6. 0x05CE 05A4 05C6 05A6 05AA 05AC 05AE 05C4 05A2 05C0 05C2 05AA 05CA 05A8 05CC 05C8. READ THROUGH AN ADDRESS REGISTER, so it is the DATA view -- the code view returns high-entropy noise here. It begins exactly where 0x089834 (HUD_FixedBlock_Entries) ends (0x089834 + 80). [ROM]",
+    "label": "HUD_CharNameTile_Table",
+    "source": "phobos docs/hud-elements-decoded.md (ROM decode of the HUD task array, its sprite-program interpreter and the top-HUD list at 0xFF5D92)",
+    "verify": {
+      "bytes": "05ce05a4",
+      "view": "data"
     }
   },
   "0x0BCF7A": {

@@ -12,6 +12,7 @@ local charSelect = require 'scripts.state.char-select'
 local gameMemory = require 'scripts.utilities.game_memory'
 local MoveConditions = require 'scripts.state.move-conditions'
 local VideoLayers = require 'scripts.trainers.vsav-video-layers'
+local HudTrainer  = require 'scripts.trainers.vsav-hud-elements'
 local MoveEligibility = require 'scripts.state.move-eligibility'
 local InputChecks = require 'scripts.state.input-checks'
 
@@ -534,8 +535,24 @@ function Tree.video_category()
       S.menu.choices.VIDEO_HIDE, VideoLayers.CHOICE_DEFAULT,
       VideoLayers.menu_description(S, item))
   end
+  -- The per-element HUD rows, after the layer rows. They are a different
+  -- MECHANISM (the game's own sprite list, not the emulator's layer mask --
+  -- see scripts/trainers/vsav-hud-elements.lua) but the same CONTRACT, so
+  -- they share the Game Default | Hidden choice list and the reset button.
+  for i = 1, #HudTrainer.MENU_ITEMS do
+    local item = HudTrainer.MENU_ITEMS[i]
+    entries[#entries + 1] = Widgets.list_menu_item(
+      HudTrainer.menu_label(S, item),
+      training_settings, item.option,
+      S.menu.choices.VIDEO_HIDE, HudTrainer.CHOICE_DEFAULT,
+      HudTrainer.menu_description(S, item))
+  end
+  -- Show Everything resets BOTH modules' rows. It walks each module's own
+  -- MENU_ITEMS rather than naming keys, so a row added later cannot be left
+  -- behind by the one control whose whole job is to be the way back.
   local reset = Widgets.button_menu_item(VideoLayers.reset_label(S), function()
     VideoLayers.reset_options(training_settings)
+    HudTrainer.reset_options(training_settings)
   end)
   reset.description = function() return VideoLayers.reset_description(S) end
   entries[#entries + 1] = reset

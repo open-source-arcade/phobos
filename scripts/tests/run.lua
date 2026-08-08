@@ -100,6 +100,7 @@ local specs = {
   "guard_spec",
   "airborne_spec",
   "video_layers_spec",
+  "hud_elements_spec",
   "margin_layout_spec",
   "provenance_row_spec",
   "phase_reason_spec",

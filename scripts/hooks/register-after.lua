@@ -10,6 +10,7 @@ local vsavTestMenu   = require 'scripts.trainers.vsav-test-menu'
 local allocProfiler  = require 'scripts.dev.alloc-profiler'
 local videoPublish   = require 'scripts.state.video.publish'
 local videoLayers    = require 'scripts.trainers.vsav-video-layers'
+local hudElements    = require 'scripts.trainers.vsav-hud-elements'
 local P = allocProfiler.measure
 
 local function frame()
@@ -54,6 +55,20 @@ local function frame()
 	-- so there is no cabinet menu to fight and no match state to disturb.
 	-- Silent (and returns 0) while both menu entries sit at Game Default.
 	P("after.videoLayers", videoLayers.registerAfter, globals.config.options)
+
+	-- The per-element HUD rows, and they are a DIFFERENT KIND of toggle from
+	-- the layer rows above -- they write emulated memory, because
+	-- `[MEASURED 2026-08-06]` no renderer-side mask cuts the HUD finer than
+	-- "every object". docs/hud-elements-decoded.md.
+	--
+	-- This call writes NOTHING itself. It only decides what a mid-frame
+	-- memory.hookexec will do and arms or disarms that hook, because the game
+	-- builds its HUD sprite list AND consumes it inside one emulated frame --
+	-- so a write from here would be overwritten before anything read it.
+	-- Above the match_begun gate for the same reason as videoLayers: a player
+	-- who hid the name plates wants them hidden between rounds too. The hook
+	-- is not installed at all until a row leaves Game Default.
+	P("after.hudElements", hudElements.registerAfter, globals.config.options)
 
 	if globals.state.game_state.match_begun == false then
 		return

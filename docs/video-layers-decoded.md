@@ -22,7 +22,7 @@ converts the load-bearing claims, and it has not been run either.
 | **the HUD on its own** | **NO.** Measured, not assumed | `[MEASURED 2026-08-06, reproduced 2026-08-07]` the HUD is sprites, and `nSpriteEnable`'s per-priority-band bits cannot cut the plane any finer in this game — every VSAV object sits in one band. See §8.1 |
 | **one sprite priority band** | **yes, and 7 of the 8 do nothing** | all 8 `nSpriteEnable` bits are individually togglable from the Video menu; `[MEASURED 2026-08-07]` only band 7 has anything in it, and the menu labels the rest `(empty)` rather than offering a silent no-op. See §8.1 |
 | **one scroll layer at a time** | **yes** | `nBurnLayer` bits 1–3, one row each in the Video menu — or the game-side shadow via `scripts/state/video/layers.lua` if you want it inside a savestate |
-| an individual HUD element | **not safely** | the candidates are object slots reused across phases and unmeasured — see §5 |
+| an individual HUD element | **yes, eight of them** | `[ROM]` the top HUD is one sprite list at `0xFF5D92` with a fixed layout, so the bar, the name plate and the ornament are different byte ranges. → `docs/hud-elements-decoded.md`, `scripts/state/hud-elements.lua`. Game-side, and **not yet run live** |
 
 The one-line reason the background toggle is safe: **the game does not write
 the video register directly per frame. It writes a work-RAM shadow and copies
@@ -272,7 +272,7 @@ Round clock `0xFF8109`; bats remaining `0xFF8108` (seeded from
 `+0x3B5` (`0x0A` Fight, `0x0E` Winner!, …); deathblow type `+0x3B6`. All now in
 `MemoryMap.Hud` / `MemoryMap.HudPlayer` with their sources and their conflicts.
 
-### Which layer is it on? `[OPEN]`
+### Which layer is it on? — **sprites**, `[MEASURED 2026-08-06]`, see §8.1
 
 The inference is **sprites**: VSAV's HUD elements are objects in the shared
 `0xFFE800` array (`0x200` stride, driven from `0x088FE8`), and objects reach
@@ -284,7 +284,34 @@ what `VSAV_HOLD=1` mode of the probe is for. If the HUD vanishes when SCROLL1
 is disabled, the HUD is on the 8x8 layer and this section is wrong — **that is
 the more interesting result and it should be written down here.**
 
-### Per-element enables `[OPEN]` — and why nothing ships
+### Per-element enables — **[ANSWERED 2026-08-08]**, and it is a different mechanism from the one guessed below
+
+**→ `docs/hud-elements-decoded.md`.** The rest of this section is kept because
+its two negative findings are still correct and still worth not repeating; what
+changed is that the answer was never going to come from those flag bytes.
+
+`[ROM]` The top HUD is a single object whose sprite program is built in **work
+RAM** at `0xFF5D92`, and the program is a plain array of 8-byte
+`{tile, attr, Xoff, Yoff}` entries with a fixed layout: two name plates, a
+ten-entry block copied verbatim from ROM `0x089834`, then nine entries per life
+gauge. `12 + 9 + 9 = 30`, and the game's own counter at `0xFF5D96` reads
+`0x1D` — so the decomposition is checkable rather than merely plausible. The
+bar and the drawings around it are **different byte ranges**, which is what
+makes eight separate toggles possible.
+
+Two corrections to what is written below, both worth carrying:
+
+* **`0xFFF200`'s `+0x01` is a pure DRAW enable, and that is better than the
+  comment suggests.** `[ROM]` it is read only by the two draw passes at
+  `0x01BA2E` / `0x01BA52`; the object's *logic* is gated on the separate byte
+  `+0x00` at `0x088FF2`. So clearing it suppresses drawing and changes no game
+  state. It is still the whole-object switch, not a per-element one.
+* **The "generic object slot reused per phase" worry is real but does not
+  bite**, because nothing needs to name a slot: `0x0891E4` is the only
+  instruction in the image that writes `0xFF5D92` into an object's `+0x1C`, so
+  the top-HUD object is found by signature.
+
+### The original reasoning, and why nothing shipped at the time `[OPEN]` as written
 
 Three annotations read like a per-element switch:
 

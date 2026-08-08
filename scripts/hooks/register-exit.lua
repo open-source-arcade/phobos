@@ -7,6 +7,7 @@
 -- by this move -- preserved exactly rather than silently "fixed" here.
 
 local videoLayers = require 'scripts.trainers.vsav-video-layers'
+local hudElements = require 'scripts.trainers.vsav-hud-elements'
 -- NOT `margin`: that name belongs to the emulator's global binding table, which
 -- scripts/ui/margin.lua reads by name.
 local marginModule = require 'scripts.ui.margin'
@@ -26,6 +27,15 @@ return function()
 	-- cleared. No-op when nothing is hidden, and on a build with no
 	-- emu.setlayers binding.
 	videoLayers.restore()
+
+	-- And put the HUD back, with ONE SYNCHRONOUS PASS rather than by going
+	-- quiet. The two life gauges repair themselves -- 0x0893FA rebuilds them
+	-- every frame -- but the twelve name-plate and surround entries do NOT:
+	-- `[ROM]` 0x089370 early-outs unless a CHAR_ID changed, so simply
+	-- removing the hook would leave them parked off-screen with no next frame
+	-- to fix them and no menu left to ask. It restores the Y words the GAME
+	-- wrote, from the snapshot taken before the first hide.
+	hudElements.restore()
 
 	-- Stop publishing the margin layout. UNLIKE the layer restore above, this
 	-- writes nothing back: the shell expires a publication after 8 logic ticks
