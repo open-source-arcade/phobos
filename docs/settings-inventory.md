@@ -413,9 +413,48 @@ project-level paths.
 | game input **Coin** | stage select on CSS / swap control to dummy | `scripts/vendor/macro.lua:125` |
 
 The only in-game documentation is the pre-match `CONTROLS_HELP` string
-(`scripts/i18n/strings_en.lua:440`), which covers Hotkey 1, Hotkey 4 and the two
+(`scripts/i18n/strings_en.lua`), which covers Hotkey 1, Hotkey 4 and the two
 Volume keys — **4 of 10**. Hotkeys 2, 3, 6 and 7 are documented nowhere a player
 can see.
+
+#### There is now a mechanism to fix this — the bindings are queryable
+
+`[MEASURED 2026-08-07]` The reason this was undiscoverable is that a script
+could register a hotkey and could not ask what key reached it, so the only
+possible documentation was a hand-written string that nothing could check. That
+half is closed:
+
+- **`input.gethotkey(slot)` / `input.gethotkeys()`** —
+  `fbneo-rr/src/burner/lua/lua_input.cpp`, in this fork's build (378 → 380
+  documented Lua bindings; see `fbneo-rr/docs/LUA_API.md`). Per slot it reports
+  `name`, `registered`, `status` (`"bound"`/`"unbound"`/`"unknown"`), `binding`,
+  `code`, `chord`, `chordkeys`, `chordactive`.
+- **`scripts/core/hotkey-bindings.lua`** is the consumer: `describe(info)`
+  answers "what do I press" and returns **nil, never `""`**, for a slot nothing
+  reaches; `rows(actions, infos)` takes a slot→label map and returns the help
+  screen's data. Specced in `scripts/tests/hotkey_bindings_spec.lua` (19 cases).
+
+Two findings that change what §6.3's table means:
+
+1. **The seven hotkeys are reached by a HARDCODED Alt+1..Alt+9**, not by
+   anything configured. `fbneo-rr/src/burner/win32/run.cpp` fires
+   `CMD_LUA_HOTKEY_1 + n` when Alt is held with a digit, gated on `kNetLua`
+   (default 1). This is why the user's answer was "Alt+1".
+2. **All nine user-assignable `"Lua Hotkey n"` macros are `undefined`** in
+   `fbneo-rr/config/games/vsavj.ini` (lines 50-58) — verified statically, no run
+   needed. So the configurable path is entirely unused on this romset, and the
+   Alt chord is the only way in. `fbneo-rr/config/games/vsav.ini` (the other
+   romset) *does* bind slots 1-4, so checking the wrong file inverts the answer.
+
+**`CONTROLS_HELP` has deliberately NOT been rewritten here** — the i18n files
+were another session's live edit, and more importantly the point is that the
+string should be *derived* rather than hand-written again. The remaining work,
+and the caller sketch, are in `fbneo-rr/TODO.md` under *"Thread: hotkey bindings"*.
+
+Still not covered by that API: the three **game inputs** (Volume Up/Down, Coin)
+in the table above. They are `joypad.getup()` reads via
+`scripts/core/hotkey-events.lua`, a different mechanism, and need a second
+source.
 
 ---
 
@@ -480,7 +519,8 @@ forgets.
 `config/fbneo-active.ini`, written by `ConfigAppSave()`
 (`src/burner/win32/cona.cpp:354-823`), read by `ConfigAppLoad()` (`:31`). No
 registry, no XML — grep found neither. Of this project's own settings, exactly
-**four** are wired in:
+**five** are wired in (four when this was audited; the fifth landed the same
+day — see §8.5):
 
 | setting | ini line | default | where edited |
 |---|---|---|---|
@@ -488,6 +528,7 @@ registry, no XML — grep found neither. Of this project's own settings, exactly
 | `nFrameStepRepeatRate` | `cona.cpp:762` | `15` fps (`main.cpp:64`) | Macro Editor panel `:454` |
 | `bWmKeepFocusCompat` | `cona.cpp:643` | build-dependent (`scrn.cpp:39,41`) | — |
 | `szLuaRecentScripts[0..7]` | `cona.cpp:446-453` | — | Lua Console MRU |
+| `szShellHiddenPanels` | `cona.cpp:475` (read `:130`) | `Canvas` | **Shell > Tabs** (§8.5) |
 
 Everything else this fork added resets each launch: every VSAV Timeline / Flow /
 Wakeup / Savestate / Tile Viewer / Wiki / Lab / Netplay / Profiler toggle, the
@@ -530,6 +571,65 @@ therefore disagree about what "before" means.
 **Naming collision worth fixing on sight:** `config.video.showinputs`
 (`lua_config.cpp:130`) is Fightcade's *debug* input display — a different thing
 from the Input Viewer and the margin input columns, with a nearly identical name.
+
+### 8.5 Mechanism 11, added 2026-08-07: Shell > Tabs, and it persists
+
+Added *after* the audit above, so this section is a change to it rather than a
+finding about it. It is the eleventh mechanism, and it was built the way §8.1
+says the other six should have been.
+
+**What it does.** The shell's tab strip carries 13 panels and already overflows
+into ImGui's own `◀ ▶` scroll arrows. **Shell > Tabs** in the game window's menu
+bar now ticks each tab on or off, plus a **Show all tabs** row; every docked tab
+also grew an **X** button that does the same thing.
+
+**Where the fact lives — one set, one writer.**
+`fbneo-rr/src/intf/video/win32/vid_secondwindow.cpp:327`, a
+`std::set<std::string>` of the HIDDEN panel names. The menu, the X buttons and
+the config file all read and write that one set;
+`VidPanelsGetHiddenSpec()` (`:338`) *is* the stored string rather than a copy of
+it, so the two cannot drift the way §8.4's three-way paths do.
+
+**Where it persists.** `config/fbneo-active.ini`, key `szShellHiddenPanels`,
+comma-separated names — written `cona.cpp:475`, read `:130`. Three deliberate
+choices, each of which is a failure this document catalogues elsewhere:
+
+- **Names, not indices.** A bitmask would have silently re-pointed every bit at
+  a different panel when VSAV Lab / Flow / Timeline were deleted the same day.
+  An unknown name is inert.
+- **Hidden set, not visible set**, so a panel added later is absent from the
+  line and therefore *shown* — a new tab appears rather than silently not
+  existing.
+- **The line is written on every save**, so "absent" means first run (defaults
+  apply) and never "the user hid nothing". It is read by hand rather than
+  through the `STR()` macro, because that macro needs the label followed by a
+  space and an editor stripping trailing whitespace off an empty value would
+  turn "everything shown" into "absent".
+
+**Also added, same change:** `Shell > Second window`, checked from a new
+read-only `VidSecondWindowIsVisible()` (`vid_secondwindow.cpp:1145`). Before it,
+`Alt+L` (`src/burner/win32/run.cpp:890`) was the only way to reach that window —
+an **eighth** undocumented hotkey on top of §6.3's seven. The old
+`Console  Alt+L` menu row's shortcut label was wrong (Alt+L is
+`VidSecondWindowToggle()`, not console focus) and the label is gone.
+
+**The Canvas tab is hidden by default and the `canvas.*` API is kept.**
+`[MEASURED 2026-08-07]` nothing has ever called `canvas.register` — not in
+`scripts/`, not in `fbneo-rr/fbneo-training-mode/`, not in `lemalta` — and
+`FBA_LuaCanvasRenderActive()` is `LuaCallbackIsSet("canvas")` with three call
+sites, all in `vid_secondwindow.cpp`. So the tab only ever drew its own
+placeholder. The API stays (it is a working, documented extension point,
+`fbneo-rr/docs/LUA_API.md`); only its empty tab is out of the way, and Shell > Tabs is
+now where a reader learns it exists.
+
+**No Lua binding, deliberately** — see §8.3. Which tabs exist is frontend chrome
+on C++'s side of that seam, and a Lua setter would create the second writer this
+whole document is about.
+
+`[OPEN]` none of this has been seen running — the user had a training instance
+open. `python3 tools/selftest_check.py --check` reports
+`FAIL [ShellTabs] never reported` until the new binary launches once, which is
+the correct verdict rather than a defect.
 
 ---
 

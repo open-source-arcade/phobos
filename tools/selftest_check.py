@@ -57,6 +57,11 @@ import time
 # already emits, so nothing on the C++ side has to change to be gated.
 SELFTEST_TAGS = {
     "InputProv": "the Input Provenance panel's mirror of provenance-row.lua",
+    # Shell > Tabs (vid_secondwindow.cpp): the hidden-set <-> szShellHiddenPanels
+    # round trip that config/fbneo-active.ini stores. RED until the binary built
+    # on 2026-08-07 has launched once -- that is the correct verdict, not a
+    # defect, and the first launch turns it green.
+    "ShellTabs": "the Shell > Tabs hidden-set <-> ini-line round trip",
 }
 
 LINE_RE = re.compile(r"^\[(?P<tag>[A-Za-z0-9_]+)\]\s+selftest\s+"
