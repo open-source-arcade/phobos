@@ -92,12 +92,17 @@ function GamePhase.on_css()
   return not GamePhase.in_match(1)
 end
 
--- Neither playing nor selecting: title, attract, menus, transitions. Named for
--- what it is (unknown) rather than implying it has been characterised.
-function GamePhase.elsewhere()
-  return not GamePhase.in_match(1) and not GamePhase.on_css()
-end
-
+-- `GamePhase.elsewhere()` WAS HERE and is deleted, not moved. It returned
+-- `not in_match(1) and not on_css()` and had zero callers in either repo; the
+-- next function re-derives the identical condition and answers "other", and it
+-- has five (state/gameState.lua:12, state/video/readout.lua:140,
+-- dev/harness.lua:753, probes/css/css_verify.lua:64,
+-- probes/css/css_confirm_probe.lua:91). Two names for one condition is how they
+-- come to disagree. `[MEASURED 2026-08-08]`
+--
+-- "Neither playing nor selecting" -- title, attract, menus, transitions -- is
+-- still what `"other"` means, and it is still named for what it IS (unknown)
+-- rather than implying it has been characterised.
 function GamePhase.name()
   if GamePhase.in_match(1) then return "match" end
   if GamePhase.on_css() then return "css" end

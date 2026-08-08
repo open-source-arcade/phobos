@@ -23,8 +23,6 @@ local function shallow(t)
   return out
 end
 
-function StateCapture.is_active() return active end
-
 function StateCapture.start()
   frames = {}
   active = true
