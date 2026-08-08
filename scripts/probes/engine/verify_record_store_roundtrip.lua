@@ -18,9 +18,10 @@
   directory -- which during a Lua callback is the running SCRIPT's directory,
   because FBNeo chdir()s there. So this probe writes
   scripts/probes/engine/logs/, and if that directory does not exist `fopen`
-  fails and `vsav.recordsave()` returns false with no other symptom. `logs/` is
-  gitignored, so it does not survive a clone. Hence the mkdir below: it is a
-  prerequisite of the run, not tidying.
+  fails. It used to return false WITH NO OTHER SYMPTOM, indistinguishable from
+  an empty ring; since 2026-08-08 it returns `false, reason` and the reason
+  names the directory it tried. `logs/` is gitignored, so it does not survive a
+  clone. Hence the mkdir below: it is a prerequisite of the run, not tidying.
 
       mkdir -p /home/nbee/dev/anita/phobos/scripts/probes/engine/logs
 
@@ -28,7 +29,7 @@
         /home/nbee/dev/anita/phobos/scripts/probes/engine/verify_record_store_roundtrip.lua \
         --log record_store_roundtrip.log --marker RECORD_STORE_DONE --timeout 180
 
-  EXPECT: `SUMMARY: 11 passed, 0 failed`, and the lines that carry the finding
+  EXPECT: `SUMMARY: 15 passed, 0 failed`, and the lines that carry the finding
   are not the count -- they are:
 
     # ring holds N samples after 90 frames of capture
@@ -55,13 +56,27 @@
   progress -- which is precisely the bug the deleted panel hit once and fixed
   (its PUPPET_REPLAY branch stopped clearing the ring for the same reason).
 
+  AND THE OTHER NEGATIVE CONTROL, added 2026-08-08 with the reason string:
+  `vsav.recordsave()` returns `false, reason` now, so this probe stages the one
+  failure it can undo -- reset the ring, ask for a save, assert it refuses AND
+  says the ring is empty -- then re-captures and asserts the count came back.
+  A reason string nobody has watched fail is a reason string nobody has checked.
+
+    # empty-ring save: false -- the ring is empty: nothing has been recorded
+    #                  (vsav.recordcount() is 0)
+    # re-captured 90 samples after the deliberate reset
+
   FAIL LOOKS LIKE:
     `vsav.recordsave() exists` -- the build predates the binding; rebuild
       (`cd ~/dev/anita/fbneo-rr && lemalta build`).
     `the save landed (ring held N)` with N > 0 -- the ring had samples, so the
-      write itself failed: the `logs/` directory above does not exist.
-    `the save landed (ring held 0)` -- nothing was captured. The recorder no-ops
-      on a non-VSAV driver and while the game is paused.
+      write itself failed, and the message now CARRIES the reason: it names the
+      directory it tried and says the path resolves against the running
+      script's directory.
+    `and it says the ring is empty rather than returning a bare false` --
+      the build predates the second return value; rebuild.
+    `the ring refilled after the negative control` -- the deliberate reset was
+      not undone, so every check after it is measuring an empty ring.
     `round trip is byte-exact -- first difference: sample 12, p1.blockstun
       3 vs 0` -- the file format and the struct have parted company; the
       version/stride guard in LoadLastRun should have refused instead, so this
@@ -109,7 +124,7 @@ for _ = 1, FRAMES do emu.frameadvance() end
 -- round-trip comparison would fail on a length that was never wrong.
 vsav.recordenabled(false)
 
-local n_live = vsav.recordcount()
+local n_live = vsav.recordcount()   -- reassigned after the negative control below
 log(("# ring holds %d samples after %d frames of capture"):format(n_live, FRAMES))
 
 -- NON-VACUITY. 0 samples passes every comparison below by saying nothing, and
@@ -118,11 +133,51 @@ Dev.check(run, n_live >= FRAMES / 2,
   ("the ring captured something: %d samples over %d frames"):format(n_live, FRAMES))
 if n_live == 0 then Dev.finish(run); return end
 
+-- ---------------------------------------------------------------- the empty
+-- ring, on purpose, BEFORE the real save -- because a reason string that is
+-- never seen failing is a reason string nobody has checked. This is the one
+-- failure a probe can cause deliberately and undo: reset the ring, ask for a
+-- save, then re-capture. The OTHER cause (no logs/ directory) cannot be staged
+-- from here without deleting a directory the harness is writing to.
+--
+-- The re-capture below is what makes this safe to do mid-run, and the sample
+-- count is asserted again afterwards so a botched restore cannot pass as a
+-- successful one.
+vsav.recordreset()
+local empty_ok, empty_why = vsav.recordsave()
+log(("# empty-ring save: %s -- %s")
+    :format(tostring(empty_ok), tostring(empty_why)))
+Dev.check(run, empty_ok == false,
+  "saving an empty ring fails (the negative control: if this SUCCEEDS, the "
+  .. "file on disk is a file about nothing)")
+Dev.check(run, type(empty_why) == "string" and empty_why:find("empty", 1, true) ~= nil,
+  ("and it says the ring is empty rather than returning a bare false -- got %s")
+  :format(tostring(empty_why)))
+
+vsav.recordenabled(true)
+for _ = 1, FRAMES do emu.frameadvance() end
+vsav.recordenabled(false)
+n_live = vsav.recordcount()
+log(("# re-captured %d samples after the deliberate reset"):format(n_live))
+Dev.check(run, n_live >= FRAMES / 2,
+  ("the ring refilled after the negative control: %d samples"):format(n_live))
+if n_live == 0 then Dev.finish(run); return end
+
 -- ------------------------------------------------------------------ save
-local saved = vsav.recordsave()
+--
+-- THE SECOND RETURN IS THE FIX FOR THIS PROBE'S OWN GUESSWORK. The line below
+-- used to assert `saved == true` and then GUESS in its message which of the two
+-- failures had happened, because a bare bool could not say -- an empty ring and
+-- a missing logs/ directory need opposite fixes. `vsav.recordsave()` now
+-- returns `false, reason`, and the reason names the directory it tried.
+local saved, why = vsav.recordsave()
+log(("# save: %s%s"):format(tostring(saved), why and (" -- " .. why) or ""))
 Dev.check(run, saved == true,
-  ("the save landed (ring held %d) -- false with a non-zero ring means the "
-   .. "logs/ directory beside this script does not exist"):format(n_live))
+  ("the save landed (ring held %d)%s"):format(n_live,
+    why and (" -- it said: " .. why) or ""))
+Dev.check(run, saved == true or (type(why) == "string" and #why > 0),
+  "and a failure SAYS WHICH failure it was -- an empty ring and an absent "
+  .. "logs/ directory used to be the same false")
 if not saved then Dev.finish(run); return end
 
 -- ------------------------------------------------------------------ load

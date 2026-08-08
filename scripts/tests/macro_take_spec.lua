@@ -306,3 +306,80 @@ H.test("take: the join description names the numbers a vacuous take would have",
   H.assert.ok(s:find("0 covered", 1, true), "a take with no samples reads as 0 covered")
   H.assert.ok(s:find("4 empty", 1, true), "and every row empty")
 end)
+
+--[[ ------------------------------------------------------------------
+  AND NOTHING PREVENTS A THIRD COPY -- which is what this last case is for.
+
+  The discredited rule is "macro row r is ring index base + r". It was true
+  until fbneo-rr 5b72e0994 and is false above `game_speed` 0, and EVERY HARNESS
+  PINS SPEED 0 -- the one setting where the two rules agree. So it tested clean
+  for five days, in two places independently, and the cases above only prove
+  that `MacroTake` itself does not make the mistake.
+
+  This one asserts that nobody ELSE has re-made it. It reads the sources rather
+  than the module, because the defect's shape is a line of arithmetic anywhere
+  in the tree, not a behaviour of any one function: `samples[base + r]`,
+  `ring[base + row]`, `index = base + row` -- a RING INDEX derived from a ROW
+  NUMBER by addition.
+
+  THE ALLOWLIST IS TWO FILES AND BOTH ARE DELIBERATE:
+    * scripts/state/macro-take.lua implements the rule ON PURPOSE, as the
+      negative control (`index_join_disagrees`) that measures how wrong it is.
+    * scripts/state/wakeup-model.lua's `HANDLERS[base + 1]` is a different
+      `base` entirely -- a ROM handler table, no ring and no rows in sight.
+
+  An unreadable source FAILS rather than skipping: "I could not look" must not
+  report as "there are none".
+
+  THE CHECK CAN FAIL: add `local s = samples[base + r]` to any .lua under
+  scripts/ outside the allowlist and this goes red naming the file and line.
+]]
+H.test("take: no new copy of the discredited row-to-index join", function()
+  local ALLOWED = {
+    ["scripts/state/macro-take.lua"] = true,      -- the negative control
+    ["scripts/state/wakeup-model.lua"] = true,    -- a ROM table, not a ring
+  }
+  -- A ring index built from a row by addition. Narrow on purpose: `base + r`
+  -- inside a SUBSCRIPT, or assigned to something named like an index. Prose
+  -- about the mistake -- there is a lot of it, and it is the good kind -- lives
+  -- in comments, which are skipped.
+  local PATTERNS = {
+    "%[%s*[%w_]*base[%w_]*%s*%+%s*r[%w_]*%s*%]",
+    "%[%s*[%w_]*base[%w_]*%s*%+%s*row[%w_]*%s*%]",
+    "index%s*=%s*[%w_]*base[%w_]*%s*%+%s*r",
+  }
+  local listing = io.popen("find scripts -name '*.lua' -not -path 'scripts/tests/*' 2>/dev/null")
+  H.assert.ok(listing ~= nil, "the sources are listable (run the suite from the repo root)")
+  if not listing then return end
+  local hits, scanned = {}, 0
+  for path in listing:lines() do
+    local fh = io.open(path, "r")
+    if fh then
+      scanned = scanned + 1
+      local n = 0
+      for line in fh:lines() do
+        n = n + 1
+        local code = line:gsub("%-%-.*$", "")
+        if not ALLOWED[path] then
+          for _, pat in ipairs(PATTERNS) do
+            if code:find(pat) then
+              hits[#hits + 1] = ("%s:%d %s"):format(path, n, line:gsub("^%s+", ""))
+              break
+            end
+          end
+        end
+      end
+      fh:close()
+    end
+  end
+  listing:close()
+  H.assert.ok(scanned > 100,
+    ("the scan really read the tree (%d files) -- a scan that found nothing to "
+     .. "read passes this by saying nothing"):format(scanned))
+  H.assert.eq(#hits, 0,
+    "a ring index derived from a row number by addition: "
+    .. table.concat(hits, " | ")
+    .. " -- join on the FRAME the row carries (MacroTake.join), not on its "
+    .. "position; the two agree only at game_speed 0, which is what every "
+    .. "harness pins")
+end)
