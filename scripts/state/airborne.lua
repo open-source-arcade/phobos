@@ -215,6 +215,33 @@
       the ground test -- but that is a structural argument, not a measurement.
       verify_airborne_state.lua checks it.
 
+  WHAT THE LIVE RUN CONFIRMED, AND WHAT IT DID NOT
+
+  verify_airborne_state.lua ran 2026-08-07 across the whole cast. It observed
+  values 0 and 1 ONLY, so the evidence behind this module is UNEVEN and the
+  header says which part is which rather than letting one lend weight to the
+  other:
+
+    [MEASURED 2026-08-07] `~= 0` as the predicate -- 784 airborne ticks across
+      15 characters, and every observed value had a decoded writer.
+    [MEASURED 2026-08-07] Q-Bee's Float leaves AIR_STATE non-zero: 20 of 20
+      Float ticks in the first run, and the probe now drives all three jump
+      directions to widen that beyond one variant. This was the stated
+      falsifier for preferring this byte to LANDED_STATE, and it held.
+    [MEASURED 2026-08-07] the ground-machine invariant: zero rows airborne
+      while ACTION_SUB_STATE was 0.
+    [ROM ONLY -- NEVER OBSERVED] 0xFF, and therefore is_launched() and the
+      whole `bpl` argument at 0x029210. Seeing it needs a player HIT into the
+      air, which that run never produced. The 39 write sites and the sign test
+      are read out of the image and nothing more. A caller relying on
+      is_launched() is relying on a ROM decode, not a measurement.
+    [ROM ONLY -- NEVER OBSERVED] Lilith's 2. Reaching it needs whichever of her
+      moves enters air via 0x04EB42, which is still [OPEN].
+
+  Both unobserved marks are still in MARK and kind(), because the ROM evidence
+  for them is good and hiding them would make an undecoded value look decoded.
+  But do not quote them as measured.
+
   PURE, like stance.lua and qbee-float.lua. Nothing here reads memory: callers
   pass the bytes in, so every rule is testable offline against literals,
   including combinations the game is not supposed to produce.

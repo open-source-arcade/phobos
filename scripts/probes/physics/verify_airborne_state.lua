@@ -63,16 +63,67 @@
   Output lands beside the script:
   scripts/probes/physics/verify_airborne_state.log
 
-  NOT YET RUN. [PREDICTED FROM ROM 2026-08-07] -- every expectation below is
-  derived from the image, not from a run. The first person to run it should
-  replace this paragraph with what actually happened, and if the log disagrees
-  with airborne.lua, THE LOG WINS and the decode is what gets corrected.
+  RUN 2026-08-07: `SUMMARY: 6 passed, 1 failed`, and the decode came through
+  clean -- 784 airborne ticks across 15 characters, every observed value had a
+  decoded writer, the ground-machine invariant had zero violations, and the
+  Q-Bee Float claim held 20 of 20. THE ONE FAILURE WAS THIS PROBE, NOT THE
+  GAME, and how it was misread is worth more than the fix:
+
+    `land=1` for 14 characters, `land=0` for one. The obvious reading is "the
+    take ended before they landed" -- and it is WRONG, because the single
+    character that DID report a landing was Q-BEE, who stays airborne the
+    LONGEST. That inversion is the tell.
+
+    The arithmetic settles it. Under "the window was too short" everyone flies
+    from the end of prejump to the last row, so airborne would be 60 - 4 = 56
+    for all of them. Measured was 51-53 for thirteen. Under "up is held for all
+    60 steps, so they jump AGAIN the tick they land" the trace is prejump 4 ->
+    airborne ~42 -> land -> prejump 4 -> airborne ~9, i.e. ~8-9 grounded rows
+    in TWO runs and ~51 airborne. That is what was measured, and it makes
+    Q-Bee's `land=0` the one case whose Float-extended jump filled the window
+    so no second takeoff completed.
+
+    So every character landed. `land` read the LAST ROW of a REPEATING cycle
+    and reported its phase, not an end state -- an instrument answering a
+    different question from the one it was named for. The check has been
+    replaced with a walk for a full 0 -> airborne -> 0 ROUND TRIP anywhere in
+    the trace, which is the rule the ROM actually states (set at 0x022A48,
+    cleared at 0x022A7C), and `rises`/`falls` are now logged so the repeating
+    cycle is visible instead of having to be inferred from a total.
+
+    The input was deliberately NOT changed, so this run is a controlled
+    reproduction of the failing one. `rises` is the discriminator: 2 for a
+    character who re-jumped, 1 for one who did not. If every character comes
+    back `rises=1` then the re-jump reading is wrong too, the window really is
+    short, and the honest fix is a longer rollout -- not this check.
+
+  WHAT IS [MEASURED] AND WHAT IS STILL ONLY [ROM]. The 2026-08-07 run observed
+  values 0 and 1 ONLY. So:
+
+    [MEASURED] `~= 0` as the predicate, over 784 airborne ticks, whole cast
+    [MEASURED] Q-Bee's Float leaving AIR_STATE non-zero (20/20, and the
+               three-direction lane below widens that sample)
+    [MEASURED] the ground-machine invariant, 0 violations
+    [ROM only] 0xFF and `Airborne.is_launched()` -- the launch lane needs a
+               landed hit and has NEVER been observed. The 39 `move.b #0xFF`
+               sites and the `bpl` at 0x029210 rest on the image alone.
+    [ROM only] Lilith's 2 -- also never observed; it needs whichever of her
+               moves enters air via 0x04EB42, which is still [OPEN].
+
+  Do not let the confirmed lanes lend their confidence to those two.
 
   PASS looks like, exactly:
 
     * one line per character, of the form
-      `# 0x06 Anakaris   ground=0 jump=1 land=0  air_ticks=17  OK`
-      -- `jump=1` is the decoded takeoff mark and the only value expected
+      `# 0x06 Anakaris   ground=0 jump=1 trip=yes rises=2 falls=1 air_ticks=58  OK`
+      -- `jump=1` is the decoded takeoff mark and the only value expected, and
+      `trip=yes` is the round trip. `rises=2` is EXPECTED, not a problem: up is
+      held, so they take off again on the landing tick
+    * `# qbee: dir 8  float_run=24  float_ticks=24  air_nonzero=24/24` for each
+      of dirs 7/8/9, then `# qbee: 3 of 3 directions entered Float, N Float
+      ticks total`. The run lengths should fall in {16, 24, 32}; they are
+      REPORTED, not asserted, because which direction yields which variant
+      depends on facing and X velocity
     * `# float: LANDED_STATE 0x10 seen on <n> ticks, AIR_STATE non-zero on
       <n> of them` with the two numbers EQUAL, or `float: NOT OBSERVED`
     * `# launch: 0xFF observed on <n> ticks` or `launch: NOT OBSERVED`
@@ -93,9 +144,16 @@
       takeoff mark is not 1 there -- a real finding, and the most interesting
       outcome this probe has. Lilith reaching 2 on some move is EXPECTED
       (0x04EB42) but not on a plain vertical jump.
-    * `land=1` means the byte was still set at the end of a 60-step rollout,
-      i.e. the ground test never cleared it. Either the rollout is too short
-      for that character's jump or 0x022A7C was not reached.
+    * `trip=NO` with `rises=1, falls=0` means the byte went up and never came
+      down inside the window -- either the rollout is too short for that
+      character's jump or 0x022A7C was not reached. `trip=NO` with `falls>=1`
+      would be stranger still: a fall with no preceding airborne row, which
+      means the savestate started mid-air and `roll` should have refused it.
+    * `rises=0` for a character means the jump input never reached the machine
+      for them specifically -- apparatus, not game, and told apart from a real
+      finding by whether OTHER characters report rises>=1.
+    * `qbee: air_nonzero` less than `float_ticks` is the Q-Bee trap firing for
+      real, on a wider sample than the first run's single variant.
     * the two float numbers DIFFERING is the Q-Bee trap firing for real:
       LANDED_STATE reached 0x10 while AIR_STATE was 0, which would mean Float
       is NOT covered by this predicate and the lane design has to change.
@@ -172,6 +230,8 @@ local float_ticks   = 0    -- rows with LANDED_STATE == 0x10 (Float)
 local float_covered = 0    -- ...of which AIR_STATE was non-zero
 local launch_ticks  = 0    -- rows with AIR_STATE negative (a hit launch)
 local invariant_bad = {}   -- rows with AIR_STATE ~= 0 while sub-state is 0
+local rejumped      = 0    -- characters whose trace shows a SECOND takeoff
+local qbee_float    = {}   -- Q-Bee only: Float ticks per jump direction
 
 local function absorb(r, id, name)
   if not r then return 0 end
@@ -237,8 +297,13 @@ for _, e in ipairs(lib) do
         -- Up is held for the whole rollout: Float is entered on the single
         -- tick a jump crosses its apex with up held (qbee-float.lua), so a
         -- tap would miss it on the one character it matters for.
+        --
+        -- HOLDING UP ALSO MEANS THEY JUMP AGAIN THE TICK THEY LAND, which is
+        -- the whole reason this block counts TRANSITIONS instead of reading
+        -- the last row. See the header's note on the 2026-08-07 failure.
         local ra = roll(60, function() return 8 end)
-        local peak, land, air_n = nil, nil, 0
+        local peak, air_n = nil, 0
+        local rises, falls, round_trip = 0, 0, false
         if ra then
           air_n = absorb(ra, id, name)
           -- the takeoff mark is the first non-zero value in the rollout
@@ -246,24 +311,75 @@ for _, e in ipairs(lib) do
             local a = ra.rows[i][AIR]
             if Airborne.is_airborne(a) then peak = a break end
           end
-          land = ra.rows[#ra.rows][AIR]
+          -- The RULE is a full round trip: grounded, then airborne, then
+          -- grounded again -- set at takeoff (0x022A48) and cleared by the
+          -- ground test (0x022A7C). Walk the trace for it rather than
+          -- sampling one row, because with up held the cycle REPEATS and any
+          -- single row is a phase sample of a repeating signal.
+          local seen_air, prev = false, nil
+          for i = 1, #ra.rows do
+            local air = Airborne.is_airborne(ra.rows[i][AIR])
+            if prev ~= nil and air ~= prev then
+              if air then rises = rises + 1
+              else falls = falls + 1; if seen_air then round_trip = true end end
+            end
+            if air then seen_air = true end
+            prev = air
+          end
           air_ticks = air_ticks + air_n
           if air_n > 0 then chars_airborne = chars_airborne + 1 end
+          if rises >= 2 then rejumped = rejumped + 1 end
         end
 
         measured = measured + 1
         local jump_ok = (peak == Airborne.MARK.JUMPED)
-        local land_ok = (land == 0)
-        local all_ok  = ground_ok and jump_ok and land_ok
+        local all_ok  = ground_ok and jump_ok and round_trip
         if all_ok then conforming = conforming + 1 end
 
-        log(("# 0x%02X %-11s ground=%s jump=%s land=%s  air_ticks=%-3d %s"):format(
+        log(("# 0x%02X %-11s ground=%s jump=%s trip=%s rises=%d falls=%d air_ticks=%-3d %s"):format(
           id, name,
           ground_ok and "0" or "NOT-0",
           peak and ("%d"):format(peak) or "none",
-          land and ("%d"):format(land) or "?",
-          air_n,
+          round_trip and "yes" or "NO",
+          rises, falls, air_n,
           all_ok and "OK" or "MISMATCH"))
+
+        -- 4b. Q-BEE, HARDER. The user's caution is that she "genuinely has
+        -- strange mechanics", and one plain up-jump exercised ONE of her
+        -- three Float variants for 20 ticks. There are three, with decoded
+        -- durations 24 neutral / 32 forward / 16 back (qbee-float.lua's
+        -- DURATION_TICKS, the 3-byte table at 0x027498), selected by X
+        -- VELOCITY and FACING rather than by the direction held -- so this
+        -- drives all three jump directions and reports the run LENGTHS it
+        -- sees without asserting which direction maps to which variant.
+        -- That mapping is qbee-float.lua's business and depends on facing;
+        -- claiming it here from three samples would be inventing a fact.
+        if id == QBeeFloat.CHAR_ID then
+          for _, dir in ipairs({ 7, 8, 9 }) do
+            local rq = roll(70, function() return dir end)
+            if not rq then
+              qbee_float[#qbee_float + 1] = { dir = dir, err = true }
+            else
+              absorb(rq, id, name)
+              -- longest contiguous run of LANDED_STATE == 0x10, and whether
+              -- AIR_STATE was non-zero on every one of those rows
+              local best, cur, ticks, covered = 0, 0, 0, 0
+              for i = 1, #rq.rows do
+                if rq.rows[i][LANDED] == QBeeFloat.LANDED_STATE_FLOAT then
+                  cur = cur + 1; ticks = ticks + 1
+                  if best < cur then best = cur end
+                  if Airborne.is_airborne(rq.rows[i][AIR]) then
+                    covered = covered + 1
+                  end
+                else
+                  cur = 0
+                end
+              end
+              qbee_float[#qbee_float + 1] =
+                { dir = dir, run = best, ticks = ticks, covered = covered }
+            end
+          end
+        end
       end
     end
   end
@@ -298,6 +414,30 @@ log("# census: values observed = " .. table.concat(pretty, ", "))
 Dev.check(run, #unknown == 0,
   ("census: every observed value has a decoded writer (%d undecoded)"):format(#unknown))
 
+-- Q-Bee, exercised across all three jump directions.
+if #qbee_float > 0 then
+  local dirs_with_float, qb_ticks, qb_covered = 0, 0, 0
+  for _, e in ipairs(qbee_float) do
+    if e.err then
+      log(("# qbee: dir %d NO RESULT (rollout refused)"):format(e.dir))
+    else
+      log(("# qbee: dir %d  float_run=%-3d float_ticks=%-3d air_nonzero=%d/%d")
+        :format(e.dir, e.run, e.ticks, e.covered, e.ticks))
+      if e.ticks > 0 then dirs_with_float = dirs_with_float + 1 end
+      qb_ticks, qb_covered = qb_ticks + e.ticks, qb_covered + e.covered
+    end
+  end
+  log(("# qbee: %d of 3 directions entered Float, %d Float ticks total"):format(
+    dirs_with_float, qb_ticks))
+  log("#   decoded variant durations are 24 neutral / 32 forward / 16 back "
+      .. "(qbee-float.lua DURATION_TICKS, ROM table 0x027498)")
+  Dev.check(run, dirs_with_float >= 2,
+    ("qbee non-vacuity: Float entered from at least 2 of 3 directions (got %d)")
+      :format(dirs_with_float))
+  Dev.check(run, qb_ticks > 0 and qb_covered == qb_ticks,
+    "qbee: AIR_STATE non-zero on EVERY Float tick, all three directions")
+end
+
 -- The Q-Bee Float lane -- the reason this byte is preferred to LANDED_STATE.
 if float_ticks == 0 then
   log("# float: NOT OBSERVED (no rollout reached LANDED_STATE 0x10)")
@@ -322,9 +462,11 @@ for i = 1, math.min(#invariant_bad, 8) do log("#   " .. invariant_bad[i]) end
 Dev.check(run, #invariant_bad == 0,
   "invariant: never airborne while the neutral GROUND machine is running")
 
+log(("# re-jumped inside the window (2+ takeoffs): %d of %d characters"):format(
+  rejumped, measured))
 log(("# %d of %d characters follow the shared airborne rule"):format(
   conforming, measured))
 Dev.check(run, measured > 0 and conforming == measured,
-  "every measured character takes AIR_STATE 0 -> 1 -> 0 across a jump")
+  "every measured character completes a 0 -> airborne -> 0 ROUND TRIP")
 
 Dev.finish(run)
