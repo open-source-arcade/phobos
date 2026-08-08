@@ -1308,6 +1308,283 @@ H.test("config: 'never shrink the game' NEVER shrinks the game, by a single pixe
   end
 end)
 
+-- ---------------------------------------------- the committed size, and FILL
+--
+-- THE PHOTOGRAPH THESE WERE WRITTEN FROM:
+-- ~/Documents/screencaps4claude/2026-08-08_01-38.png, measured pixel-for-pixel
+-- (the ImGui game-view background is (12,12,14) and the band is (16,16,20), so
+-- the three rects can be read straight off the file):
+--
+--   content region  1270 x 901
+--   game drawn      384 x 224 at x=444 -- EXACTLY 1x native, i.e. Video > Game
+--                   size = 1x, not the `auto` the config file still records
+--   bottom band     52 px, granted
+--   left / right    DROPPED, "no room (game locked)"
+--   the rest        ~90% of the window, flat black
+--
+-- Every number was the old rule working as written. The zoom had handed back
+-- 886 x 677 px and the layout could not see it, because its budget came from
+-- the aspect fit rather than from the size the game was actually drawn at.
+local SHOT = { w = 1270, h = 901 }              -- the measured content region
+local SHOT_GAME = { w = 384, h = 224 }          -- the measured drawn game (1x)
+
+-- The photographed configuration: P1/P2 default (left/right, fixed width),
+-- legend default (bottom) at Auto thickness, and the game locked.
+local function shot_options(thick_bottom)
+  return opts_from({ 1, 1, 1 }, { 1, 1, 1, thick_bottom or ML.THICK_AUTO },
+                   ML.SHRINK_NEVER)
+end
+
+H.test("committed size: THE PHOTOGRAPHED BUG -- a locked game keeps the columns it dropped", function()
+  -- Without the commitment the module reproduces the photograph exactly, which
+  -- is what makes this a regression test rather than an assertion about the
+  -- new code: the OLD answer has to be wrong here, and visibly so.
+  local before = ML.plan{ avail_w = SHOT.w, avail_h = SHOT.h,
+                          options = shot_options() }
+  A.eq(before.layout.regions.left.shown, false,
+    "the photograph shows the left column dropped -- if this passes, the case is not reproduced")
+  A.eq(before.layout.regions.right.shown, false)
+  A.eq(before.layout.regions.left.reason, ML.REASON_NO_ROOM_LOCKED)
+  A.ok(math.abs(before.layout.game.w - 1270) < 1e-6,
+    "and the old rule reserved against a 1270px-wide game that was never drawn")
+
+  -- Told what the game is actually drawn at, the same config keeps both.
+  local after = ML.plan{ avail_w = SHOT.w, avail_h = SHOT.h,
+                         options = shot_options(),
+                         game_w = SHOT_GAME.w, game_h = SHOT_GAME.h }
+  A.eq(after.layout.regions.left.shown, true, "the left column is still dropped")
+  A.eq(after.layout.regions.right.shown, true, "the right column is still dropped")
+  A.eq(after.layout.regions.left.reason, nil)
+  -- and the game is exactly the size it was committed to, not the allowance
+  A.ok(math.abs(after.layout.game.w - SHOT_GAME.w) < 1e-6,
+    string.format("game width %.2f, wanted %.2f", after.layout.game.w, SHOT_GAME.w))
+  A.ok(math.abs(after.layout.game.h - SHOT_GAME.h) < 1e-6)
+  no_overlap(after.layout, "photographed config")
+end)
+
+H.test("committed size: the space the ZOOM gave back is measured, not estimated", function()
+  -- The four numbers, arithmetic rather than adjectives. 1270x901 aspect-fits
+  -- to 1270x740.83; the zoom then draws 384x224 inside that. So the layout is
+  -- owed 1270-384 across and 901-224 down, and the old rule offered it
+  -- 1270-1270 = 0 and 901-740.83 = 160.17.
+  local fit_h = 1270 * 224 / 384
+  A.ok(math.abs(fit_h - 740.8333) < 0.001, "the aspect fit of the photographed window")
+
+  local P = ML.plan{ avail_w = SHOT.w, avail_h = SHOT.h, options = shot_options(),
+                     game_w = SHOT_GAME.w, game_h = SHOT_GAME.h }
+  local L = P.layout
+  -- 886 across: 176 to each column, the remaining 534 is the game's own
+  -- centring slack and lands in the two side regions, which is what they have
+  -- always done with a pillarbox.
+  A.ok(math.abs(L.regions.left.w + L.regions.right.w + L.game.w - SHOT.w) < 1e-6,
+    "the width is not accounted for: left + game + right must be the region")
+  -- 677 down, all of it to the band, because it is the only side asking to
+  -- absorb it. Nothing is left over -- that is the point.
+  A.ok(math.abs(L.regions.top.h + L.game.h + L.regions.bottom.h - SHOT.h) < 1e-6,
+    "the height is not accounted for: top + game + bottom must be the region")
+  A.ok(math.abs(L.regions.bottom.h - 677) < 1e-6,
+    string.format("the band absorbed %.2f of the 677px the game left", L.regions.bottom.h))
+end)
+
+H.test("committed size: 'never shrink' still never shrinks -- now WITH a zoom", function()
+  -- The promise the option makes, restated for the case that broke it. The
+  -- game must come out at exactly its committed size at every window size, not
+  -- merely "no smaller than the aspect fit".
+  for _, s in ipairs(SIZES) do
+    local P = ML.plan{ avail_w = s[1], avail_h = s[2], options = shot_options(),
+                       game_w = SHOT_GAME.w, game_h = SHOT_GAME.h }
+    local label = string.format("%dx%d locked at 1x", s[1], s[2])
+    -- On a window too small to hold 384x224 the commitment cannot be honoured
+    -- and the aspect fit is smaller; the rule is "never LARGER than committed,
+    -- and never smaller than the box allows", so compare against the fit.
+    local bare = ML.compute{ avail_w = s[1], avail_h = s[2] }
+    local expect_w = (bare.game.w < SHOT_GAME.w) and bare.game.w or SHOT_GAME.w
+    A.ok(math.abs(P.layout.game.w - expect_w) < 1e-6,
+      label .. ": game width " .. P.layout.game.w .. ", wanted " .. expect_w)
+    no_overlap(P.layout, label)
+  end
+end)
+
+H.test("fill: AUTO absorbs the leftover, a FIXED thickness is still an exact instruction", function()
+  -- The answer to "what does a thickness setting MEAN now", as two layouts
+  -- that differ in nothing but that one choice.
+  local auto = ML.plan{ avail_w = SHOT.w, avail_h = SHOT.h,
+                        options = shot_options(ML.THICK_AUTO),
+                        game_w = SHOT_GAME.w, game_h = SHOT_GAME.h }
+  -- index 5 is 160px in THICK_PX
+  local fixed = ML.plan{ avail_w = SHOT.w, avail_h = SHOT.h,
+                         options = shot_options(5),
+                         game_w = SHOT_GAME.w, game_h = SHOT_GAME.h }
+  A.eq(ML.THICK_PX[5], 160, "the fixed step this case is written against moved")
+
+  A.ok(auto.layout.regions.bottom.h > 600,
+    string.format("Auto must fill: the band is %.1f", auto.layout.regions.bottom.h))
+  A.ok(math.abs(fixed.layout.regions.bottom.h - 160) < 1e-6,
+    string.format("160 must mean 160: the band is %.1f", fixed.layout.regions.bottom.h))
+  -- A filled band is not a NARROWED one: `clamped` still measures the ask.
+  A.eq(auto.layout.regions.bottom.clamped, false)
+  A.eq(fixed.layout.regions.bottom.clamped, false)
+  -- And the game stays centred when nothing is filling, because the leftover
+  -- is then simply not spent.
+  A.ok(fixed.layout.game.y > 1, "with a fixed band the game is centred, not flush")
+  A.ok(auto.layout.game.y < 1e-6, "with a filling band the game sits flush against the other edge")
+end)
+
+H.test("fill: an input column's DEFAULT width is a choice, so it does NOT fill", function()
+  -- The rule is "was this number the user's?", and the fixed column width was
+  -- picked on purpose so the game rect does not move while you play. Auto's
+  -- was not, so Auto fills. Both are read off resolve(), which is where a
+  -- future editor would break it.
+  local dflt = ML.resolve(opts_from({ 1, 1, 1 }, { 1, 1, 1, 1 }, ML.SHRINK_DEFAULT))
+  A.eq(dflt.fill.left, false, "a fixed-width column must not grow with the window")
+  A.eq(dflt.fill.right, false)
+  A.eq(dflt.fill.bottom, true, "a band's Default IS its content height -- same as Auto")
+
+  local auto = ML.resolve(opts_from({ 1, 1, 1 }, { 9, 9, 9, 9 }, ML.SHRINK_DEFAULT))
+  A.eq(auto.fill.left, true, "Auto is derived, so it may absorb")
+
+  local pinned = ML.resolve(opts_from({ 1, 1, 1 }, { 4, 4, 4, 4 }, ML.SHRINK_DEFAULT))
+  A.eq(pinned.fill.left, false)
+  A.eq(pinned.fill.bottom, false, "a pinned band is an instruction, not a hint")
+
+  local off = ML.resolve(opts_from({ 6, 6, 6 }, { 9, 9, 9, 9 }, ML.SHRINK_DEFAULT))
+  A.eq(off.fill.left, false, "a side nobody asked for cannot absorb anything")
+end)
+
+H.test("fill: it CANNOT rescue a dropped side, so the drop notice still fires", function()
+  -- The failure this guards against is subtle and permanent: make the ask
+  -- elastic and "dropped" becomes unreachable, so the notice stops firing and
+  -- reads as an all-clear forever. Fill runs after settle() and only ever adds
+  -- to a side already shown.
+  --
+  -- 800x470 with a locked game and a 200px band -- the case the existing
+  -- "locked game says WHY" test uses -- with the band at Auto, i.e. filling.
+  local P = ML.plan{ avail_w = 800, avail_h = 470,
+                     options = opts_from({ 6, 6, 5 }, { 1, 1, 1, 6 }, ML.SHRINK_NEVER) }
+  A.eq(P.layout.regions.bottom.shown, false)
+  A.eq(P.layout.regions.bottom.reason, ML.REASON_NO_ROOM_LOCKED)
+
+  -- A DROPPED SIDE THAT IS ALSO A FILLING SIDE. This is the case the `shown`
+  -- half of the guard exists for and the only one that can reach it: the band
+  -- is at Auto, so it asked to absorb, AND it was dropped. Without the guard it
+  -- would reserve the leftover while drawing nothing -- a band that is not
+  -- there, silently pushing the game off centre. So: the layout must be
+  -- indistinguishable from the same window with the legend switched Off.
+  local dropped = ML.plan{ avail_w = 800, avail_h = 470,
+                           options = opts_from({ 6, 6, 5 }, { 1, 1, 1, ML.THICK_AUTO },
+                                               ML.SHRINK_NEVER) }
+  local none = ML.plan{ avail_w = 800, avail_h = 470,
+                        options = opts_from({ 6, 6, 6 }, { 1, 1, 1, ML.THICK_AUTO },
+                                            ML.SHRINK_NEVER) }
+  A.eq(dropped.layout.regions.bottom.shown, false,
+    "this case must actually drop, or it checks nothing")
+  A.eq(dropped.layout.regions.bottom.reason, ML.REASON_NO_ROOM_LOCKED)
+  A.ok(math.abs(dropped.layout.regions.bottom.h) < 1e-9,
+    string.format("a dropped band reserved %.4f px", dropped.layout.regions.bottom.h))
+  A.ok(math.abs(dropped.layout.game.y - none.layout.game.y) < 1e-9,
+    string.format("a dropped band moved the game: y %.4f vs %.4f",
+                  dropped.layout.game.y, none.layout.game.y))
+
+  -- A window the game exactly fills: no letterbox, no zoom slack, nothing to
+  -- absorb. Every side must still drop, and say the same thing it said before
+  -- fill existed.
+  local exact_h = 500
+  local exact_w = exact_h * 384 / 224
+  local tight = ML.plan{ avail_w = exact_w, avail_h = exact_h,
+                         options = shot_options(),
+                         game_w = exact_w, game_h = exact_h }
+  A.eq(tight.layout.regions.left.shown, false, "a game with no leftover leaves nothing to fill")
+  A.eq(tight.layout.regions.bottom.shown, false)
+  A.eq(tight.layout.regions.bottom.reason, ML.REASON_NO_ROOM_LOCKED)
+  A.ok(math.abs(tight.layout.game.w - exact_w) < 1e-6)
+end)
+
+H.test("fill: with nothing to absorb it is a NO-OP, byte for byte", function()
+  -- The property that makes every existing spec above still correct: absent a
+  -- commitment and absent any filling side, compute() must return exactly what
+  -- it returned before this feature. Swept, because "identical at the size the
+  -- author looked at" is how a layout change hides.
+  for _, s in ipairs(SIZES) do
+    local want = { left = 176, right = 176, bottom = 52 }
+    local plain = ML.compute{ avail_w = s[1], avail_h = s[2], want = want }
+    local filled = ML.compute{ avail_w = s[1], avail_h = s[2], want = want,
+                               fill = { left = true, right = true,
+                                        top = true, bottom = true } }
+    -- Left and right both shown and both filling: each takes half the
+    -- pillarbox, which is precisely what the region formula already handed
+    -- them. The rects must be identical, not merely close.
+    for _, key in ipairs({ "left", "right" }) do
+      if plain.regions[key].shown and filled.regions[key].shown then
+        A.ok(math.abs(plain.regions[key].w - filled.regions[key].w) < 1e-6,
+          string.format("%s at %dx%d: %.4f became %.4f", key, s[1], s[2],
+                        plain.regions[key].w, filled.regions[key].w))
+      end
+    end
+    A.ok(math.abs(plain.game.w - filled.game.w) < 1e-6,
+      string.format("the game moved at %dx%d", s[1], s[2]))
+  end
+end)
+
+H.test("committed size: a commitment BIGGER than the basis cannot shrink a budget", function()
+  -- min() is the whole guarantee, and it is the one character that would be
+  -- easy to "simplify" away. A commitment larger than the min-game floors must
+  -- leave Allow's budget exactly where it was, or the floors quietly stop
+  -- being floors.
+  local huge = { w = 100000, h = 100000 }
+  for _, s in ipairs(SIZES) do
+    local without = ML.compute{ avail_w = s[1], avail_h = s[2],
+                                want = { left = 176, right = 176 } }
+    local with = ML.compute{ avail_w = s[1], avail_h = s[2],
+                             want = { left = 176, right = 176 },
+                             game_w = huge.w, game_h = huge.h }
+    A.eq(with.regions.left.shown, without.regions.left.shown,
+      string.format("an oversized commitment changed the outcome at %dx%d", s[1], s[2]))
+    A.ok(math.abs(with.regions.left.w - without.regions.left.w) < 1e-6)
+  end
+end)
+
+H.test("committed size: no overlap ANYWHERE in the config space, with a zoom on", function()
+  -- The sweep the safety rests on, re-run with a commitment. A zoomed game is
+  -- a different shape of layout -- both axes have slack at once, which an
+  -- aspect fit can never produce -- so the original sweep does not cover it.
+  local checked = 0
+  for _, zoom in ipairs({ 1, 2, 3 }) do
+    local gw, gh = 384 * zoom, 224 * zoom
+    for _, thick in ipairs({ { 1, 1, 1, 1 }, { 9, 9, 9, 9 }, { 1, 9, 8, 1 },
+                             { 8, 8, 8, 8 } }) do
+      for _, shrink in ipairs({ ML.SHRINK_DEFAULT, ML.SHRINK_NEVER }) do
+        for _, place in ipairs({ { 1, 1, 1 }, { 6, 6, 1 }, { 1, 1, 6 },
+                                 { 4, 5, 6 }, { 6, 6, 4 } }) do
+          for _, s in ipairs(SIZES) do
+            -- The commitment is what the shell would compute: the zoom, but
+            -- never bigger than the box. Handing compute() a game larger than
+            -- the window would be a caller bug, not a case.
+            local fw, fh = s[1], s[1] * 224 / 384
+            if fh > s[2] then fh = s[2]; fw = s[2] * 384 / 224 end
+            local cw = (gw < fw) and gw or fw
+            local ch = (gh < fh) and gh or fh
+            local P = ML.plan{ avail_w = s[1], avail_h = s[2],
+                               options = opts_from(place, thick, shrink),
+                               game_w = cw, game_h = ch }
+            checked = checked + 1
+            no_overlap(P.layout, string.format(
+              "zoom=%dx thick(%d,%d,%d,%d) shrink=%d @ %dx%d",
+              zoom, thick[1], thick[2], thick[3], thick[4], shrink, s[1], s[2]))
+            local g = P.layout.game
+            A.ok(g.x >= -1e-9 and g.y >= -1e-9
+                 and g.x + g.w <= s[1] + 1e-9 and g.y + g.h <= s[2] + 1e-9,
+              "the game left the content region")
+            -- and it never exceeds what it was committed to
+            A.ok(g.w <= cw + 1e-6,
+              string.format("the game grew past its commitment: %.3f > %.3f", g.w, cw))
+          end
+        end
+      end
+    end
+  end
+  A.eq(checked, 3 * 4 * 2 * 5 * #SIZES, "the sweep did not run what it says it ran")
+end)
+
 H.test("config: a locked game says WHY a margin vanished, not just that it did", function()
   -- 800x600 fits the game with pillarbox to spare horizontally but almost
   -- nothing vertically, so a locked bottom band has nowhere to go -- and the

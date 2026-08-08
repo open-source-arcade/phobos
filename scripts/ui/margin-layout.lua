@@ -866,6 +866,16 @@ end
                        side is not wanted and is reported as such.
     min                {left=,right=,top=,bottom=} px floor per side.
     min_game_w/h       floors for the game image.
+    game_w, game_h     OPTIONAL. The size the game is COMMITTED to being drawn
+                       at -- the aspect fit into the whole region with the
+                       Video > Game size zoom already applied (GameScale.fit).
+                       Absent means "no commitment", which is exactly the old
+                       behaviour. See THE COMMITTED SIZE below.
+    fill               OPTIONAL {left=,right=,top=,bottom=} booleans: may this
+                       side absorb the space the game did not take? Set by
+                       resolve() from the thickness choice -- Auto fills, a
+                       fixed number does not. Absent = nothing fills, which is
+                       again exactly the old behaviour. See FILL below.
 
   returns:
     {
@@ -900,14 +910,48 @@ function MarginLayout.compute(opts)
   -- MAY THE GAME SHRINK? A preference, not a fact, so it is configurable --
   -- and it changes the budget rather than the arithmetic after it.
   --
-  -- When it may not, the margins get only the space the aspect-fit was
-  -- already wasting: the game is fit into the FULL region first and the
-  -- letterbox/pillarbox bars are the entire budget. That the game then really
-  -- does keep its size is not obvious -- reserving width also lowers the box
-  -- the game is fit into -- so it is proved in the spec ("never shrinks the
-  -- game by a single pixel") rather than asserted here.
+  -- When it may not, the margins get only the space the game is not using:
+  -- the game's committed size is subtracted from the region and what is left
+  -- is the entire budget. That the game then really does keep its size is not
+  -- obvious -- reserving width also lowers the box the game is fit into -- so
+  -- it is proved in the spec ("never shrinks the game by a single pixel")
+  -- rather than asserted here.
   local allow_shrink = opts.allow_shrink
   if allow_shrink == nil then allow_shrink = true end
+
+  --[[
+    THE COMMITTED SIZE, and why this module now has to be told it.
+
+    `[MEASURED 2026-08-08]` from ~/Documents/screencaps4claude/2026-08-08_01-38.png:
+    a 1270x901 content region, `margin_shrink_game` = Never, the game drawn at
+    384x224 (exactly 1x native, i.e. Video > Game size = 1x), the bottom band
+    granted its 52px, and the left and right columns DROPPED with "no room
+    (game locked)". Roughly 90% of the window was flat black.
+
+    Every one of those numbers was this module's rule working as written, and
+    the rule was wrong. The budget under Never was `avail - fit(avail)` -- the
+    LETTERBOX -- and the letterbox is computed from the aspect fit, which is the
+    game's size only when the zoom is `auto`. The user had picked 1x precisely
+    to make room ("fit to window will make the margins not appear"), and the
+    886x677 px the zoom handed back was invisible here: reserved against
+    nothing, granted to nobody, painted black.
+
+    So the input is no longer just an ASPECT. It is the size the game is
+    committed to being drawn at, zoom included, and the two things that follow
+    are the whole fix:
+
+      * the Never budget is `avail - committed`, not `avail - fit(avail)`
+      * the game rect is CAPPED at the committed size, so the leftover is a
+        real number this module can hand to a margin instead of a rect the game
+        was never going to fill
+
+    Absent, it means "no commitment": the budget basis and the cap both fall
+    back to the aspect fit, which is byte-for-byte the old behaviour. That is
+    what keeps every caller that does not know about the zoom correct.
+  ]]
+  local commit_w = num(opts.game_w, 0)
+  local commit_h = num(opts.game_h, 0)
+  local committed = (commit_w > 0 and commit_h > 0)
 
   -- Reserve.
   --
@@ -926,15 +970,28 @@ function MarginLayout.compute(opts)
   -- never a loosening.)
   local need_w = max(min_gw, min_gh * aspect)
   local need_h = max(min_gh, min_gw / aspect)
-  local h_budget, v_budget
+  local fit_w, fit_h = fit(avail_w, avail_h, aspect)
+  -- The size below which the margins may not push the game. Under Allow that
+  -- is the floor pair; under Never it is the whole aspect fit, which is what
+  -- "never shrink" has always meant.
+  local keep_w, keep_h
   if allow_shrink then
-    h_budget = avail_w - need_w
-    v_budget = avail_h - need_h
+    keep_w, keep_h = need_w, need_h
   else
-    local fw, fh = fit(avail_w, avail_h, aspect)
-    h_budget = avail_w - fw
-    v_budget = avail_h - fh
+    keep_w, keep_h = fit_w, fit_h
   end
+  -- THE COMMITMENT ONLY EVER ENLARGES THE BUDGET, and the `min` is the whole
+  -- guarantee. A game the zoom has pinned at 384px wide is not using the other
+  -- 886, so the margins may have them -- but a commitment BIGGER than the
+  -- basis must not be allowed to reduce a budget that already existed, or
+  -- Allow's min-game floors would quietly stop being floors. min() is the one
+  -- character that says both.
+  if committed then
+    keep_w = min2(keep_w, commit_w)
+    keep_h = min2(keep_h, commit_h)
+  end
+  local h_budget = avail_w - keep_w
+  local v_budget = avail_h - keep_h
   local gt, gb = squeeze(wt, wb, v_budget)
   local gl, gr = squeeze(wl, wr, h_budget)
   -- What each side asked for versus what the budget allowed, kept so a fixed
@@ -970,13 +1027,76 @@ function MarginLayout.compute(opts)
   gl, shown.left   = settle(gl, wl, "left")
   gr, shown.right  = settle(gr, wr, "right")
 
-  -- The game gets what is left, aspect-fit and centred in it.
-  local inner_x, inner_y = gl, gt
+  -- The game gets what is left, aspect-fit into it and then capped at the size
+  -- it is committed to. The cap is what turns "the space the game is not
+  -- using" from a thing you can see in a photograph into a number below.
   local inner_w = max(0, avail_w - gl - gr)
   local inner_h = max(0, avail_h - gt - gb)
   local gw, gh = fit(inner_w, inner_h, aspect)
-  local gx = inner_x + (inner_w - gw) / 2
-  local gy = inner_y + (inner_h - gh) / 2
+  if committed and commit_w < gw then gw, gh = commit_w, commit_h end
+
+  --[[
+    FILL -- the leftover on an axis goes to the sides that asked to absorb it.
+
+    WHAT A THICKNESS SETTING MEANS, because "be exactly 120px" and "fill the
+    leftover" cannot both be true and picking silently would make the menu lie.
+    The answer uses the setting that already exists rather than adding one:
+
+      a FIXED thickness (60/90/120/160/200/240/300) is an EXACT ask, exactly as
+      it is today. You said 120, you get 120, and the space the game is not
+      using stays where it is. Nothing about those seven values changes.
+
+      AUTO -- which already means "be the size your content needs" -- gains the
+      second half of that sentence: "...and take whatever the game left over".
+      It is the only choice whose number was never the user's in the first
+      place, so it is the only one that can grow without contradicting an
+      instruction. `margin_thick_bottom` = Auto is the fill switch, and setting
+      the band to a fixed number is how you turn it back off.
+
+    THE LEFTOVER IS SPLIT EVENLY between the sides of a pair that are both
+    SHOWN and filling. Three cases, and only one is a change from today:
+
+      neither fills  nothing is added; the leftover stays as centring slack and
+                     the regions report the space they could have had. Today,
+                     byte for byte -- which is what keeps all seven fixed
+                     thicknesses and every existing spec correct.
+      both fill      half each. inner then equals the game exactly, so `gx` and
+                     `gy` land on `gl`/`gt` and the game stays centred.
+      exactly one    it takes the whole leftover and the game sits flush
+                     against the other edge. This is the user's request in
+                     their own words -- "the margins should fill space" -- and
+                     the alternative, half to the band and half left black, is
+                     the same complaint with a smaller number.
+
+    FILL CANNOT RESCUE A DROPPED SIDE, and that is load-bearing rather than
+    incidental. It runs AFTER settle(), it only ever adds to a side that is
+    already `shown`, and a side is shown or not purely on what the ASK could be
+    granted. So a 16:9 game in a 16:9 window has no leftover, fill adds nothing,
+    and the drop notice fires exactly as it did before. Make the ask elastic
+    instead and "dropped" becomes a state nothing can reach -- a notice that
+    never fires is worse than no notice, because it reads as an all-clear.
+
+    IT ALSO CANNOT OVERLAP THE GAME, for the same reason nothing here can: the
+    game rect is computed from what is left, and the leftover is BY DEFINITION
+    what the game did not take. The regions touch its edges and stop.
+  ]]
+  local fills = opts.fill or {}
+  local function filling(k) return (shown[k] and fills[k]) and true or false end
+  local function fill(a, b, ga, gb_, slack)
+    if slack <= 0 then return ga, gb_ end
+    local fa, fb = filling(a), filling(b)
+    local n = (fa and 1 or 0) + (fb and 1 or 0)
+    if n == 0 then return ga, gb_ end
+    local share = slack / n
+    return ga + (fa and share or 0), gb_ + (fb and share or 0)
+  end
+  gl, gr = fill("left", "right", gl, gr, inner_w - gw)
+  gt, gb = fill("top", "bottom", gt, gb, inner_h - gh)
+
+  inner_w = max(0, avail_w - gl - gr)
+  inner_h = max(0, avail_h - gt - gb)
+  local gx = gl + (inner_w - gw) / 2
+  local gy = gt + (inner_h - gh) / 2
 
   -- Regions. Top/bottom are full-width bands and own the corners: the legend
   -- is wide and the input columns are narrow, so the corners are worth more to
@@ -1197,7 +1317,7 @@ function MarginLayout.resolve(options, band_wants, viewer_mode)
                                   MarginLayout.SHRINK_COUNT, MarginLayout.SHRINK_DEFAULT)
 
   local out = {
-    content = {}, want = {}, errors = {}, conflicts = {},
+    content = {}, want = {}, fill = {}, errors = {}, conflicts = {},
     allow_shrink = (shrink_choice ~= MarginLayout.SHRINK_NEVER),
     ok = true,
   }
@@ -1217,6 +1337,9 @@ function MarginLayout.resolve(options, band_wants, viewer_mode)
       -- drawn. Reserving nothing would make a broken config indistinguishable
       -- from a working one with the panel switched off.
       out.want[r] = MarginLayout.DEFAULT_BAND_PX
+      -- A region holding an error message is sized to hold the message, not to
+      -- swallow the window. A broken config must look broken, not spacious.
+      out.fill[r] = false
     elseif #list == 1 then
       out.content[r] = list[1]
       local tc = choice_of(options, "margin_thick_" .. r,
@@ -1230,15 +1353,32 @@ function MarginLayout.resolve(options, band_wants, viewer_mode)
         -- mean the same thing for it.
         out.want[r] = is_input and MarginLayout.FIXED_INPUT_COLUMN_PX
                       or max(num(band_wants[r], 0), MarginLayout.DEFAULT_BAND_PX)
+        -- WHICH SIDES MAY ABSORB THE LEFTOVER -- compute()'s `fill`. The test
+        -- is "was this number the USER'S?", not "which region is it":
+        --
+        --   a fixed step (60..300) is an instruction and is honoured exactly
+        --   Auto was always derived from content, on every region
+        --   Default is derived FOR A BAND (the comment above says Default and
+        --     Auto mean the same thing there) and CHOSEN for an input column
+        --     (FIXED_INPUT_COLUMN_PX, picked so the game rect does not move
+        --     while you play)
+        --
+        -- so a Default band fills and a Default column does not, and neither
+        -- of those is a special case -- they are the same rule reading two
+        -- different origins for the number.
+        out.fill[r] = not is_input
       elseif tc == MarginLayout.THICK_AUTO then
         out.want[r] = is_input and MarginLayout.default_input_margin_px(viewer_mode)
                       or max(num(band_wants[r], 0), MarginLayout.DEFAULT_BAND_PX)
+        out.fill[r] = true
       else
         out.want[r] = MarginLayout.THICK_PX[tc]
+        out.fill[r] = false
       end
     else
       out.content[r] = nil
       out.want[r] = 0
+      out.fill[r] = false
     end
   end
 
@@ -1251,6 +1391,11 @@ end
   One entry point, so the shell and a spec go through the same two steps in
   the same order. opts carries avail_w/avail_h/aspect plus `options`,
   `band_wants` and `viewer_mode`.
+
+  `game_w`/`game_h` -- the committed size, zoom included -- pass straight
+  through to compute(). They are the caller's to supply because the zoom is the
+  SHELL's fact (nWindowSize, resolved by GameScale.fit), not a training
+  setting; resolve() has no business inventing one.
 ]]
 function MarginLayout.plan(opts)
   opts = opts or {}
@@ -1260,6 +1405,8 @@ function MarginLayout.plan(opts)
     want = cfg.want, min = opts.min,
     min_game_w = opts.min_game_w, min_game_h = opts.min_game_h,
     allow_shrink = cfg.allow_shrink,
+    fill = cfg.fill,
+    game_w = opts.game_w, game_h = opts.game_h,
   }
   return { config = cfg, layout = layout }
 end
