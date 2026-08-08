@@ -336,6 +336,11 @@ function()
   end)
   ok(okd, "no rewind surface is not an error: " .. tostring(drew))
   eq(drew, true, "the tape is still worth drawing without a scrubber")
+  -- THIS LINE FIRST, AND WITHOUT IT THE NEXT ONE IS VACUOUS. `sh.tape_calls[1]
+  -- and ... or nil` is also nil when NO TAPE WAS PUBLISHED AT ALL -- a worse
+  -- fact than "a tape without a ribbon", and one `drew == true` cannot rule out
+  -- because that is draw()'s own return value, not evidence the seam ran.
+  eq(#sh.tape_calls, 1, "a tape WAS published -- 0 makes the next line vacuous")
   eq(sh.tape_calls[1] and sh.tape_calls[1].scrub or nil, nil,
     "and the ribbon is ABSENT rather than a row of `unknown` -- "
     .. "\"cannot scrub\" and \"nothing is retained\" are different facts")

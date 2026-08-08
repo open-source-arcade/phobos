@@ -314,8 +314,25 @@ H.test("phase-strip: colours match on the label's STEM", function()
   -- would come out grey, which is the wrong way round.
   H.assert.eq(S.colours_for("active 3/7"), S.colours_for("active"),
     "a numbered window colours as active")
-  H.assert.eq(S.colours_for("roll slide"), S.colours_for("roll slide"),
-    "a two-word label resolves")
+  -- WAS `eq(colours_for("roll slide"), colours_for("roll slide"))`, which is
+  -- the same call on both sides of an equals and could not fail under any
+  -- implementation. `[MEASURED 2026-08-08]` It is also not even a table
+  -- identity comparison -- `colours_for` returns a NUMBER -- so nothing about
+  -- it was load-bearing.
+  --
+  -- Worse, it could not fail at the thing its own message claims. "A two-word
+  -- label resolves" means `key_for` finds a stem rather than falling through to
+  -- `fallback`; if "roll slide" resolved to the fallback GREY, that line still
+  -- passed. Nothing else in this file pinned it. Assert the claim.
+  H.assert.ok(S.key_for("roll slide") ~= "fallback",
+    "a two-word label resolves to a real key, not the grey wash")
+  -- AND IT IS THE TWO-WORD STEM THAT MATCHES, not the first word. `roll slide`
+  -- has its own LABEL_COL row and `roll` matches a different one, so comparing
+  -- those two is a real disagreement rather than a stem check -- which is what
+  -- the replacement for the tautology above got wrong on its first draft, and
+  -- the spec said so. A suffixed form is the honest test of a two-word stem.
+  H.assert.eq(S.colours_for("roll slide 3/7"), S.colours_for("roll slide"),
+    "a suffix after a two-word stem still colours as that stem")
   H.assert.ok(S.colours_for("roll recovery") ~= S.colours_for("roll slide"),
     "and the longer prefix wins over a shorter one that also matches")
   H.assert.ok(S.colours_for("something nobody has modelled")
