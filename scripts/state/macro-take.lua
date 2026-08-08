@@ -122,6 +122,38 @@ end
   shown to be wrong. Nothing in the real join reads it.
 ]]
 
+--[[ THE JOIN'S TWO HALVES, NAMED, so nothing derives them a third time.
+
+  `row_of` is MacroUpdate's own `pos` (fbneo-rr src/burner/macro_data.cpp:917-940,
+  and lua_macro.cpp's macro.base_frame() doc says so in as many words:
+  "`macro.frame() - macro.base_frame()` is the index of the row the frame in
+  flight belongs to"). `base_cframe_of` carries that row index back into the
+  CONFIRMED clock, which is the clock the rewind ring and every recorder sample
+  are keyed in.
+
+  THE TWO CLOCKS ARE NOT THE SAME COUNTER and that is the whole reason this
+  subtraction exists rather than `obs.mbase` being used directly: the macro is
+  stamped nCurrentFrame (run.cpp:407) and the rings SpecConfirmedFrame
+  (run.cpp:253,266,312,325). They agree outside speculation and diverge under
+  run-ahead and rollback re-advance. Re-deriving from one instant's readings
+  absorbs whatever shift is live at that instant; a latched base does not, which
+  is what `offset_breaks` measures.
+
+  These were inline in `observe` and are now called by it AND by the tape deck's
+  row list (scripts/ui/transport-rows.lua). Two call sites, one formula -- the
+  index rule survived five days precisely because its arithmetic was written out
+  wherever it was needed.
+]]
+function MacroTake.row_of(obs)
+  obs = obs or {}
+  return (obs.mframe or 0) - (obs.mbase or 0)
+end
+
+function MacroTake.base_cframe_of(obs)
+  obs = obs or {}
+  return (obs.cframe or 0) - MacroTake.row_of(obs)
+end
+
 -- states: "armed" -> "recording" -> "done", or "armed" -> "failed"
 function MacroTake.begin(frames, obs)
   return {
@@ -145,10 +177,10 @@ end
 function MacroTake.observe(take, obs)
   if take.state == "armed" then
     if obs.recording then
-      local row_now = (obs.mframe or 0) - (obs.mbase or 0)
+      local row_now = MacroTake.row_of(obs)
       take.state       = "recording"
       take.latency     = obs.cframe - take.armed_at
-      take.base_cframe = obs.cframe - row_now
+      take.base_cframe = MacroTake.base_cframe_of(obs)
       -- Reported only. The deleted panel latched exactly this
       -- (`s_takeRingBase = VsavTimelineRecordCount()` on the edge) and built
       -- its join on it; index_join_disagrees deliberately does NOT use it, for
@@ -166,7 +198,7 @@ function MacroTake.observe(take, obs)
 
   if take.state == "recording" then
     take.witnesses[#take.witnesses + 1] = {
-      cframe = obs.cframe, row = (obs.mframe or 0) - (obs.mbase or 0),
+      cframe = obs.cframe, row = MacroTake.row_of(obs),
     }
     if not obs.recording then
       take.state      = "done"

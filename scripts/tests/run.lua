@@ -117,6 +117,7 @@ local specs = {
   "machine_jump_spec",
   "savestate_take_spec",
   "transport_spec",
+  "transport_rows_spec",
 }
 
 for _, s in ipairs(specs) do

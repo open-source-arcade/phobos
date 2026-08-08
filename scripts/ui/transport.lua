@@ -1341,6 +1341,29 @@ function Transport.draw(st)
 
     if type(imgui.Separator) == "function" then imgui.Separator() end
 
+    -- WHAT IS ACTUALLY ON THE TAPE. A window of the open take's recorded input
+    -- rows, anchored on wherever the machine is in it, so a take is something
+    -- you can READ rather than the `TAKE 60` count the lamp gives. The whole
+    -- surface is scripts/ui/transport-rows.lua -- pure, separately specced, and
+    -- deliberately not merged into this file (see that module's header: this
+    -- one is the most contended in the repo and grew 979 -> 1447 lines under a
+    -- concurrent session while the rows were being written).
+    --
+    -- pcall'd, and NOT because a raise here would be tidier to swallow: a Lua
+    -- error thrown between imgui.Begin and imgui.End leaves the pair unbalanced
+    -- and corrupts the whole UI, so a broken row list has to degrade the deck to
+    -- what it was rather than take the shell with it. The colour table is passed
+    -- IN so the rows share this palette without the two modules sharing a
+    -- dependency in either direction.
+    local okr, Rows = pcall(require, 'scripts.ui.transport-rows')
+    if okr and type(Rows) == "table" then
+      pcall(function()
+        Rows.state = Rows.read(Rows.sample())
+        Rows.draw(Rows.state, Rows.getter(), Transport.COLOUR)
+      end)
+      if type(imgui.Separator) == "function" then imgui.Separator() end
+    end
+
     -- The keys. `##dk<id>` keeps the ImGui id stable while the face changes,
     -- so the hold key does not become a different widget when it flips.
     local pressed = nil
