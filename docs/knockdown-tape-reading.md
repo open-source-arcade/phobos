@@ -65,6 +65,15 @@ hurt 1 | hit | knockdown | airborne 43 | downtime 7 | airborne 11 | downtime 10 
                                                                         NOW ---^
 ```
 
+Read those numbers with one caveat. `hit` and `knockdown` are **events**, not
+spans — one tick wide, full height, and drawn *last*, over whatever span
+occupies that cell (`scripts/ui/margin.lua:433`). So the first `airborne` run is
+43 *visible* cells with two event marks abutting its left edge, and the true run
+is 43 to 45 ticks depending on how many of those two cells it owns. The model
+decomposes that run as **12 ticks of hit-freeze** (`AIR_STATE` already set, Y
+not moving) **plus a 33-tick flight** = 45, which the picture is consistent with
+and does not on its own confirm.
+
 `[ROM]` The machine underneath is `MOVE_SUBSTATE 4`, whose body is
 `Knockdown_LandedDispatch` at `0x024B24`: an eight-entry jump table on
 `LANDED_STATE` (`player+0x007`) at `0x024B30`. The phases a sweep runs, in
