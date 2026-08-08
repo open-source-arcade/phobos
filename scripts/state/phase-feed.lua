@@ -79,6 +79,28 @@ function PhaseFeed.expect_seek(player, cframe)
   expected_seek[player] = cframe
 end
 
+-- BOTH SEATS, and this exists as a function so there is one place that knows
+-- it must be both.
+--
+-- `expected_seek` is per player because `record` is, but THE MACHINE IS NOT:
+-- one `rewind.seek` moves both players' timelines, so on the landing tick both
+-- feeds see the same backwards jump in the game's counter. Announcing to one
+-- leaves the other to conclude "the machine was moved under us by something
+-- unrelated" and call `forget` -- and the tape comes back from a scrub with
+-- one player's past intact and the other's empty, which reads as a rendering
+-- bug in the half that is actually correct.
+--
+-- It was a loop inside scrub-live.lua, which was fine while a scrub was the
+-- only thing that jumped. It is here now because the announcement arrives
+-- through scripts/core/machine-jump.lua from whichever producer moved the
+-- machine, and the fan-out is phase-feed's own rule rather than any one
+-- producer's.
+PhaseFeed.PLAYERS = { 0, 1 }
+
+function PhaseFeed.expect_seek_all(cframe)
+  for _, p in ipairs(PhaseFeed.PLAYERS) do PhaseFeed.expect_seek(p, cframe) end
+end
+
 local function new_ring(n)
   local r = { n = n, count = 0, cursor = 0, seq = 0, hi = nil, slot = {} }
   for i = 1, n do
@@ -289,6 +311,13 @@ function PhaseFeed.forget(player)
   -- loop: a ring that had once seen frame 50 stopped recognising the 31 -> 0
   -- wrap and wiped itself every lap.
   if h then h.count, h.cursor, h.hi = 0, 0, nil end
+end
+
+-- Both seats, for the same reason expect_seek_all covers both: a jump that
+-- brought a FOREIGN timeline invalidates every seat's history, not the one the
+-- caller happened to name.
+function PhaseFeed.forget_all()
+  for _, p in ipairs(PhaseFeed.PLAYERS) do PhaseFeed.forget(p) end
 end
 
 local function push_event(player, seq, kind, label)

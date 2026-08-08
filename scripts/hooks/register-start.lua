@@ -6,6 +6,7 @@
   function rather than being forced into scripts/systems.lua's registry.
 ]]
 
+local MachineJump            = require 'scripts.core.machine-jump'
 local MemoryMap              = require 'scripts.state.memory-map'
 local rawStateServiceModule  = require 'scripts.state.rawStateService'
 local playerStateServiceModule = require 'scripts.state.playerStateService'
@@ -40,6 +41,21 @@ local marginModule           = require 'scripts.ui.margin'
 local scrubClickModule       = require 'scripts.ui.scrub-click'
 
 return function()
+	-- THE MACHINE-JUMP SEAM, installed before anything that could be
+	-- invalidated by one exists.
+	--
+	-- With fbneo-rr's `rewind.registerseek` present, EVERY seek announces --
+	-- including a bare `rewind.step` from a probe, which scrub-live.lua never
+	-- sees -- and the emulator is the single writer. Without it (any build
+	-- before that binding, and stock FBNeo) this returns false and
+	-- scripts/state/scrub-live.lua announces for itself instead, covering the
+	-- clicked-tape path only. Exactly one of the two is ever active; see
+	-- machine-jump.lua for why two writers would be worse than one.
+	--
+	-- Its consequences are attached by scripts/hooks/machine-jump-policy.lua,
+	-- which scripts/hooks/savestate.lua wires at require time.
+	MachineJump.install_rewind_hook()
+
 	globals.modules.frameskipService.registerStart()
 	rawStateServiceModule.registerStart()
 	playerStateServiceModule.registerStart()

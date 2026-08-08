@@ -144,6 +144,34 @@ local frameskipServiceModule = {
   -- be 0; exposed so a probe can assert it rather than assume it.
   ["a5_mismatches"] = function() return a5_mismatches end,
 
+  --[[ DROP THE FORWARD-ONLY GATE'S ANCHOR, because the machine just moved.
+
+    The gate above is `delta == 0 or delta > 127 then return` -- forward-only,
+    written to absorb a rollback that moved the counter back. A REWIND SEEK
+    moves it back too, by however far was scrubbed, and the gate cannot tell
+    the two apart: it reads the landing tick as noise and drops it, and keeps
+    dropping until the counter has counted all the way back up to where it
+    was. The tick stream is what every service downstream runs on, so the
+    stall is not local to this module.
+
+    Nilling the anchor makes the next observed value a NEW BASELINE rather
+    than a delta, which is the correct reading after a jump: there is no
+    previous tick to be a delta from.
+
+    NOT `last_logical_frame = <the new value>` -- this module does not read
+    memory outside the hook and must not start; the hook itself is where the
+    counter is authoritative.
+
+    `[OPEN]` The stall is read out of the source above and has NOT been
+    measured live. scripts/probes/engine/verify_machine_jump_seam.lua is the
+    check, and it is built to fail if a seek does not stall an unpatched gate
+    -- because a fix for a stall that does not happen is a fix nobody can
+    judge.
+  ]]
+  ["resetTickAnchor"] = function()
+    last_logical_frame = nil
+  end,
+
   -- Emits an object containing data about the current logical frame.
   -- Exactly once per logical frame -- see the contract note above; if you are
   -- measuring a DURATION in emissions, verify the rate first.

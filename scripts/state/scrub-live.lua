@@ -9,8 +9,8 @@
   running the emulator is a rule that will not be checked.
 ]]
 
-local Scrub     = require 'scripts.state.scrub'
-local PhaseFeed = require 'scripts.state.phase-feed'
+local Scrub       = require 'scripts.state.scrub'
+local MachineJump = require 'scripts.core.machine-jump'
 
 local ScrubLive = {}
 
@@ -66,13 +66,39 @@ end
 -- one seat rather than a merge: reachability is a fact about the machine, so
 -- both lists carry the same frame stamps over the same offsets. Inventing a
 -- merge here would invent a case where they can disagree.
+--
+-- ---------------------------------------------------------------------
+-- IT IS NO LONGER PHASE-FEED THAT GETS TOLD. IT IS EVERYONE.
+--
+-- This module used to call `PhaseFeed.expect_seek` for both seats directly,
+-- and that was right as far as it went -- but phase-feed was one consumer of
+-- about ten. A seek also strands `input-stream`'s dedup anchor, `framedata`'s
+-- `last_frame`, the six `globals.stats.last_*` frame stamps and
+-- `frameskip-service`'s forward-only tick gate, all of which a savestate load
+-- resets and none of which a scrub was telling. So the announcement goes to
+-- scripts/core/machine-jump.lua, which carries what a seek COSTS rather than
+-- what it IS, and scripts/hooks/machine-jump-policy.lua decides per consumer.
+--
+-- WHO WRITES IT. With the emulator-side hook installed
+-- (`MachineJump.install_rewind_hook`, needing fbneo-rr's `rewind.registerseek`)
+-- the emulator is the single writer and EVERY seek announces -- including a
+-- bare `rewind.step` from a probe, which this module never sees. Without it
+-- only a caller that knows it seeked can say so, and that is this module. One
+-- or the other, never both: two writers would announce every scrub twice and
+-- reset every anchor twice, which is harmless until the day one of them is a
+-- reset that is not idempotent.
 local PLAYERS = { 0, 1 }
 
+ScrubLive.PLAYERS = PLAYERS
+
 local function announce(cframe)
-  for _, p in ipairs(PLAYERS) do PhaseFeed.expect_seek(p, cframe) end
+  if MachineJump.rewind_hooked then return false end
+  MachineJump.announce{ reason = "rewind_seek", cframe = cframe }
+  return true
 end
 
 function ScrubLive.seek(player, off)
+  local PhaseFeed = require 'scripts.state.phase-feed'
   local cells = PhaseFeed.recent(player)
   local ring  = ScrubLive.ring()
   if not ring then
@@ -84,7 +110,7 @@ function ScrubLive.seek(player, off)
 
   -- Announce, then move. In this order, because `record` runs on the tick the
   -- seek lands on and a flag set afterwards would arrive too late.
-  announce(plan.frame)
+  local announced = announce(plan.frame)
   local landed
   if plan.action == "seek" then
     landed = rewind.seek(plan.frame) and plan.frame or nil
@@ -96,12 +122,70 @@ function ScrubLive.seek(player, off)
     landed = rewind.seeknearest(plan.frame)
   end
   if not landed then
-    announce(nil)
+    -- NOTHING MOVED, so the announcement has to come back. A one-shot
+    -- expectation left armed suppresses the NEXT genuine backwards jump, which
+    -- is a savestate load being silently read as a scrub.
+    if announced then MachineJump.retract() end
     return { ok = false, action = "refuse",
              message = "the ring refused that frame" }
   end
   plan.landed = landed
+  plan.paused = ScrubLive.pause_after_seek()
   return plan
+end
+
+--[[ ---------------------------------------------------------------------
+  STOP THE MACHINE ON THE FRAME YOU LANDED ON.
+
+  The user's words, after clicking the tape on a build that did not do this:
+  "it should be seamless when i rewind, the player shouldn't be able to input
+  new inputs at first" and "maybe it would be easier if you redid it such that
+  pauses made the scrobble obvious".
+
+  A PAUSE ANSWERS BOTH, AND IT DISSOLVES THE BLOCKER OVER THIS WHOLE THREAD. A
+  paused machine accepts no inputs, so "the player shouldn't be able to input"
+  needs no input suppression, no replay of the recorded inputs, and therefore NO
+  SECOND WRITER OF THE PAD. `fbneo-rr/TODO.md`'s `input arbitration` thread
+  exists because a third writer cannot be expressed by
+  scripts/hooks/register-before.lua:132's if/else; a design that STOPS the
+  machine rather than feeding it never becomes a writer at all. Scrub-and-watch
+  stays inside the scope that was cleared.
+
+  THROUGH GameLoop, NOT emu.pause() DIRECTLY, and the reason is a measured
+  correction rather than taste. It was reported that both GameLoop.requestPause
+  and GameLoop.tick have zero callers. `tick` HAS ONE AND IT IS THE PROGRAM:
+  scripts/app.lua:120 `App.step()` calls `gameLoopService.tick()`, `App.run()`
+  is a `while true do App.step() end`, and scripts/vsav_training_master_script.lua
+  is a single `require('scripts.app').run()`. Only `requestPause` was uncalled.
+  So the deferred flag is consumed at the top of the very next frame, BEFORE
+  `emu.frameadvance()` -- a frame boundary, rather than wherever inside a click
+  handler or a gui callback the seek happened to be made.
+
+  A DRIVER THAT DOES NOT CALL GameLoop.tick DOES NOT PAUSE, and that is correct
+  rather than a gap: scripts/dev/harness.lua drives frames itself, and a probe
+  that seeks must not strand itself paused halfway through its own run. It is
+  also why `pause_after_seek` returns whether it requested one -- a probe
+  asserts on that instead of on a pause it cannot observe.
+
+  HOW YOU GET GOING AGAIN: the emulator's own pause key, which is
+  `bRunPause`'s existing toggle (fbneo-rr src/burner/win32/run.cpp:21) and
+  FBNeo's existing frame-advance for stepping. NO NEW HOTKEY, deliberately --
+  phobos/docs/settings-inventory.md 6.3 already catalogues seven Lua hotkeys
+  plus Alt+L, and an eighth undocumented one is the thing CLAUDE.md names.
+  `[OPEN]` A paused emulator with nothing on screen saying why reads as a hang;
+  the readout belongs on the phase strip beside the playhead and is NOT built.
+]]
+ScrubLive.pause_on_seek = true
+
+function ScrubLive.pause_after_seek()
+  if not ScrubLive.pause_on_seek then return false end
+  local ok, GameLoop = pcall(require, 'scripts.core.game-loop')
+  if not ok or type(GameLoop) ~= "table"
+     or type(GameLoop.requestPause) ~= "function" then
+    return false
+  end
+  GameLoop.requestPause()
+  return true
 end
 
 -- Per-cell verdicts for the renderer, or nil when there is no ring to ask.

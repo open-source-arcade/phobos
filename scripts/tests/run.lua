@@ -112,6 +112,7 @@ local specs = {
   "body_lane_spec",
   "binding_contract_spec",
   "margin_tape_spec",
+  "machine_jump_spec",
 }
 
 for _, s in ipairs(specs) do

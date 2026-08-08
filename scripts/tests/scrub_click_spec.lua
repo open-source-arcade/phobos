@@ -279,13 +279,30 @@ H.test("a seek announces itself to BOTH seats", function()
   -- unexplained backwards jump in the game's counter and call `forget` -- and
   -- the tape comes back from the scrub with one player's past wiped. That reads
   -- as a rendering bug in the half that is correct.
+  --
+  -- IT NOW TRAVELS THROUGH THE SEAM, which is what this case grew to cover:
+  -- ScrubLive no longer calls `expect_seek` itself, it announces a
+  -- `rewind_seek` to scripts/core/machine-jump.lua and
+  -- scripts/hooks/machine-jump-policy.lua routes it. The policy cannot be
+  -- required off-emulator (it pulls the whole training stack), so the
+  -- subscription below MIRRORS the policy's `phase feed` entry and calls the
+  -- same two phase-feed functions the policy calls. Both halves of the path
+  -- are therefore asserted: that the seek announces, and that the announcement
+  -- reaches both seats.
   local PhaseFeed = require("scripts.state.phase-feed")
   local ScrubLive = require("scripts.state.scrub-live")
+  local MachineJump = require("scripts.core.machine-jump")
 
   local announced = {}
   local real_expect, real_recent = PhaseFeed.expect_seek, PhaseFeed.recent
   local real_rewind = rewind
   PhaseFeed.expect_seek = function(p, f) announced[p] = f end
+  MachineJump.reset()
+  MachineJump.subscribe{ name = "phase feed (policy mirror)",
+    fact       = "history_survives",
+    on_lost    = function()   PhaseFeed.forget_all() end,
+    on_kept    = function(ev) PhaseFeed.expect_seek_all(ev.cframe or ev.frame) end,
+    on_retract = function()   PhaseFeed.expect_seek_all(nil) end }
   PhaseFeed.recent = function()
     return { { seq = 1, cframe = 500, first = true },
              { seq = 2, cframe = 501, first = true },
@@ -302,11 +319,90 @@ H.test("a seek announces itself to BOTH seats", function()
 
   PhaseFeed.expect_seek, PhaseFeed.recent = real_expect, real_recent
   rewind = real_rewind
+  MachineJump.reset()
 
   ok(okrun, "the seek ran: " .. tostring(plan))
   eq(plan.ok, true, "and the plan allowed it")
   eq(announced[0], 500, "P1's feed was told a seek is coming")
   eq(announced[1], 500, "AND SO WAS P2's -- the machine moved for both")
+end)
+
+H.test("a seek asks for a pause, and says that it did", function()
+  -- The user, after clicking the tape on a build without this: "it should be
+  -- seamless when i rewind, the player shouldn't be able to input new inputs at
+  -- first". A paused machine accepts none, which is why this is the answer
+  -- rather than suppressing or replaying inputs -- and why this feature needs
+  -- no input arbiter (see scrub-live.lua's argument).
+  --
+  -- IT ASSERTS THE REQUEST, NOT THE PAUSE. GameLoop.tick() consumes the flag at
+  -- the top of the next frame and this spec advances no frames, so asserting
+  -- "the emulator stopped" here would be asserting something unobservable --
+  -- the failure mode CLAUDE.md calls a check that cannot fail.
+  local ScrubLive = require("scripts.state.scrub-live")
+  local GameLoop  = require("scripts.core.game-loop")
+  local PhaseFeed = require("scripts.state.phase-feed")
+  local MachineJump = require("scripts.core.machine-jump")
+
+  local real_recent, real_rewind = PhaseFeed.recent, rewind
+  PhaseFeed.recent = function()
+    return { { seq = 1, cframe = 700, first = true },
+             { seq = 2, cframe = 701, first = true } }
+  end
+  rewind = { has = function() return true end,
+             oldest = function() return 700 end,
+             newest = function() return 701 end,
+             count  = function() return 2 end,
+             seek   = function() return true end,
+             seeknearest = function(f) return f end }
+  MachineJump.reset()
+
+  GameLoop.takePause()                       -- drain whatever a prior case left
+  local before = GameLoop.pausePending()
+  local _, plan = pcall(ScrubLive.seek, 0, -1)
+  local after = GameLoop.pausePending()
+
+  PhaseFeed.recent, rewind = real_recent, real_rewind
+  MachineJump.reset()
+  GameLoop.takePause()                       -- and do not leak ours onward
+
+  eq(before, false, "nothing was pending beforehand -- so the flag below is ours")
+  eq(after, true, "a landed seek arms the pause")
+  eq(plan.paused, true, "and the plan SAYS it did, so a caller can tell the user")
+end)
+
+H.test("a refused seek does not leave a pause armed", function()
+  -- A pause armed by a seek that never happened stops the emulator for no
+  -- reason the user can see, which reads exactly like the hang this whole
+  -- feature is trying not to look like.
+  local ScrubLive = require("scripts.state.scrub-live")
+  local GameLoop  = require("scripts.core.game-loop")
+  local PhaseFeed = require("scripts.state.phase-feed")
+  local MachineJump = require("scripts.core.machine-jump")
+
+  local real_recent, real_rewind = PhaseFeed.recent, rewind
+  PhaseFeed.recent = function()
+    return { { seq = 1, cframe = 700, first = true },
+             { seq = 2, cframe = 701, first = true } }
+  end
+  rewind = { has = function() return true end,
+             oldest = function() return 700 end,
+             newest = function() return 701 end,
+             count  = function() return 2 end,
+             seek   = function() return false end,        -- the ring refuses
+             seeknearest = function() return nil end }
+  MachineJump.reset()
+
+  GameLoop.takePause()                       -- drain whatever a prior case left
+  local _, plan = pcall(ScrubLive.seek, 0, -1)
+  local pending = GameLoop.pausePending()
+
+  PhaseFeed.recent, rewind = real_recent, real_rewind
+  MachineJump.reset()
+  GameLoop.takePause()
+
+  eq(plan.ok, false, "the seek was refused")
+  eq(pending, false, "and nothing was left armed")
+  eq(plan.paused, nil, "a refusal carries no pause claim at all")
 end)
 
 H.test("a seek the ring refuses withdraws BOTH announcements", function()
@@ -316,11 +412,18 @@ H.test("a seek the ring refuses withdraws BOTH announcements", function()
   -- both were set.
   local PhaseFeed = require("scripts.state.phase-feed")
   local ScrubLive = require("scripts.state.scrub-live")
+  local MachineJump = require("scripts.core.machine-jump")
 
   local announced = { [0] = "unset", [1] = "unset" }
   local real_expect, real_recent = PhaseFeed.expect_seek, PhaseFeed.recent
   local real_rewind = rewind
   PhaseFeed.expect_seek = function(p, f) announced[p] = f end
+  MachineJump.reset()
+  MachineJump.subscribe{ name = "phase feed (policy mirror)",
+    fact       = "history_survives",
+    on_lost    = function()   PhaseFeed.forget_all() end,
+    on_kept    = function(ev) PhaseFeed.expect_seek_all(ev.cframe or ev.frame) end,
+    on_retract = function()   PhaseFeed.expect_seek_all(nil) end }
   PhaseFeed.recent = function()
     return { { seq = 1, cframe = 500, first = true },
              { seq = 2, cframe = 501, first = true } }
@@ -336,6 +439,7 @@ H.test("a seek the ring refuses withdraws BOTH announcements", function()
 
   PhaseFeed.expect_seek, PhaseFeed.recent = real_expect, real_recent
   rewind = real_rewind
+  MachineJump.reset()
 
   ok(okrun, "the seek ran: " .. tostring(plan))
   eq(plan.ok, false, "and reported the refusal")

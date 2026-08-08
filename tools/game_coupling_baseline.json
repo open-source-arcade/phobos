@@ -6,6 +6,7 @@
   "scripts.core.garbage-collector",
   "scripts.core.hotkey-bindings",
   "scripts.core.hotkey-events",
+  "scripts.core.machine-jump",
   "scripts.core.reactive",
   "scripts.core.ringbuffer",
   "scripts.core.safe",
