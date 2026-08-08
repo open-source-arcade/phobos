@@ -36,21 +36,106 @@
                         inputs -- but the STRETCH is exactly the one you asked
                         for, it ends by itself, and it leaves the machine held so
                         you can look at where it got to.
-    rewind-and-REPLAY   seek back N and feed the recorded inputs until caught
-                        up. NOT BUILT AND DELIBERATELY NOT BUILT --
-                        scripts/hooks/register-before.lua:132 makes MacroLua
-                        playback mutually exclusive with every dummy trainer by
-                        if/else, and a third writer of the pad cannot be
-                        expressed there. That is fbneo-rr/TODO.md's `input
-                        arbitration` thread, which defers to .planning/ROADMAP.md's
-                        eight evidence-first phases.
+    rewind-and-REPLAY   seek back N frames on the RING and feed the recorded
+                        inputs until caught up. STILL NOT BUILT, and the reason
+                        is now narrow rather than sweeping: the ring holds
+                        machine states and the macro store holds rows, and
+                        nothing joins "frame N in the ring" to "the input that
+                        was live at frame N" for a stretch nobody recorded a
+                        take over. `<<` is not a take.
 
   THE BOUNDED PASS NEEDS NO ARBITER, AND THAT IS WHY IT IS THE ONE THAT GOT
-  BUILT. Nothing in it writes the pad: it seeks, it resumes, it watches a frame
-  counter, and it asks the pause arbiter to stop. That is the same argument
-  scrub-live.lua's pause-on-scrub makes from the other end -- a design that
-  STOPS the machine rather than feeding it never becomes a writer of the pad at
-  all, so the whole feature stays inside the scope that was already cleared.
+  BUILT FIRST. Nothing in it writes the pad: it seeks, it resumes, it watches a
+  frame counter, and it asks the pause arbiter to stop. That is the same
+  argument scrub-live.lua's pause-on-scrub makes from the other end -- a design
+  that STOPS the machine rather than feeding it never becomes a writer of the
+  pad at all.
+
+  ---------------------------------------------------------------------------
+  `(>)` PLAY AND `>->` PLAY FROM -- AND WHY THE BLOCKER DID NOT APPLY TO THEM.
+  ---------------------------------------------------------------------------
+
+  The deck now DOES replay a take, and the sentence that said it could not was
+  right about one path and wrong about the other. Both halves matter, because
+  the wrong half was quoted into a doc and a TODO thread.
+
+  STILL TRUE, ABOUT THE LUA PATH. scripts/hooks/register-before.lua:132 is an
+  if/else on `globals.ui.macroLua.playing` -- LEGACY MacroLua
+  (scripts/vendor/macro.lua), a LUA-SIDE writer that copies a key table into
+  `globals.state._input` before the single `joypad.set`. There is exactly one
+  such table and one such call, so a third Lua writer genuinely cannot be
+  expressed there without an arbiter. Nothing below changes that.
+
+  NEVER TRUE OF `macro.play()`, WHICH IS A DIFFERENT LAYER ENTIRELY. That is
+  the C++ macro engine: MacroRequestPlay -> MacroUpdate -> injectRow, and
+  fbneo-rr src/burner/win32/run.cpp:381 places MacroUpdate AFTER the Lua hooks
+  deliberately, so the block it packs already carries whatever Lua wrote.
+  `joypad.set` is not competing with it and never was.
+
+  AND THE ARBITRATION ALREADY EXISTS, AT TWO GRANULARITIES, in
+  fbneo-rr src/burner/macro_data.cpp:142's injectRow:
+
+    per PLAYER   `if (!s_drives[p]) continue;` -- "a player this macro does not
+                 claim is left exactly as the live block had them, so another
+                 writer -- a script driving the dummy, the second player on the
+                 cabinet -- is not silently overwritten with neutral". The mask
+                 is derived from the recording at MacroRecordStop
+                 (macro_data.cpp:554) and is `true, true` for a cleared macro.
+    per ROW      `if (row.open[p]) continue;` -- "the macro declines to answer
+                 here, so whatever is live flows through". `macro.set_open` is
+                 the Lua handle.
+
+  So the dummy trainers are NOT told to stand down and MUST NOT BE. They keep
+  computing and writing every frame; the macro overrides the players it claims
+  on the rows it answers for, and everything else survives. A Lua-side "the
+  macro owns P1 now" flag would be a SECOND arbiter disagreeing with the first,
+  which is the outcome the unstarted `input arbitration` thread exists to avoid.
+
+  WHAT THE DUMMY IS TOLD IS THAT THE MACHINE JUMPED, and that was genuinely
+  missing. `macro.play()` and `macro.play_from()` both run
+  `SpecLoadFrom(anchor, SPEC_PURPOSE_FULL)` -- a full machine-state restore --
+  and nothing in phobos heard about it. `announce_play` routes it through
+  scripts/core/machine-jump.lua under a declared `macro_play` reason, so the
+  thirteen consumers in scripts/hooks/machine-jump-policy.lua learn about it
+  through the seam that already exists rather than through a new mechanism.
+
+  ---------------------------------------------------------------------------
+  WHAT STOPS A PLAYBACK, AND WHAT REFUSES ONE.
+  ---------------------------------------------------------------------------
+
+  THE ENGINE STOPS ITSELF and the deck must not invent a second ending.
+  MacroUpdate's MODE_PLAYING branch calls MacroPlayStop() on the frame after
+  the last row (macro_data.cpp:946), so `macro.is_playing()` going false IS the
+  end of the take. The deck's own job is the half the engine does not do: it
+  then asks the pause arbiter to HOLD, so playback ends in the state
+  pause-on-scrub already established as normal -- a stopped machine you can
+  look at -- rather than running on live from wherever the take left off.
+
+  TWO REFUSALS, AND ONLY ONE OF THE TWO BINDINGS THIS TASK NAMED CAN CARRY ONE:
+
+    macro.timing_mismatch()   REFUSES. It compares the take's timing key
+                              against the live one and both must be non-zero,
+                              so it is false for an old file and true only when
+                              the regimes really differ -- and rows indexed by
+                              frame do not mean the same game time at another
+                              game_speed. Replaying into that is the hazard.
+
+    macro.anchor_diff()       REFUSES ONLY ON nil, AND THE BYTE COUNT IS NOT
+                              EVIDENCE HERE. Its own luadoc says to call it
+                              "on the frame where macro.frame() ==
+                              macro.base_frame()", which is the instant the
+                              anchor was restored; at press time the machine
+                              has simply moved on since the anchor was taken,
+                              so a large diff is the ORDINARY case and refusing
+                              on it would cry wolf on every press. What is
+                              usable is the nil: "no anchor, or its size no
+                              longer matches the driver's" -- a take that
+                              cannot be restored at all. It is read ONCE per
+                              press and never in `sample`, because it snapshots
+                              a full machine state to answer.
+
+  The correct caller for the byte count is a probe standing on the base frame,
+  and that is where it went: scripts/probes/macro/verify_deck_playback.lua.
 
   A key labelled REPLAY that silently produces a DIFFERENT outcome is the worst
   lie a training tool can tell, because the tool's whole product is "you can
@@ -201,7 +286,7 @@ Transport.TAPE = { idle = "idle", rec = "rec", done = "done" }
 
 -- Every key, in deck order, left to right. The ids are what `act` dispatches
 -- on, so a face can be restyled without touching a single call site.
-Transport.KEYS = { "back", "hold", "step", "rec", "stop", "review" }
+Transport.KEYS = { "back", "hold", "step", "rec", "stop", "review", "play", "playfrom" }
 
 -- The faces. THREE CHARACTERS EACH, and that is a constraint rather than a
 -- coincidence: `plate_px` sizes every key to the same width from this table, so
@@ -223,6 +308,15 @@ Transport.FACE = {
   rec    = "(o)",
   stop   = "[ ]",
   review = "<< ",
+  -- THE PAIR. `(o)` and `(>)` are RECORD and PLAY on a deck, and they are the
+  -- two keys you press together -- so the play key is the record key's shape
+  -- with the other symbol in it, and neither can be mistaken for the other at
+  -- a glance the way ` > ` (the HOLD key's run face) could be.
+  play   = "(>)",
+  -- PLAY FROM: "from the marked row, onward". Deliberately NOT `>|>`, which is
+  -- one character from the step key's ` >|` and would be read as a step by
+  -- anybody scanning the row rather than reading it.
+  playfrom = ">->",
 }
 
 -- The permanent caption. See the header: it is the whole reason the key is
@@ -235,6 +329,27 @@ Transport.FACE = {
 -- does not have.
 Transport.DISCLOSURE =
   "<< REVIEW plays back LIVE and HOLDS where you left -- you drive; inputs are NOT replayed"
+
+-- THE SECOND CAPTION, AND IT HAD TO EXIST THE MOMENT `(>)` DID.
+--
+-- The line above is a true statement about REVIEW and it used to read as a
+-- statement about THE DECK. With a key on the same plate that really does feed
+-- the recorded inputs back, leaving one unqualified caption saying "inputs are
+-- NOT replayed" would be the exact lie the first one was written to prevent --
+-- worse, in fact, because it would be a caption that used to be true.
+--
+-- So there are two permanent captions and each names its own key. This one
+-- says the three things a person about to press `(>)` needs: it DOES replay,
+-- it HOLDS at the end rather than running on, and `>->` starts at the row the
+-- list is pointing at rather than at the top.
+Transport.PLAY_DISCLOSURE =
+  "(>) PLAY replays the take's recorded inputs and HOLDS at its end; >-> starts at the cursor row"
+
+-- Every permanent caption, so `plate_px` measures the plate against all of
+-- them rather than against whichever one someone remembered. A caption added
+-- without being listed here would widen the window past its own bound and only
+-- a photograph would find it.
+Transport.CAPTIONS = { Transport.DISCLOSURE, Transport.PLAY_DISCLOSURE }
 
 -- How far back `<<` goes, in FRAMES. 60 is one second of emulated time at
 -- 60fps and comfortably inside the ring's ~15s, so the default press always has
@@ -252,6 +367,91 @@ Transport.REVIEW_FRAMES = 60
 --   (ended)    the pass is gone. `nil`, not a fourth name -- a finished pass
 --              that lingered would keep a stale origin on the lamp.
 Transport.PASS = { running = "running", stopping = "stopping" }
+
+-- THE PLAYBACK RUN: what `(>)` and `>->` arm. Deliberately the same shape as
+-- PASS above -- armed, watched every drawn frame, ended by a pure function that
+-- returns a sentence -- because they are the same kind of thing and a second
+-- shape would be a second set of endings to reason about.
+--
+-- One state more than PASS, and it is the one the engine forces:
+--
+--   arming     the request is QUEUED and has not applied. macro.play/play_from
+--              are DEFERRED (MacroRequestPlay, applied by MacroProcessPending
+--              between frames), and macro-take.lua records 2-4 frames of
+--              NON-CONSTANT latency for the record side. So "is it playing yet"
+--              is a real question with a real answer and the deck waits for it
+--              rather than assuming. A run that skipped this state would report
+--              "the take ended" on the frame after the press, every time.
+--   playing    the engine says it is playing. The deck watches for it to stop.
+--   stopping   the engine stopped and a HOLD has been requested. Same
+--              distinction PASS.stopping makes: GameLoop.requestPause is
+--              consumed at the top of the next frame, so there is a boundary to
+--              wait for and a stop that has not happened yet must not be
+--              reported as one.
+--   (ended)    nil. Not a fourth name, for PASS's reason.
+Transport.PLAY = { arming = "arming", playing = "playing", stopping = "stopping" }
+
+-- How many drawn frames `arming` waits before saying the playback never
+-- started. Generous against the 2-4 frames macro-take.lua measured for the
+-- record side, because that latency is NOT CONSTANT and this is the deck's
+-- only defence against reporting a hang that is really a slow arm -- and
+-- because a deferred request applies from RunIdle, which a probe driving its
+-- own frames may reach less often than once per drawn frame.
+Transport.PLAY_ARM_FRAMES = 60
+
+--[[
+  A MACRO PLAYBACK IS A MACHINE JUMP, and nothing used to say so.
+
+  `macro.play()` and `macro.play_from()` both run SpecLoadFrom(anchor,
+  SPEC_PURPOSE_FULL) inside MacroPlayStart/MacroPlayStartAt -- a full machine
+  state restore, exactly the violence scripts/core/machine-jump.lua exists to
+  announce. Before this the training stack learned nothing about it, so every
+  `prev` value, every dedup anchor and the whole retained phase window survived
+  a jump they were no longer describing.
+
+  THE THREE FACTS, and the third is the one worth arguing:
+
+    history_survives = FALSE. It looks like a scrub -- the anchor is a frame
+      this session played through -- and it is not, for a concrete reason
+      rather than an aesthetic one: the one consumer of the KEPT branch is
+      phase-feed's `expect_seek_all(cframe)`, which needs the frame the machine
+      landed on. The request is DEFERRED and applies between frames, so at the
+      moment we can announce it we do not have a landing frame we can defend.
+      Announcing `true` without one would arm an expectation against the wrong
+      frame, which suppresses the NEXT genuine backwards jump. `false` makes
+      the consumers discard, which is always safe and is what they do for a
+      file load.
+
+    anchors_survive = FALSE. True of every jump; the input state after a
+      restore is unrelated to the one before it.
+
+    session_survives = TRUE, and this is where it differs from a savestate
+      load. Nothing about the session is imported: no config is reloaded, no
+      menu state arrives, no slot is involved (`ev.slot` is nil, so the three
+      slot-guarded consumers no-op anyway). Declaring it FALSE would run
+      `enable_both_players()` on every press of `(>)` and silently undo the
+      user's own input ownership -- a training setup destroyed by pressing
+      play.
+
+  DECLARED HERE RATHER THAN IN machine-jump.lua, WHICH IS NOT WHERE IT BELONGS.
+  That module's own comment says the reasons live there "so the difference
+  between them is readable in one place", and it is right. It is declared from
+  the producer tonight only because machine-jump.lua is held by a concurrent
+  session; `MachineJump.declare` is idempotent for an identical redeclaration
+  precisely so this is safe, and moving it is recorded in fbneo-rr/TODO.md.
+]]
+Transport.JUMP_REASON = "macro_play"
+
+do
+  local okmj, MJ = pcall(require, 'scripts.core.machine-jump')
+  if okmj and type(MJ) == "table" and type(MJ.declare) == "function" then
+    MJ.declare(Transport.JUMP_REASON, {
+      history_survives = false,
+      anchors_survive  = false,
+      session_survives = true,
+    }, "a macro playback: macro.play/play_from restore the take's anchor state")
+  end
+end
 
 -- How many drawn frames `stopping` waits for the machine to actually stop
 -- before giving up and SAYING it could not see the stop. A driver that never
@@ -326,6 +526,23 @@ function Transport.read(env)
 
   st.rows  = num(env.rows, 0)
   st.limit = num(env.limit, 0)
+
+  -- PLAYBACK, READ FROM ITS OWNER AND NOT CACHED. `macro.is_playing()` and
+  -- `macro.playhead()` are the engine's own answers -- the same two
+  -- scripts/ui/transport-rows.lua reads for its cursor -- and reading them
+  -- twice in one frame from one instant's sample is not a second copy of the
+  -- fact. A deck that latched "I am playing" when it pressed the key would
+  -- disagree with the engine the moment the take ran out, and the deck would
+  -- be the liar.
+  --
+  -- `playhead` is normalised from the binding's -1-when-idle to nil, so no
+  -- caller below has to remember that -1 is a sentinel rather than a row --
+  -- transport-rows.lua does the same, for the same reason.
+  st.playing = env.playing and true or false
+  local ph = tonumber(env.playhead)
+  st.playhead = (ph and ph >= 0) and math.floor(ph) or nil
+  st.mismatch = env.mismatch and true or false
+
   if env.recording then
     st.tape = Transport.TAPE.rec
   elseif st.rows > 0 then
@@ -389,6 +606,24 @@ function Transport.read(env)
       st.pass_off = st.current - origin
     end
   end
+
+  -- The PLAYBACK run, carried through exactly as the pass is: it is the deck's
+  -- own state, `sample()` reads it in with everything else, and so `lamps`
+  -- stays a pure function of one instant.
+  if type(env.play) == "table" then st.play = env.play end
+
+  -- The row `>->` will start at, and the sentence to print when there is none.
+  -- Owned by scripts/ui/transport-rows.lua; carried, never derived here.
+  st.cursor_row = tonumber(env.cursor_row)
+  st.cursor_why = (type(env.cursor_why) == "string") and env.cursor_why or nil
+
+  -- CAN THE ANCHOR BE RESTORED AT ALL: true / false / nil for "not asked".
+  -- `sample()` deliberately does NOT fill this -- `macro.anchor_diff()`
+  -- snapshots a whole machine state to answer, which is not a per-frame cost --
+  -- so in ordinary operation it is nil here and `act` fills it in on the one
+  -- frame a key is pressed. nil must therefore never refuse, or every key would
+  -- be dead until somebody pressed it.
+  if env.anchored ~= nil then st.anchored = env.anchored and true or false end
 
   -- What the pointer is over, from scripts/ui/scrub-click.lua. nil is the
   -- ordinary case (the pointer is not on the tape) and it is drawn as such
@@ -604,6 +839,38 @@ function Transport.lamps(st)
                       kind = "dim" }
   end
 
+  -- 6. THE PLAYBACK, and a transport that cannot tell you it is playing is
+  -- half a control. Row out of rows, from the engine's own playhead -- not a
+  -- count of frames since the press, which would drift from the engine the
+  -- moment a deferred request took a frame longer than usual.
+  --
+  -- FIXED WIDTH AND PRESENT IN EVERY STATE, like the other five: `PLAY
+  -- ----/----` when nothing is playing. The dashes are `frame_text`'s shape,
+  -- for its reason -- a field that is absent draws as a field with nothing in
+  -- it, so nothing to its right moves when a playback starts.
+  --
+  -- THE KIND IS THE FAST READ AND THE DIGITS ARE THE PRECISE ONE, the counter
+  -- lamp's rule: `arming` is dim-but-armed (warn), running is accent, and a
+  -- hold that has been asked for and not yet landed is warn -- the same three
+  -- readings the PASS lamp makes, because they are the same three facts.
+  local prow = (st.playhead and st.playing) and st.playhead or nil
+  local ptext = ("PLAY %s/%s"):format(
+    prow and ("%04d"):format(math.min(prow, 9999)) or "----",
+    (st.rows and st.rows > 0) and ("%04d"):format(math.min(st.rows, 9999)) or "----")
+  local pkind = "dim"
+  if st.play then
+    if st.play.state == Transport.PLAY.arming then pkind = "warn"
+    elseif st.play.state == Transport.PLAY.stopping then pkind = "warn"
+    else pkind = "accent" end
+  elseif st.playing then
+    -- Playing, with no run armed by this deck -- a script or the Macro Editor
+    -- started it. Shown, because the lamp reports the MACHINE rather than the
+    -- deck's own intentions, and coloured `good` rather than `accent` so the
+    -- two are distinguishable at a glance.
+    pkind = "good"
+  end
+  out[#out + 1] = { text = ptext, kind = pkind }
+
   return out
 end
 
@@ -636,6 +903,16 @@ function Transport.keys(st)
   key("review", Transport.FACE.review, ring and (st.reachable or 0) > 0,
       (not ring) and "this build has no rewind ring" or "nothing is held yet")
 
+  -- PLAY and PLAY FROM. `play_plan` decides, and this asks it, so a key that
+  -- looks live and a press that succeeds cannot disagree -- the same rule the
+  -- other six follow through `act`'s refusal loop, pointed the other way.
+  -- There is no BeginDisabled on the Lua imgui surface, so a disabled key is
+  -- still pressable and still answers; `why` is what it answers with.
+  local p = Transport.play_plan(st, false)
+  key("play", Transport.FACE.play, p.ok, p.message)
+  local pf = Transport.play_plan(st, true)
+  key("playfrom", Transport.FACE.playfrom, pf.ok, pf.message)
+
   return out
 end
 
@@ -651,6 +928,42 @@ Transport.ADVANCE_PX = 8.0
 Transport.KEY_PAD_PX = 10.0   -- ImGui FramePadding.x * 2, the default 4+4 plus slack
 Transport.KEY_GAP_PX = 4.0    -- ImGui ItemSpacing.x default
 Transport.LAMP_GAP_PX = 12.0
+
+-- THE VERTICAL METRICS, AND THEY ARE HERE BECAUSE A PHOTOGRAPH SAID SO.
+--
+-- `[MEASURED 2026-08-08, DISPLAY=:3 import -window root]` The deck set its
+-- POSITION on the first frame and never its SIZE, so ImGui picked one -- and
+-- with eight keys, six lamps, a thirteen-line row block and two permanent
+-- captions, the window it picked CLIPPED EVERYTHING BELOW ROW 1. The keys were
+-- off the bottom edge behind a scrollbar. Every offline check passed: the
+-- strings were right, the widths were right, and the deck was unusable.
+-- That is precisely the failure CLAUDE.md's "anything DRAWN needs a probe AND
+-- a photograph" row exists for, and it took the photograph.
+--
+-- The numbers are ImGui's defaults at the shell's baked font. They are
+-- deliberately SLIGHTLY GENEROUS: too tall is a little empty space at the
+-- bottom, too short is a control you cannot reach, and those are not
+-- symmetrical mistakes.
+-- `[MEASURED 2026-08-08]` FROM THE PHOTOGRAPH, not from ImGui's documented
+-- defaults, which is the whole reason these are right. The first pass used the
+-- documented 13px font + 4px spacing and came out 100px short: the shell bakes
+-- M+ 1p Regular at a size that puts consecutive text lines 22px apart, read
+-- off the row list in ~/Documents/screencaps4claude/deck-play3-3.png (header
+-- at y=190, rows at 212, 234, 256, ...). A second re-shoot is what closed it,
+-- and a number derived from a spec sheet would still be wrong.
+Transport.LINE_PX    = 22.0   -- one text line
+Transport.KEY_ROW_PX = 30.0   -- one row of buttons
+Transport.SEP_PX     = 10.0   -- imgui.Separator
+Transport.TITLE_PX   = 26.0   -- the title bar the deck cannot turn off (see draw)
+Transport.PAD_PX     = 20.0   -- WindowPadding, top and bottom
+
+-- HOW MANY LINES THE ROW LIST CAN EMIT AT ITS TALLEST: the visible rows, plus
+-- header, summary, cursor, legend and the timing-mismatch warning. Restated
+-- rather than required, for `ADVANCE_PX`'s reason -- the deck deliberately
+-- takes no dependency on the rows module -- and PINNED IN THE SPEC against
+-- scripts/ui/transport-rows.lua's own constants, so a row list that grew
+-- cannot silently start clipping again.
+Transport.ROW_LINES = 14
 
 --[[
   plate_px(state) -> { keys_w, lamps_w, w, key_w }
@@ -681,7 +994,15 @@ function Transport.plate_px(st)
     if i < #ls then lamps_w = lamps_w + Transport.LAMP_GAP_PX end
   end
 
-  local disclosure_w = #Transport.DISCLOSURE * Transport.ADVANCE_PX
+  -- THE WIDEST PERMANENT CAPTION, over the whole list rather than over the one
+  -- that used to be alone. A second caption added and not measured would widen
+  -- the window silently, which is the drawn-geometry defect only a photograph
+  -- finds.
+  local disclosure_w = 0
+  for _, c in ipairs(Transport.CAPTIONS) do
+    local w = #c * Transport.ADVANCE_PX
+    if w > disclosure_w then disclosure_w = w end
+  end
   -- The hover line is FIXED WIDTH by construction (see `hover_text`), so this
   -- is one number and not a sweep -- but it is measured from the same function
   -- that draws it, because a constant typed here would be the copy that drifts.
@@ -690,8 +1011,21 @@ function Transport.plate_px(st)
   if lamps_w > w then w = lamps_w end
   if disclosure_w > w then w = disclosure_w end
   if hover_w > w then w = hover_w end
+  -- THE HEIGHT, from the same content the width is measured from. Every term
+  -- is a thing `draw` actually emits, in the order it emits them, so a block
+  -- added to the drawing without a term here is a block that gets clipped --
+  -- which is the defect this was written for (see the metrics above).
+  local h = Transport.TITLE_PX + Transport.PAD_PX
+          + 2 * Transport.LINE_PX                    -- lamps, hover
+          + Transport.SEP_PX
+          + Transport.ROW_LINES * Transport.LINE_PX  -- the row list at its tallest
+          + Transport.SEP_PX
+          + Transport.KEY_ROW_PX                     -- the keys
+          + Transport.LINE_PX                        -- the notice
+          + #Transport.CAPTIONS * Transport.LINE_PX
+
   return { keys_w = keys_w, lamps_w = lamps_w, disclosure_w = disclosure_w,
-           hover_w = hover_w, key_w = key_w, w = w }
+           hover_w = hover_w, key_w = key_w, w = w, h = h }
 end
 
 -- ---------------------------------------------------------------------
@@ -852,6 +1186,189 @@ function Transport.pass_step(pass, now, paused)
   return nil, nil, nil
 end
 
+-- ---------------------------------------------------------------------
+-- PLAY -- replay the take's own recorded inputs
+-- ---------------------------------------------------------------------
+
+--[[
+  play_plan(state, from_cursor) -> { ok, action, row, message }
+
+  WORKED OUT BEFORE ANYTHING MOVES, for `review_plan`'s reason and one more:
+  this is the ONE place a playback can be refused, and `keys()` and `act()` both
+  ask it. A key whose enabled-ness and a press whose refusal were decided by two
+  different rules would eventually disagree, and the visible symptom would be a
+  live-looking key that says no.
+
+  `action`:
+    "play"       replay the whole take, from row 0     -> macro.play(false)
+    "play_from"  replay from `row` to the end           -> macro.play_from(row)
+    "refuse"     with a message naming which of the six reasons it is
+
+  THE ROW IS THE ONE THE LIST IS ALREADY POINTING AT. `st.cursor_row` is
+  scripts/ui/transport-rows.lua's cursor -- the engine's playhead when there is
+  one, otherwise where the MACHINE is standing in the take -- read through that
+  module's own `cursor()` rather than recomputed. Inventing a second selection
+  would be a second playhead with no owner, which is the thing that module's
+  "there is deliberately no scroll control" section refuses for the same reason.
+
+  THE SIX REFUSALS, in the order they are tested, most specific first. Each one
+  names something a reader can act on:
+
+    no take        `rows == 0`. Record one, or load a state that carries one.
+    recording      a take is being captured; playing over it would end it.
+    already playing a second press is not a restart, it is a question, and
+                   answering it with "already playing" is more use than
+                   silently restarting from the top.
+    timing         `macro.timing_mismatch()`. The take was recorded under a
+                   different regime, so its rows do not mean the same game
+                   time. Refusing loudly beats replaying into it.
+    no anchor      `macro.anchor_diff()` returned nil: no anchor, or its size
+                   no longer matches this driver. See the file header for why
+                   the BYTE COUNT is not a refusal and the nil is.
+    no cursor      `>->` only: the list is not pointing at a row, and it
+                   carries its own sentence saying why (before the take, past
+                   the take, the engine names a row past the end...). That
+                   sentence is passed through rather than replaced, because it
+                   is more specific than anything this function knows.
+]]
+function Transport.play_plan(st, from_cursor)
+  st = st or {}
+  local function no(msg) return { ok = false, action = "refuse", message = msg } end
+
+  if num(st.rows, 0) <= 0 then
+    return no("there is no take loaded -- record one with (o)")
+  end
+  if st.tape == Transport.TAPE.rec then
+    return no("a take is recording -- press [ ] first")
+  end
+  if st.playing then
+    return no("the take is already playing")
+  end
+  if st.mismatch then
+    return no("the take was recorded under a different timing regime -- "
+              .. "its rows will not land where they did")
+  end
+  -- `false` only. `nil` is "this build cannot answer", which must not refuse:
+  -- the same nil-vs-false distinction `act`'s step branch documents, and for
+  -- the same reason -- collapsing them makes an older build look like a broken
+  -- take.
+  if st.anchored == false then
+    return no("the take has no anchor, or its anchor no longer fits this driver")
+  end
+
+  if not from_cursor then
+    return { ok = true, action = "play" }
+  end
+
+  local row = st.cursor_row
+  if type(row) ~= "number" then
+    return no("the row list is not pointing at a row -- "
+              .. (st.cursor_why or "no reason given"))
+  end
+  if row < 0 or row >= num(st.rows, 0) then
+    return no(("row %d is outside this take's %d rows"):format(row, num(st.rows, 0)))
+  end
+  return { ok = true, action = "play_from", row = row }
+end
+
+--[[
+  play_step(run, now) -> act, run, notice
+
+  THE PLAYBACK ITSELF, one drawn frame at a time, and it is PURE -- `pass_step`'s
+  discipline, deliberately the same shape. `now` is one instant's readings:
+
+    playing   macro.is_playing()
+    paused    the machine has actually stopped
+    base      macro.base_frame()
+    error     macro.last_error(), or nil
+
+  `act` is what the caller must DO, never what this did:
+    "announce"  the anchor has been restored -- tell machine-jump.lua
+    "pause"     the take ran out; ask the pause arbiter to HOLD
+    nil         nothing
+
+  THE FOUR ENDINGS:
+
+    ran out     the engine stopped itself (MacroUpdate calls MacroPlayStop on
+                the frame after the last row). The deck asks for a hold and
+                waits to SEE the machine stop before reporting where, exactly
+                as the REVIEW pass does -- reporting the requested stop as an
+                observed one is a guess dressed as a measurement.
+    never armed `PLAY_ARM_FRAMES` frames with neither `playing` nor a moved
+                `base`. The request is deferred and can be REFUSED between
+                frames (empty macro, no anchor, no such row), and
+                `macro.last_error()` is where that lands -- so the notice
+                carries it rather than saying "it did not work".
+    not stopped `PASS_STOP_FRAMES` frames in `stopping` with no pause observed.
+                A driver that never calls GameLoop.tick never consumes the
+                request, which is every probe.
+    (announce)  not an ending -- the arming->playing transition, which is the
+                instant the anchor restore has demonstrably happened.
+
+  WHY `base` AND NOT JUST `playing`: a one-row take can start and finish inside
+  a single drawn frame, and a run watching only `playing` would never see it
+  true and would report "never armed" about a playback that ran correctly.
+  `macro.base_frame()` is set by MacroPlayStart/MacroPlayStartAt and is NOT
+  cleared by MacroPlayStop, so it is the durable evidence that the request
+  applied. Arming ends on EITHER, and the state machine then takes the ordinary
+  path from `playing`, one frame later.
+]]
+function Transport.play_step(run, now)
+  if type(run) ~= "table" then return nil, nil, nil end
+  now = now or {}
+
+  if run.state == Transport.PLAY.arming then
+    local moved = (type(now.base) == "number" and type(run.base0) == "number"
+                   and now.base ~= run.base0)
+    if now.playing or moved then
+      run.state = Transport.PLAY.playing
+      run.waited = 0
+      return "announce", run, nil
+    end
+    run.waited = num(run.waited, 0) + 1
+    if run.waited > Transport.PLAY_ARM_FRAMES then
+      local why = (type(now.error) == "string" and now.error ~= "")
+                  and (" -- the engine said: " .. now.error) or ""
+      return nil, nil,
+        { text = ("PLAY did not start within %d frames%s")
+                 :format(Transport.PLAY_ARM_FRAMES, why),
+          kind = "bad" }
+    end
+    return nil, run, nil
+  end
+
+  if run.state == Transport.PLAY.playing then
+    if not now.playing then
+      run.state = Transport.PLAY.stopping
+      run.waited = 0
+      return "pause", run, nil
+    end
+    return nil, run, nil
+  end
+
+  if run.state == Transport.PLAY.stopping then
+    if now.paused then
+      return nil, nil,
+        { text = ("PLAY ended -- the take ran out from row %d of %d, and the"
+                  .. " machine is HELD there")
+                 :format(num(run.row, 0), num(run.rows, 0)),
+          kind = "good" }
+    end
+    run.waited = num(run.waited, 0) + 1
+    if run.waited > Transport.PASS_STOP_FRAMES then
+      return nil, nil,
+        { text = "PLAY -- the take ran out and a hold was requested, but the"
+                 .. " machine never stopped; nothing here can pause this driver",
+          kind = "warn" }
+    end
+    return nil, run, nil
+  end
+
+  -- An unrecognised state is a bug in this file rather than a position; drop
+  -- the run rather than leaving one no branch can end. `pass_step`'s rule.
+  return nil, nil, nil
+end
+
 --[[
   notice_of(id, result) -> { text, kind }
 
@@ -885,6 +1402,17 @@ function Transport.notice_of(id, res)
     return { text = ("REVIEW -%df -> frame %s -- playing back live%s")
                     :format(num(res.asked, Transport.REVIEW_FRAMES),
                             tostring(res.landed or res.frame), ends),
+             kind = "good" }
+  end
+  -- PLAY's success line is the one place the deck says the word "replay"
+  -- unnegated, and it says it about the right key. It names WHERE it starts,
+  -- WHAT it feeds and WHERE it stops, because those are the three things the
+  -- permanent caption cannot make specific to this press.
+  if id == "play" or id == "playfrom" then
+    local where = (res.action == "play_from")
+                  and ("row " .. tostring(num(res.row, 0))) or "the top"
+    return { text = ("PLAY from %s -- replaying %d recorded rows; the machine"
+                     .. " HOLDS when they run out"):format(where, num(res.rows, 0)),
              kind = "good" }
   end
   if id == "rec" then
@@ -922,6 +1450,7 @@ Transport.last_error = nil
 Transport.notice     = nil    -- { text, kind }
 Transport.state      = nil    -- the last state read(), for a probe to assert on
 Transport.placed     = false
+Transport.sized      = false
 
 -- THE ARMED PASS, or nil. `<<` writes it, `step_pass` clears it, and nothing
 -- else may -- one fact, one writer, and the fact is "a bounded playback is
@@ -930,6 +1459,16 @@ Transport.placed     = false
 Transport.review_pass = nil   -- { origin, from, asked, state, fired_at, waited }
 Transport.last_pass   = nil   -- { text, kind } -- how the previous pass ended
 Transport.pass_paused = nil   -- did the arbiter accept the hold request
+
+-- THE ARMED PLAYBACK, or nil. `(>)`/`>->` write it, `step_play` clears it, and
+-- nothing else may -- the `review_pass` rule, and the fact is "this deck armed
+-- a replay". It is NOT a copy of "the engine is playing": that is
+-- `macro.is_playing()`, read fresh every frame, and the two are deliberately
+-- separate because a playback started by the Macro Editor or by a script is
+-- real and this deck did not arm it.
+Transport.play_run    = nil   -- { state, row, rows, base0, waited }
+Transport.last_play   = nil   -- { text, kind } -- how the previous playback ended
+Transport.play_jumps  = 0     -- machine jumps announced for a playback
 
 -- How long the notice stays up, in DRAWN frames (this callback runs once per
 -- frame, not once per tick). Same 180 as ScrubClick, and deliberately the same:
@@ -961,6 +1500,12 @@ function Transport.sample()
     env.recording = macro.is_recording and macro.is_recording() or false
     env.rows      = macro.row_count and macro.row_count() or 0
     env.limit     = macro.record_limit and macro.record_limit() or 0
+    env.playing   = macro.is_playing and macro.is_playing() or false
+    env.playhead  = macro.playhead and macro.playhead() or -1
+    -- Cheap: a live comparison of two integers (macro_data.cpp:582), NOT a
+    -- state snapshot. `macro.anchor_diff()` is the expensive one and it is
+    -- deliberately NOT here -- see `act`.
+    env.mismatch  = macro.timing_mismatch and macro.timing_mismatch() or false
   end
 
   -- nil, NOT an empty table, on a build with no ring. See read(): "no ring" and
@@ -982,6 +1527,28 @@ function Transport.sample()
   -- functions of one instant, and a lamp that reached out to a module upvalue
   -- would be the one field a spec could not set.
   env.pass = Transport.review_pass
+  env.play = Transport.play_run
+
+  -- THE ROW THE LIST IS POINTING AT, from the module that owns the cursor rule.
+  -- `>->` starts there rather than at a selection of its own, so this is a call
+  -- into scripts/ui/transport-rows.lua's `cursor()` rather than a second
+  -- derivation of it -- that module joins the macro's clock to the ring's
+  -- clock through MacroTake.base_cframe_of, and a copy of that arithmetic here
+  -- is exactly the "row r is ring index base + r" mistake its header spends a
+  -- page on.
+  --
+  -- Sampled from a FRESH read rather than from `TransportRows.state`, which the
+  -- rows only refresh later in the same drawn frame (inside `draw`): reading
+  -- the stale one would offer a refusal sentence about where the machine stood
+  -- one frame ago.
+  local okrows, Rows = pcall(require, 'scripts.ui.transport-rows')
+  if okrows and type(Rows) == "table" and type(Rows.cursor) == "function" then
+    local okc, cur = pcall(function() return Rows.cursor(Rows.read(Rows.sample())) end)
+    if okc and type(cur) == "table" then
+      env.cursor_row = cur.row
+      env.cursor_why = cur.why
+    end
+  end
 
   -- WHAT THE POINTER IS OVER, read from the module that owns the hit-test.
   -- scripts/hooks/register-start.lua:162 runs `ScrubClick.frame` first inside
@@ -1184,6 +1751,88 @@ function Transport.act(id, st, deps)
     return plan
   end
 
+  if id == "play" or id == "playfrom" then
+    -- THE EXPENSIVE GUARD, HERE AND NOWHERE ELSE. `macro.anchor_diff()`
+    -- snapshots a full machine state (SpecSaveTo at SPEC_PURPOSE_FULL) to
+    -- answer, so it is read once, on the frame a key is pressed, and never in
+    -- `sample`. Only its NIL is a verdict -- see the file header: at press time
+    -- a nonzero byte count is the ordinary case, because the machine has moved
+    -- since the anchor was taken.
+    local diff = deps.anchor_diff
+    if diff == nil then diff = (type(macro) == "table") and macro.anchor_diff or nil end
+    local anchored = nil
+    if type(diff) == "function" then
+      local okd, n = pcall(diff)
+      if okd then anchored = (n ~= nil) end
+    end
+
+    -- Re-planned with that fact in hand rather than trusting the plan `keys()`
+    -- made without it. One rule, one place -- `review_plan`'s discipline.
+    local planned = {}
+    for k, v in pairs(st) do planned[k] = v end
+    planned.anchored = anchored
+    local plan = Transport.play_plan(planned, id == "playfrom")
+    if not plan.ok then return plan end
+
+    local play = deps.play
+    if play == nil then play = (type(macro) == "table") and macro.play or nil end
+    local playfrom = deps.play_from
+    if playfrom == nil then playfrom = (type(macro) == "table") and macro.play_from or nil end
+
+    if plan.action == "play_from" then
+      if type(playfrom) ~= "function" then
+        -- SAID PRECISELY, because the obvious workaround is wrong: seek then
+        -- play replays from row 0, not from the row you asked for, and would
+        -- report success. fbneo-rr src/burner/macro_data.h documents why.
+        return { ok = false, action = "refuse",
+                 message = "this build has no macro.play_from -- seek+play would"
+                           .. " silently start at the top instead" }
+      end
+      playfrom(plan.row)
+    else
+      if type(play) ~= "function" then
+        return { ok = false, action = "refuse", message = "this build has no macro.play" }
+      end
+      -- NOT LOOPING. A take is finite and this deck's whole argument is that a
+      -- playback ends somewhere and says so; a looping replay has no ending to
+      -- report and would sit on the lamp forever.
+      play(false)
+    end
+
+    -- ARM THE RUN. `base0` is the base frame BEFORE the request applies, and
+    -- it is the evidence `play_step` watches: the request is deferred, so
+    -- "did it start" cannot be answered on this frame at all.
+    local base = deps.base_frame
+    if base == nil then base = (type(macro) == "table") and macro.base_frame or nil end
+    local base0 = nil
+    if type(base) == "function" then
+      local okb, b = pcall(base)
+      if okb then base0 = tonumber(b) end
+    end
+    Transport.play_run = {
+      state = Transport.PLAY.arming,
+      row   = plan.row or 0,
+      rows  = num(st.rows, 0),
+      base0 = base0,
+      waited = 0,
+    }
+
+    -- PLAY RESUMES THE MACHINE, for REVIEW's reason and one that is sharper
+    -- here: playback advances on MacroUpdate, which runs per emulated frame, so
+    -- a take armed on a HELD machine would sit in `arming` until somebody
+    -- noticed. A key that needs a second, different key pressed after it to do
+    -- anything is not a play key.
+    local resume = deps.resume or function()
+      if type(config) == "table" and type(config.emulation) == "table" then
+        config.emulation.paused = false
+      end
+    end
+    resume()
+
+    plan.rows = num(st.rows, 0)
+    return plan
+  end
+
   return { ok = false, action = "refuse", message = "no such key: " .. tostring(id) }
 end
 
@@ -1234,6 +1883,95 @@ function Transport.step_pass(st, deps)
     Transport.last_pass = notice
   end
   return act
+end
+
+--[[
+  step_play(st, deps) -> act
+
+  The thin half of `play_step`: it reads the engine's own answers out of the
+  state, hands the pure function one instant, and performs the one or two side
+  effects the pure function can ask for.
+
+  `macro.last_error()` is read HERE rather than in `sample`, and only while a
+  run is armed: it is the result of the last APPLIED deferred request, so it is
+  only meaningful to this deck between arming a playback and seeing it start.
+  Sampled every frame it would be a fact about somebody else's request.
+]]
+function Transport.step_play(st, deps)
+  deps = deps or {}
+  st = st or {}
+  local run = Transport.play_run
+  if not run then return nil end
+
+  local base, err = nil, nil
+  if deps.base_frame ~= nil then base = deps.base_frame
+  elseif type(macro) == "table" and type(macro.base_frame) == "function" then
+    base = macro.base_frame()
+  end
+  if deps.last_error ~= nil then err = deps.last_error
+  elseif type(macro) == "table" and type(macro.last_error) == "function" then
+    err = macro.last_error()
+  end
+
+  local act, nxt, notice = Transport.play_step(run, {
+    playing = st.playing,
+    paused  = (st.motion == Transport.MOTION.held),
+    base    = tonumber(base),
+    error   = err,
+  })
+  Transport.play_run = nxt
+
+  if act == "announce" then
+    -- THE ANCHOR RESTORE HAS DEMONSTRABLY HAPPENED, which is the only instant
+    -- this can honestly be said: the request was deferred and applied between
+    -- frames, so announcing at press time would announce a jump that had not
+    -- occurred and leave every consumer re-accumulating stale data across the
+    -- two or three frames before it did.
+    Transport.announce_play(st, deps)
+  elseif act == "pause" then
+    local pause = deps.pause or function()
+      local okg, GameLoop = pcall(require, 'scripts.core.game-loop')
+      if okg and type(GameLoop) == "table" and type(GameLoop.requestPause) == "function" then
+        GameLoop.requestPause()
+        return true
+      end
+      return false
+    end
+    pause()
+  end
+
+  if notice then
+    Transport.notice = notice
+    Transport.notice_until = (Transport.frames or 0) + Transport.NOTICE_FRAMES
+    Transport.last_play = notice
+  end
+  return act
+end
+
+--[[
+  announce_play(st, deps) -> true when a jump was announced
+
+  Tell scripts/core/machine-jump.lua that a macro playback restored the take's
+  anchor. See `Transport.JUMP_REASON`'s comment for the three facts and the
+  argument for each; the short version is that this is a full machine-state
+  restore whose SESSION is still ours.
+
+  `cframe` is the confirmed frame we are standing on, which is where the
+  machine now is -- it is carried for the consumers that stamp, not used to
+  arm a seek expectation, because `history_survives` is false and the kept
+  branch does not run.
+]]
+function Transport.announce_play(st, deps)
+  deps = deps or {}
+  if deps.announce_play then return deps.announce_play(st) end
+  local ok, MachineJump = pcall(require, 'scripts.core.machine-jump')
+  if not ok or type(MachineJump) ~= "table" then return false end
+  local okj = pcall(MachineJump.announce, {
+    reason = Transport.JUMP_REASON,
+    cframe = (st and st.current and st.current >= 0) and st.current or nil,
+  })
+  if okj then Transport.play_jumps = (Transport.play_jumps or 0) + 1 end
+  return okj
 end
 
 --[[
@@ -1396,11 +2134,18 @@ function Transport.draw(st)
       Transport.notice = nil
     end
 
+    -- BOTH CAPTIONS, ALWAYS. One describes `<<` and one describes `(>)`/`>->`,
+    -- and each is permanent for the reason the first one always was: a caption
+    -- that comes and goes is absent exactly when somebody is deciding what a
+    -- key means. Drawn from the list `plate_px` measures, so the plate and the
+    -- drawing cannot disagree about what is on it.
     local d = Transport.COLOUR.dim
-    if type(imgui.TextColored) == "function" then
-      imgui.TextColored(d[1], d[2], d[3], 255, Transport.DISCLOSURE)
-    else
-      imgui.Text(Transport.DISCLOSURE)
+    for _, cap in ipairs(Transport.CAPTIONS) do
+      if type(imgui.TextColored) == "function" then
+        imgui.TextColored(d[1], d[2], d[3], 255, cap)
+      else
+        imgui.Text(cap)
+      end
     end
   end
   imgui.End()      -- ALWAYS, whatever Begin returned. ImGui's own contract.
@@ -1424,6 +2169,29 @@ function Transport.frame()
     local st = Transport.read(Transport.sample())
     Transport.state = st
     Transport.step_pass(st)
+    Transport.step_play(st)
+    -- THE SIZE, ONCE, AND NOT GATED ON THE BAND. Set every frame it would PIN
+    -- the window and the user could not resize it; set on the first frame it
+    -- is a starting size and ImGui remembers whatever they drag it to, in its
+    -- own ini.
+    --
+    -- Setting it at all is not a nicety. `[MEASURED 2026-08-08, DISPLAY=:3
+    -- import -window root]` without it ImGui picked a height that clipped the
+    -- keys and both permanent captions off the bottom edge behind a scrollbar.
+    -- The numbers come from `plate_px`, which measures the strings that are
+    -- actually drawn.
+    --
+    -- SEPARATE FROM THE POSITION, and that separation is the second half of
+    -- the same measurement: the position needs the band's published geometry
+    -- and the size needs nothing at all. Sharing one `placed` flag meant that
+    -- in any context where no band had been drawn -- every probe, and the
+    -- first frames of a real session -- the size was never set either, and the
+    -- first re-shoot after the fix came back CLIPPED EXACTLY AS BEFORE.
+    if not Transport.sized and type(imgui.SetNextWindowSize) == "function" then
+      local p = Transport.plate_px(Transport.state)
+      imgui.SetNextWindowSize(p.w + Transport.PAD_PX * 2, p.h)
+      Transport.sized = true
+    end
     if not Transport.placed and type(imgui.SetNextWindowPos) == "function" then
       local ScrubClick = require 'scripts.ui.scrub-click'
       local x, y = Transport.place(ScrubClick.tape_geometry())
@@ -1481,7 +2249,8 @@ function Transport.reset()
   Transport.last, Transport.last_error, Transport.notice = nil, nil, nil
   Transport.notice_until, Transport.state, Transport.take = nil, nil, nil
   Transport.review_pass, Transport.last_pass, Transport.pass_paused = nil, nil, nil
-  Transport.placed = false
+  Transport.play_run, Transport.last_play, Transport.play_jumps = nil, nil, 0
+  Transport.placed, Transport.sized = false, false
 end
 
 return Transport

@@ -95,7 +95,18 @@ local function env(t)
   t = t or {}
   return { paused = t.paused, reasons = t.reasons, recording = t.recording,
            rows = t.rows, limit = t.limit, ring = t.ring,
-           pass = t.pass, hover = t.hover }
+           pass = t.pass, hover = t.hover,
+           -- The playback axis. `anchored` is deliberately tri-state (see
+           -- read()): nil is "nobody asked", and it must not refuse.
+           playing = t.playing, playhead = t.playhead, mismatch = t.mismatch,
+           play = t.play, cursor_row = t.cursor_row, cursor_why = t.cursor_why,
+           anchored = t.anchored }
+end
+
+-- An armed playback, in the shape `act("play")` writes.
+local function run(state, row, rows, base0)
+  return { state = state or T.PLAY.arming, row = row or 0, rows = rows or 60,
+           base0 = base0, waited = 0 }
 end
 
 -- An armed pass, in the shape `act("review")` writes.
@@ -206,6 +217,27 @@ local function every_state()
   for _, h in ipairs(every_hover()) do
     out[#out + 1] = T.read(env{ ring = rings[3], hover = h })
   end
+  -- The axis that arrived with `(>)`. Crossed against the tape rather than
+  -- against the whole sweep, for the reason the pass axis is: it touches one
+  -- lamp and two keys, and the widest lamp row it can produce is what matters.
+  for _, pl in ipairs({ { playing = true, playhead = 0, rows = 9999 },
+                        { playing = true, playhead = 9999, rows = 9999 },
+                        { playing = true, playhead = 12, rows = 60 },
+                        { playing = false, playhead = -1, rows = 60 },
+                        { playing = false, rows = 0 } }) do
+    -- The no-run case FIRST and by name. A nil at index 1 makes ipairs stop
+    -- before it starts, which is the same trap every_hover()'s comment names --
+    -- and it would have silently dropped the commonest state of all.
+    out[#out + 1] = T.read(env{ ring = rings[3], playing = pl.playing,
+                                playhead = pl.playhead, rows = pl.rows,
+                                reasons = "debugger", paused = true })
+    for _, r in ipairs({ run(T.PLAY.arming), run(T.PLAY.playing),
+                         run(T.PLAY.stopping) }) do
+      out[#out + 1] = T.read(env{ ring = rings[3], playing = pl.playing,
+                                  playhead = pl.playhead, rows = pl.rows,
+                                  play = r, reasons = "debugger", paused = true })
+    end
+  end
   return out
 end
 
@@ -219,11 +251,32 @@ H.test("no state makes the lamp row wider than the plate", function()
        ("keys %.0fpx exceeded the plate %.0fpx"):format(p.keys_w, p.w))
     if p.w > worst then worst = p.w end
   end
-  -- The plate is bounded, and the bound is the disclosure -- which is a
-  -- CONSTANT, so the deck's width does not change as the machine does. That is
-  -- the property; the number is just how it is checked.
-  eq(worst, #T.DISCLOSURE * T.ADVANCE_PX,
-     "the widest plate is the disclosure line, not a lamp")
+  -- The plate is bounded, and the bound is a PERMANENT CAPTION -- a constant,
+  -- so the deck's width does not change as the machine does. That is the
+  -- property; the number is just how it is checked.
+  --
+  -- OVER THE WHOLE LIST since `(>)` landed. There are two captions now (one per
+  -- key that replays or refuses to), and a bound taken from whichever one
+  -- somebody remembered is a bound that stops holding the moment a third is
+  -- added. `T.CAPTIONS` is what `plate_px` and `draw` both read.
+  local widest_caption = 0
+  for _, c in ipairs(T.CAPTIONS) do
+    if #c * T.ADVANCE_PX > widest_caption then widest_caption = #c * T.ADVANCE_PX end
+  end
+  eq(worst, widest_caption,
+     "the widest plate is a permanent caption, not a lamp")
+end)
+
+H.test("every permanent caption is actually drawn, and measured", function()
+  -- THE LIST IS THE CONTRACT. `plate_px` sizes the window from `CAPTIONS` and
+  -- `draw` emits `CAPTIONS`, so a caption defined and left out of the list is
+  -- neither drawn nor measured -- which is how a permanent caption goes
+  -- missing without anything going red.
+  local seen = {}
+  for _, c in ipairs(T.CAPTIONS) do seen[c] = true end
+  ok(seen[T.DISCLOSURE], "DISCLOSURE is not in CAPTIONS")
+  ok(seen[T.PLAY_DISCLOSURE], "PLAY_DISCLOSURE is not in CAPTIONS")
+  eq(#T.CAPTIONS, 2, "a caption was added or removed without this case moving")
 end)
 
 H.test("every key is the same width, so the row cannot slide", function()
@@ -254,10 +307,10 @@ H.test("the lamp count is fixed too", function()
     if n == nil then n = c end
     eq(c, n, "the number of lamps changed with the state")
   end
-  -- FIVE SINCE PLAYBACK LANDED, and the fifth is present in every state for
-  -- the same reason the other four are: a PASS lamp that appeared only during a
-  -- pass would shove the whole row sideways the moment `<<` was pressed.
-  eq(n, 5, "five lamps: motion, tape, counter, ring, pass")
+  -- SIX SINCE `(>)` LANDED, and the sixth is present in every state for the
+  -- same reason the other five are: a PLAY lamp that appeared only during a
+  -- playback would shove the whole row sideways the moment it was pressed.
+  eq(n, 6, "six lamps: motion, tape, counter, ring, pass, play")
 end)
 
 H.test("the pass lamp is the only honest progress readout during a pass", function()
@@ -822,4 +875,502 @@ H.test("no tape geometry means no placement, not a placement at zero", function(
   eq(T.place(nil), nil, "nil geometry")
   eq(T.place{}, nil, "a geometry with no track")
   eq(T.place{ track_x = 30 }, nil, "a geometry with no origin")
+end)
+
+-- ------------------------------------------------------- playback ----
+--
+-- `(>)` PLAY and `>->` PLAY FROM. What is at risk here is the mirror image of
+-- what is at risk for `<<`: REVIEW must never claim to replay, and PLAY must
+-- never claim to do anything ELSE -- it really does feed the take's recorded
+-- inputs back, and the moment its wording softens into REVIEW's, a person
+-- watching a replay is being told they are driving.
+
+H.test("the two captions describe two different keys, and neither lies", function()
+  local rev, ply = T.DISCLOSURE:lower(), T.PLAY_DISCLOSURE:lower()
+
+  -- REVIEW's rule, unchanged and re-asserted from the other side: the word
+  -- "replay" may appear in the REVIEW caption only negated.
+  local at = rev:find("replay", 1, true)
+  while at do
+    ok(rev:sub(math.max(1, at - 5), at - 1):find("not ") ~= nil,
+       "every 'replay' in the REVIEW caption must be negated: " .. T.DISCLOSURE)
+    at = rev:find("replay", at + 1, true)
+  end
+
+  -- PLAY's rule is the opposite one and it is a rule, not a preference. This
+  -- key DOES feed the recorded inputs back; a caption that hedged would be the
+  -- same failure as REVIEW claiming a replay, pointed the other way.
+  ok(ply:find("replays", 1, true) ~= nil,
+     "the PLAY caption must say it REPLAYS: " .. T.PLAY_DISCLOSURE)
+  ok(ply:find("not replay") == nil,
+     "the PLAY caption must not negate the replay: " .. T.PLAY_DISCLOSURE)
+  -- And the two things a person deciding whether to press it needs beyond that.
+  ok(ply:find("hold", 1, true) ~= nil,
+     "the PLAY caption must say the machine HOLDS at the end: " .. T.PLAY_DISCLOSURE)
+  ok(ply:find(T.FACE.playfrom, 1, true) ~= nil,
+     "the PLAY caption must name the key that starts elsewhere: " .. T.PLAY_DISCLOSURE)
+end)
+
+H.test("the play keys cannot be mistaken for the keys beside them", function()
+  eq(#T.FACE.play, #T.FACE.rec, "PLAY and REC are a pair and must be the same width")
+  ok(T.FACE.play ~= T.FACE.run,
+     "the play key must not wear the hold key's run face")
+  ok(T.FACE.playfrom ~= T.FACE.step,
+     "the play-from key must not wear the step key's face")
+  for _, id in ipairs({ "play", "playfrom" }) do
+    ok(T.FACE[id] ~= nil, id .. " has no face")
+    eq(#T.FACE[id], 3, id .. "'s face is not three characters")
+  end
+end)
+
+-- ---------------------------------------------------------- the plan ----
+
+local function playable(t)
+  t = t or {}
+  return T.read(env{ ring = ring(100, 200), rows = t.rows or 60,
+                     recording = t.recording, playing = t.playing,
+                     mismatch = t.mismatch, anchored = t.anchored,
+                     cursor_row = t.cursor_row, cursor_why = t.cursor_why })
+end
+
+H.test("a take that is there, anchored and in regime plays", function()
+  local p = T.play_plan(playable{ anchored = true }, false)
+  eq(p.ok, true, "ok")
+  eq(p.action, "play", "action")
+  eq(p.row, nil, "playing from the top names no row")
+end)
+
+H.test("play refuses, by name, for each of the five reasons it can", function()
+  local cases = {
+    { st = playable{ rows = 0 },          want = "no take loaded" },
+    { st = playable{ recording = true },  want = "recording" },
+    { st = playable{ playing = true },    want = "already playing" },
+    { st = playable{ mismatch = true },   want = "timing regime" },
+    { st = playable{ anchored = false },  want = "anchor" },
+  }
+  for _, c in ipairs(cases) do
+    local p = T.play_plan(c.st, false)
+    eq(p.ok, false, "should have refused: " .. c.want)
+    eq(p.action, "refuse", "action for " .. c.want)
+    ok(p.message:find(c.want, 1, true) ~= nil,
+       ("the refusal must name '%s': %s"):format(c.want, p.message))
+  end
+end)
+
+H.test("an unasked anchor question is not a refusal", function()
+  -- `anchored` is TRI-STATE and this is the case that makes it worth being one.
+  -- `sample()` never fills it, because macro.anchor_diff() snapshots a whole
+  -- machine state to answer; so in ordinary operation it is nil at the moment
+  -- `keys()` runs, and a nil that refused would leave both play keys dead until
+  -- somebody pressed one to find out.
+  eq(T.play_plan(playable{ anchored = nil }, false).ok, true,
+     "nil must mean 'not asked', not 'no anchor'")
+  eq(T.play_plan(playable{ anchored = false }, false).ok, false,
+     "false must still refuse")
+end)
+
+H.test("play-from starts at the row the LIST is pointing at", function()
+  local p = T.play_plan(playable{ anchored = true, cursor_row = 17 }, true)
+  eq(p.ok, true, "ok")
+  eq(p.action, "play_from", "action")
+  eq(p.row, 17, "the row is the cursor's, not one this module invented")
+end)
+
+H.test("play-from with no cursor passes the row list's OWN sentence through", function()
+  -- The rows module words four different "I cannot say" cases and each sends
+  -- the reader somewhere different. Replacing them with one sentence here would
+  -- be the collapse scripts/ui/transport-rows.lua's header spends a section
+  -- refusing.
+  local p = T.play_plan(playable{ anchored = true, cursor_row = nil,
+                                  cursor_why = "the machine is past this take" }, true)
+  eq(p.ok, false, "no cursor, no play-from")
+  ok(p.message:find("the machine is past this take", 1, true) ~= nil,
+     "the rows module's own reason must survive: " .. p.message)
+end)
+
+H.test("play-from refuses a cursor row outside the take", function()
+  local p = T.play_plan(playable{ anchored = true, rows = 12, cursor_row = 12 }, true)
+  eq(p.ok, false, "row 12 of a 12-row take is past the end")
+  ok(p.message:find("outside", 1, true) ~= nil, p.message)
+  eq(T.play_plan(playable{ anchored = true, rows = 12, cursor_row = 11 }, true).ok,
+     true, "the LAST row is playable -- an off-by-one here refuses a real row")
+end)
+
+H.test("the keys ask the plan, so a live key and a press cannot disagree", function()
+  local st = playable{ anchored = true, cursor_row = 3 }
+  local by = {}
+  for _, k in ipairs(T.keys(st)) do by[k.id] = k end
+  eq(by.play.enabled, true, "play is live when a take is loaded")
+  eq(by.playfrom.enabled, true, "play-from is live when the list points at a row")
+
+  local none = playable{ rows = 0 }
+  for _, k in ipairs(T.keys(none)) do
+    if k.id == "play" or k.id == "playfrom" then
+      eq(k.enabled, false, k.id .. " with no take")
+      ok(k.why ~= nil and #k.why > 0, k.id .. " must say why")
+    end
+  end
+  -- And `act` refuses it with the SAME sentence the key carried.
+  local res = T.act("play", none, {})
+  eq(res.ok, false, "act refuses too")
+end)
+
+-- ---------------------------------------------------------- the lamp ----
+
+H.test("the play lamp reads the ENGINE, not the deck's intentions", function()
+  local mid = T.read(env{ ring = ring(100, 200), rows = 60,
+                          playing = true, playhead = 12, play = run(T.PLAY.playing) })
+  eq(T.lamps(mid)[6].text, "PLAY 0012/0060", "row out of rows")
+  eq(T.lamps(mid)[6].kind, "accent", "and it reads as live")
+
+  -- Playing with NO run armed here: the Macro Editor or a script started it.
+  -- Shown, because the lamp reports the machine; coloured differently, because
+  -- "this deck is doing it" and "something is doing it" are different facts.
+  local foreign = T.read(env{ ring = ring(100, 200), rows = 60,
+                              playing = true, playhead = 5 })
+  eq(foreign.playing, true, "read carries the engine's answer")
+  eq(T.lamps(foreign)[6].text, "PLAY 0005/0060", "still shows the row")
+  eq(T.lamps(foreign)[6].kind, "good", "and is distinguishable from an armed run")
+
+  local idle = T.read(env{ ring = ring(100, 200), rows = 60 })
+  eq(T.lamps(idle)[6].text, "PLAY ----/0060", "a loaded take with nothing playing")
+  eq(T.lamps(idle)[6].kind, "dim", "nothing to report")
+
+  local nothing = T.read(env{ ring = ring(100, 200) })
+  eq(T.lamps(nothing)[6].text, "PLAY ----/----", "no take at all")
+
+  -- Every reading is the same width, which is the whole reason the field is
+  -- dashes rather than absent.
+  local w = #T.lamps(nothing)[6].text
+  for _, st in ipairs({ mid, foreign, idle, nothing }) do
+    eq(#T.lamps(st)[6].text, w, "the play lamp changed width")
+  end
+end)
+
+H.test("a playhead left behind by a SEEK is not a playback", function()
+  -- THE CASE THE PERTURBATION SWEEP FOUND MISSING, and it is reachable rather
+  -- than theoretical: MacroSeekTo sets `s_playhead = rowIndex` and leaves
+  -- `s_mode` at MODE_IDLE (fbneo-rr src/burner/macro_data.cpp, MacroSeekTo's
+  -- tail), so after the Macro Editor's "Seek Here" -- or after any
+  -- macro.seek(row) -- the engine reports a real, non-negative playhead while
+  -- `is_playing()` is false. It stays there indefinitely, because MacroUpdate
+  -- returns early while idle and never moves it again.
+  --
+  -- The ROW LIST is right to show that as a cursor ("the engine holds a
+  -- playhead here"). The PLAY lamp must NOT, because this lamp answers "is a
+  -- playback running", and 0017 sitting on it with nothing playing is a claim
+  -- that one is. Dropping the `st.playing` gate makes this the only case that
+  -- goes red, which is why it is here by itself.
+  local seeked = T.read(env{ ring = ring(100, 200), rows = 60,
+                             playhead = 17, playing = false })
+  eq(seeked.playhead, 17, "read still carries the engine's answer for the rows")
+  eq(seeked.playing, false, "and the engine is not playing")
+  eq(T.lamps(seeked)[6].text, "PLAY ----/0060",
+     "a seek's leftover playhead must not read as a playback in progress")
+  eq(T.lamps(seeked)[6].kind, "dim", "nor be coloured as one")
+end)
+
+H.test("a -1 playhead is not row -1", function()
+  -- macro.playhead() returns -1 when idle. A lamp that printed it would show
+  -- "PLAY -001/0060", which is a position rather than an absence.
+  local st = T.read(env{ ring = ring(100, 200), rows = 60, playhead = -1 })
+  eq(st.playhead, nil, "read normalises the sentinel")
+  eq(T.lamps(st)[6].text, "PLAY ----/0060", "and the lamp draws an absence")
+end)
+
+-- --------------------------------------------------------- the run ----
+
+H.test("a deferred play is WAITED for, not assumed", function()
+  -- macro.play is deferred and macro-take.lua measures 2-4 frames of
+  -- non-constant latency on the record side. A run that treated "not playing
+  -- yet" as "the take ended" would report an ending on the frame after the
+  -- press, every time.
+  local r = run(T.PLAY.arming, 0, 60, 1000)
+  local act, nxt = T.play_step(r, { playing = false, base = 1000 })
+  eq(act, nil, "nothing to do while arming")
+  eq(nxt.state, T.PLAY.arming, "still arming")
+  eq(nxt.waited, 1, "and it is counting")
+
+  act, nxt = T.play_step(nxt, { playing = true, base = 940 })
+  eq(act, "announce", "the anchor restore is announced the instant it is visible")
+  eq(nxt.state, T.PLAY.playing, "now playing")
+end)
+
+H.test("a take short enough to finish inside one frame still counts as started", function()
+  -- WHY `base` IS WATCHED AND NOT JUST `playing`. A one-row take can start and
+  -- stop between two drawn frames, so `is_playing` is never observed true. The
+  -- base frame is set by MacroPlayStart and NOT cleared by MacroPlayStop, which
+  -- makes it the durable evidence that the request applied.
+  local r = run(T.PLAY.arming, 0, 1, 1000)
+  local act, nxt = T.play_step(r, { playing = false, base = 1041 })
+  eq(act, "announce", "a moved base frame is a start")
+  eq(nxt.state, T.PLAY.playing, "so the ordinary path takes it from here")
+  act, nxt = T.play_step(nxt, { playing = false, base = 1041 })
+  eq(act, "pause", "and the next frame sees it has ended")
+  eq(nxt.state, T.PLAY.stopping, "stopping")
+end)
+
+H.test("a play that never arms says so, and carries the engine's own words", function()
+  local r = run(T.PLAY.arming, 0, 60, 1000)
+  local nxt, notice = r, nil
+  for _ = 1, T.PLAY_ARM_FRAMES + 1 do
+    local _, n2, nt = T.play_step(nxt, { playing = false, base = 1000,
+                                         error = "Macro has no anchor state." })
+    nxt, notice = n2, nt
+    if notice then break end
+  end
+  eq(nxt, nil, "the run ends rather than sitting on the lamp forever")
+  ok(notice ~= nil, "and it says something")
+  ok(notice.text:find("Macro has no anchor state.", 1, true) ~= nil,
+     "the engine's own refusal must reach the reader: " .. notice.text)
+  eq(notice.kind, "bad", "a playback that never started is not a warning")
+end)
+
+H.test("a playback that ends is HELD, and the hold is observed before it is claimed", function()
+  local r = run(T.PLAY.playing, 7, 60, 940)
+  local act, nxt = T.play_step(r, { playing = false, base = 940 })
+  eq(act, "pause", "the take ran out, so ask the arbiter to hold")
+  eq(nxt.state, T.PLAY.stopping, "requested, not held")
+
+  -- A pause that has been ASKED FOR is not a pause. GameLoop.requestPause is
+  -- consumed at the top of the next frame, so claiming the hold here would be
+  -- the one-frame lie pass_step is also written to refuse.
+  local _, still, nothing = T.play_step(nxt, { playing = false, paused = false })
+  eq(still.state, T.PLAY.stopping, "still waiting")
+  eq(nothing, nil, "and saying nothing yet")
+
+  local _, gone, notice = T.play_step(still, { playing = false, paused = true })
+  eq(gone, nil, "the run is over")
+  ok(notice.text:find("HELD", 1, true) ~= nil, notice.text)
+  ok(notice.text:find("row 7", 1, true) ~= nil,
+     "the ending must name where it started: " .. notice.text)
+  ok(notice.text:find("60", 1, true) ~= nil,
+     "and how many rows there were: " .. notice.text)
+  eq(notice.kind, "good", "an ordinary ending is not a warning")
+end)
+
+H.test("a driver that never pauses is reported, not waited on forever", function()
+  -- Every probe: scripts/dev/harness.lua drives its own frames and never calls
+  -- GameLoop.tick, so the request is never consumed. A run wedged in `stopping`
+  -- would freeze the lamp on a number that had stopped meaning anything.
+  local nxt, notice = run(T.PLAY.stopping, 3, 60), nil
+  for _ = 1, T.PASS_STOP_FRAMES + 2 do
+    local _, n2, nt = T.play_step(nxt, { playing = false, paused = false })
+    nxt, notice = n2, nt
+    if notice then break end
+  end
+  eq(nxt, nil, "the run ends")
+  ok(notice.text:find("never stopped", 1, true) ~= nil, notice.text)
+  eq(notice.kind, "warn", "a driver that cannot pause is not a broken playback")
+end)
+
+H.test("an unrecognised run state is dropped rather than left unendable", function()
+  local act, nxt = T.play_step({ state = "rewinding", waited = 0 }, { playing = true })
+  eq(act, nil, "no action")
+  eq(nxt, nil, "and no run left that no branch could end")
+end)
+
+-- --------------------------------------------------------- the act ----
+
+H.test("act('play') calls macro.play, arms a run, and RESUMES", function()
+  T.reset()
+  local called, resumed = {}, false
+  local res = T.act("play", playable{ anchored = true }, {
+    anchor_diff = function() return 4321, 0, 90000 end,
+    play        = function(loop) called.loop = loop; called.play = true end,
+    play_from   = function() called.from = true end,
+    base_frame  = function() return 1000 end,
+    resume      = function() resumed = true end,
+  })
+  eq(res.ok, true, "ok")
+  eq(called.play, true, "macro.play was called")
+  eq(called.loop, false, "and NOT looping -- a take is finite and must end")
+  eq(called.from, nil, "play must not go through play_from")
+  eq(resumed, true, "a playback armed on a held machine would never advance")
+  eq(T.play_run.state, T.PLAY.arming, "the run is armed, not assumed started")
+  eq(T.play_run.base0, 1000, "and it remembers the base to watch")
+  T.reset()
+end)
+
+H.test("act('playfrom') calls macro.play_from with the cursor's row", function()
+  T.reset()
+  local got = nil
+  local res = T.act("playfrom", playable{ anchored = true, cursor_row = 23 }, {
+    anchor_diff = function() return 0, 0, 90000 end,
+    play        = function() got = "play" end,
+    play_from   = function(r) got = r end,
+    base_frame  = function() return 1000 end,
+    resume      = function() end,
+  })
+  eq(res.ok, true, "ok")
+  eq(got, 23, "play_from got the cursor's row -- and play() was not used")
+  eq(T.play_run.row, 23, "the run remembers where it started, for its ending")
+  T.reset()
+end)
+
+H.test("a build with no macro.play_from refuses rather than starting at the top", function()
+  -- THE ONE REFUSAL THAT HAD TO BE WORDED CAREFULLY. seek-then-play is the
+  -- obvious fallback and it plays from row 0 while reporting success
+  -- (fbneo-rr src/burner/macro_data.h: MacroPlayStart re-loads the anchor and
+  -- resets the base frame, throwing the seek away). Silently doing that would
+  -- be a key that lies about where it started.
+  T.reset()
+  local res = T.act("playfrom", playable{ anchored = true, cursor_row = 5 }, {
+    anchor_diff = function() return 0, 0, 1 end,
+    play_from   = false,
+    base_frame  = function() return 1 end,
+    resume      = function() end,
+  })
+  eq(res.ok, false, "refused")
+  ok(res.message:find("play_from", 1, true) ~= nil, res.message)
+  ok(res.message:find("top", 1, true) ~= nil,
+     "the refusal must say what the workaround would silently do: " .. res.message)
+  eq(T.play_run, nil, "and nothing is armed")
+  T.reset()
+end)
+
+H.test("a nil anchor_diff refuses the press, and the press is where it is asked", function()
+  T.reset()
+  local asked = 0
+  local res = T.act("play", playable{ anchored = nil }, {
+    anchor_diff = function() asked = asked + 1; return nil end,
+    play        = function() error("must not have played") end,
+    resume      = function() end,
+  })
+  eq(res.ok, false, "a take whose anchor cannot be compared cannot be played")
+  ok(res.message:find("anchor", 1, true) ~= nil, res.message)
+  eq(asked, 1, "asked exactly once -- it snapshots a whole machine state")
+  T.reset()
+end)
+
+H.test("a large anchor diff is NOT a refusal, and that is deliberate", function()
+  -- The byte count at press time says only that the machine has moved since the
+  -- anchor was taken, which is the ordinary case for any take older than one
+  -- frame. macro.anchor_diff's own luadoc says to read it on the frame where
+  -- macro.frame() == macro.base_frame(). Refusing on it would make `(>)` a key
+  -- that never works.
+  T.reset()
+  local played = false
+  local res = T.act("play", playable{}, {
+    anchor_diff = function() return 87654, 12, 90000 end,
+    play        = function() played = true end,
+    base_frame  = function() return 7 end,
+    resume      = function() end,
+  })
+  eq(res.ok, true, "a moved machine is not a broken take")
+  eq(played, true, "and it really played")
+  T.reset()
+end)
+
+H.test("step_play performs the side effects play_step asks for", function()
+  T.reset()
+  local paused, announced = 0, 0
+  T.play_run = run(T.PLAY.arming, 4, 60, 1000)
+  local st = T.read(env{ ring = ring(100, 200, 150), rows = 60, playing = true })
+  local act = T.step_play(st, { base_frame = 1000, last_error = "",
+                                announce_play = function() announced = announced + 1
+                                                           return true end,
+                                pause = function() paused = paused + 1; return true end })
+  eq(act, "announce", "the transition")
+  eq(announced, 1, "and the jump was announced exactly once")
+  eq(paused, 0, "no hold yet")
+
+  local ended = T.read(env{ ring = ring(100, 200, 150), rows = 60, playing = false })
+  act = T.step_play(ended, { base_frame = 1000, last_error = "",
+                             announce_play = function() announced = announced + 1
+                                                        return true end,
+                             pause = function() paused = paused + 1; return true end })
+  eq(act, "pause", "the take ran out")
+  eq(paused, 1, "and the hold was requested through the arbiter")
+  eq(announced, 1, "announced once per playback, not once per frame")
+  T.reset()
+end)
+
+H.test("step_play does nothing at all when no playback is armed", function()
+  T.reset()
+  eq(T.step_play(T.read(env{ rows = 60, playing = true }), {}), nil,
+     "a playback this deck did not arm is not this deck's to end")
+  T.reset()
+end)
+
+-- ------------------------------------------------------ the jump ----
+
+H.test("a macro playback is a declared machine jump, and its facts are argued", function()
+  -- REQUIRED IN THIS ORDER, AND THE ORDER IS THE POINT. app_spec calls
+  -- `Fake.unload("scripts")`, which purges every `scripts.*` module from
+  -- package.loaded -- so the machine-jump this file required at load time may
+  -- not be the one a later `require` returns. Requiring the deck FIRST re-runs
+  -- its declaration into whichever instance is live, which is exactly what the
+  -- emulator does on a fresh load and is the property being checked: the
+  -- reason is declared BY LOADING THE DECK, not by anybody remembering to.
+  -- `[MEASURED 2026-08-08]` this case went red on the purge before it read the
+  -- two in this order, and green standalone -- the state-leak shape CLAUDE.md
+  -- names, caught by the check rather than by the suite ordering.
+  local Deck = require("scripts.ui.transport")
+  local MJ = require("scripts.core.machine-jump")
+  local f = MJ.facts(Deck.JUMP_REASON)
+  ok(f ~= nil, "requiring the deck must declare the reason -- an undeclared "
+               .. "reason raises at announce time, which is inside a render callback")
+  eq(f.anchors_survive, false, "every jump breaks a `prev`")
+  -- The two that are NOT obvious, each for a reason stated in transport.lua.
+  eq(f.history_survives, false,
+     "we cannot supply the landing frame phase-feed's kept branch needs, so the "
+     .. "honest answer is 'discard', not an expectation armed against a guess")
+  eq(f.session_survives, true,
+     "declaring this false would run enable_both_players() on every press of "
+     .. "(>) and silently undo the user's own input ownership")
+end)
+
+H.test("the announce is a real announce, and it counts", function()
+  T.reset()
+  local seen = nil
+  local st = T.read(env{ ring = ring(100, 200, 150) })
+  eq(T.announce_play(st, { announce_play = function(s) seen = s; return true end }),
+     true, "the injected announcer is used")
+  ok(seen ~= nil, "and it got the state")
+  T.reset()
+end)
+
+-- ------------------------------------------------------ the height ----
+
+H.test("the plate is tall enough for everything the deck draws", function()
+  -- THE CHECK A PHOTOGRAPH HAD TO FIND FIRST. The deck set its position and
+  -- never its size, and ImGui picked a height that clipped the keys and both
+  -- captions off the bottom behind a scrollbar. Every string was correct and
+  -- every width was correct; the control was unreachable.
+  --
+  -- So the height is measured from the SAME content the width is, and this
+  -- sweeps it: `h` must cover every line `draw` emits, in every state.
+  local floor = T.TITLE_PX + T.PAD_PX
+              + 2 * T.LINE_PX + 2 * T.SEP_PX
+              + T.ROW_LINES * T.LINE_PX + T.KEY_ROW_PX + T.LINE_PX
+              + #T.CAPTIONS * T.LINE_PX
+  for _, st in ipairs(every_state()) do
+    local p = T.plate_px(st)
+    ok(p.h >= floor,
+       ("the plate is %.0fpx tall and needs %.0f"):format(p.h, floor))
+  end
+  -- And it grows when a caption is added, rather than staying put.
+  ok(floor > T.ROW_LINES * T.LINE_PX,
+     "the height must account for more than the row list")
+end)
+
+H.test("the row-line budget really covers what the row list can emit", function()
+  -- RESTATED, NOT REQUIRED -- the deck deliberately takes no dependency on the
+  -- rows module (see ADVANCE_PX). So the restatement is PINNED here, which is
+  -- what stops a row list that grew from silently clipping again.
+  local R = require("scripts.ui.transport-rows")
+  -- visible rows + header + summary + cursor + legend + the mismatch warning.
+  local most = R.ROWS_SHOWN + 5
+  ok(T.ROW_LINES >= most,
+     ("the deck budgets %d row lines and the rows module can emit %d")
+       :format(T.ROW_LINES, most))
+end)
+
+H.test("the deck's px advance agrees with the rows module's line width", function()
+  local R = require("scripts.ui.transport-rows")
+  -- The rows restate their own 78-character bound; the deck's plate is wider
+  -- than that, so the row block can never be the thing that sets the width.
+  ok(R.MAX_CHARS * T.ADVANCE_PX <= T.plate_px(T.read(env{})).w,
+     "the row list is wider than the deck's plate")
 end)

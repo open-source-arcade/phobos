@@ -45,7 +45,7 @@ Sizes, so the shape is honest — this is a small system, not a framework:
 
 | module | lines | role |
 |---|---|---|
-| `scripts/ui/transport.lua` | 1253 | the deck: keys, lamps, layout, all its own decisions |
+| `scripts/ui/transport.lua` | 2249 | the deck: keys, lamps, layout, all its own decisions |
 | `scripts/core/machine-jump.lua` | 410 | what a machine jump COSTS |
 | `scripts/state/macro-take.lua` | 370 | the take model and the frame join — game-agnostic |
 | `scripts/hooks/machine-jump-policy.lua` | 229 | which consumer learns about which jump |
@@ -80,7 +80,8 @@ rewind key is named REVIEW rather than REPLAY (§7).
 
 `get_row(i)` · `set_row(i, t)` · `row_count` · `duplicate_row` · `delete_row` ·
 `record` · `record_frames(n)` · `record_limit` · `record_remaining` · `stop` ·
-`play(loop)` · `seek(row)` · `save(path)` · `load(path)` · `new` · `clear` ·
+`play(loop)` · `play_from(row)` · `seek(row)` · `save(path)` · `load(path)` ·
+`new` · `clear` · `drives(p)` · `set_drives(p, on)` · `playhead` ·
 `trim_beginning` · `trim_end` · `capture_last_frames(n)` · `is_recording` ·
 `is_playing` · `base_frame` · `frame` · `anchor_diff` · `timing_key` ·
 `live_timing_key` · `timing_mismatch` · `set_open(from, to, player, on)` · …
@@ -149,13 +150,24 @@ This is the single most important thing to understand before extending the deck.
 | holds | whole machine states | inputs | 25 bytes/side of observed state |
 | cadence | one per **frame** | one row per **frame** | one per **game tick** |
 | depth | ~900 ≈ 15 s | a take | 18,000 ≈ 5 min |
-| can move the machine | **yes** | no | **no** |
+| can move the machine | **yes**, `seek` | **yes**, via its ANCHOR | **no** |
 | portable to another game | yes | yes | **no** — see §8 |
 
 *"Can the machine go here"* is the ring's question and only the ring's. *"What was
 pressed"* is the macro's. *"What was true here"* is the recording's, 20× further
-back. **Neither of the latter two can move anything**, which is why a playhead
-addresses the ring and nothing else (`phobos 0e89d94`).
+back. The recording can move nothing, which is why **a playhead addresses the
+ring and nothing else** (`phobos 0e89d94`).
+
+> **The macro row on that line said `no` until 2026-08-08 and it was wrong.** A
+> take's *rows* cannot move anything — but a take carries an **anchor**, and
+> `play`, `play_from`, `seek`, `load` and `trim_beginning` all run
+> `SpecLoadFrom(anchor, SPEC_PURPOSE_FULL)`. That is a full machine-state
+> restore, and it went unannounced to the training stack for as long as this
+> table said it could not happen. §7 is where it now gets announced. The two
+> stores still move the machine to **different kinds of place** — the ring to a
+> frame this session played through, the macro to the frame its take was
+> anchored on — which is why they are two reasons in `machine-jump.lua` and not
+> one.
 
 ### Frames are not ticks
 
@@ -249,27 +261,111 @@ order is dispatch order.
 
 ---
 
-## 7. What the deck refuses to do, and why
+## 7. What the deck replays, what it refuses to, and why
 
-**It does not replay inputs.** `scripts/hooks/register-before.lua:132` makes
-MacroLua playback mutually exclusive with every dummy trainer by `if`/`else`, and
-a third writer of the pad cannot be expressed there. That is the `input
-arbitration` thread, deliberately **not started**, deferring to
-`.planning/ROADMAP.md`'s 8 evidence-first phases — because running both plans
-produces two arbiters.
+**This section said "it does not replay inputs" until 2026-08-08. That was right
+about one path and wrong about the other, and the wrong half was quoted into
+`fbneo-rr/TODO.md`'s `input arbitration` thread as a blocker.** Both halves are
+below, because the correction is only useful if you can see which claim moved.
 
-The consequence is a naming decision, not a missing feature: the rewind key is
-**REVIEW**, the cassette deck's own word, with a permanent line reading *"rewinds
-and runs LIVE — you drive; recorded inputs are NOT replayed"*. A spec case rejects
-any un-negated "replay" in that wording. **A button labelled "replay" that
-silently produces a different outcome is the worst kind of lie for a training
-tool.**
+### Still true: the LUA path is blocked
 
-**It pauses instead.** Pause-on-scrub (`ScrubLive.pause_after_seek`, through
-`GameLoop.requestPause()`) satisfies "the player shouldn't be able to input new
-inputs at first" *by construction* rather than by mechanism — a paused game accepts
-none — and it needs no arbiter. Resume is the emulator's own pause key; no eighth
-hotkey was added.
+`scripts/hooks/register-before.lua:132` is an `if`/`else` on
+`globals.ui.macroLua.playing` — **legacy MacroLua** (`scripts/vendor/macro.lua`),
+a *Lua-side* writer that copies a key table into `globals.state._input` before
+the single `joypad.set` at line 162. There is one such table and one such call,
+so a third *Lua* writer genuinely cannot be expressed there without an arbiter.
+Nothing has changed about that.
+
+### Never true of `macro.play()` — it is a different layer
+
+`macro.play(loop)` is the **C++ macro engine**: `MacroRequestPlay` → `MacroUpdate`
+→ `injectRow`. `fbneo-rr/src/burner/win32/run.cpp:381` places `MacroUpdate`
+*after* the Lua hooks deliberately, so the control block it packs already carries
+whatever Lua wrote. `joypad.set` is not competing with it.
+
+**And the arbitration this was waiting on already exists**, at two granularities,
+in `fbneo-rr/src/burner/macro_data.cpp:142`:
+
+| granularity | code | what it means |
+|---|---|---|
+| per **player** | `if (!s_drives[p]) continue;` | *"a player this macro does not claim is left exactly as the live block had them, so another writer — a script driving the dummy, the second player on the cabinet — is not silently overwritten with neutral"* |
+| per **row** | `if (row.open[p]) continue;` | *"the macro declines to answer here, so whatever is live flows through"* — `macro.set_open(from, to, player, on)` is the Lua handle |
+
+`s_drives` defaults to `{true, true}` (`MacroClear`) and is **derived from the
+recording** at `MacroRecordStop`: a player who never touched anything was not
+being recorded. `macro.drives(p)` reads it; `macro.set_drives(p, on)` overrides.
+
+`[MEASURED 2026-08-08]`, twice with byte-identical output, by
+`scripts/probes/macro/verify_deck_playback.lua` — **16 passed, 0 failed**:
+
+```
+# drives: P1=true P2=false
+# phase B  p1 moved 13 | p2 moved 17 | p2 frames driven 25 | rows 25
+# phase B control (no macro) p2 moved 12 over 25 frames
+```
+
+A P1-only take replayed while `joypad.set` drove P2 on all 25 frames: **P1 moved
+under the macro and P2 moved under the script, on the same frames.** The control
+rules out P2 having moved anyway. So a running dummy and a playing macro coexist
+correctly, **and the dummy is not told to stand down** — a Lua-side "the macro
+owns P1 now" flag would be a *second* arbiter disagreeing with the one in C++.
+
+### What the deck's two new keys do
+
+- **`(>)` PLAY** — `macro.play(false)`, replays the whole take. Never looping: a
+  looping replay has no ending to report.
+- **`>->` PLAY FROM** — `macro.play_from(row)`, replays from the row the row list
+  is already pointing at (`TransportRows.cursor`, so there is no second
+  selection). **This needed a new binding.** `macro.seek(row)` leaves the machine
+  in the right state but stays `MODE_IDLE`, so nothing is injected; `macro.play()`
+  then reloads the anchor and resets the base frame. `[MEASURED]` the composition
+  reports success and plays the wrong thing:
+  `# seek(12) -> playhead 12, then play() -> playhead 0`.
+  `MacroPlayStartAt` (`fbneo-rr/src/burner/macro_data.cpp`) is the seek plus the
+  one line the seek deliberately omits.
+
+**Both end by HOLDING.** The engine stops itself (`MacroUpdate` calls
+`MacroPlayStop` on the frame after the last row); the deck then asks the pause
+arbiter, so a playback ends in the state pause-on-scrub already made normal.
+
+**Two refusals, and only one of the two guard bindings can carry one:**
+
+- `macro.timing_mismatch()` — **refuses.** Both keys must be non-zero, so it is
+  false for an old file and true only when the regimes really differ.
+- `macro.anchor_diff()` — **refuses only on `nil`.** Its own luadoc says to read
+  it on the frame where `macro.frame() == macro.base_frame()`; at press time the
+  machine has simply moved on since the anchor was taken, so a large byte count
+  is the *ordinary* case and refusing on it would make `(>)` a key that never
+  works. `nil` is the usable signal: no anchor, or a size that no longer matches
+  the driver. `[MEASURED]` on the base frame the two sides agree exactly —
+  `record side 2104/357647 (first 49286) | replay side 2104/357647 (first 49286)`.
+
+**A playback is a machine jump, and nothing used to say so.** Both calls run
+`SpecLoadFrom(anchor, SPEC_PURPOSE_FULL)`. `Transport.announce_play` routes it
+through `scripts/core/machine-jump.lua` under a `macro_play` reason declared
+`history_survives = false, anchors_survive = false, session_survives = true` —
+see `scripts/ui/transport.lua`'s `JUMP_REASON` for the argument for each, and §6
+for what those consumers then do. It fires on the *observed* arming transition,
+not at press time, because the request is deferred.
+
+### REVIEW is still REVIEW
+
+`<<` remains the bounded rewind-and-watch pass: it seeks on the **ring**, which
+holds machine states and no inputs, so there is nothing to feed back over a
+stretch nobody recorded a take across. Its permanent caption still reads
+*"plays back LIVE and HOLDS where you left — you drive; inputs are NOT
+replayed"*, and a spec case still rejects any un-negated "replay" in it.
+
+**There are now two permanent captions, and that was forced.** One unqualified
+line saying "inputs are NOT replayed" on a plate carrying a key that really does
+replay them would be the same lie, pointed the other way. `Transport.CAPTIONS`
+is the list both `plate_px` and `draw` read, so a caption cannot be drawn without
+being measured.
+
+**Pause-on-scrub is unchanged.** `ScrubLive.pause_after_seek` through
+`GameLoop.requestPause()` still satisfies "the player shouldn't be able to input
+new inputs at first" by construction, and needs no arbiter.
 
 ---
 
