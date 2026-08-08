@@ -80,6 +80,7 @@ local specs = {
   "macro_oracle_spec",
   "macro_oracle_sweep_spec",
   "macro_take_spec",
+  "puppet_spec",
   "key_owner_spec",
   "wakeup_scenario_spec",
   "wakeup_coach_spec",

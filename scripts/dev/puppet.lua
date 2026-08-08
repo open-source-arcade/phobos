@@ -5,8 +5,16 @@
   This is the live driver for scripts/state/macro-take.lua. Everything
   decidable lives over there and is specced offline
   (scripts/tests/macro_take_spec.lua); this file is only the four engine calls,
-  read and written at the right moments. The check is
-  scripts/probes/macro/verify_macro_take.lua, whose header carries the command.
+  read and written at the right moments.
+
+  TWO CHECKS, and they test different things on purpose. scripts/tests/puppet_spec.lua
+  stubs the macro/vsav/emu namespaces and asserts the ORDER and the MAPPING --
+  a call in the wrong order, a getter read from the wrong namespace, or the two
+  causes of a false save collapsed into one are all invisible to `luac -p` and
+  invisible in a probe log, because each produces a run that completes and
+  reports numbers. scripts/probes/macro/verify_macro_take.lua then tests the
+  only thing a stub cannot: what the machine actually does. Its header carries
+  the command.
 
   THE FEATURE IT RESTORES. The macro editor records INPUTS; the VSAV timeline
   recorder records OBSERVED FRAME DATA; before Puppet neither knew about the
