@@ -32,11 +32,37 @@ function A.eq(actual, expected, msg)
   end
 end
 
--- Shallow array (sequence) equality.
+--[[ Shallow ARRAY (sequence) equality -- and it refuses anything else, loudly.
+
+  `[MEASURED 2026-08-08]` A.same compares `#actual` against `#expected` and then
+  walks 1..#expected. Handed two tables keyed by STRING -- a macro row
+  `{ p1 = ..., p2 = ..., drawn = ... }` is the case that found this -- both
+  lengths are 0, the loop never runs, and THE CALL PASSES FOR ANY TWO TABLES.
+  It is the shape CLAUDE.md's "a check that cannot fail reads exactly like a
+  passing one" is about, and it read as a passing round-trip assertion in a
+  brand-new spec: masking the decoded direction to three bits left all 24 cases
+  green because the six A.same calls that were supposed to catch it were inert.
+
+  Instrumenting every A.same call in the suite found 268 calls, 50 of them in
+  this vacuous shape and ALL FIFTY IN THE ONE NEW SPEC -- so the existing 218
+  are genuine sequence comparisons and this guard costs them nothing. It fires
+  only on the exact vacuous case: both operands empty as sequences, at least one
+  non-empty as a hash. `A.same({}, {})` is still a legitimate "both empty".
+
+  Use A.deep for structures. Fixing only the spec would have left the harness
+  making the vacuous thing the easiest thing to reach for, which is the half of
+  the scrub_spec lesson that is easy to skip.
+]]
 function A.same(actual, expected, msg)
   local label = msg or "same"
   if type(actual) ~= "table" or type(expected) ~= "table" then
     error(label .. ": both operands must be tables", 2)
+  end
+  if #actual == 0 and #expected == 0
+     and (next(actual) ~= nil or next(expected) ~= nil) then
+    error(label .. ": A.same is SEQUENCE equality and both operands have no "
+      .. "array part, so this comparison can never fail. Use A.deep for "
+      .. "keyed tables.", 2)
   end
   if #actual ~= #expected then
     error(label .. ": length " .. #actual .. " ~= " .. #expected
@@ -48,6 +74,43 @@ function A.same(actual, expected, msg)
         .. " (" .. fmt(actual) .. " vs " .. fmt(expected) .. ")", 2)
     end
   end
+end
+
+--[[ Recursive structural equality, for tables keyed by anything.
+
+  Reports the PATH to the first difference (`p1.buttons[3]`) rather than dumping
+  both tables, because fmt() renders only the array part and two rows that
+  differ in one boolean render identically as `{}` -- a diff message that cannot
+  show the difference sends the reader looking in the wrong place.
+
+  Compares in both directions, so a key present in `actual` and absent from
+  `expected` fails too; a one-way walk passes when the codec invents a field.
+]]
+local function deep_diff(a, b, path)
+  if type(a) ~= type(b) then
+    return path .. ": " .. type(b) .. " expected, got " .. type(a)
+  end
+  if type(a) ~= "table" then
+    if a ~= b then
+      return path .. ": expected " .. tostring(b) .. ", got " .. tostring(a)
+    end
+    return nil
+  end
+  for k, bv in pairs(b) do
+    local sub = deep_diff(a[k], bv, path .. "." .. tostring(k))
+    if sub then return sub end
+  end
+  for k in pairs(a) do
+    if b[k] == nil then
+      return path .. "." .. tostring(k) .. ": present, expected absent"
+    end
+  end
+  return nil
+end
+
+function A.deep(actual, expected, msg)
+  local d = deep_diff(actual, expected, "")
+  if d then error((msg or "deep") .. ": " .. d, 2) end
 end
 
 function A.ok(cond, msg)

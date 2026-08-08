@@ -54,7 +54,7 @@ H.test("savestate-take: a fully-loaded row round-trips field for field", functio
   A.eq(#enc, ST.CHARS_PER_ROW, "one row is one fixed-width chunk")
   local back = assert(ST.decode_rows(enc))
   A.eq(#back, 1, "one row back")
-  A.same(back[1], r, "every field survives: both dirs, all twelve buttons, "
+  A.deep(back[1], r, "every field survives: both dirs, all twelve buttons, "
     .. "both open flags and drawn")
 end)
 
@@ -73,7 +73,7 @@ H.test("savestate-take: THE CHECK CAN FAIL -- every bit position is independent"
       ("%s has its own encoding, not %s's"):format(what, tostring(seen[enc])))
     seen[enc] = what
     n = n + 1
-    A.same(assert(ST.decode_rows(enc))[1], r, what .. " decodes back to itself")
+    A.deep(assert(ST.decode_rows(enc))[1], r, what .. " decodes back to itself")
   end
 
   note(NEUTRAL, "neutral")
@@ -418,8 +418,8 @@ H.test("savestate-take-live: THE CHECK CAN FAIL -- a full save/load round trip",
   A.eq(got.d0, false, "drives P1: no")
   A.eq(got.d1, true, "drives P2: yes")
   A.eq(got.adiff, 0, "and the save-time anchor comparison")
-  A.same(got.r0, r1, "row 0 is row 0 -- 0-based, as macro.get_row is")
-  A.same(got.r1, r2, "row 1 is row 1")
+  A.deep(got.r0, r1, "row 0 is row 0 -- 0-based, as macro.get_row is")
+  A.deep(got.r1, r2, "row 1 is row 1")
   A.eq(got.r2, nil, "and there is no row 2")
 end)
 
@@ -494,7 +494,7 @@ H.test("savestate-take-live: adopting into the editor never touches the machine"
              load = o.called_load, play = o.called_play }
   end)
   A.eq(got.n, 1, "one row written")
-  A.same(got.written[0], r1, "into row 0, 0-based")
+  A.deep(got.written[0], r1, "into row 0, 0-based")
   A.eq(got.name, "adopted", "the name came along")
   A.eq(got.drives[1], true, "and so did which player it drives")
   A.eq(got.new, 1, "the editor was cleared first, exactly once")
