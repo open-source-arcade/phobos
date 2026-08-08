@@ -4,6 +4,7 @@
   "scripts.core.capabilities",
   "scripts.core.game-loop",
   "scripts.core.garbage-collector",
+  "scripts.core.hotkey-bindings",
   "scripts.core.hotkey-events",
   "scripts.core.reactive",
   "scripts.core.ringbuffer",
