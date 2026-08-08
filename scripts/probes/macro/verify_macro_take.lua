@@ -59,8 +59,21 @@
 
   The number that carries the finding is `M > 0` in phase B beside `0` in phase
   A. `max 2` in B and `max 1` in A is the mechanism: two logic ticks inside one
-  emulated frame both stamp the same SpecConfirmedFrame, so the ring gains two
-  samples where the macro gains one row.
+  emulated frame both stamp the same SpecConfirmedFrame
+  (`vsav_timeline_record.cpp:556-557`), so the ring gains two samples where the
+  macro gains one row.
+
+  TWO NUMBERS PREDICTED IN ADVANCE, so phase B is judged rather than described:
+
+  - `[ROM]` **`max 2` is a bound, not a range someone hedged.** Speed 8's skip
+    pattern is `0x22222222` (frameskip.lua, ROM 0x8E6C+4*8) -- bits 1,5,9,…,
+    never two in a row. No pattern in the table of 16 has adjacent bits, so no
+    emulated frame at any speed carries three logic ticks. `max 3` would mean
+    the pattern table is wrong, not that the join is.
+  - `[ROM]` **~80 samples over 60 rows, ~20 of them doubled.** 8 of 32 bits set
+    is a quarter of ticks skipped, so 60 drawn frames carry 60/0.75 = 80 ticks.
+    `inside` well under 70 means the regime barely engaged even if the gate
+    passed; well over 90 means something other than frameskip added samples.
 
   A WRONG RESULT, and what each means:
 
@@ -179,6 +192,16 @@ local function phase(tag, speed)
   end
   Puppet.hold_ring()
 
+  -- READ THE REGIME AGAIN, AFTER THE TAKE. The game rewrites 0xFF8116 on round
+  -- start and menu transitions, so the value that matters is the one that was
+  -- in force at the END -- a byte checked only before the take could have been
+  -- overwritten on frame two and nothing would say so.
+  local seen_after = memory.readbyte(SPEED_ADDR)
+  if seen_after ~= seen then
+    log(("# %s: WARNING game_speed moved during the take: %d -> %d")
+      :format(tag, seen, seen_after))
+  end
+
   local samples = Puppet.samples("ring")
   local shift, rep, zero = MacroTake.best_shift(take, samples)
   local idx = MacroTake.index_join_disagrees(take, samples, shift)
@@ -213,7 +236,7 @@ local function phase(tag, speed)
   return {
     tag = tag, take = take, samples = samples, rep = rep, zero = zero,
     shift = shift, idx = idx, breaks = breaks, polled = n,
-    rows_with_input = rows_with_input, speed_seen = seen,
+    rows_with_input = rows_with_input, speed_seen = seen_after,
   }
 end
 
@@ -303,9 +326,13 @@ Dev.check(run, engaged,
   ("B/speed8: THE TURBO REGIME ENGAGED -- %d samples over %d rows, %d rows "
    .. "doubled. If this fails every check below it is VACUOUS, not passing")
     :format(B.rep.inside, B.rep.rows, B.rep.multi))
+-- `[ROM]` A BOUND, not a hedge: no pattern in frameskip.lua's table of 16 has
+-- two adjacent bits, so no emulated frame at any speed carries three ticks. A
+-- max of 3 indicts the pattern table, not this join.
 Dev.check(run, B.rep.max_per_row == 2,
   ("B/speed8: a row owns at most TWO samples (max %d) -- two ticks inside one "
-   .. "frame both stamp the same confirmed frame"):format(B.rep.max_per_row))
+   .. "frame both stamp the same confirmed frame, and 0x22222222 has no "
+   .. "adjacent skip bits"):format(B.rep.max_per_row))
 
 -- THE FINDING.
 Dev.check(run, (not engaged) or B.idx.disagreements > 0,
