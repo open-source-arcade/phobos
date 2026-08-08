@@ -1322,6 +1322,71 @@ H.test("config: a locked game says WHY a margin vanished, not just that it did",
     "the same band must fit once the game is allowed to shrink")
 end)
 
+H.test("drop reason: the vocabulary is a NAMED constant, because the shell mirrors it", function()
+  -- These three strings are also compiled into fbneo-rr, in
+  -- src/burner/margin_publish.cpp's MarginDropReasonText(), because
+  -- margin_panels.cpp mirrors this module's layout at render time and now
+  -- mirrors its explanation too. They travel back to Lua through
+  -- margin.layout().regions.<side>.reason, so a probe compares the shell's
+  -- answer against THIS module's -- one vocabulary checked against itself,
+  -- rather than two dialects being translated.
+  --
+  -- Pinning the literals is the point: they were three inline strings inside
+  -- settle(), and a mirror of a literal nobody named drifts silently. If one of
+  -- these has to change, this line fails and MarginDropReasonText must change
+  -- with it.
+  A.eq(ML.REASON_NOT_REQUESTED,  "not requested")
+  A.eq(ML.REASON_NO_ROOM,        "no room")
+  A.eq(ML.REASON_NO_ROOM_LOCKED, "no room (game locked)")
+  -- ...and compute() must actually be using them, or naming them changed
+  -- nothing. A 1x1 window drops everything it was asked for.
+  local tiny = ML.compute{ avail_w = 1, avail_h = 1, want = { left = 176 } }
+  A.eq(tiny.regions.left.reason, ML.REASON_NO_ROOM)
+  A.eq(tiny.regions.top.reason,  ML.REASON_NOT_REQUESTED)
+end)
+
+H.test("drop reason: 'the margins are totally gone' -- all four at once, each saying why", function()
+  -- THE REPORTED CASE, reproduced. `[MEASURED 2026-08-07]` a live session had
+  -- margin_shrink_game = 3 (Never) and reported that every margin had vanished,
+  -- input columns and phase-tape band alike, as a bug. It was not one.
+  --
+  -- 1152x672 is EXACTLY the game's 384x224 aspect, so the aspect fit wastes no
+  -- letterbox and no pillarbox -- and with the game locked, those bars are the
+  -- entire budget. Every side that was asked for is therefore under its floor
+  -- at once, which is the one shape where the old renderer drew nothing at all
+  -- and so could not put a message in any margin.
+  local locked = ML.plan{ avail_w = 1152, avail_h = 672,
+                          options = opts_from({ 1, 1, 1 }, { 1, 1, 1, 1 }, ML.SHRINK_NEVER) }
+  local dropped = 0
+  for _, key in ipairs({ "left", "right", "bottom" }) do
+    local r = locked.layout.regions[key]
+    A.eq(r.shown, false, key .. " should have been dropped at exactly-aspect + locked")
+    A.eq(r.reason, ML.REASON_NO_ROOM_LOCKED,
+      key .. " must blame the lock, not the window: got " .. tostring(r.reason))
+    A.ok(r.want > 0, key .. " must still report what it ASKED for -- a drop that")
+    dropped = dropped + 1
+  end
+  A.eq(dropped, 3, "non-vacuity: three sides were asked for and all three dropped")
+  -- The side nobody asked for must NOT be counted as a failure. A surface that
+  -- treats "off" as "dropped" puts a permanent complaint on a correct config,
+  -- and `top` is off in the default placement.
+  A.eq(locked.layout.regions.top.shown, false)
+  A.eq(locked.layout.regions.top.reason, ML.REASON_NOT_REQUESTED)
+
+  -- THE CONTROL, and it is what makes the assertion above mean anything: the
+  -- SAME window and the SAME thicknesses with the game unlocked bring the
+  -- margins back. Without this the test would pass just as happily against a
+  -- layout that dropped every side unconditionally.
+  local free = ML.plan{ avail_w = 1152, avail_h = 672,
+                        options = opts_from({ 1, 1, 1 }, { 1, 1, 1, 1 }, ML.SHRINK_ALLOW) }
+  for _, key in ipairs({ "left", "right", "bottom" }) do
+    A.eq(free.layout.regions[key].shown, true,
+      key .. " must come back once the game may shrink")
+    A.eq(free.layout.regions[key].reason, nil,
+      key .. " is on screen, so it must carry no reason at all -- not an empty one")
+  end
+end)
+
 H.test("config: a thickness that could not be honoured is REPORTED, not silently changed", function()
   -- A 300px column on a 700px window cannot have all it asked for. Getting a
   -- thinner margin is fine; not being told is not.

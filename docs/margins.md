@@ -76,10 +76,11 @@ mirrors it.
   the aspect** — a horizontal reserve budgeted only against `min_game_w` took a
   384x224 game to 320x186 and sailed past the height floor. Each budget
   respects both (`need_w = max(min_game_w, min_game_h * aspect)`).
-- **No room degrades by disappearing.** A side that cannot have its minimum is
-  dropped entirely and reports `reason` — `"no room"` or `"no room (game
-  locked)"`, which are different facts. A thickness that was honoured only
-  partly sets `clamped`, and the panel prints "narrowed".
+- **No room degrades by disappearing, and the disappearance says so.** A side
+  that cannot have its minimum is dropped entirely and reports `reason` —
+  `"no room"` or `"no room (game locked)"`, which are different facts. A
+  thickness that was honoured only partly sets `clamped`, and the panel prints
+  "narrowed". → "When a margin is not there" below.
 
 ## Configurable, and what deliberately is not
 
@@ -170,6 +171,58 @@ could not produce, and it is swept: a column that cannot have its minimum is
 that fits only partly is **clamped**, flagged `clamped`, and the panel prints
 "narrowed". It never resolves by overlapping — the game rect is computed from
 what is left after the margins are reserved, so overlap is inexpressible.
+
+## When a margin is not there
+
+`[MEASURED 2026-08-07]` A live session reported *"there's a bug and the margins
+are totally gone"* — all four sides, input columns and phase-tape band alike.
+**There was no bug.** The settings were `margin_shrink_game = 3` (Never Shrink
+Game) and a bottom band asking ~129px, on a window the game already filled. With
+Shrink = Never the margins may spend only the letterbox/pillarbox the aspect fit
+was already wasting; there was none; no side could reach its floor; all four
+were dropped. `margin_panels.cpp`'s `ComputeLayout` knew exactly that, and threw
+it away.
+
+The asymmetry that made this indefensible: **a clamped side already said so.**
+`margin_panels.cpp` prints `narrowed` in the corner of a margin whose thickness
+could not be honoured, with the argument that *"a margin quietly thinner than
+the one you set reads as the setting not working"*. A **dropped** side — which
+vanishes entirely, so strictly worse — said nothing.
+
+**Four surfaces now, one fact behind all of them.** `MarginDropReason` /
+`MarginDropReasonText()` (`fbneo-rr/src/burner/margin_publish.h`) carry the
+reason; the strings are `MarginLayout.REASON_*` verbatim, so the two sides
+cannot come to describe one outcome two ways.
+
+| where | what it says | when you see it |
+|---|---|---|
+| **over the game** | `2 margins dropped (bottom, left) - no room (game locked). Shell > Margins` | immediately, without opening anything |
+| **Shell > Margins** (game window menu bar) | all four sides, one row each: `left: 176 px`, `bottom: DROPPED - no room (game locked) (asked 129 px)`, `top: off` | when you go looking for the control |
+| **Input Viewer tab** (Alt+L, find it by name) | the dropped sides only, above the settings that appear to be working | when you go looking for the *options* |
+| **`margin.layout().regions.<side>`** | `reason`, `want`, `clamped`, `shown` | from a probe or a spec |
+
+**The notice over the game is the interesting one**, because the obvious
+objection is that the side is gone so there is no margin to put a message in.
+Two placements, tried in order: a **surviving margin** if one exists — losing one
+side of four is the common case and then the notice covers nothing — and only if
+*nothing* survived, the **game rect's top-left on a dark pill**. That second case
+is exactly the one that produced the report, and it is the same argument
+`DrawError` already makes for an unsatisfiable config: *"a panel that just does
+not appear is indistinguishable from a broken build"*.
+
+It is **not a toast.** A transient that has already faded leaves the reader where
+they started. The state persists until a setting changes, so the notice persists
+with it, and it disappears by itself when the config becomes satisfiable.
+
+**`not requested` is never counted as a drop.** It is what a panel switched Off
+looks like, and a surface that complains about it puts a permanent warning on a
+correct config.
+
+**Checking it:** `scripts/tests/margin_layout_spec.lua` (`drop reason:` …) pins
+the vocabulary and reproduces all-three-dropped at exactly-aspect with the game
+locked, offline; `scripts/probes/engine/verify_margin_drop_reason.lua` compares
+the shell's published reason against `MarginLayout.compute()`'s live. The probe
+is `[OPEN]` — written, not yet run.
 
 ### "Hug the screen" — what it turned out to mean
 

@@ -47,6 +47,34 @@
 local MarginLayout = {}
 
 --[[
+  WHY A SIDE IS NOT ON SCREEN -- the whole vocabulary, in one place.
+
+  These were three inline string literals inside compute()'s settle(), which
+  made them un-citable: the shell mirrors this module's layout rule in
+  fbneo-rr/src/intf/video/win32/margin_panels.cpp and now mirrors the REASON
+  too (MarginDropReason / MarginDropReasonText in src/burner/margin_publish.h),
+  and a mirror of a literal nobody named is a mirror that drifts quietly. Named
+  here, asserted in margin_layout_spec, cited there.
+
+  THE THIRD ONE IS THE POINT. "no room" and "no room (game locked)" are
+  different facts and only one of them is the user's own doing: someone who set
+  `margin_shrink_game` to Never has capped the margins at whatever letterbox
+  bars the aspect fit was already wasting, and on a window the game already
+  fills that is zero. Telling them "the window is small" sends them to resize
+  something that will not help. `[MEASURED 2026-08-07]` that exact
+  configuration -- Never, plus a bottom band asking ~129px -- dropped all four
+  sides at once and was reported as "there's a bug and the margins are totally
+  gone". Nothing was broken; the shell simply threw this string away.
+
+  NOT_REQUESTED is not a failure and must never be counted as one. It is what a
+  panel switched Off looks like, and a surface that complains about it puts a
+  permanent warning on a correct config.
+]]
+MarginLayout.REASON_NOT_REQUESTED = "not requested"
+MarginLayout.REASON_NO_ROOM       = "no room"
+MarginLayout.REASON_NO_ROOM_LOCKED = "no room (game locked)"
+
+--[[
   PINNED METRICS. Every number here is measured from the artefact that decides
   it, and `tools/font_metrics.py --check` re-measures and audits them:
 
@@ -923,14 +951,15 @@ function MarginLayout.compute(opts)
   local reason = {}
   local function settle(granted, wanted, key)
     if wanted <= 0 then
-      reason[key] = "not requested"
+      reason[key] = MarginLayout.REASON_NOT_REQUESTED
       return 0, false
     end
     if granted + 1e-9 < min_of(key) then
       -- Two different facts, and a user who set "never shrink the game" is
       -- entitled to be told that is why their margin vanished rather than
       -- being told the window is small.
-      reason[key] = allow_shrink and "no room" or "no room (game locked)"
+      reason[key] = allow_shrink and MarginLayout.REASON_NO_ROOM
+                    or MarginLayout.REASON_NO_ROOM_LOCKED
       return 0, false
     end
     return granted, true

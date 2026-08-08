@@ -555,6 +555,26 @@ The one number genuinely duplicated across the seam is
 `DEFAULT_INPUT_COLUMN_PX = 152.0f` (`margin_publish.cpp:87`), and the comment at
 `:80-86` admits it. It only applies when no script is running.
 
+**Amended 2026-08-08 — the seam held, and it still cost a debugging session.**
+Disjoint keys are necessary and were not sufficient. Lua owned the layout
+settings and C++ owned the layout *outcome*, and nothing carried the outcome
+back: when `margin_shrink_game = 3` plus a thick bottom band left every side
+under its floor, the shell dropped all four **in silence** and the report was
+*"there's a bug and the margins are totally gone"*. Nothing was broken.
+
+The fix does not move a key. `MarginGeometry` now publishes, per side, the three
+facts that were previously only ink: `want_px` (what was asked for),
+`drop_reason` (`MarginDropReason`, and `MarginDropReasonText()` returns
+`MarginLayout.REASON_*` **verbatim** so there is one vocabulary, not two) and
+`clamped` (what the renderer draws `narrowed` for and nothing could assert on).
+They come back at `margin.layout().regions.<side>.{want,reason,clamped}`.
+
+**The rule this adds to §8.3's model: a seam that hands a setting one way must
+hand its OUTCOME back the other.** A setting whose effect is unobservable from
+the side that owns it is a setting that can fail silently, and disjoint
+ownership makes that *more* likely rather than less — neither owner can see the
+whole story. → `docs/margins.md` "When a margin is not there".
+
 ### 8.4 Three-way write paths, C++ side
 
 | the fact | writer 1 | writer 2 | writer 3 |
@@ -630,6 +650,62 @@ whole document is about.
 open. `python3 tools/selftest_check.py --check` reports
 `FAIL [ShellTabs] never reported` until the new binary launches once, which is
 the correct verdict rather than a defect.
+
+`[MEASURED 2026-08-08]` **it has launched, and it is now `FAIL [ShellTabs] 8/9`,
+not `never reported`.** The failing assertion is `vid_secondwindow.cpp:484`,
+*"the default hidden set serialises to exactly \"Canvas\""*. That is a real
+result rather than the by-design red above, and it belongs to this section's
+thread — noted here by the Shell > Margins change (§8.6), which does not touch
+that file or that set.
+
+### 8.6 Mechanism 12, added 2026-08-08: Shell > Margins, and it persists
+
+Built to §8.5's pattern, for the same reason and with the same argument about
+where a fact lives. It exists because of the failure amended into §8.3 above:
+three independent things decided whether the input display appeared, and only
+one of them was discoverable.
+
+| decides | where | discoverable before | now |
+|---|---|---|---|
+| the display **exists** | `margin_thick_*` + `margin_shrink_game` (Lua) | **no** — dropped silently | outcome stated in three places (§8.3, `docs/margins.md`) |
+| its **options** | Input Viewer tab | yes (§8.5) | unchanged, plus a dropped-side notice above the settings |
+| margins **globally on** | `g_marginPanelsEnabled` | **no user-facing control at all** | `Shell > Margins > Show margins` |
+
+**The master switch had a setter and no control.** `g_marginPanelsEnabled`
+(`margin_publish.cpp:10`) has always existed and the only way to reach it was
+`margin.enabled()` (`lua_margin.cpp`), a documented binding that
+`[MEASURED 2026-08-08]` **nothing in `scripts/` calls** — so "are the margins on"
+was a fact nobody could set from the UI and that no launch remembered.
+
+**Where it persists.** `config/fbneo-active.ini`, key `nMarginPanels` — written
+`cona.cpp` beside `szShellHiddenPanels`, read in the same pass. Read by hand
+rather than through `VAR()`, because that macro assigns to a variable of the
+label's own name and this fact lives behind `MarginPanelsGet/SetEnabled()`
+precisely so no second copy exists to assign to. Absent means first run, so the
+built-in default (on) applies.
+
+**Not a Lua key, deliberately** — §8.3's argument, applied to chrome. The
+margins are drawn by `margin_panels.cpp` in the ImGui overlay; they carry no
+game semantics; a `config.lua` counterpart would be a second *persisted* copy
+with `training_settings.json` and `fbneo-active.ini` free to disagree.
+`margin.enabled()` survives as a **runtime** override that persists nothing, so
+there is still exactly one stored copy.
+
+**`margin_thick_*` and `margin_shrink_game` were deliberately NOT migrated.**
+They are the user's own settings, one of them (`= 3`, Never) a considered
+choice, and moving them is the cleanup this document proposes in Phase 2 rather
+than a side effect of a bug fix. The honest arrangement in the meantime, and it
+is what shipped: **the settings stay in Lua and their outcome is stated in the
+shell**, with `Shell > Margins` naming where they live rather than offering a
+second switch that would disagree with the first.
+
+`[OPEN]` not seen running — the user had a training instance open for the whole
+of the change, so every live run was forbidden. `lemalta build` exits 0 and
+`MarginPanelsMenu`, `MarginPanelsSideStatus`, `MarginPanelsDroppedCount` and
+`MarginDropReasonText` are in the linked `fbneods.exe` (`nm -C`), and the
+`nMarginPanels` / `no room (game locked)` strings are in it. What is unverified
+is everything a photograph would settle: that the menu draws, that the notice
+lands where it is meant to, and that the ini round-trips.
 
 ---
 
