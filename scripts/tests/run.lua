@@ -118,6 +118,12 @@ local specs = {
   "savestate_take_spec",
   "transport_spec",
   "transport_rows_spec",
+  -- LAST ON PURPOSE. It installs the fork's own bindings (`vsav`, `rewind`,
+  -- `margin`) and drives PhaseStrip.draw for real, so it is the spec with the
+  -- most globals in flight -- and running it last means a leak here cannot be
+  -- mistaken for a defect in anything else. It restores through
+  -- Fake.install()'s name list either way; the ordering is belt and braces.
+  "draw_path_spec",
 }
 
 for _, s in ipairs(specs) do

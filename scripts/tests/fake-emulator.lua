@@ -34,12 +34,25 @@
 
 local Fake = {}
 
+-- SAVED AND RESTORED BY NAME, never by walking the saved table. `pairs()` never
+-- visits a key whose value is nil, and offline EVERY name below starts nil --
+-- so a restore loop written as `for name, v in pairs(saved)` restores nothing
+-- and leaks the stub into `_G` for every spec that runs afterwards. That is the
+-- exact defect fixed in timeline_spec.lua and tape_spec.lua on 2026-08-08; the
+-- ipairs-over-GLOBAL_NAMES form in `restore` below is what makes it impossible
+-- here. `[MEASURED 2026-08-08]`
+--
+-- `vsav`, `rewind`, `margin` and `spec` are the fork's own bindings. Nothing in
+-- `install()` writes them -- a spec that wants the shell calls `Fake.shell()` --
+-- but they are listed so that when one does, it is restored.
 local GLOBAL_NAMES = {
   "memory", "emu", "joypad", "gui", "gd", "savestate", "sound", "input",
   "globals", "serialize", "training_settings", "training_settings_file",
   "player_objects", "last_dummy_dict", "alloc_profile", "display_hud",
   "display_movelist", "bit", "fba", "mame", "imgui", "canvas",
+  "vsav", "rewind", "margin", "spec",
 }
+Fake.GLOBAL_NAMES = GLOBAL_NAMES
 
 -- LuaJIT's bit library, in pure Lua 5.1.
 --
@@ -340,6 +353,132 @@ function Fake.globals()
   g.state.char_moves = { P1 = { reversals = {} }, P2 = { reversals = {} } }
   g.modules.getCharacter = function() return "Demitri" end
   return g
+end
+
+--[[ THE FORK'S OWN BINDINGS: `vsav`, `rewind` and `margin`.
+
+  Separate from `install()` on purpose. Those three are what a STOCK FBNeo does
+  not have, and half the training stack is written to notice their absence and
+  degrade -- `PhaseStrip.draw` returns false without `vsav.publishedlanes`,
+  `ScrubLive.ring` returns nil without `rewind.has`, `Margin.hidden_kinds`
+  returns {} without `margin.layout`. A spec that got them for free could never
+  exercise either side of that fork, and -- worse -- every early return is a
+  path where the code AFTER it never runs. `ScrubLive.classify`'s bare-global
+  crash (2026-08-08) lived entirely behind `if not ring then return nil end`:
+  with no `rewind` installed, a spec calling it passes while asserting nothing.
+
+  So a caller says which shell it wants, and the spec that drives the live draw
+  path asserts the shell is actually present BEFORE asserting on the draw.
+
+  Everything handed to a binding is RECORDED on the returned handle rather than
+  dropped, because "was it published, and with what" is the question these
+  specs exist to answer. Restore is `env.restore()` -- these names are in
+  GLOBAL_NAMES, so `install()`'s restore already covers them.
+]]
+function Fake.shell(env, opts)
+  opts = opts or {}
+  local sh = {
+    -- what a test hands the strip back through vsav.publishedlanes
+    published   = { [0] = nil, [1] = nil },
+    -- What the ring says it holds. `ring = false` means "this build has no
+    -- rewind surface" -- an EXPLICIT nil test, not `opts.ring or {...}`, which
+    -- silently reinstates the default for exactly the caller who asked for no
+    -- ring. That bug wrote itself here on the first draft and made the
+    -- no-rewind case in draw_path_spec assert on a rig that HAD a rewind ring.
+    ring        = (opts.ring == nil) and { oldest = 1, newest = 120, count = 120 }
+                  or opts.ring,
+    -- what the shell reports back through margin.layout()
+    hidden_kinds = opts.hidden_kinds or {},
+    avail_w      = opts.avail_w or 1041,
+    viewer_mode  = opts.viewer_mode or nil,
+    -- what the code under test published
+    config_calls = {}, legend_calls = {}, tape_calls = {}, seeks = {},
+  }
+
+  _G.vsav = {
+    publishedlanes = function(player) return sh.published[player] end,
+    publishlanes   = function() return true end,
+    lanekinds      = function()
+      return { none = 0, active = 1, recovery = 2, stun = 3 }
+    end,
+  }
+
+  if sh.ring then
+    _G.rewind = {
+      has    = function(f)
+        return f >= sh.ring.oldest and f <= sh.ring.newest
+      end,
+      oldest = function() return sh.ring.oldest end,
+      newest = function() return sh.ring.newest end,
+      count  = function() return sh.ring.count end,
+      seek   = function(f) sh.seeks[#sh.seeks + 1] = f; return true end,
+      seeknearest = function(f) sh.seeks[#sh.seeks + 1] = f; return f end,
+    }
+  end
+
+  _G.margin = {
+    layout = function()
+      return { hidden_kinds = sh.hidden_kinds,
+               avail = { w = sh.avail_w, h = 120 },
+               viewer_mode = sh.viewer_mode,
+               regions = {} }
+    end,
+    publishedconfig = function() return {} end,
+    publishconfig = function(p) sh.config_calls[#sh.config_calls + 1] = p end,
+    publish       = function(p) sh.legend_calls[#sh.legend_calls + 1] = p end,
+    publishtape   = function(p) sh.tape_calls[#sh.tape_calls + 1] = p end,
+  }
+
+  if env then env.shell = sh end
+  return sh
+end
+
+--[[ STRICT GLOBALS -- the generic catcher for the defect class C5 named.
+
+  `ScrubLive.classify` referenced `PhaseFeed` as a BARE GLOBAL. Offline and on
+  the emulator alike that reads nil, so the next index raised -- on every drawn
+  frame, while the suite sat green at 1558, because a bare global is invisible
+  to `luac -p`, to a linter this repo does not run, and to any spec that does
+  not execute that exact line.
+
+  A missing `local X = require ...` is not a typo class you can grep for: the
+  name is spelled correctly everywhere, and the file even has the require --
+  just inside one function. What IS mechanically detectable is the READ: a
+  global that is not present in `_G` at the moment it is read.
+
+  So this puts an `__index` on `_G` that RAISES on any absent-global read, and
+  a caller wraps the code path it wants held to that standard:
+
+      local strict = Fake.strict_globals{ "spec" }
+      local ok, err = pcall(PhaseStrip.draw)
+      strict.restore()
+      H.assert.ok(ok, tostring(err))
+
+  THE ALLOWLIST IS FOR NAMES READ TO TEST THEIR OWN ABSENCE -- `type(vsav) ==
+  "table"` is a legitimate read of a global that may not exist, and this repo
+  does it deliberately at every fork boundary. Those return nil as usual. Every
+  OTHER absent name raises, naming itself.
+
+  Restore puts the previous metatable back, whatever it was; `_G` normally has
+  none, and a strict block that leaked one would break every later spec.
+]]
+function Fake.strict_globals(allow)
+  local allowed = {}
+  for _, n in ipairs(allow or {}) do allowed[n] = true end
+  local prev_mt = getmetatable(_G)
+  local handle = { allowed = allowed, reads = {} }
+  setmetatable(_G, {
+    __index = function(_, k)
+      if allowed[k] then return nil end
+      handle.reads[#handle.reads + 1] = k
+      error("bare global read: '" .. tostring(k)
+        .. "' is nil. A module-level `local " .. tostring(k)
+        .. " = require ...` is missing, or the require is function-local while "
+        .. "another function in the same file reads the same name.", 2)
+    end,
+  })
+  handle.restore = function() setmetatable(_G, prev_mt) end
+  return handle
 end
 
 -- Forget cached copies of the given modules so the next require rebuilds
