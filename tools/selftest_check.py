@@ -62,6 +62,14 @@ SELFTEST_TAGS = {
     # on 2026-08-07 has launched once -- that is the correct verdict, not a
     # defect, and the first launch turns it green.
     "ShellTabs": "the Shell > Tabs hidden-set <-> ini-line round trip",
+    # Video > Game size (vid_imguioverlay.cpp): the integer game-view zoom's
+    # mirror of scripts/ui/game-scale.lua -- what a scale multiplies, the clamp
+    # when it will not fit, and the sweep asserting the drawn rect never exceeds
+    # the allowance the margins left (which is what keeps a margin from being
+    # overlapped). RED until the binary built on 2026-08-08 has launched once;
+    # that is the correct verdict, not a defect, and the first launch turns it
+    # green.
+    "GameScale": "the Video > Game size mirror of game-scale.lua",
     # The margin layout (margin_panels.cpp): the C++ mirror of
     # scripts/ui/margin-layout.lua's compute(), including the committed game
     # size the zoom decides and which sides may absorb the leftover. It was
@@ -72,6 +80,16 @@ SELFTEST_TAGS = {
     # RED until the binary built on 2026-08-08 has launched once; that is the
     # correct verdict, not a defect, and the first launch turns it green.
     "MarginFit": "the margin layout's mirror of margin-layout.lua",
+    # The Input Viewer's six settings (margin_publish.cpp): the ini round trip
+    # ConfigAppSave/Load gained on 2026-08-08, plus the clamp that puts a
+    # stored value back in range. Until then NONE of the six was persisted --
+    # set them, restart, gone -- and the only way to check the fix is to
+    # launch, change a setting, quit and launch again, which needs a cleared
+    # rig. The two cases that can actually lose data are a lane name
+    # containing a space ("roll slide") and the empty/non-empty control.
+    # RED until the binary built on 2026-08-08 has launched once; that is the
+    # correct verdict, not a defect, and the first launch turns it green.
+    "ViewerCfg": "the Input Viewer's settings <-> ini round trip and clamp",
 }
 
 LINE_RE = re.compile(r"^\[(?P<tag>[A-Za-z0-9_]+)\]\s+selftest\s+"

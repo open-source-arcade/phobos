@@ -87,8 +87,8 @@ not a hard problem.
 
    When that audit was written it found **46 of 105 harnesses with a header that
    disagreed with their own script**, and 27 more with no runnable command at
-   all. **That backlog is CLOSED — 138 harnesses checked, 0 disagreeing, 0
-   without a command (2026-08-07).** Keep it there by running the checker, not
+   all. **That backlog is CLOSED — 0 disagreeing, 0 without a command
+   (re-checked 2026-08-08; the checker counted 152 harnesses that day).** Keep it there by running the checker, not
    by trusting this paragraph: the numbers above are history, and a stale count
    read as current is the same failure the checker exists to prevent.
 5. **Every check must be able to fail — make it fail once.**
@@ -126,7 +126,7 @@ not a hard problem.
 | how game-specific a module is | `tools/game_coupling.py` (`--why`, `--check`) | assuming "no hex literals" means portable |
 | whether an address is what it claims | `scripts/core/binding-contract.lua` + `game-bindings.json` | a value someone wrote down once |
 
-`lemalta` has 27 subcommands (`doctor`, `status`, `test`, `launch`,
+`lemalta` has 26 subcommands (`doctor`, `status`, `test`, `launch`,
 `screenshot`, `logs`, `build`, `paths`, `check-links`, …). Its own `CLAUDE.md`
 is the authority; use it to its potential rather than reimplementing a slice.
 
@@ -415,7 +415,7 @@ is the thing worth catching, without training the reader to ignore a red line.
 > written — that is gate 5 arriving early, and it is cheaper here.
 
 **Never hand back work without the exact way to run or see it.** The reader does
-not know which of 92 probes you just wrote, which tab a panel lives in, or which
+not know which of the ~155 probes you just wrote, which tab a panel lives in, or which
 of four log files it wrote. "I added a panel" is not a deliverable; a command
 they can paste is.
 
@@ -550,7 +550,7 @@ be wrong · `verify_` = asserts a known answer · `record_` = produces an artifa
 ### Tests
 
 ```bash
-lua scripts/tests/run.lua        # must stay 100% passing (1249 on 2026-08-07)
+lua scripts/tests/run.lua        # must stay 100% passing; the count is its last line
 luac -p <file>                   # syntax-check any touched Lua
 python3 tools/doc_links.py       # every path a doc names must exist
 python3 tools/deps.py --check    # declared deps present, and no undeclared import
@@ -559,6 +559,16 @@ python3 tools/probe_headers.py --stale-logs   # logs no probe writes any more
 python3 tools/game_coupling.py --check   # the game-agnostic core is still game-agnostic
 python3 tools/selftest_check.py --check  # in-process C++ self-tests still perfect
 ```
+
+> **A COUNT WRITTEN INTO PROSE IS STALE THE MOMENT SOMEONE COMMITS, and it is
+> read as current.** `[MEASURED 2026-08-08]` five figures in this file were
+> wrong at once — the suite (1249 against 1656), `tools/` (25 files against
+> 35), the harnesses (138 against 152), `lemalta`'s subcommands (27 against
+> 26) and the probes (92 against ~155) — every one of them the *correct* number
+> on the day it was typed. Each is now a command instead, because the command
+> cannot go stale. **Where a number can be derived, say how to get it rather
+> than what it was**; where it genuinely cannot, date it and say what produced
+> it.
 
 > **RUN A GATE ON ITS OWN LINE. `checker | tail -3 && git commit` COMMITS ON
 > RED** — the pipeline's exit status is `tail`'s, so a failing checker exits 0
@@ -625,7 +635,8 @@ after moving or renaming anything.
 > failure this whole section exists to prevent.
 
 `deps.py` is the same shape pointed the other way: **`tools/` is stdlib-only**
-(25 files, zero third-party imports), which is why any of them runs on a bare
+(zero third-party imports — `deps.py --check` prints the file count it
+scanned), which is why any of them runs on a bare
 clone with no venv and no install step. The audit walks every
 import and fails on one that is third-party and undeclared, so that property
 cannot be lost quietly. `pyproject.toml` also declares the SYSTEM binaries —
