@@ -62,6 +62,16 @@ SELFTEST_TAGS = {
     # on 2026-08-07 has launched once -- that is the correct verdict, not a
     # defect, and the first launch turns it green.
     "ShellTabs": "the Shell > Tabs hidden-set <-> ini-line round trip",
+    # The margin layout (margin_panels.cpp): the C++ mirror of
+    # scripts/ui/margin-layout.lua's compute(), including the committed game
+    # size the zoom decides and which sides may absorb the leftover. It was
+    # checkable ONLY by a live probe until now, and a probe needs a cleared
+    # rig - so on a machine with the game open, the mirror had no witness at
+    # all. Its non-vacuity control is "the commitment is what makes the
+    # difference": a mirror ignoring that input passes every other case.
+    # RED until the binary built on 2026-08-08 has launched once; that is the
+    # correct verdict, not a defect, and the first launch turns it green.
+    "MarginFit": "the margin layout's mirror of margin-layout.lua",
 }
 
 LINE_RE = re.compile(r"^\[(?P<tag>[A-Za-z0-9_]+)\]\s+selftest\s+"
