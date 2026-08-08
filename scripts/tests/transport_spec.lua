@@ -1,0 +1,469 @@
+--[[
+  Spec for scripts/ui/transport.lua -- the tape deck.
+
+  WHAT IS AT RISK, in the order it would hurt:
+
+  1. THE LIE. `<<` rewinds and runs LIVE; it does not replay the recorded
+     inputs, because nothing in the rewind surface can. If the wording ever
+     drifts to "replay", or the permanent disclosure stops being permanent,
+     the tool starts telling somebody that what they are watching is what
+     happened. Two cases pin the word and the sentence.
+  2. THE WIDTH. The deck is drawn as a floating window whose lamps change text
+     every frame. A lamp row that grows past the key row resizes the window
+     under the pointer, and only a photograph would find it. `plate_px` is
+     swept over every state a machine can be in, including the ones that
+     produce the longest strings.
+  3. THE COUNTER. Fixed width, always signed, saturating -- so a deck reading
+     -9 and one reading -1200 are the same number of pixels apart from the
+     lamp beside them.
+  4. THE REFUSALS. Every key that cannot act says why. A key that silently
+     does nothing is indistinguishable from a broken click path, and there is
+     no BeginDisabled on the Lua imgui surface to grey it out with.
+  5. THE UNITS. `review_plan` counts FRAMES against the ring's own bounds and
+     must never consult a tape cell -- that is Scrub.plan's question, in ticks,
+     and one frame is one to two ticks above game_speed 0.
+
+  MADE TO FAIL -- six perturbations, each applied on its own against a green
+  control and each watched go red. `[MEASURED 2026-08-08]`, control 35/0:
+
+    * `Transport.DISCLOSURE` reworded to "<< REVIEW replays the last N frames"
+      -> 33/2 ("the disclosure never promises a replay", "the review key is
+      never called REPLAY").
+    * `counter_text` losing its `%04d` zero pad -> 33/2 ("the counter is always
+      five characters", "the counter's sign says which side of now you are on").
+    * `read()`'s offset clamp removed, letting a positive offset through
+      -> 34/1 ("the playhead cannot be ahead of the newest capture").
+    * `review_plan`'s short branch returning ok=false instead of clamping
+      -> 33/2 ("a short ring lands on oldest and says how short", "a short
+      review still moves the machine").
+    * `keys()` marking `stop` enabled while idle -> 33/2 ("stop refuses when
+      nothing is recording", "act refuses a disabled key with its own reason").
+    * the REC lamp widened to "RECORDING take 42 of 90 frames right now"
+      -> 33/2 ("no state makes the lamp row wider than the plate", "the lamp
+      count is fixed too"). This is the width check earning its place: the
+      string is perfectly correct and the window silently gets wider.
+
+  lua scripts/tests/run.lua      # register as "transport_spec"
+]]
+
+local H = require("harness")
+local eq, ok = H.assert.eq, H.assert.ok
+local T = require("scripts.ui.transport")
+
+-- A ring in the shape sample() produces. `nil` for "no ring at all" is a
+-- separate fixture on purpose -- the two are different facts and this file
+-- checks that they stay so.
+local function ring(oldest, newest, current, held, cap)
+  return { count = (newest - oldest + 1), oldest = oldest, newest = newest,
+           current = current or newest, secondsheld = held or 4.2,
+           secondscapacity = cap or 15.0 }
+end
+
+local function env(t)
+  t = t or {}
+  return { paused = t.paused, reasons = t.reasons, recording = t.recording,
+           rows = t.rows, limit = t.limit, ring = t.ring }
+end
+
+-- ------------------------------------------------------------ the lie ----
+
+H.test("the disclosure never promises a replay", function()
+  local d = T.DISCLOSURE:lower()
+  ok(d:find("not replayed", 1, true) ~= nil,
+     "the disclosure must say the recorded inputs are NOT replayed: " .. T.DISCLOSURE)
+  ok(d:find("live", 1, true) ~= nil,
+     "the disclosure must say the machine runs LIVE: " .. T.DISCLOSURE)
+  -- The word "replay" may only ever appear negated. This is the check that
+  -- catches a well-meaning rewrite to "replays the last N frames".
+  local at = d:find("replay", 1, true)
+  while at do
+    local before = d:sub(math.max(1, at - 5), at - 1)
+    ok(before:find("not ") ~= nil,
+       "every 'replay' in the disclosure must be negated: " .. T.DISCLOSURE)
+    at = d:find("replay", at + 1, true)
+  end
+end)
+
+H.test("the review key is never called REPLAY", function()
+  for _, k in ipairs(T.keys(T.read(env{ ring = ring(100, 200) }))) do
+    if k.id == "review" then
+      eq(k.face, T.FACE.review, "the review key's face")
+    end
+  end
+  -- And nothing in the module's public wording says the word bare.
+  local n = T.notice_of("review", { ok = true, action = "review",
+                                    frame = 140, landed = 140, asked = 60 })
+  ok(n.text:find("running live from there", 1, true) ~= nil,
+     "REVIEW's success line repeats the disclosure: " .. n.text)
+end)
+
+-- ---------------------------------------------------------- the width ----
+
+-- Every state a machine can be in, including the ones with the longest
+-- strings. A sweep rather than one example, because the defect is always in
+-- the case nobody pictured.
+local function every_state()
+  local out = {}
+  local reasons = { nil, "user", "debugger", "user,auto,modal", "auto" }
+  local tapes = { { }, { recording = true, rows = 42, limit = 90 },
+                  { recording = true, rows = 8, limit = 0 },
+                  { rows = 3600 } }
+  local rings = { nil, ring(0, 0, 0), ring(100, 200, 140), ring(0, 9999, 0, 15.0, 15.0) }
+  for _, paused in ipairs({ false, true }) do
+    for _, r in ipairs({ 1, 2, 3, 4, 5 }) do
+      for _, tp in ipairs(tapes) do
+        for ri = 1, 4 do
+          out[#out + 1] = T.read(env{
+            paused = paused, reasons = reasons[r],
+            recording = tp.recording, rows = tp.rows, limit = tp.limit,
+            ring = rings[ri],
+          })
+        end
+      end
+    end
+  end
+  return out
+end
+
+H.test("no state makes the lamp row wider than the plate", function()
+  local worst = 0
+  for _, st in ipairs(every_state()) do
+    local p = T.plate_px(st)
+    ok(p.lamps_w <= p.w,
+       ("lamps %.0fpx exceeded the plate %.0fpx"):format(p.lamps_w, p.w))
+    ok(p.keys_w <= p.w,
+       ("keys %.0fpx exceeded the plate %.0fpx"):format(p.keys_w, p.w))
+    if p.w > worst then worst = p.w end
+  end
+  -- The plate is bounded, and the bound is the disclosure -- which is a
+  -- CONSTANT, so the deck's width does not change as the machine does. That is
+  -- the property; the number is just how it is checked.
+  eq(worst, #T.DISCLOSURE * T.ADVANCE_PX,
+     "the widest plate is the disclosure line, not a lamp")
+end)
+
+H.test("every key is the same width, so the row cannot slide", function()
+  local st = T.read(env{ ring = ring(100, 200) })
+  local faces = {}
+  for _, k in ipairs(T.keys(st)) do faces[#faces + 1] = #k.face end
+  for i = 2, #faces do
+    eq(faces[i], faces[1], "key " .. i .. " is a different width from key 1")
+  end
+  -- And the pause key's two faces agree, which is the one that changes.
+  eq(#T.FACE.hold, #T.FACE.run, "the hold and run faces are different widths")
+end)
+
+H.test("the key count is fixed, so the plate does not reflow", function()
+  local n = nil
+  for _, st in ipairs(every_state()) do
+    local c = #T.keys(st)
+    if n == nil then n = c end
+    eq(c, n, "the number of keys changed with the state")
+  end
+  eq(n, #T.KEYS, "keys() and KEYS disagree about how many keys there are")
+end)
+
+H.test("the lamp count is fixed too", function()
+  local n = nil
+  for _, st in ipairs(every_state()) do
+    local c = #T.lamps(st)
+    if n == nil then n = c end
+    eq(c, n, "the number of lamps changed with the state")
+  end
+  eq(n, 4, "four lamps: motion, tape, counter, ring")
+end)
+
+H.test("the deck's px advance agrees with the band's", function()
+  local ML = require("scripts.ui.margin-layout")
+  eq(T.ADVANCE_PX, ML.METRICS.digit_advance_px,
+     "transport and margin-layout disagree about the glyph advance")
+end)
+
+-- -------------------------------------------------------- the counter ----
+
+H.test("the counter is always five characters", function()
+  for _, off in ipairs({ 0, -1, -9, -10, -99, -100, -999, -1000, -9999,
+                         -10000, -123456, 1, 7 }) do
+    eq(#T.counter_text(off), 5, "counter_text(" .. off .. ") = " .. T.counter_text(off))
+  end
+  eq(#T.counter_text(nil), 5, "counter_text(nil)")
+end)
+
+H.test("the counter saturates rather than growing", function()
+  eq(T.counter_text(-9999), "-9999", "at the cap")
+  eq(T.counter_text(-10000), "-9999", "past the cap")
+  eq(T.counter_text(-123456), "-9999", "far past the cap")
+end)
+
+H.test("the counter's sign says which side of now you are on", function()
+  eq(T.counter_text(0), " 0000", "at the playhead")
+  eq(T.counter_text(-38), "-0038", "behind it")
+  eq(T.counter_text(3), "+0003", "ahead of it, which should not happen")
+  eq(T.counter_text(nil), "-----", "no tape in the machine")
+end)
+
+-- ----------------------------------------------------------- the read ----
+
+H.test("held says WHO, not just that it is held", function()
+  local st = T.read(env{ paused = true, reasons = "debugger" })
+  eq(st.motion, T.MOTION.held, "motion")
+  eq(st.why, "debugger", "why")
+  eq(T.lamps(st)[1].text, "HELD debugger", "the lamp")
+  eq(T.lamps(st)[1].kind, "warn", "the lamp's kind")
+end)
+
+H.test("several reasons name the first, and keep the rest", function()
+  local st = T.read(env{ paused = true, reasons = "user,auto,modal" })
+  eq(st.why, "user", "the first reason")
+  eq(st.reasons, "user,auto,modal", "the whole list survives")
+end)
+
+H.test("running is not held, and carries no reason", function()
+  local st = T.read(env{ paused = false, reasons = "" })
+  eq(st.motion, T.MOTION.live, "motion")
+  eq(st.why, nil, "why")
+  eq(T.lamps(st)[1].text, "LIVE", "the lamp")
+end)
+
+H.test("no ring and an empty ring are different facts", function()
+  local none = T.read(env{ ring = nil })
+  eq(none.ring, false, "a build with no ring")
+  eq(none.reachable, nil, "and no reachable span to claim")
+  eq(T.lamps(none)[4].text, "RING none", "and it says so rather than 0.0/0.0")
+
+  local empty = T.read(env{ ring = { count = 0, oldest = -1, newest = -1,
+                                     current = -1, secondsheld = 0,
+                                     secondscapacity = 15.0 } })
+  eq(empty.ring, true, "a ring that is merely empty")
+  eq(empty.reachable, 0, "with nothing in it yet")
+  eq(empty.offset, nil, "and no position to report")
+end)
+
+H.test("the playhead cannot be ahead of the newest capture", function()
+  -- The ring saying `current > newest` is a bug, not a position. It clamps to 0
+  -- and records that it happened, rather than the counter quietly showing a
+  -- plausible +3.
+  local st = T.read(env{ ring = ring(100, 200, 203) })
+  eq(st.offset, 0, "clamped to the playhead")
+  eq(st.ahead, true, "and the anomaly is recorded")
+  local normal = T.read(env{ ring = ring(100, 200, 162) })
+  eq(normal.offset, -38, "an ordinary position")
+  eq(normal.ahead, nil, "with nothing anomalous to record")
+end)
+
+H.test("reachable is the span, not the count", function()
+  -- A ring can hold frames the machine already passed forward through, so
+  -- `count` is not the honest bound on how far back << can go.
+  local st = T.read(env{ ring = { count = 900, oldest = 100, newest = 200,
+                                  current = 200, secondsheld = 1.6,
+                                  secondscapacity = 15.0 } })
+  eq(st.count, 900, "the ring reported its own count")
+  eq(st.reachable, 100, "and the reachable span is newest - oldest")
+end)
+
+H.test("the tape lamp distinguishes recording, done and empty", function()
+  eq(T.lamps(T.read(env{ recording = true, rows = 42, limit = 90 }))[2].text,
+     "REC 42/90", "recording, bounded")
+  eq(T.lamps(T.read(env{ recording = true, rows = 8, limit = 0 }))[2].text,
+     "REC 8/--", "recording, unbounded")
+  eq(T.lamps(T.read(env{ rows = 90, limit = 90 }))[2].text,
+     "TAKE 90", "a finished take is still loaded")
+  eq(T.lamps(T.read(env{}))[2].text, "TAPE --", "nothing at all")
+end)
+
+-- --------------------------------------------------------- the refusals ----
+
+H.test("stop refuses when nothing is recording", function()
+  local idle = T.read(env{ ring = ring(100, 200) })
+  for _, k in ipairs(T.keys(idle)) do
+    if k.id == "stop" then
+      eq(k.enabled, false, "stop is live while idle")
+      eq(k.why, "nothing is recording", "and gives no reason")
+    end
+    if k.id == "rec" then eq(k.enabled, true, "rec should be armable while idle") end
+  end
+  local rec = T.read(env{ recording = true, rows = 1, limit = 60, ring = ring(100, 200) })
+  for _, k in ipairs(T.keys(rec)) do
+    if k.id == "stop" then eq(k.enabled, true, "stop while recording") end
+    if k.id == "rec" then
+      eq(k.enabled, false, "rec while already recording")
+      eq(k.why, "a take is already recording", "and says so")
+    end
+  end
+end)
+
+H.test("review and back refuse with no ring, and say which absence it is", function()
+  local none = T.read(env{ ring = nil })
+  for _, k in ipairs(T.keys(none)) do
+    if k.id == "review" or k.id == "back" then
+      eq(k.enabled, false, k.id .. " with no ring")
+      eq(k.why, "this build has no rewind ring", k.id .. "'s reason")
+    end
+  end
+  local empty = T.read(env{ ring = ring(-1, -1, -1) })
+  for _, k in ipairs(T.keys(empty)) do
+    if k.id == "review" then eq(k.why, "nothing is held yet", "an empty ring") end
+  end
+end)
+
+H.test("act refuses a disabled key with its own reason", function()
+  local idle = T.read(env{ ring = ring(100, 200) })
+  local res = T.act("stop", idle, { hold_ring = function() error("must not run") end })
+  eq(res.ok, false, "a disabled key acted anyway")
+  eq(res.message, "nothing is recording", "and did not carry its own reason")
+  local n = T.notice_of("stop", res)
+  eq(n.kind, "bad", "the refusal's colour")
+  ok(n.text:find("nothing is recording", 1, true) ~= nil, "the refusal is drawn: " .. n.text)
+end)
+
+H.test("hold and step are always available -- a machine can always be stopped", function()
+  for _, st in ipairs(every_state()) do
+    for _, k in ipairs(T.keys(st)) do
+      if k.id == "hold" or k.id == "step" then
+        eq(k.enabled, true, k.id .. " was refused in some state")
+      end
+    end
+  end
+end)
+
+-- ------------------------------------------------------ review_plan ----
+
+H.test("a review that fits asks the ring for exactly newest - n", function()
+  local st = T.read(env{ ring = ring(100, 200, 200) })
+  local p = T.review_plan(60, st)
+  eq(p.ok, true, "ok")
+  eq(p.action, "review", "action")
+  eq(p.frame, 140, "frame")
+  eq(p.behind, 0, "nothing was clamped")
+  eq(p.message, nil, "and there is nothing to explain")
+end)
+
+H.test("a short ring lands on oldest and says how short", function()
+  local st = T.read(env{ ring = ring(180, 200, 200) })
+  local p = T.review_plan(60, st)
+  eq(p.ok, true, "a short review still happens")
+  eq(p.action, "review_short", "action")
+  eq(p.frame, 180, "it lands on the oldest frame held")
+  eq(p.behind, 40, "40 frames short of the 60 asked for")
+  ok(p.message:find("only 20 frames are held", 1, true) ~= nil,
+     "and says how much there was: " .. tostring(p.message))
+end)
+
+H.test("review refuses an empty ring, no ring, and a non-positive count", function()
+  eq(T.review_plan(60, T.read(env{ ring = nil })).message,
+     "this build has no rewind ring", "no ring")
+  eq(T.review_plan(60, T.read(env{ ring = ring(-1, -1, -1) })).action,
+     "refuse", "empty ring")
+  eq(T.review_plan(0, T.read(env{ ring = ring(100, 200) })).message,
+     "review needs a positive frame count", "zero frames")
+  eq(T.review_plan(-5, T.read(env{ ring = ring(100, 200) })).action,
+     "refuse", "negative frames")
+end)
+
+H.test("a short review still moves the machine", function()
+  -- The failure this catches: treating "I could not go all the way back" as a
+  -- refusal, so the commonest case early in a match does nothing at all.
+  local st = T.read(env{ ring = ring(190, 200, 200) })
+  local moved, resumed = nil, false
+  local res = T.act("review", st, {
+    seek = function(f) moved = f; return f end,
+    resume = function() resumed = true end,
+    announce = function() return true end,
+  })
+  eq(res.ok, true, "it refused a clamped review")
+  eq(moved, 190, "it did not seek to the oldest frame held")
+  eq(res.landed, 190, "landed")
+  eq(resumed, true, "REVIEW must leave the machine RUNNING -- otherwise there is nothing to watch")
+end)
+
+H.test("review announces the jump exactly once", function()
+  local st = T.read(env{ ring = ring(100, 200, 200) })
+  local n = 0
+  T.act("review", st, { seek = function(f) return f end,
+                        resume = function() end,
+                        announce = function() n = n + 1; return true end })
+  eq(n, 1, "a machine jump must be announced once and only once")
+end)
+
+H.test("a ring that refuses the frame is reported, not swallowed", function()
+  local st = T.read(env{ ring = ring(100, 200, 200) })
+  local res = T.act("review", st, { seek = function() return nil end,
+                                    resume = function() error("must not resume") end,
+                                    announce = function() return true end })
+  eq(res.ok, false, "a failed seek reported success")
+  eq(res.message, "the ring refused that frame", "message")
+end)
+
+-- ----------------------------------------------------------- act ----
+
+H.test("hold requests a pause, run writes the resume directly", function()
+  local live = T.read(env{ paused = false })
+  local asked, resumed = false, false
+  local r1 = T.act("hold", live, { pause = function() asked = true; return true end })
+  eq(asked, true, "hold did not request a pause")
+  eq(r1.held, true, "and did not report that it holds")
+
+  local held = T.read(env{ paused = true, reasons = "user" })
+  local r2 = T.act("hold", held, { resume = function() resumed = true end })
+  eq(resumed, true, "run did not resume")
+  eq(r2.held, false, "and did not report that it runs")
+end)
+
+H.test("step refuses on a build without the binding rather than raising", function()
+  local st = T.read(env{})
+  local res = T.act("step", st, { framestep = false })
+  eq(res.ok, false, "it should refuse")
+  ok(res.message:find("emu.framestep", 1, true) ~= nil,
+     "and name the missing binding: " .. tostring(res.message))
+end)
+
+H.test("rec arms a take through Puppet's order, and reports the count", function()
+  local st = T.read(env{ ring = ring(100, 200) })
+  local armed = nil
+  local res = T.act("rec", st, { arm = function(n) armed = n; return { state = "armed" } end })
+  eq(res.ok, true, "ok")
+  eq(armed, T.TAKE_FRAMES, "armed for the wrong number of frames")
+  eq(T.notice_of("rec", res).text, "REC armed for 60 frames", "the notice")
+end)
+
+H.test("an arm that refuses carries the reason back", function()
+  local st = T.read(env{ ring = ring(100, 200) })
+  local res = T.act("rec", st, { arm = function() return nil, "macro.record_frames is missing" end })
+  eq(res.ok, false, "a failed arm reported success")
+  eq(res.message, "macro.record_frames is missing", "message")
+end)
+
+H.test("stop holds the ring and does NOT stop the macro", function()
+  -- The macro's bounded take ends itself, on the frames actually recorded. A
+  -- macro.stop() here would end it a frame early on a click, and the two halves
+  -- would report different row counts for the same take.
+  local st = T.read(env{ recording = true, rows = 5, limit = 60, ring = ring(100, 200) })
+  local held = false
+  local res = T.act("stop", st, { hold_ring = function() held = true; return true end })
+  eq(res.ok, true, "ok")
+  eq(held, true, "stop did not hold the state ring")
+  ok(T.notice_of("stop", res).text:find("the take is what it is", 1, true) ~= nil,
+     "the notice should say the take's end is the take's own")
+end)
+
+H.test("an unknown key is refused by name", function()
+  local res = T.act("eject", T.read(env{}), {})
+  eq(res.ok, false, "ok")
+  eq(res.message, "no such key: eject", "message")
+end)
+
+-- ------------------------------------------------------- placement ----
+
+H.test("the deck opens beside the tape, above the band", function()
+  local x, y = T.place{ track_x = 30, origin_y = 700 }
+  eq(x, 30, "x is the track's left edge")
+  ok(y < 700, "the deck opens above the band, not over it")
+  -- Clear of ScrubClick's notice, which opens at origin_y - 56.
+  ok(y + 56 < 700 - 56 + 1, "the deck must not open on top of the scrub notice")
+end)
+
+H.test("no tape geometry means no placement, not a placement at zero", function()
+  eq(T.place(nil), nil, "nil geometry")
+  eq(T.place{}, nil, "a geometry with no track")
+  eq(T.place{ track_x = 30 }, nil, "a geometry with no origin")
+end)

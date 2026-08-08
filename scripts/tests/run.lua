@@ -105,6 +105,7 @@ local specs = {
   "hud_elements_spec",
   "margin_layout_spec",
   "provenance_row_spec",
+  "game_scale_spec",
   "phase_reason_spec",
   "move_index_spec",
   "scrub_spec",
@@ -112,7 +113,9 @@ local specs = {
   "body_lane_spec",
   "binding_contract_spec",
   "margin_tape_spec",
+  "hotkey_bindings_spec",
   "machine_jump_spec",
+  "transport_spec",
 }
 
 for _, s in ipairs(specs) do

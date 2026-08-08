@@ -95,7 +95,18 @@ H.test("timeline: planning touches no emulator global", function()
     phases = { phase{name = "a", until_ = Dev.after_ticks(2), desc = nil, timeout = 5},
                phase{name = "b", hold = {"lp"}, timeout = 5} },
   }
-  for name, v in pairs(saved) do _G[name] = v end
+  -- RESTORE OVER THE NAME LIST, NOT OVER `saved`. `pairs()` never visits a nil
+  -- value, and offline every one of these globals IS nil before the stub -- so
+  -- `for name, v in pairs(saved)` restored NOTHING and left five catch-all
+  -- tripwires installed in _G for every spec registered after this one. They
+  -- answer any key with a function, so a later spec asking "does this build
+  -- have emu.<anything>" got "yes, and it is callable".
+  -- `[MEASURED 2026-08-08]` transport_spec's "step refuses on a build without
+  -- the binding" passed alone and failed in the suite for exactly this reason.
+  -- It is the same nil-in-pairs trap hotkey_bindings_spec's fixture documents.
+  for _, name in ipairs{"memory", "joypad", "savestate", "emu", "cpu"} do
+    _G[name] = saved[name]
+  end
   eq(#touched, 0, "plan reached: " .. table.concat(touched, ", "))
 end)
 

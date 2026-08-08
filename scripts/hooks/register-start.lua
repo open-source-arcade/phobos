@@ -39,6 +39,7 @@ local wakeupScenario          = require 'scripts.state.wakeup-scenario'
 -- name. A file-local called `margin` would shadow it for the rest of this file.
 local marginModule           = require 'scripts.ui.margin'
 local scrubClickModule       = require 'scripts.ui.scrub-click'
+local transportModule        = require 'scripts.ui.transport'
 
 return function()
 	-- THE MACHINE-JUMP SEAM, installed before anything that could be
@@ -136,6 +137,29 @@ return function()
 	-- the ribbon still draws and the tape is simply not clickable, rather than a
 	-- callback raising on its first frame.
 	scrubClickModule.attach()
+
+	-- THE TAPE DECK: hold, step, record, stop, and REVIEW the last N frames.
+	--
+	-- ONE SLOT, TWO TENANTS, AND THE ORDER MATTERS. `imgui.register` is
+	-- singular -- `ClearLuaCallback("imgui")` means a second call anywhere
+	-- REPLACES the first, which scrub-click.lua says where it claims the slot
+	-- one line above. So the deck takes the slot and carries the click path
+	-- through it rather than registering on top and silently deleting it: a
+	-- scrub that stopped working because a transport was added is a bug nothing
+	-- here would attribute correctly. `ScrubClick.frame` runs FIRST, which is
+	-- the order the two had when the click path was alone.
+	--
+	-- `scrubClickModule.attach()` above still runs, and is not redundant: it is
+	-- the capability check ("this build has no mouse bindings"), and if the deck
+	-- cannot attach -- a build with no imgui bridge, or one predating
+	-- imgui.Button -- the slot stays where it was. Failure-safe in the direction
+	-- that keeps the older feature working.
+	--
+	-- It publishes nothing to the margin band and takes NO band height: the
+	-- bottom band is already dropping chips at this rig's width, and a transport
+	-- that cost the band 25px would cost the game its pixels. The deck is a
+	-- floating ImGui plate anchored to the band's own published geometry.
+	transportModule.attach(scrubClickModule.frame)
 
 	-- state-events.lua's delta subjects must exist before any tracker
 	-- subscribes to them.

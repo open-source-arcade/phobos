@@ -251,6 +251,11 @@ H.test("tape: recording touches no emulator global beyond joypad.set", function(
   local t = Tape.open{ name = "probe" }
   t:row{ tick = 1, phase = "a", values = { x = 1 } }
   t:summary()
-  for name, v in pairs(saved) do _G[name] = v end
+  -- Over the NAME LIST, not over `saved` -- see the identical note in
+  -- timeline_spec.lua. `pairs()` skips a nil value, so restoring from `saved`
+  -- restored nothing and leaked five catch-all tripwires into every later spec.
+  for _, name in ipairs{ "memory", "savestate", "emu", "cpu", "gui" } do
+    _G[name] = saved[name]
+  end
   same(touched, {}, "tape reached: " .. table.concat(touched, ", "))
 end)
