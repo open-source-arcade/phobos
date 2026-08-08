@@ -123,7 +123,7 @@
   zero. Press `(o)` and within a frame the second lamp turns red and reads
   `REC 0/60`, counting up to `REC 60/60`. Press `<< ` and the counter jumps to
   a negative reading and the line under the keys says `REVIEW -60f -> frame N
-  -- running live from there`. Press `|| ` and the first lamp turns amber and
+  -- playing back live`. Press `|| ` and the first lamp turns amber and
   reads `HELD user` -- that word is the emulator's own pause reason, not ours.
 
   WHAT A WRONG PICTURE LOOKS LIKE, so it is recognisable as one:
@@ -345,8 +345,23 @@ Dev.check(run, (before - after) == Transport.REVIEW_FRAMES or plan.action == "re
 -- result table is the one that reaches the screen.
 local notice = Transport.notice_of("review", res)
 log("# notice: " .. tostring(notice.text))
-Dev.check(run, notice.text:find("running live from there", 1, true) ~= nil,
-  "the REVIEW notice says the machine runs LIVE from there: " .. tostring(notice.text))
+-- WORDING UPDATED 2026-08-08, and the assertion is now about the CLAIM rather
+-- than the sentence. `notice_of` moved from "running live from there" to
+-- "playing back live" when REVIEW gained its defined end (it now HOLDS at the
+-- frame you left from). Pinning the old literal would have gone red on the
+-- first live run and read as the row work breaking something it never touched.
+--
+-- What must stay true is the PROMISE, not the phrasing: the notice says the
+-- machine runs LIVE, and it must never claim to replay inputs -- nothing writes
+-- the pad, and a REVIEW that said "replay" would be the exact lie this key was
+-- renamed to avoid. So: assert "live" is present AND that no un-negated
+-- "replay" is, which is the same rule transport_spec enforces on the permanent
+-- disclosure.
+local said_live    = notice.text:find("live", 1, true) ~= nil
+local claims_replay = notice.text:lower():find("replay", 1, true) ~= nil
+                      and notice.text:lower():find("not replay", 1, true) == nil
+Dev.check(run, said_live and not claims_replay,
+  "the REVIEW notice says LIVE and does not promise a replay: " .. tostring(notice.text))
 
 -- ---------------------------------------------------------------------
 -- 5. THE ROW LIST: is there a document, and does it name the RIGHT row?
