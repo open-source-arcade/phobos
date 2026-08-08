@@ -115,6 +115,7 @@ local specs = {
   "margin_tape_spec",
   "hotkey_bindings_spec",
   "machine_jump_spec",
+  "savestate_take_spec",
   "transport_spec",
 }
 

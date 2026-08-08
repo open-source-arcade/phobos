@@ -15,21 +15,27 @@
       >|   advance the machine one frame, land held    emu.framestep()
      (o)   arm a bounded take                          Puppet.arm(n)
       []   stop the take's capture                     Puppet.hold_ring()
-      <<   REVIEW: rewind N frames and run             rewind.seek / seeknearest
+      <<   REVIEW: play the last N frames             rewind.seeknearest, then
+           back and HOLD where you left               GameLoop.requestPause
 
   ---------------------------------------------------------------------------
-  THE ONE THAT IS NOT WHAT IT LOOKS LIKE, AND THE REASON IT IS NAMED `REVIEW`.
+  WHAT PLAYBACK MEANS HERE, AND THE READING OF IT THAT IS BLOCKED.
   ---------------------------------------------------------------------------
 
   There is NO REPLAY in the rewind surface. Every binding on `rewind.*` is
   state: `seek` restores a machine snapshot and the game continues LIVE from
   that instant. Nothing feeds the inputs back.
 
-  So "replay the last N frames" is two different features wearing one name:
+  So "play the last N frames back" is two different features wearing one name:
 
-    rewind-and-WATCH    seek back N, run. What this deck does. The outcome will
-                        NOT match what happened, because live input (or the
-                        dummy) drives instead of the recorded inputs.
+    rewind-and-WATCH-TO-A-STOP
+                        seek back N, run, and HOLD again the moment the playhead
+                        reaches the frame you pressed the key on. What this deck
+                        does. The outcome will NOT match what happened, because
+                        live input (or the dummy) drives instead of the recorded
+                        inputs -- but the STRETCH is exactly the one you asked
+                        for, it ends by itself, and it leaves the machine held so
+                        you can look at where it got to.
     rewind-and-REPLAY   seek back N and feed the recorded inputs until caught
                         up. NOT BUILT AND DELIBERATELY NOT BUILT --
                         scripts/hooks/register-before.lua:132 makes MacroLua
@@ -39,13 +45,77 @@
                         arbitration` thread, which defers to .planning/ROADMAP.md's
                         eight evidence-first phases.
 
+  THE BOUNDED PASS NEEDS NO ARBITER, AND THAT IS WHY IT IS THE ONE THAT GOT
+  BUILT. Nothing in it writes the pad: it seeks, it resumes, it watches a frame
+  counter, and it asks the pause arbiter to stop. That is the same argument
+  scrub-live.lua's pause-on-scrub makes from the other end -- a design that
+  STOPS the machine rather than feeding it never becomes a writer of the pad at
+  all, so the whole feature stays inside the scope that was already cleared.
+
   A key labelled REPLAY that silently produces a DIFFERENT outcome is the worst
   lie a training tool can tell, because the tool's whole product is "you can
   trust what you just saw". So the key is `<<` and its name is REVIEW -- which
   is also, exactly, what the button is called on a cassette deck: rewind while
   playing. `Transport.DISCLOSURE` is drawn under the keys PERMANENTLY, for the
   reason the scrub ribbon's key is permanent (scripts/ui/margin.lua): a caption
-  that comes and goes is a caption that is absent when it matters.
+  that comes and goes is a caption that is absent when it matters. IT CHANGED
+  WHEN THE PASS LANDED, and it had to: the old wording ("rewinds and runs LIVE")
+  stopped being the whole truth the moment the deck started stopping itself, and
+  a permanent caption that is stale is worse than one that is missing. The spec
+  case that guards it was tightened rather than deleted -- it still refuses any
+  un-negated "replay" AND now also requires the caption to say that the pass
+  holds.
+
+  ---------------------------------------------------------------------------
+  THE PASS ANCHORS ON THE PLAYHEAD, NOT ON THE RING'S NEWEST FRAME.
+  ---------------------------------------------------------------------------
+
+  `review_plan` used to compute `newest - n`, which is the same thing as long as
+  the machine sits at the head of the ring -- and the wrong thing the moment it
+  does not. After a scrub back to frame 100 with `newest` at 200, a
+  `newest`-anchored review JUMPS THE MACHINE FORWARD to 140, which is not
+  something a key faced `<<` may do. Worse, a pass that then ran to "where you
+  left" would have nothing to run: you left from 100 and you are now at 140.
+
+  So the anchor is `st.head` -- the playhead, clamped by `read` -- and the pass
+  ends there. Pressing `<<` twice walks back a second at a time, which is what a
+  review key on a deck does. At the head of the ring, which is the ordinary
+  case, `head == newest` and the arithmetic is what it always was.
+
+  `[MEASURED 2026-08-08, from fbneo-rr/src/burner/rewind_buffer.cpp:137-162]`
+  THE `AT` COUNTER GOES BLIND DURING A PASS, and the PASS lamp exists because of
+  it. `RewindCapture` is append-only and does not truncate on a seek, so once
+  the machine is running forward again it writes the re-advanced frames at the
+  head and `RewindNewestFrame()` becomes the frame you are ON. `AT` is
+  `current - newest`, so it reads ~0 for the whole pass and says nothing about
+  how far through it you are. The PASS lamp counts against the pass's own
+  origin, which is a number the ring cannot invalidate.
+
+  ---------------------------------------------------------------------------
+  WHERE THE HOVER READOUT COMES FROM, AND WHY IT IS DRAWN HERE.
+  ---------------------------------------------------------------------------
+
+  `scripts/ui/scrub-click.lua` publishes `ScrubClick.hover` -- the tick offset
+  under the pointer plus that cell's verdict, from the same hit-test the click
+  path uses and the same `Scrub.classify` the ribbon is drawn from. This file
+  turns it into a fixed-width line and puts it on the plate. ONE FACT, ONE
+  WRITER: the geometry and the verdict belong to the click path, the wording and
+  the width belong to the deck.
+
+  The ordering is not luck. scripts/hooks/register-start.lua:162 passes
+  `scrubClickModule.frame` to `Transport.attach`, which calls it FIRST inside the
+  single `imgui.register` slot -- so the hover is written and read inside one
+  drawn frame and the readout never lags the pointer.
+
+  IT IS ON THE PLATE RATHER THAN AT THE POINTER, and that is a limit rather than
+  a preference. There is no tooltip on the Lua imgui surface (fbneo-rr
+  src/burner/lua/lua_imgui.cpp:482-502 registers 22 functions and neither
+  `SetTooltip` nor `BeginTooltip` is among them), and no window flags either --
+  so a readout that followed the pointer would be a titled, opaque, movable
+  window sitting on top of the very tape it describes. The deck already floats
+  beside the band, already reads facts it does not own, and covers nothing.
+  `[OPEN]` a real tooltip needs `imgui.SetTooltip` bound in C++, which is a
+  shared surface and a separate change.
 
   ---------------------------------------------------------------------------
   A PAUSED MACHINE IS THE NORMAL STATE, NOT AN ERROR.
@@ -103,12 +173,13 @@
   PURE WHERE IT CAN BE.
   ---------------------------------------------------------------------------
 
-  `read`, `lamps`, `keys`, `counter_text`, `review_plan`, `plate_px` and
-  `notice_of` take plain tables and return plain tables, so the wording and the
-  width are specced offline against literals -- the PhaseStrip.advantage_text
-  discipline, which caught `ADV P2 ~-99` at 121px on a 117px surface before a
-  pixel was drawn. `sample`, `act` and `frame` are the thin parts that touch the
-  emulator.
+  `read`, `lamps`, `keys`, `counter_text`, `frame_text`, `hover_text`,
+  `review_plan`, `pass_step`, `plate_px` and `notice_of` take plain tables and
+  return plain tables, so the wording and the width are specced offline against
+  literals -- the PhaseStrip.advantage_text discipline, which caught
+  `ADV P2 ~-99` at 121px on a 117px surface before a pixel was drawn.
+  `sample`, `act`, `step_pass` and `frame` are the thin parts that touch the
+  emulator, and each is a handful of lines wrapped around one of the above.
     -> scripts/tests/transport_spec.lua
 ]]
 
@@ -157,13 +228,39 @@ Transport.FACE = {
 -- The permanent caption. See the header: it is the whole reason the key is
 -- called REVIEW, and a caption that appeared only after a press would be absent
 -- at the moment someone decided what the key meant.
+--
+-- IT SAYS THREE THINGS AND ALL THREE ARE LOAD-BEARING: the pass runs LIVE (you
+-- drive), it HOLDS by itself at the end, and the recorded inputs are NOT
+-- replayed. Drop any one and the caption starts describing a feature this deck
+-- does not have.
 Transport.DISCLOSURE =
-  "<< REVIEW rewinds and runs LIVE -- you drive; recorded inputs are NOT replayed"
+  "<< REVIEW plays back LIVE and HOLDS where you left -- you drive; inputs are NOT replayed"
 
 -- How far back `<<` goes, in FRAMES. 60 is one second of emulated time at
 -- 60fps and comfortably inside the ring's ~15s, so the default press always has
 -- somewhere to land; `review_plan` clamps and SAYS SO when it does not.
 Transport.REVIEW_FRAMES = 60
+
+-- THE PASS: what `<<` arms, and the three states it can be in.
+--
+--   running    seeked back, the machine is live, and the deck is watching the
+--              playhead climb toward `origin`
+--   stopping   the playhead reached `origin` and a pause has been REQUESTED.
+--              Not the same as held: GameLoop.requestPause is consumed at the
+--              top of the next frame, so there is a boundary to wait for, and
+--              collapsing the two would report a stop that has not happened.
+--   (ended)    the pass is gone. `nil`, not a fourth name -- a finished pass
+--              that lingered would keep a stale origin on the lamp.
+Transport.PASS = { running = "running", stopping = "stopping" }
+
+-- How many drawn frames `stopping` waits for the machine to actually stop
+-- before giving up and SAYING it could not see the stop. A driver that never
+-- calls `GameLoop.tick` never consumes the request -- scripts/dev/harness.lua
+-- drives its own frames, which is exactly the case a probe runs in -- and a
+-- pass wedged in `stopping` forever would freeze the lamp at a plausible
+-- number. 120 frames is ~2s at 60fps: far longer than one frame boundary and
+-- short enough that a probe does not have to wait it out.
+Transport.PASS_STOP_FRAMES = 120
 
 -- How many frames `(o)` arms a take for. Deliberately the same number as
 -- MacroTake.PRESETS' first row rather than a new one -- two defaults for "how
@@ -265,9 +362,38 @@ function Transport.read(env)
     else
       st.reachable = 0
     end
+    -- THE PLAYHEAD, as a frame number, and it is what `<<` counts back from --
+    -- see the header. `current` is the truth when the ring can give one;
+    -- `newest` is the fallback for a ring that reports no position at all,
+    -- which is where this always used to count from. Clamped for the same
+    -- reason `offset` is: `current > newest` is a bug rather than a position,
+    -- and a review anchored past the end of the ring would ask for a frame the
+    -- ring cannot possibly hold.
+    if st.current >= 0 then
+      st.head = (st.newest >= 0 and st.current > st.newest) and st.newest or st.current
+    elseif st.newest >= 0 then
+      st.head = st.newest
+    end
   else
     st.ring = false
   end
+
+  -- The REVIEW pass, carried through rather than decided here: it is the deck's
+  -- own state and `sample()` reads it in with everything else, so `lamps` stays
+  -- a pure function of one instant. `pass_off` is how far the playhead still is
+  -- from the pass's origin, and it is negative all the way to 0.
+  if type(env.pass) == "table" then
+    st.pass = env.pass
+    local origin = num(env.pass.origin, nil)
+    if origin and st.current and st.current >= 0 then
+      st.pass_off = st.current - origin
+    end
+  end
+
+  -- What the pointer is over, from scripts/ui/scrub-click.lua. nil is the
+  -- ordinary case (the pointer is not on the tape) and it is drawn as such
+  -- rather than as an empty line -- see `hover_text`.
+  if type(env.hover) == "table" then st.hover = env.hover end
 
   return st
 end
@@ -291,6 +417,13 @@ end
 
   nil is "the ring cannot say", and it draws as "-----": the shape of a counter
   with no tape in the machine, which is exactly true.
+
+  THE UNIT IS THE CALLER'S. This formats a signed offset and nothing more; the
+  deck counter prints `f` after it because the deck counts FRAMES, and the hover
+  line prints `t` after it because the tape's cells are TICKS. Those really are
+  different clocks (one frame is one to two ticks above game_speed 0 -- see the
+  header), and the suffix is where a reader is told which one they are looking
+  at. A second five-character formatter would have been the copy that drifted.
 ]]
 function Transport.counter_text(off)
   if type(off) ~= "number" then return "-----" end
@@ -302,9 +435,116 @@ function Transport.counter_text(off)
 end
 
 --[[
+  frame_text(f) -> string, always 9 characters
+
+  A FRAME NUMBER ON A FIXED-WIDTH PLATE. `counter_text`'s argument, from the
+  other end: that one is a signed offset and saturates at four digits because a
+  fifth would be a bug in the reader; this one is an absolute frame stamp and
+  nine digits is 192 days of emulated time at 60fps, so the saturation is
+  unreachable rather than merely unlikely.
+
+  nil is "there is no frame here", and it draws as "---------": the same shape
+  as a number, so nothing moves when a `gone` cell comes under the pointer.
+]]
+function Transport.frame_text(f)
+  if type(f) ~= "number" then return "---------" end
+  local n = math.floor(f)
+  if n < 0 then n = 0 end
+  if n > 999999999 then n = 999999999 end
+  return string.format("%9d", n)
+end
+
+-- WHAT A HOVERED CELL IS CALLED, in the reader's terms rather than the model's.
+--
+-- The keys are `Scrub.STATE`'s and the strings are this file's, because the
+-- model's words answer "what is this cell" and a person pointing at it is
+-- asking "what happens if I click". Those are the same fact and not the same
+-- sentence: `near` is a true and useless thing to print at somebody.
+--
+-- `future` is not a `Scrub.STATE` and is not a fifth classification: it is the
+-- SIGN of the offset, which `hover_text` has in hand, applied to the one
+-- verdict `Scrub.classify` already gave. `Scrub.plan` words the same case the
+-- same way ("that has not happened yet") from the same fact.
+Transport.HOVER_WORD = {
+  landable = "click lands here",
+  near     = "lands %d ticks early",
+  gone     = "no longer held",
+  unknown  = "never stamped",
+  future   = "not yet -- ahead of now",
+  none     = "pointer off the tape",
+  noring   = "no ring to ask",
+}
+
+-- The verdict field's width: the longest string above, so every state draws the
+-- same number of pixels and the plate cannot reflow under the pointer. Computed
+-- from the table rather than typed, so adding a word cannot silently widen the
+-- deck -- the spec asserts the line's total length, and that is what would go
+-- red instead.
+Transport.HOVER_WORD_W = (function()
+  local w = 0
+  for _, s in pairs(Transport.HOVER_WORD) do
+    local n = #(s:gsub("%%d", "9"))
+    if n > w then w = n end
+  end
+  return w
+end)()
+
+--[[
+  hover_text(h) -> string, always the same length
+
+  WHICH FRAME IS UNDER THE POINTER -- the readout this whole hover path exists
+  for. `h` is `ScrubClick.hover`: { off, state, frame, behind }, or nil when the
+  pointer is not on the tape.
+
+  Three fields, and each one answers a different question a person hovering a
+  tape actually has:
+
+      TAPE -0042t  f000123456  lands 2 ticks early
+           ^^^^^^  ^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^
+           where    WHICH       what a click does
+           on the   FRAME       here, which is the
+           tape     -- the ask  reason to hover at all
+
+  FIXED WIDTH, for `counter_text`'s reason: this line sits on a floating window
+  whose width is the widest line on it, and a readout that grew as the pointer
+  moved would resize the deck while you were reading it.
+
+  `behind` is printed rather than merely implied. `rewind.seeknearest` used bare
+  always succeeds and never says it moved you; the ribbon's `near` colour says
+  "not exactly here" and this says by how much, BEFORE the click rather than in
+  a notice afterwards.
+]]
+function Transport.hover_text(h)
+  local W = Transport.HOVER_WORD
+  local off, frame, word
+
+  if type(h) ~= "table" then
+    off, frame, word = nil, nil, W.none
+  else
+    off   = tonumber(h.off)
+    frame = tonumber(h.frame)
+    if h.state == nil then
+      word = W.noring
+    elseif (off or 0) > 0 then
+      word = W.future
+    elseif h.state == "near" then
+      local b = math.floor(num(h.behind, 0))
+      if b < 0 then b = 0 end
+      if b > 9 then b = 9 end
+      word = W.near:format(b)
+    else
+      word = W[h.state] or W.unknown
+    end
+  end
+
+  return ("TAPE %st  f%s  %-" .. Transport.HOVER_WORD_W .. "s")
+         :format(Transport.counter_text(off), Transport.frame_text(frame), word)
+end
+
+--[[
   lamps(state) -> array of { text = string, kind = string }
 
-  The display line, left to right. Fixed COUNT and fixed ORDER: four lamps
+  The display line, left to right. Fixed COUNT and fixed ORDER: five lamps
   always, so the plate's width does not depend on what is happening.
 ]]
 function Transport.lamps(st)
@@ -344,6 +584,24 @@ function Transport.lamps(st)
                       kind = "dim" }
   else
     out[#out + 1] = { text = "RING none", kind = "bad" }
+  end
+
+  -- 5. the REVIEW pass, counting UP to zero. This is the only honest progress
+  -- readout during a pass: see the header -- `AT` is `current - newest` and the
+  -- ring's `newest` becomes the frame you are on as soon as the machine runs
+  -- forward again, so `AT` reads ~0 for the whole pass. This counts against the
+  -- pass's own origin, which nothing else can move.
+  --
+  -- Present in every state, like the other four, and "PASS -----f" when there
+  -- is no pass: a lamp that appeared only during a pass would move the whole
+  -- row the moment `<<` was pressed.
+  if st.pass then
+    local stopping = (st.pass.state == Transport.PASS.stopping)
+    out[#out + 1] = { text = "PASS " .. Transport.counter_text(st.pass_off) .. "f",
+                      kind = stopping and "warn" or "accent" }
+  else
+    out[#out + 1] = { text = "PASS " .. Transport.counter_text(nil) .. "f",
+                      kind = "dim" }
   end
 
   return out
@@ -424,11 +682,16 @@ function Transport.plate_px(st)
   end
 
   local disclosure_w = #Transport.DISCLOSURE * Transport.ADVANCE_PX
+  -- The hover line is FIXED WIDTH by construction (see `hover_text`), so this
+  -- is one number and not a sweep -- but it is measured from the same function
+  -- that draws it, because a constant typed here would be the copy that drifts.
+  local hover_w = #Transport.hover_text(st and st.hover) * Transport.ADVANCE_PX
   local w = keys_w
   if lamps_w > w then w = lamps_w end
   if disclosure_w > w then w = disclosure_w end
+  if hover_w > w then w = hover_w end
   return { keys_w = keys_w, lamps_w = lamps_w, disclosure_w = disclosure_w,
-           key_w = key_w, w = w }
+           hover_w = hover_w, key_w = key_w, w = w }
 end
 
 -- ---------------------------------------------------------------------
@@ -444,10 +707,19 @@ end
   reported.
 
   `action`:
-    "review"       the ring holds `newest - n`; go there
+    "review"       the ring holds `head - n`; go there, and play back to `head`
     "review_short" it does not, so this lands on `oldest` -- and `behind` says
                    how many frames short of the ask that is
-    "refuse"       there is no ring, or the ring is empty, or n <= 0
+    "refuse"       there is no ring, the ring is empty, n <= 0, or the playhead
+                   is already sitting on the oldest frame held
+
+  `origin` is where the pass ENDS: the playhead the press was made at, carried
+  on the plan so `act` does not have to work it out a second time.
+
+  ANCHORED ON THE PLAYHEAD, NOT ON `newest` -- see the header. The two are the
+  same number whenever the machine is at the head of the ring, which is the
+  ordinary case; they part company after a scrub, and there `newest` would send
+  a key faced `<<` FORWARDS.
 
   NOT A SECOND COPY OF Scrub.plan. That maps a TICK offset on the tape to a
   frame and asks whether that frame is the first tick of its state; this maps a
@@ -466,19 +738,118 @@ function Transport.review_plan(n, st)
     return { ok = false, action = "refuse",
              message = "review needs a positive frame count" }
   end
-  local newest, oldest = num(st.newest, -1), num(st.oldest, -1)
-  if newest < 0 or oldest < 0 then
+  local oldest = num(st.oldest, -1)
+  local head   = num(st.head, -1)
+  if head < 0 or oldest < 0 then
     return { ok = false, action = "refuse",
              message = "the ring is empty -- there is nothing to review" }
   end
-  local target = newest - n
+  -- ALREADY AT THE BACK OF THE RING. Without this the short branch below would
+  -- "land" on the frame the machine is already on, resume, and arm a pass whose
+  -- origin it has already reached -- a press that stops the machine where it
+  -- stood and reports a review. A refusal that names the cause is the only
+  -- honest answer, and it is the same refusal the tape's gone pixel makes.
+  if head <= oldest then
+    return { ok = false, action = "refuse",
+             message = "the playhead is already on the oldest frame held" }
+  end
+  local target = head - n
   if target < oldest then
-    return { ok = true, action = "review_short", frame = oldest,
+    return { ok = true, action = "review_short", frame = oldest, origin = head,
              behind = oldest - target,
              message = ("only %d frames are held -- landing %d short of %d")
-                       :format(newest - oldest, oldest - target, n) }
+                       :format(head - oldest, oldest - target, n) }
   end
-  return { ok = true, action = "review", frame = target, behind = 0 }
+  return { ok = true, action = "review", frame = target, origin = head, behind = 0 }
+end
+
+--[[
+  pass_step(pass, now, paused) -> act, pass, notice
+
+  THE PLAYBACK ITSELF, one drawn frame at a time, and it is PURE: `now` is the
+  playhead's frame number and `paused` is whether the machine has actually
+  stopped. Nothing here touches the emulator, so every branch below -- including
+  the two nobody will produce by hand -- is specced against literals.
+
+  `act` is what the caller must DO, never what this did:
+    "pause"     ask the pause arbiter to stop. Requested once, on the frame the
+                origin is reached.
+    nil         nothing; the pass is either still running or already over.
+
+  `pass` comes back nil when the pass has ENDED, in any of its three ways, and
+  `notice` is the sentence for that ending. A pass that ended silently and a
+  pass that never armed look identical, which is the failure both this deck and
+  the click path already draw a line to prevent.
+
+  THE THREE ENDINGS, and the middle one is the one worth arguing for:
+
+    reached     `now >= origin`. Pause requested, and the pass waits to SEE the
+                machine stop before it reports where. `GameLoop.requestPause` is
+                consumed at the top of the next frame, so the landing is one
+                frame boundary away and it may not be `origin` exactly -- so the
+                notice prints where it ACTUALLY stopped next to where you left.
+                Reporting `origin` as the landing would be a guess dressed as a
+                measurement.
+    moved back  `now < from - 1`. Something put the machine behind the frame the
+                review started from -- a savestate load, or a scrub click deeper
+                into the tape. `origin` is a frame on a timeline that is no
+                longer the one being played, so the pass abandons and says so
+                rather than stopping somewhere meaningless later.
+    not stopped `PASS_STOP_FRAMES` frames in `stopping` with no pause observed.
+                A driver that never calls `GameLoop.tick` never consumes the
+                request (scripts/dev/harness.lua drives its own frames, which is
+                every probe), and a pass wedged in `stopping` would sit on the
+                lamp forever showing a number that had stopped meaning anything.
+
+  `from - 1`, not `from`: the frame the seek landed on is `from`, and the first
+  captured frame after it can legitimately read as `from` again. One frame of
+  slack, and no more -- a bigger tolerance would swallow a real jump backwards.
+]]
+function Transport.pass_step(pass, now, paused)
+  if type(pass) ~= "table" then return nil, nil, nil end
+  if type(now) ~= "number" then return nil, pass, nil end
+
+  local origin = num(pass.origin, nil)
+  local from   = num(pass.from, nil)
+
+  if pass.state == Transport.PASS.running then
+    if from and now < from - 1 then
+      return nil, nil,
+        { text = ("REVIEW pass abandoned -- the machine was moved back to frame %d,"
+                  .. " behind the frame this pass started from (%d)")
+                 :format(now, from),
+          kind = "warn" }
+    end
+    if origin and now >= origin then
+      pass.state = Transport.PASS.stopping
+      pass.fired_at = now
+      pass.waited = 0
+      return "pause", pass, nil
+    end
+    return nil, pass, nil
+  end
+
+  if pass.state == Transport.PASS.stopping then
+    if paused then
+      return nil, nil,
+        { text = ("REVIEW pass ended -- held at frame %d, and you left from %d")
+                 :format(now, num(origin, now)),
+          kind = "good" }
+    end
+    pass.waited = num(pass.waited, 0) + 1
+    if pass.waited > Transport.PASS_STOP_FRAMES then
+      return nil, nil,
+        { text = ("REVIEW pass -- a hold was requested at frame %d and the machine"
+                  .. " never stopped; nothing here can pause this driver")
+                 :format(num(pass.fired_at, now)),
+          kind = "warn" }
+    end
+    return nil, pass, nil
+  end
+
+  -- An unrecognised state is a bug in this file rather than a position; drop
+  -- the pass rather than leaving one that no branch can ever end.
+  return nil, nil, nil
 end
 
 --[[
@@ -489,9 +860,10 @@ end
   broken look identical, and so do a refusal that was honoured and a click that
   was never read.
 
-  REVIEW's success line carries the disclosure a second time, in the past tense
-  ("running live from there"), because that is the moment somebody is deciding
-  what they are about to watch.
+  REVIEW's success line carries the disclosure a second time, in the present
+  tense ("playing back live to F"), because that is the moment somebody is
+  deciding what they are about to watch -- and it names the frame the pass will
+  END on, which is the half a permanent caption cannot carry.
 ]]
 function Transport.notice_of(id, res)
   res = res or {}
@@ -501,13 +873,18 @@ function Transport.notice_of(id, res)
              kind = "bad" }
   end
   if id == "review" then
+    -- The END of the pass, which is what makes this playback rather than a
+    -- rewind: `origin` when there is one, and the word "held" either way, so a
+    -- reader is never told a stretch will run without being told where it stops.
+    local ends = res.origin and (" and holds at " .. tostring(res.origin))
+                 or " and holds where you left"
     if res.action == "review_short" then
-      return { text = ("REVIEW -- %s -- running live from there")
-                      :format(tostring(res.message)), kind = "warn" }
+      return { text = ("REVIEW -- %s -- playing back live%s")
+                      :format(tostring(res.message), ends), kind = "warn" }
     end
-    return { text = ("REVIEW -%df -> frame %s -- running live from there")
+    return { text = ("REVIEW -%df -> frame %s -- playing back live%s")
                     :format(num(res.asked, Transport.REVIEW_FRAMES),
-                            tostring(res.landed or res.frame)),
+                            tostring(res.landed or res.frame), ends),
              kind = "good" }
   end
   if id == "rec" then
@@ -545,6 +922,14 @@ Transport.last_error = nil
 Transport.notice     = nil    -- { text, kind }
 Transport.state      = nil    -- the last state read(), for a probe to assert on
 Transport.placed     = false
+
+-- THE ARMED PASS, or nil. `<<` writes it, `step_pass` clears it, and nothing
+-- else may -- one fact, one writer, and the fact is "a bounded playback is
+-- running". `last_pass` keeps the sentence the last one ended with, so a probe
+-- can assert a pass COMPLETED rather than merely that one started.
+Transport.review_pass = nil   -- { origin, from, asked, state, fired_at, waited }
+Transport.last_pass   = nil   -- { text, kind } -- how the previous pass ended
+Transport.pass_paused = nil   -- did the arbiter accept the hold request
 
 -- How long the notice stays up, in DRAWN frames (this callback runs once per
 -- frame, not once per tick). Same 180 as ScrubClick, and deliberately the same:
@@ -591,6 +976,20 @@ function Transport.sample()
       secondscapacity = rewind.secondscapacity and rewind.secondscapacity() or 0,
     }
   end
+
+  -- The pass is the deck's OWN state and it still comes in through `sample`,
+  -- for the reason every other field does: `read` and `lamps` are pure
+  -- functions of one instant, and a lamp that reached out to a module upvalue
+  -- would be the one field a spec could not set.
+  env.pass = Transport.review_pass
+
+  -- WHAT THE POINTER IS OVER, read from the module that owns the hit-test.
+  -- scripts/hooks/register-start.lua:162 runs `ScrubClick.frame` first inside
+  -- the shared `imgui.register` slot, so this is the hover from THIS frame and
+  -- not last frame's -- which matters, because a readout that lags the pointer
+  -- by one frame is a readout that names the wrong cell while you are moving.
+  local okc, ScrubClick = pcall(require, 'scripts.ui.scrub-click')
+  if okc and type(ScrubClick) == "table" then env.hover = ScrubClick.hover end
 
   return env
 end
@@ -749,11 +1148,33 @@ function Transport.act(id, st, deps)
     Transport.announce(landed, deps)
     plan.landed = landed
     plan.asked  = n
+
+    -- ARM THE PASS -- this is the playback. `origin` is where the press was
+    -- made and where the machine will be held again; `from` is where the seek
+    -- actually landed, which is not always `plan.frame` because `seeknearest`
+    -- picks the closest frame it holds.
+    --
+    -- ONLY IF THE SEEK WENT BACKWARDS. A landing at or after the origin would
+    -- arm a pass that fires on its own first step, stopping the machine where
+    -- it already stood and calling it a review. That cannot happen through
+    -- `review_plan` -- it refuses `head <= oldest` -- but `seeknearest` is the
+    -- one call in this file whose landing is chosen by the ring rather than by
+    -- us, so the guard is on the OBSERVED landing rather than on the plan.
+    local origin = num(plan.origin, nil)
+    if origin and landed < origin then
+      Transport.review_pass = { origin = origin, from = landed, asked = n,
+                                state = Transport.PASS.running, waited = 0 }
+    else
+      Transport.review_pass = nil
+      plan.no_pass = true
+    end
+
     -- REVIEW LEAVES THE MACHINE RUNNING, and that is the difference between it
     -- and a scrub. `ScrubLive.seek` pauses on landing, because a scrub is "let
     -- me look at this frame"; a review is "let me watch it again", so it has to
-    -- run or there is nothing to watch. The disclosure is what makes that
-    -- honest rather than surprising.
+    -- run or there is nothing to watch -- and then it stops itself at `origin`,
+    -- which is what makes the stretch bounded rather than a rewind you have to
+    -- catch by hand. The disclosure says both halves.
     local resume = deps.resume or function()
       if type(config) == "table" and type(config.emulation) == "table" then
         config.emulation.paused = false
@@ -764,6 +1185,55 @@ function Transport.act(id, st, deps)
   end
 
   return { ok = false, action = "refuse", message = "no such key: " .. tostring(id) }
+end
+
+--[[
+  step_pass(st, deps) -> act
+
+  The thin half of `pass_step`: it reads the playhead out of the state, hands
+  the pure function one instant, and performs the one side effect the pure
+  function can ask for.
+
+  THE PAUSE GOES THROUGH GameLoop, for `act`'s reason and scrub-live.lua's: the
+  flag is consumed at the top of the next frame, so the machine stops on a whole
+  frame boundary rather than wherever inside an imgui render callback the
+  playhead happened to cross the origin.
+
+  `st.current`, NOT `emu.frame_confirmed()`. They are the same clock -- fbneo-rr
+  src/burner/win32/run.cpp:266 calls `RewindCapture(SpecConfirmedFrame())` -- but
+  `current` is already in the sample, so reading the other one would be a second
+  reading of one fact taken at a different instant from everything it is joined
+  against. There is no pass without a ring anyway.
+]]
+function Transport.step_pass(st, deps)
+  deps = deps or {}
+  st = st or {}
+  if not Transport.review_pass then return nil end
+
+  local now = st.current
+  if type(now) ~= "number" or now < 0 then now = nil end
+  local act, pass, notice = Transport.pass_step(Transport.review_pass, now,
+                                                st.motion == Transport.MOTION.held)
+  Transport.review_pass = pass
+
+  if act == "pause" then
+    local pause = deps.pause or function()
+      local okg, GameLoop = pcall(require, 'scripts.core.game-loop')
+      if okg and type(GameLoop) == "table" and type(GameLoop.requestPause) == "function" then
+        GameLoop.requestPause()
+        return true
+      end
+      return false
+    end
+    Transport.pass_paused = pause()
+  end
+
+  if notice then
+    Transport.notice = notice
+    Transport.notice_until = (Transport.frames or 0) + Transport.NOTICE_FRAMES
+    Transport.last_pass = notice
+  end
+  return act
 end
 
 --[[
@@ -844,7 +1314,9 @@ function Transport.draw(st)
   if open then
     local plate = Transport.plate_px(st)
 
-    -- The display line.
+    -- The display line, then the hover readout under it. Both are readouts, so
+    -- they sit together above the separator; the keys and what they did are
+    -- below it.
     local lamps = Transport.lamps(st)
     for i, l in ipairs(lamps) do
       local c = Transport.COLOUR[l.kind] or Transport.COLOUR.dim
@@ -854,6 +1326,17 @@ function Transport.draw(st)
         imgui.Text(l.text)
       end
       if i < #lamps and type(imgui.SameLine) == "function" then imgui.SameLine() end
+    end
+
+    -- The hover line. Drawn in EVERY state, including "the pointer is nowhere
+    -- near the tape", because a line that came and went would move everything
+    -- under it each time the pointer crossed the band.
+    local hov = Transport.hover_text(st.hover)
+    local hc = st.hover and Transport.COLOUR.accent or Transport.COLOUR.dim
+    if type(imgui.TextColored) == "function" then
+      imgui.TextColored(hc[1], hc[2], hc[3], 255, hov)
+    else
+      imgui.Text(hov)
     end
 
     if type(imgui.Separator) == "function" then imgui.Separator() end
@@ -917,6 +1400,7 @@ function Transport.frame()
   local ok, err = pcall(function()
     local st = Transport.read(Transport.sample())
     Transport.state = st
+    Transport.step_pass(st)
     if not Transport.placed and type(imgui.SetNextWindowPos) == "function" then
       local ScrubClick = require 'scripts.ui.scrub-click'
       local x, y = Transport.place(ScrubClick.tape_geometry())
@@ -973,6 +1457,7 @@ function Transport.reset()
   Transport.frames, Transport.presses = 0, 0
   Transport.last, Transport.last_error, Transport.notice = nil, nil, nil
   Transport.notice_until, Transport.state, Transport.take = nil, nil, nil
+  Transport.review_pass, Transport.last_pass, Transport.pass_paused = nil, nil, nil
   Transport.placed = false
 end
 

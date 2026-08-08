@@ -213,4 +213,19 @@ function ScrubLive.coverage(player, limit)
   return Scrub.coverage(PhaseFeed.recent(player), ring, limit)
 end
 
+-- ONE cell's verdict, for a caller that has a single offset in hand -- a hover
+-- readout, not a renderer. `Scrub.classify_all` is a loop over `Scrub.classify`,
+-- so this is THE SAME CLASSIFICATION and not a second one; the only difference
+-- is that it does not build 120 tables to answer a question about one of them.
+--
+-- Deliberately NOT `Scrub.plan`: a plan is what a click WOULD DO and it carries
+-- an action the hover is not taking. The wording of a verdict belongs to the
+-- surface that draws it (scripts/ui/transport.lua's `hover_text`), and the
+-- verdict itself belongs here.
+function ScrubLive.classify_one(player, off)
+  local ring = ScrubLive.ring()
+  if not ring then return nil end
+  return Scrub.classify(PhaseFeed.recent(player), off, ring)
+end
+
 return ScrubLive

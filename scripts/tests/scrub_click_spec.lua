@@ -18,18 +18,34 @@
        away from the requested tick may produce an empty notice.
     3. THE REFUSAL. A refused click must SAY it was refused. A refusal drawn as
        nothing and a broken click path are the same picture.
+    4. THE HOVER AGREEING WITH THE CLICK. `hover_of` is `hit` plus the cell's
+       verdict, and it must stay `hit` -- a second inverse of the draw rule
+       would eventually name one frame while the press seeks to its neighbour,
+       which is the most confusing shape this defect has.
 
-  MADE TO FAIL, four ways -- run the perturbation driver described in the
-  commit, or by hand:
+  MADE TO FAIL, six ways -- run the perturbation driver described in the
+  commit, or by hand. `[MEASURED 2026-08-08]`, this file 26 cases, suite
+  1581/0 before each edit and after every revert; the counts are this file's
+  own reds:
 
-    * `hit` reading `tape_y` as absolute (drop the `origin_y +`)
-        -> "a click inside the band is on the tape" fails
-    * `hit` truncating instead of rounding (Scrub.cell_at)
-        -> "a click round-trips to the cell it was drawn from" fails at -1
-    * `notice_of` dropping the `seek_early` branch's `plan.message`
-        -> "every seek that moved says how far" fails
+    * `hit` reading `tape_y` as absolute (drop the `origin_y +`) -> 7 reds; the
+      whole clickable band moves off the top of the window.
+    * `Scrub.cell_at` truncating instead of rounding -> 1 red here ("a click
+      BETWEEN two cells goes to the nearer one") and 1 in scrub_spec. NOT the
+      hover-agreement case, and that is correct: the hover calls `hit`, so they
+      truncate together and genuinely agree.
+    * `notice_of` dropping the `seek_early` branch's `plan.message` -> 1 red
+      ("act does not decide anything -- it asks and reports").
     * `ScrubLive.seek` announcing to one player again
         -> "a seek announces itself to BOTH seats" fails
+    * `hover_of` keeping its own truncating inverse instead of using `hit`'s
+      answer -> 1 red ("the hover is the click's own hit-test, not a second
+      one"). This is the case that had to be probed OFF the exact cell pixel to
+      be able to fail at all.
+    * `hover_of` treating a nil verdict as `gone` -> 1 red ("a build with no
+      ring hovers with no verdict, which is not `gone`"). A ring that was never
+      built and a history that aged out are different facts, and only one of
+      them is the user's problem.
 
   Nothing here touches the emulator: `hit` and `notice_of` are pure, and `act`
   takes its seek function as an argument.
@@ -120,6 +136,79 @@ H.test("the y band is origin_y + tape_y, NOT tape_y", function()
      "a click at the RELATIVE y is not on the tape -- that pixel is elsewhere")
   eq(SC.hit(g, x, tape_top(g) - 2), nil, "above the band is not the band")
   eq(SC.hit(g, x, tape_top(g) + MarginLayout.tape_px() + 2), nil, "nor below it")
+end)
+
+-- ---------------------------------------------------------------------
+-- The hover -- the same geometry and the same verdict, without the press
+-- ---------------------------------------------------------------------
+
+H.test("the hover is the click's own hit-test, not a second one", function()
+  -- THE PROPERTY WORTH PINNING. Two inverses of one draw rule is the drift this
+  -- whole module exists to avoid, and a hover that disagreed with the click by
+  -- one cell would be the most confusing possible version of that: the readout
+  -- names a frame and the press seeks to its neighbour.
+  --
+  -- AND IT IS PROBED OFF THE EXACT PIXEL, which is the whole reason this case
+  -- can fail. A truncating inverse round-trips every exact cell pixel
+  -- perfectly -- the lesson two cases up -- so comparing only at `x_of(off)`
+  -- would stay green against precisely the copy this is here to forbid.
+  local g = tape()
+  local y = tape_top(g) + 10
+  local classify = function() return { state = "landable" } end
+  for _, off in ipairs({ 0, -1, -7, -42, -90 }) do
+    for _, d in ipairs({ 0, -2, -1, 1, 2 }) do
+      local x = SC.x_of(g, off) + d
+      local h = SC.hover_of(g, x, y, classify)
+      eq(h and h.off, SC.hit(g, x, y),
+         ("hover and hit disagree at offset %d, %+dpx"):format(off, d))
+    end
+  end
+end)
+
+H.test("a hover carries the cell's frame and how far early a click lands", function()
+  -- The frame stamp is the ask; `behind` is the number `rewind.seeknearest`
+  -- never tells anybody, surfaced BEFORE the click rather than in a notice
+  -- afterwards.
+  local g = tape()
+  local y = tape_top(g) + 10
+  local asked
+  local h = SC.hover_of(g, SC.x_of(g, -12), y, function(off)
+    asked = off
+    return { state = "near", frame = 4242, behind = 2 }
+  end)
+  eq(asked, -12, "the classifier was asked about the wrong cell")
+  eq(h.off, -12, "off")
+  eq(h.state, "near", "state")
+  eq(h.frame, 4242, "frame")
+  eq(h.behind, 2, "behind")
+end)
+
+H.test("the pointer off the tape is nil plus a reason, not a hover at zero", function()
+  -- A hover of offset 0 is a REAL answer -- it is the playhead -- so "not
+  -- hovering" cannot be spelled that way. The reason is carried through because
+  -- "outside the track" and "outside the tape" are different mistakes.
+  local g = tape()
+  local classify = function() return { state = "landable" } end
+  local h, why = SC.hover_of(g, g.track_x - 1, tape_top(g) + 10, classify)
+  eq(h, nil, "left of the track")
+  eq(why, "outside track", "and it says which way it missed")
+  h, why = SC.hover_of(g, g.centre_x, tape_top(g) - 5, classify)
+  eq(h, nil, "above the band")
+  eq(why, "outside tape", "and says so")
+  eq(SC.hover_of(nil, 1, 1, classify), nil, "no tape drawn at all")
+end)
+
+H.test("a build with no ring hovers with no verdict, which is not `gone`", function()
+  -- `ScrubLive.classify_one` returns nil when there is no rewind surface. That
+  -- is "nobody can answer", and reading it as `gone` would tell the user their
+  -- history had aged out on a machine that never retained any.
+  local g = tape()
+  local h = SC.hover_of(g, SC.x_of(g, -5), tape_top(g) + 10, function() return nil end)
+  eq(h.off, -5, "the offset is still a fact worth showing")
+  eq(h.state, nil, "and the verdict is absent rather than invented")
+  eq(h.frame, nil, "frame")
+  -- The same with no classifier at all, which is what a probe passes.
+  eq(SC.hover_of(g, SC.x_of(g, -5), tape_top(g) + 10, nil).state, nil, "no classifier")
 end)
 
 H.test("outside the track is not a miss-hit, it is not a hit at all", function()

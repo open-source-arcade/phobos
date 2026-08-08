@@ -17,6 +17,15 @@
                     rewind.seek            rewind.seeknearest        nothing moves
                     "-42 ticks"            "moved 2 ticks early"     "no longer held"
 
+  AND THE SAME PATH WITHOUT THE PRESS -- the hover. `hover_of` is `hit` plus the
+  cell's own verdict, computed every frame and published as `ScrubClick.hover`
+  for scripts/ui/transport.lua to draw. The point is that "which frame is this,
+  and can I click it" gets answered BEFORE the click rather than by a notice
+  afterwards. It is deliberately the same hit-test and the same classification:
+  a hover with its own inverse of the draw rule would be the third copy of one
+  number, and a hover with its own verdict would eventually contradict the pixel
+  it is sitting on.
+
   ---------------------------------------------------------------------------
   WHERE THE CLICK IS READ, and why it can only be here.
   ---------------------------------------------------------------------------
@@ -156,6 +165,15 @@ ScrubClick.last       = nil    -- { off, plan, at }
 ScrubClick.last_error = nil
 ScrubClick.notice     = nil    -- { text, kind }
 
+-- WHAT THE POINTER IS OVER RIGHT NOW, or nil when it is not over the tape.
+-- Written once per drawn frame by `frame()` and read by the tape deck, which
+-- draws it -- ONE FACT, ONE WRITER. This module owns the hit-test and the
+-- verdict; scripts/ui/transport.lua owns the wording and the width, and reads
+-- this. A deck that hit-tested for itself would be the second inverse of one
+-- draw rule, which is the drift the whole click path exists to avoid.
+ScrubClick.hover      = nil    -- { off, state, frame, behind }
+ScrubClick.hovers     = 0      -- frames the pointer was on the tape, for a probe
+
 -- ---------------------------------------------------------------------
 -- Geometry: which tick is under this pixel
 -- ---------------------------------------------------------------------
@@ -205,12 +223,58 @@ function ScrubClick.hit(tape, mx, my)
   return Scrub.cell_at(mx, centre, ScrubClick.px_per_tick()), nil
 end
 
+--[[
+  hover_of(tape, mx, my, classify) -> { off, state, frame, behind }  |  nil, why
+
+  WHAT THE POINTER IS OVER, which is the same question `hit` answers plus the
+  verdict the ribbon already draws for that cell. This is the read half of the
+  click path and it runs on EVERY frame rather than on a press, so it is
+  deliberately one classification of one cell and not a sweep.
+
+  `classify` is injected -- `ScrubLive.classify_one` in the live path -- so the
+  whole thing is specced against literals with no ring and no emulator. It is
+  the SAME function the ribbon is drawn from (`Scrub.classify`, through
+  `Scrub.classify_all`); a hover that computed its own verdict would eventually
+  disagree with the pixel it is sitting on, and a readout that disagrees with
+  the thing it describes is worse than no readout.
+
+  THE FUTURE HALF IS NOT CLASSIFIED AND THAT IS NOT A GAP. `Scrub.cell_at`
+  happily returns a positive offset for a pointer on the projection side, and
+  `Scrub.classify` calls that `gone` -- correct, in the sense that there is no
+  state to seek to, and misleading as a WORD, because nothing has aged out. The
+  sign of `off` is carried through untouched so the surface can say "not yet"
+  instead; `Scrub.plan` words it the same way ("that has not happened yet") from
+  the same fact. No second classification is invented to do it.
+
+  nil plus a short reason when the pointer is not on the tape, which is the
+  ordinary case on almost every frame.
+]]
+function ScrubClick.hover_of(tape, mx, my, classify)
+  local off, why = ScrubClick.hit(tape, mx, my)
+  if not off then return nil, why or "no cell" end
+  local c = (type(classify) == "function") and classify(off) or nil
+  if type(c) ~= "table" then
+    -- A build with no rewind ring, or a classifier that had nothing to say.
+    -- The OFFSET is still a fact and it is still worth showing; the verdict is
+    -- absent, and absent is a different answer from `gone`.
+    return { off = off, state = nil, frame = nil, behind = nil }
+  end
+  return { off = off, state = c.state, frame = c.frame, behind = c.behind }
+end
+
 -- Where the cell a given offset occupies starts, in the same screen space --
 -- the inverse of `hit`'s x rule, for a caller that wants to point at what it is
 -- about to act on. Kept beside it so the two cannot drift.
 function ScrubClick.x_of(tape, off)
   if type(tape) ~= "table" or type(tape.centre_x) ~= "number" then return nil end
   return Scrub.x_of(off, tape.centre_x, ScrubClick.px_per_tick())
+end
+
+-- The live classifier `frame()` hands to `hover_of`. A named field rather than
+-- a closure inside `frame` so a probe can substitute one and drive the hover
+-- with no ring at all -- the same injection `act` gets for its seek.
+function ScrubClick.classifier(off)
+  return ScrubLive.classify_one(ScrubClick.player, off)
 end
 
 -- The region that drew a tape, or nil. Scanned rather than hardcoded to
@@ -362,10 +426,16 @@ function ScrubClick.frame()
   local ok, err = pcall(function()
     local tape = ScrubClick.tape_geometry()
     ScrubClick.last_tape = tape
+    ScrubClick.hover = nil
     if tape and type(imgui.GetMousePos) == "function"
        and type(imgui.IsMouseClicked) == "function" then
       local mx, my = imgui.GetMousePos()
       ScrubClick.last_mouse = { x = mx, y = my }
+      -- THE HOVER IS READ BEFORE THE CLICK, on every frame, because it is the
+      -- answer to "can I click here" and that question is asked before the
+      -- press rather than after it.
+      ScrubClick.hover = ScrubClick.hover_of(tape, mx, my, ScrubClick.classifier)
+      if ScrubClick.hover then ScrubClick.hovers = (ScrubClick.hovers or 0) + 1 end
       if imgui.IsMouseClicked(0) then
         ScrubClick.clicks = ScrubClick.clicks + 1
         local off = ScrubClick.hit(tape, mx, my)
@@ -411,6 +481,7 @@ function ScrubClick.reset()
   ScrubClick.frames, ScrubClick.clicks, ScrubClick.hits = 0, 0, 0
   ScrubClick.last, ScrubClick.last_error, ScrubClick.notice = nil, nil, nil
   ScrubClick.notice_until, ScrubClick.last_tape, ScrubClick.last_mouse = nil, nil, nil
+  ScrubClick.hover, ScrubClick.hovers = nil, 0
 end
 
 return ScrubClick
