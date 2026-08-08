@@ -11,6 +11,18 @@
 
 local Scrub       = require 'scripts.state.scrub'
 local MachineJump = require 'scripts.core.machine-jump'
+-- AT THE TOP, and it must stay here. `classify` and `coverage` referenced
+-- `PhaseFeed` as a BARE GLOBAL while the only require was a function-local
+-- inside `seek`, so both raised `attempt to index global 'PhaseFeed'` the
+-- moment they were called. That is not a latent bug: `PhaseStrip.draw()` calls
+-- `ScrubLive.classify` on EVERY DRAWN FRAME (phase-strip.lua:1542), so the
+-- whole strip stopped drawing -- which is what "the timeline is missing" looked
+-- like from the outside. `[MEASURED 2026-08-08]`
+--
+-- A function-local require is not wrong in itself (it breaks a load-order
+-- cycle), but it must not be the ONLY one when other functions in the same file
+-- read the same name.
+local PhaseFeed   = require 'scripts.state.phase-feed'
 
 local ScrubLive = {}
 
@@ -98,7 +110,7 @@ local function announce(cframe)
 end
 
 function ScrubLive.seek(player, off)
-  local PhaseFeed = require 'scripts.state.phase-feed'
+  -- PhaseFeed is required at the top of this file; see the note there.
   local cells = PhaseFeed.recent(player)
   local ring  = ScrubLive.ring()
   if not ring then
