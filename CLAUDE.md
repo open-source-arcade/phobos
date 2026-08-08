@@ -606,6 +606,24 @@ This file is mostly **pointers** now, and a stale pointer reads as a fact while
 sending the reader somewhere empty. `doc_links.py` is what stops that; run it
 after moving or renaming anything.
 
+> ### NAME A DOC BY ITS WHOLE PATH. EVERY TIME.
+>
+> Any reference to a `.md` or `.html` file — in prose, in a comment, in a commit
+> message, in a `Detail:` line — carries the **full path from the repo root**:
+> `docs/tape-deck-architecture.md`, not "the tape deck doc" and not
+> `tape-deck-architecture.md`. Cross-repo, include the repo:
+> `phobos/docs/measurement.md`, `fbneo-rr/TODO.md`.
+>
+> **A bare filename is not a pointer, it is a hint**, and it costs a search every
+> time it is read. There are two `TODO.md`, several `README.md`, and
+> `RETIRE_FBNEO_TODOS.md` sits at a repo root while `settings-inventory.md` sits
+> in `docs/` — a reader cannot guess which convention any given name follows.
+>
+> It is also what makes the reference **checkable**: `doc_links.py` verifies a
+> path and can say nothing at all about "see the margins doc". A name it cannot
+> resolve is a name nothing is watching, so it rots silently — which is the exact
+> failure this whole section exists to prevent.
+
 `deps.py` is the same shape pointed the other way: **`tools/` is stdlib-only**
 (25 files, zero third-party imports), which is why any of them runs on a bare
 clone with no venv and no install step. The audit walks every
