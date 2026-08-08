@@ -87,11 +87,26 @@ SKIP = re.compile(
 
 
 def sibling_repo_path(text: str, start: int) -> bool:
-    """True if the match is prefixed by another repo's name in the source text."""
+    """True if the match is prefixed by ANOTHER repo's name in the source text.
+
+    "phobos" is deliberately NOT in this list, and it used to be. CLAUDE.md now
+    requires every .md/.html reference to carry its whole path from the repo
+    root, repo name included -- and while `phobos` was skipped here, a doc
+    obeying that rule from inside this repo was one this checker verified
+    NOTHING in. Proven 2026-08-08: a deliberately broken
+    `phobos/docs/NO-SUCH-FILE.md` passed with exit 0. The convention and the
+    checker were in direct conflict and the checker lost silently, which is the
+    exact failure mode this file exists to prevent.
+
+    Dropping it costs nothing, because the match itself never includes the
+    prefix: `phobos/docs/x.md` matches as `docs/x.md`, which resolves against
+    ROOT correctly. Only genuinely foreign repos need skipping -- their paths
+    cannot be resolved from here at all.
+    """
     # Wide enough for the longest sibling name plus its slash -- at 12 it
     # truncated "vsav-knowledge/" and reported a correctly-qualified path broken.
     prefix = text[max(0, start - 20):start]
-    return bool(re.search(r"(fbneo-rr|lemalta|vsav-knowledge|vsav-rewiki|phobos)/$", prefix))
+    return bool(re.search(r"(fbneo-rr|lemalta|vsav-knowledge|vsav-rewiki)/$", prefix))
 
 
 def blank_relocated_blocks(text: str) -> str:
