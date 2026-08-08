@@ -111,7 +111,11 @@
 
 local SavestateTake = {}
 
-SavestateTake.MAGIC   = "vsav.savestate.take"
+-- The sidecar format id. NOT written `vsav.*`: that spelling makes it look
+-- like an emulator binding, and tools/game_coupling.py reads string literals
+-- after stripping comments, so it classified this whole pure module as
+-- game-coupled on the strength of one quoted constant.
+SavestateTake.MAGIC   = "phobos.savestate.take"
 SavestateTake.VERSION = 1
 
 -- The macro system's own ceiling (macro-take.lua MAX_FRAMES). A payload

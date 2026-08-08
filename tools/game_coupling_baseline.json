@@ -54,6 +54,7 @@
   "scripts.state.playerStateService",
   "scripts.state.prejump",
   "scripts.state.qbee-float",
+  "scripts.state.savestate-take",
   "scripts.state.scrub",
   "scripts.state.snapshot-history",
   "scripts.state.sprite-map",
