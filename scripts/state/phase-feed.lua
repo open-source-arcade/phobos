@@ -529,15 +529,22 @@ local function skips_ahead(extent)
   return list, n
 end
 
--- Publish both players. Call once per logic tick.
-function PhaseFeed.publish()
-  if type(vsav) ~= "table" or not vsav.publishlanes then return false end
+--[[ Publish both players.
+
+  `record` is true for the tick clock's own call and FALSE for a rebuild after
+  the machine jumped -- see PhaseFeed.republish below. Everything else is
+  identical on purpose: two ways of producing a publication is two things to
+  keep in agreement, and the panel would have no way to tell which one drew it.
+]]
+local function pass(record)
+  if type(vsav) ~= "table" or not vsav.publishlanes then return 0 end
   local kinds = vsav.lanekinds()
   -- Hoisted out of the loop: the block walk calls this once per frame record,
   -- twice per tick, and this hook runs on every logic tick.
   local read_byte = function(a) return memory.readbyte(a) end
 
   local models = {}
+  local published = 0
   for player, base in ipairs({ MemoryMap.P1_BASE, MemoryMap.P2_BASE }) do
     local obs0 = observe(base)
     local m = PhaseModel.lanes(obs0, read_byte)
@@ -557,19 +564,26 @@ function PhaseFeed.publish()
     -- avoid.
     PhaseFeed.reason[player - 1] = m.reason
     local obs = obs0
-    PhaseFeed.record(player - 1, memory.readbyte(Frameskip.COUNTER_ADDR), m,
-                     (type(emu) == "table" and emu.frame_confirmed)
-                       and emu.frame_confirmed() or nil,
-                     -- The body state for THIS tick, derived from the same
-                     -- sample the models were built from -- not a second read,
-                     -- so the ribbon cannot disagree with the lanes about which
-                     -- tick it is describing.
-                     BodyLane.of{ crouch_byte = obs0.crouch,
-                                  frame_guard_byte = obs0.guard_frame })
-    -- AFTER `record`, so the ring's `seq` is this tick's and an event lands on
-    -- the tick it happened rather than the one before it.
-    PhaseFeed.detect_events(player - 1,
-                            PhaseFeed.history[player - 1].seq, obs)
+    -- ONLY ON THE TICK CLOCK. A rebuild after a machine jump publishes the
+    -- landing tick's model without APPENDING it: the machine has moved back
+    -- into ticks this ring already holds, and recording again would put a tick
+    -- on the tape that never happened -- the past changing under a rewind,
+    -- which is the one thing a scrub must not do.
+    if record then
+      PhaseFeed.record(player - 1, memory.readbyte(Frameskip.COUNTER_ADDR), m,
+                       (type(emu) == "table" and emu.frame_confirmed)
+                         and emu.frame_confirmed() or nil,
+                       -- The body state for THIS tick, derived from the same
+                       -- sample the models were built from -- not a second read,
+                       -- so the ribbon cannot disagree with the lanes about which
+                       -- tick it is describing.
+                       BodyLane.of{ crouch_byte = obs0.crouch,
+                                    frame_guard_byte = obs0.guard_frame })
+      -- AFTER `record`, so the ring's `seq` is this tick's and an event lands on
+      -- the tick it happened rather than the one before it.
+      PhaseFeed.detect_events(player - 1,
+                              PhaseFeed.history[player - 1].seq, obs)
+    end
     local lanes = {}
     for i, l in ipairs(m.lanes) do
       lanes[i] = {
@@ -605,6 +619,7 @@ function PhaseFeed.publish()
         exact  = m.actionable.exact,
       } or nil,
     }
+    published = published + 1
   end
 
   -- FRAME ADVANTAGE, which is a property of the PAIR and so has nowhere to go
@@ -643,7 +658,49 @@ function PhaseFeed.publish()
   if PhaseFeed.advantage then
     PhaseFeed.last_exchange = PhaseFeed.advantage
   end
-  return true
+  return published
+end
+
+-- Publish both players. Call once per logic tick.
+function PhaseFeed.publish()
+  return pass(true) > 0
+end
+
+--[[ REBUILD THE PUBLICATION AFTER THE MACHINE JUMPED. Returns how many players
+  were published (2 in a match, 0 when this build has no publish binding).
+
+  THE DEFECT IT CLOSES, and it is the user's own diagnosis -- "maybe it needs to
+  rerun some code on load re: timeline". `[MEASURED 2026-08-08]`
+  scripts/probes/engine/investigate_scrub_blanks_the_tape.lua.
+
+  Every publication fbneo-rr stores is stamped with the GAME's tick counter
+  (0xFF8081) and rejected when `((now - stamp) + 256) % 256` exceeds 8 ticks
+  (src/burner/vsav_timeline_record.cpp:416, and the same test three more times
+  in src/burner/margin_publish.cpp). A rewind seek moves that byte BACKWARDS:
+  measured 218 -> 187 on a 31-tick scrub, which the age test reads as 225 ticks
+  old. So the projection every surface reads -- the timeline panel, the phase
+  strip, the margin tape -- is refused the instant the machine jumps, for any
+  backwards seek from 1 to 247 ticks. The run above shows it plainly:
+  `stored=yes fresh=NO`. Nothing was lost; it is hidden by its own clock.
+
+  ORDINARILY THAT LASTS ONE TICK, because the next tick republishes. A SCRUB IS
+  NOT ORDINARY: scripts/state/scrub-live.lua pauses the machine on the frame it
+  landed on, so no tick runs, so nothing republishes, and the tape stays blank
+  until the user resumes. Re-stamping HERE fixes the whole paused window in one
+  call -- `now` is frozen at the landing tick too, so a publication stamped at
+  that tick reads as age 0 for as long as the pause lasts.
+
+  IT DOES NOT WRITE HISTORY. `pass(false)` skips `record` and `detect_events`:
+  the machine has jumped back INTO ticks this ring already holds, and appending
+  the landing tick again would add a tick that never happened. The past does not
+  change under a rewind; only the playhead moves.
+
+  Wired in scripts/hooks/machine-jump-policy.lua on `anchors_survive`, which is
+  false for every jump -- a savestate load lands on an unrelated tick count and
+  strands the stamp exactly as a seek does.
+]]
+function PhaseFeed.republish()
+  return pass(false)
 end
 
 -- Attach to the tick clock, THROUGH THE FRAMESKIP SERVICE.

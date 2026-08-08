@@ -141,6 +141,23 @@ function ScrubLive.seek(player, off)
     return { ok = false, action = "refuse",
              message = "the ring refused that frame" }
   end
+  -- AND REBUILD THE VIEW, but only on the fallback path.
+  --
+  -- The publication every surface reads is stamped with the game's own tick
+  -- byte and a seek moves that byte backwards, so the projection is refused as
+  -- ancient the instant the machine jumps -- see PhaseFeed.republish. The
+  -- policy entry "timeline republish" handles that for every producer, and with
+  -- fbneo-rr's `rewind.registerseek` installed the announcement fires AFTER the
+  -- move, which is when a rebuild is worth anything.
+  --
+  -- This module's own fallback announces BEFORE the seek, because the one-shot
+  -- expectation must be armed before the tick the seek lands on. So on a build
+  -- without that binding the policy's rebuild ran against the frame we were
+  -- LEAVING and stamped the tick we are leaving. One more call, here, where the
+  -- machine has demonstrably moved. Publishing twice costs one recomputation
+  -- and cannot disagree with itself: it is the same function reading the same
+  -- state, which is why this is a republish rather than a second announcement.
+  if announced then PhaseFeed.republish() end
   plan.landed = landed
   plan.paused = ScrubLive.pause_after_seek()
   return plan

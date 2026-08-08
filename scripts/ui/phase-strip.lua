@@ -365,13 +365,37 @@ end
 -- `history` is scripts/state/phase-feed.lua's ring, oldest first. Omit it and
 -- the past half is simply empty -- which is what an offline caller correctly
 -- gets, and what the first seconds of a match genuinely look like.
+--
+-- `pub` IS OPTIONAL, AND THAT IS THE FIX FOR "WHENEVER SCROBBLING BACKWARD,
+-- THE TIMELINE DISAPPEARS". `[MEASURED 2026-08-08]`
+-- scripts/probes/engine/investigate_scrub_blanks_the_tape.lua.
+--
+-- This used to open `if not pub or not pub.lanes then return nil end`, so a
+-- missing PROJECTION suppressed the PAST as well -- and the past is not the
+-- projection's to withhold. It comes from phase-feed's ring, which the same
+-- run proves is fully intact across a seek (recent 100 -> 100, seq 130 -> 130).
+--
+-- WHY THE PROJECTION GOES MISSING ON A SCRUB, which is the part that is not
+-- obvious: fbneo-rr stamps every publication with the GAME's own tick counter
+-- (0xFF8081) and rejects it when `((now - stamp) + 256) % 256 > 8`
+-- (src/burner/vsav_timeline_record.cpp:416). A rewind seek moves that byte
+-- BACKWARDS -- measured 218 -> 187 on a 31-tick scrub -- which the modular age
+-- test reads as 225 ticks old. So `vsav.publishedlanes(player, 8)` returns nil
+-- for EVERY backwards seek of 1..247 ticks, the strip returned nil, and the
+-- whole tape went with it. `ScrubLive.pause_after_seek` then stops the machine,
+-- so no tick runs, so nothing republishes, and it STAYS gone until the user
+-- resumes. That is the reported symptom exactly.
+--
+-- The claim is still withheld when there is nothing to claim -- `bars` is
+-- simply empty, `reach` 0 -- and a caller with no past, no events and no lanes
+-- still gets nil from the check below. "Nothing at all" and "no claim yet" stay
+-- different answers; only the second one now draws.
 function PhaseStrip.layout(pub, filters, history, events, scrub)
-  if not pub or not pub.lanes then return nil end
   local f = filters or PhaseStrip.filters
 
   local bars = {}
   local hidden_lanes = 0
-  for _, l in ipairs(pub.lanes) do
+  for _, l in ipairs((pub and pub.lanes) or {}) do
     if visible(l, f) then bars[#bars + 1] = l
     elseif not shown_label(l.label, f) then
       -- Only a HIDDEN lane counts. `hide_empty` also drops lanes, and counting
@@ -459,8 +483,8 @@ function PhaseStrip.layout(pub, filters, history, events, scrub)
                 -- tape puts this on its own face; see the note above.
                 hidden = hidden_n + hidden_lanes }
 
-  local act = pub.actionable and pub.actionable.frames or nil
-  out.reach = pub.span or 0
+  local act = pub and pub.actionable and pub.actionable.frames or nil
+  out.reach = (pub and pub.span) or 0
   if act and act > out.reach then out.reach = act end
   out.actionable = act
 
@@ -551,8 +575,8 @@ function PhaseStrip.layout(pub, filters, history, events, scrub)
     for off, c in pairs(scrub) do out.scrub[off] = c.state end
   end
 
-  for _, off in ipairs(pub.skips or {}) do
-    if off < (pub.skip_span or 0) then
+  for _, off in ipairs((pub and pub.skips) or {}) do
+    if off < ((pub and pub.skip_span) or 0) then
       out.skips[#out.skips + 1] = { from = off, to = off + 1 }
     end
   end
@@ -1603,7 +1627,12 @@ function PhaseStrip.draw()
       -- claim that cannot yet be made -- so the label says what IS exact
       -- instead of nothing. See PhaseStrip.label_for.
       local txt = PhaseStrip.label_for(pub, g, player)
-      if (pub.dropped or 0) > 0 then txt = txt .. ("+%d"):format(pub.dropped) end
+      -- `pub` may be nil here now: a layout exists whenever there is a PAST,
+      -- and a scrub expires the projection without touching the history. See
+      -- PhaseStrip.layout's header.
+      if pub and (pub.dropped or 0) > 0 then
+        txt = txt .. ("+%d"):format(pub.dropped)
+      end
       -- The claim runs past the right edge. One character, because the coloured
       -- edge bar is the primary signal and this only has to stop the NUMBER
       -- beside it reading as complete.

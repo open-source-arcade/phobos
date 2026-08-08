@@ -228,6 +228,37 @@ function Policy.entries()
       -- suppresses the NEXT genuine backwards jump, which is a savestate load
       -- being silently read as a scrub.
       on_retract = function()   PhaseFeed.expect_seek_all(nil) end },
+
+    --[[ THE ONE ENTRY THAT REBUILDS SOMETHING RATHER THAN DROPPING IT.
+
+      Everything above is suppressive: it tells a consumer to forget a `prev`,
+      or not to forget a history. Nothing recomputed the VIEW, and that is why
+      "the timeline disappears when you scrub backward" survived two fixes.
+      `[MEASURED 2026-08-08]` scripts/probes/engine/investigate_scrub_blanks_the_tape.lua:
+      after a 31-tick seek the ring is untouched (recent 100 -> 100, seq 130 ->
+      130) and `vsav.publishedlanes(0, 8)` is nil -- the projection is still
+      STORED and its own freshness stamp, the game's 0xFF8081 tick byte, has
+      gone backwards with the machine (218 -> 187, read as 225 ticks old).
+
+      LAST IN THE LIST, and that is load-bearing. It reads live state and
+      publishes what it finds, so every invalidation above must already have
+      run -- otherwise it would republish a model built beside anchors that are
+      about to be dropped.
+
+      `anchors_survive` because the freshness stamp IS an anchor: a remembered
+      frame number that no longer refers to the frame before this one. False for
+      every jump, which is right -- a savestate load lands on an unrelated tick
+      count and strands the publication exactly as a seek does.
+
+      A NOTE ON THE FALLBACK PRODUCER. With fbneo-rr's `rewind.registerseek`
+      installed the announcement arrives AFTER the machine moved, which is what
+      this needs. scripts/state/scrub-live.lua's fallback announces BEFORE it
+      seeks (the one-shot has to be armed first), so on a build without that
+      binding this would stamp the tick it is leaving; scrub-live republishes
+      again after it lands to cover that case, and says so there.
+    ]]
+    { name = "timeline republish", fact = "anchors_survive",
+      on_lost = function() PhaseFeed.republish() end },
   }
 end
 
