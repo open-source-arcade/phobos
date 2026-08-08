@@ -1,13 +1,37 @@
 # Which probes are worth keeping, and which are spent
 
-92 probes in `scripts/probes/`, 24 tools in `tools/`. Not all of them are worth
+160 probes in `scripts/probes/`, 36 tools in `tools/`. Not all of them are worth
 the same, and the difference is not age — it is **whether re-running one would
 tell you anything**.
 
-Audited 2026-08-02. The classification is mechanical (assertion count, harness
-use, supersession) and then corrected by hand where the machine was wrong; both
-the method and its one known false positive are recorded below so the next
-person can redo it rather than trust it.
+**Re-derived 2026-08-08 by `tools/probe_inventory.py`, and that is the change
+that matters more than the numbers.** This page was audited by hand on
+2026-08-02 at 92 probes and was 67 behind by the time anyone looked again — a
+count that can only be refreshed by hand is a count that will be stale, and a
+stale number in a doc is read as current. The classification is now a tool with
+a `--check` mode, the same shape as `tools/wakeup_tables_from_rom.py`: it
+re-derives from the probe files, diffs against the table below, and exits 1 on a
+disagreement.
+
+```bash
+python3 tools/probe_inventory.py            # the table and the lists
+python3 tools/probe_inventory.py --check    # exit 1 if this page disagrees
+python3 tools/probe_inventory.py --update   # rewrite the table in place
+python3 tools/probe_inventory.py --list "no harness"
+```
+
+The method below is unchanged and is the good part. Two corrections went into
+the classifier, both taken from defects this page recorded against its own
+earlier hand-run:
+
+- **A hand-rolled assertion helper counts.** The 2026-08-02 run filed
+  `savestate/verify_savestate_paths` as assertion-free because it defines its
+  own `check()` rather than calling `Dev.check`, then corrected it in prose. A
+  classifier whose known false positive is written underneath it will misfile
+  the next one identically, so probe-local `check`-ish helpers are counted.
+- **A constant assertion is not an assertion.** `Dev.check(run, true, …)` prints
+  `SUMMARY: 1 passed` whether the instrument armed or not. Those are counted
+  separately and listed by the tool rather than inflating the regression class.
 
 ## The test that actually separates them
 
@@ -24,38 +48,57 @@ A probe with neither is not a check, it is a transcript of an afternoon.
 
 | class | n | meaning |
 |---|---:|---|
-| **regression** | 53 | harness + 3 or more assertions. Re-runnable, can fail. Keep. |
-| **historical** | 29 | harness, 0-2 assertions. Answered a question that is now in a doc. Keep the doc; the probe is a citation. |
-| **no harness** | 9 | cannot abort on a wrong rig. Trust nothing a re-run says without reading it first. |
+| **regression** | 119 | harness + 3 or more assertions. Re-runnable, can fail. Keep. |
+| **historical** | 34 | harness, 0-2 assertions. Answered a question that is now in a doc. Keep the doc; the probe is a citation. |
+| **no harness** | 6 | cannot abort on a wrong rig. Trust nothing a re-run says without reading it first. |
 | **superseded** | 1 | a `_v2` exists beside it. |
 
-### The 53 are the asset
+Re-derive with `python3 tools/probe_inventory.py`; `--check` fails when this table and the tree disagree. Total 160.
+
+Re-derive with `python3 tools/probe_inventory.py`; `--check` fails when this table and the tree disagree. Total 159.
+
+### The regression class is the asset
 
 `verify_*` probes that assert a known answer are the reason a refactor is safe.
 `verify_roll_timeline` (23 checks) caught nothing today but proved the 87-file
 probe move and the savestate-resolver rewrite were sound, in one run. That is
 what they are for — they earn their keep on the days you change something else.
 
-### The 9 without a harness
+### The 6 without a harness
+
+Nine on 2026-08-02, six now — `bp_prove_move`, `verify_impossible_gate`
+and `investigate_attacker_actionable` gained one. **Print the live list rather
+than trusting this block**, which is the whole reason the tool exists:
+`python3 tools/probe_inventory.py --list "no harness"`. The block below was true
+on 2026-08-08 and two probes landed from a concurrent session while it was being
+written, which is the ordinary condition of this repo rather than an anecdote.
 
 ```
-anim/investigate_anim_tiles          engine/bp_prove_move
-anim/investigate_sprite_load         engine/verify_impossible_gate
-engine/bp_isolate                    hitbox/investigate_anim_hitbox
-engine/bp_live_check                 savestate/verify_savestate_paths
-wakeup/investigate_attacker_actionable
+anim/investigate_anim_tiles          engine/bp_isolate
+anim/investigate_sprite_load         engine/bp_live_check
+hitbox/investigate_anim_hitbox       savestate/verify_savestate_paths
 ```
 
-**`verify_savestate_paths` is a false positive** — it rolls its own `check()`
-helper (10 call sites) rather than using `Dev.check`, so the scan could not see
-it. It is a real check and stays. The classifier counts `Dev.check` specifically;
-anything with a hand-rolled assertion helper will be misfiled the same way.
+**`verify_savestate_paths` is still listed and is still not a defect**, but for
+a narrower reason than before. It is genuinely harness-free — its own line 52
+says so, "rather than the Dev.begin / Dev.check pair, so there is no `require`"
+— and it rolls a `check()` helper with 10 call sites, which the classifier now
+counts, so it is no longer misfiled as assertion-free. It is a real check and it
+stays. What it cannot do is abort on a wrong rig, and that is what this class
+means.
 
-The other eight are genuinely unguarded. Two are worth noting rather than
-deleting: `bp_*` are breakpoint-harness experiments from before the breakpoint
-API settled, and `verify_impossible_gate` is named `verify_` while asserting
-nothing at all — the most misleading combination in the tree, because the prefix
-is a promise.
+It is also the case that proves the extraction is reading CODE rather than
+PROSE: its only mention of `Dev.begin` is inside that comment, and the regex
+this classifier replaced would have matched it and filed the probe as
+harnessed. `[MEASURED 2026-08-08]` — see `tools/probe_headers.py`'s `find_begin`,
+which strips Lua comments and balances braces, and which four probes needed
+before their headers were audited at all.
+
+The other five are genuinely unguarded. `bp_*` are breakpoint-harness
+experiments from before the breakpoint API settled. `verify_impossible_gate` is
+off this list: it was named `verify_` while asserting nothing — the most
+misleading combination in the tree, because the prefix is a promise — and it
+asserts now.
 
 ### Superseded
 
