@@ -124,6 +124,9 @@ local specs = {
   -- mistaken for a defect in anything else. It restores through
   -- Fake.install()'s name list either way; the ordering is belt and braces.
   "draw_path_spec",
+  -- ABSOLUTELY LAST. It asserts on what every spec above left in `_G`, so
+  -- anything registered after it is outside what it can see.
+  "leak_spec",
 }
 
 for _, s in ipairs(specs) do

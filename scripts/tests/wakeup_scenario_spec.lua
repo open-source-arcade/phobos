@@ -329,10 +329,21 @@ function()
 
   local S = WS.state
   local saved_spec, saved_macro, saved_memory = spec, macro, memory
-  local saved = { phase = S.phase, coach = S.coach, oracle = S.oracle,
-                  region = S.region, opened = S.opened, fills = S.fills,
-                  player = S.player, policy_name = S.policy_name,
-                  tally = S.tally }
+  -- SAVED AND RESTORED BY NAME, and this used to be `pairs(saved)`.
+  --
+  -- `[MEASURED 2026-08-08]` It is the C2 shape one level in: `pairs()` never
+  -- visits a key whose value is nil, and `WakeupScenario.state` starts with
+  -- `player`, `policy_name`, `coach`, `oracle` and `region` all nil
+  -- (scripts/state/wakeup-scenario.lua:467). So the save loop stored nothing for
+  -- them, the restore loop visited nothing, and this case left `S.player = 1`
+  -- and `S.policy_name = "dummy: roll toward"` on a module-level singleton for
+  -- every spec registered afterwards. Latent rather than observed -- no later
+  -- offline spec reads those two -- which is exactly why it needed finding by
+  -- shape rather than by a red line.
+  local KEYS = { "phase", "coach", "oracle", "region", "opened", "fills",
+                 "player", "policy_name", "tally" }
+  local saved = {}
+  for _, k in ipairs(KEYS) do saved[k] = S[k] end
 
   -- NON-VACUITY: run it in a state that reaches EVERY push, not the idle one
   -- that returns after two rows. This was weaker on the first attempt -- it set
@@ -361,7 +372,7 @@ function()
   -- RESTORE BEFORE ASSERTING: the assert helpers raise, so a stub put back
   -- after an assertion leaks into every later spec.
   spec, macro, memory = saved_spec, saved_macro, saved_memory
-  for key, value in pairs(saved) do S[key] = value end
+  for _, k in ipairs(KEYS) do S[k] = saved[k] end
 
   H.assert.ok(ok_idle, "idle: " .. tostring(ok_idle))
   H.assert.ok(ok_busy, "with a verdict and an oracle line held: " .. tostring(err_busy))
