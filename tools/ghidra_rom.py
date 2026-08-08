@@ -67,6 +67,58 @@ DUMP_SCRIPT = "DumpBytes.py"
 # deep filesystem walk looking for Ghidra is slower than just asking.
 SEARCH_ROOTS = [Path.home() / "dev", Path.home(), Path("/opt")]
 
+
+def _manifest() -> dict:
+    """`[paths]` from lemalta's workspace manifest, or {}.
+
+    THE MANIFEST IS THE AUTHORITY AND NOTHING HERE WAS READING IT.
+    `lemalta/CLAUDE.md` says `[paths]` in `$XDG_CONFIG_HOME/fbneo-lemalta.toml`
+    is "the single answer to 'where is checkout X', for lemalta AND FOR THE
+    SIBLING REPOS THAT READ IT ... Readers in the other repos resolve that path
+    with nothing but `tomllib`". `[MEASURED 2026-08-08]` there were no such
+    readers: `grep -rl fbneo-lemalta` across phobos, fbneo-rr and vsav-knowledge
+    returned nothing, while the file on this machine carries all five keys
+    correctly filled in. The claim described an intention.
+
+    This is phobos's half of making it true. The three resolvers below each
+    walked the filesystem for something the manifest already answers, and the
+    walk is also how the env-var disagreement stayed invisible: it worked
+    anyway, on this machine, by finding the checkout next door.
+
+    PRECEDENCE, matching what lemalta documents: env > manifest > content scan.
+    The manifest supplies a CANDIDATE, never an answer -- every caller still
+    checks the content it expects to find there (roms/vsavj.zip,
+    support/analyzeHeadless, *.gpr), which is this module's own rule and the
+    reason a stale entry degrades to a scan instead of to a wrong path.
+
+    Stdlib only (`tomllib`, 3.11+), so `tools/deps.py --check` stays green and
+    this still runs on a bare clone.
+    """
+    try:
+        import tomllib
+    except ImportError:      # a 3.10 or older interpreter: fall through to the scan
+        return {}
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    candidates = []
+    if xdg:
+        candidates.append(Path(xdg) / "fbneo-lemalta.toml")
+    candidates.append(Path.home() / ".config" / "fbneo-lemalta.toml")
+    for path in candidates:
+        try:
+            with open(path, "rb") as fh:
+                data = tomllib.load(fh)
+        except (OSError, ValueError):
+            continue
+        paths = data.get("paths")
+        if isinstance(paths, dict):
+            return paths
+    return {}
+
+
+def _manifest_path(key: str) -> Path | None:
+    v = _manifest().get(key)
+    return Path(v) if isinstance(v, str) and v else None
+
 # The program image this repo's addresses refer to. vsavj is the Japanese
 # VSAV set the annotations and the RE wiki are written against.
 PREFERRED_PROJECTS = ("vsavj",)
@@ -84,6 +136,12 @@ def find_ghidra_home() -> Path:
             return p
         raise GhidraNotFound(
             f"GHIDRA_HOME={env} has no support/analyzeHeadless")
+    # The manifest before the walk, and validated the same way the env var is:
+    # a `ghidra_home` that no longer has support/analyzeHeadless degrades to the
+    # search rather than raising about a path the user did not type.
+    m = _manifest_path("ghidra_home")
+    if m and (m / "support" / "analyzeHeadless").exists():
+        return m
     # Depth-limited rather than a full walk: a source build nests the
     # install several levels down (e.g. ~/dev/ghidra/build/dist/ghidra_X),
     # while a release tarball sits right at the root. Search increasing
@@ -111,6 +169,16 @@ def find_project() -> tuple[Path, str]:
     name = os.environ.get("GHIDRA_PROJECT")
     if loc and name:
         return Path(loc), name
+    # `ghidra_projloc` is a manifest key too, and it is the one most worth
+    # having: the projects live outside every SEARCH_ROOT on this machine
+    # (/home/nbee/dev/vsav_knowledge), so without it the glob below is three
+    # passes that find nothing.
+    if not loc:
+        m = _manifest_path("ghidra_projloc")
+        if m and m.is_dir():
+            loc = str(m)
+            if name:
+                return m, name
     roots = [Path(loc)] if loc else SEARCH_ROOTS
     for root in roots:
         if not root.is_dir():
@@ -200,9 +268,22 @@ def _find_fbneo_rr() -> Path | None:
     hardcoded path -- same rule as find_ghidra_home()/find_project() in this
     module and repos.py in vsav-knowledge: these checkouts have been renamed
     and regrouped before, and every hardcoded path broke."""
-    env = os.environ.get("FBNEO_RR_REPO")
-    if env and (Path(env) / "roms" / "vsavj.zip").is_file():
-        return Path(env)
+    # BOTH NAMES, because there were two and they disagreed. `[MEASURED
+    # 2026-08-08]` lemalta resolves this checkout from `$FBNEO_REPO` and this
+    # module read `$FBNEO_RR_REPO`, so setting either one moved half the
+    # workspace and left the other half scanning -- and the scan finding the
+    # right answer anyway is why nobody noticed. `$FBNEO_RR_REPO` still wins
+    # when both are set: it names this checkout specifically, and lemalta's own
+    # `$FBNEO_REPO` is subject to a containment rule (see lemalta/CLAUDE.md)
+    # that has no meaning here.
+    for name in ("FBNEO_RR_REPO", "FBNEO_REPO"):
+        env = os.environ.get(name)
+        if env and (Path(env) / "roms" / "vsavj.zip").is_file():
+            return Path(env)
+    # Then the manifest, which is the authority and which nothing here read.
+    m = _manifest_path("fbneo_rr")
+    if m and (m / "roms" / "vsavj.zip").is_file():
+        return m
     for root in (Path.home() / "dev" / "anita", Path.home() / "dev", Path.home()):
         if not root.is_dir():
             continue

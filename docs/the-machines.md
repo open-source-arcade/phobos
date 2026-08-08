@@ -266,8 +266,30 @@ vsav-knowledge's generators; setting `FBNEO_RR_REPO` does the reverse.
 Worse, `lemalta/CLAUDE.md:39` claims its manifest
 (`~/.config/fbneo-lemalta.toml`) is the single answer "for lemalta **and for the
 sibling repos that read it**". `[MEASURED]` — a grep for `fbneo-lemalta` across
-phobos, fbneo-rr and vsav-knowledge returns **zero hits**. Nothing outside
-lemalta reads it.
+phobos, fbneo-rr and vsav-knowledge returned **zero hits**. Nothing outside
+lemalta read it.
+
+**Half fixed, 2026-08-08, and it is worth saying which half.** `[MEASURED]`
+`phobos/tools/ghidra_rom.py` now reads that manifest — `_manifest()`, stdlib
+`tomllib`, no dependency — for all three of the things it used to walk the
+filesystem for: `fbneo_rr`, `ghidra_home` and `ghidra_projloc`. It accepts
+**both** `$FBNEO_RR_REPO` and `$FBNEO_REPO`, the first winning when both are
+set. Precedence is env > manifest > content scan, and the manifest supplies a
+*candidate* that is still checked for the content expected there, so a stale
+entry degrades to the scan rather than producing a confident wrong path. Proved
+both directions: a manifest pointing `ghidra_projloc` at `/tmp/mfx/proj`
+resolves there (no scan reaches it), and a bogus `fbneo_rr` falls through to the
+scan.
+
+`ghidra_projloc` is the entry that was actually costing something: the Ghidra
+projects live at `~/dev/vsav_knowledge`, outside every `SEARCH_ROOTS` entry, so
+the glob was three passes finding nothing.
+
+**Still open: `vsav-knowledge/tools/repos.py`**, which is the other resolver in
+the table above and is in a repo this change did not touch. It still reads
+`$FBNEO_RR_REPO`/`$VSAV_KNOWLEDGE_REPO` and still ignores the manifest. The same
+`_manifest()` function ports across unchanged; until it does, lemalta's claim is
+true of one sibling rather than of "the sibling repos".
 
 Both resolvers independently implement the same anti-symlink rule, and they need
 it: `fbneo-rr/scripts` is a symlink to `phobos/scripts`, so fbneo-rr answers to
