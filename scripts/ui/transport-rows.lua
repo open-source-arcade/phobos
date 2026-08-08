@@ -8,7 +8,7 @@
 
       lua scripts/tests/run.lua
 
-  PASS: the whole suite green including the 44 `deck-rows:` cases. Several are
+  PASS: the whole suite green including the 47 `deck-rows:` cases. Several are
   named "THE CHECK CAN FAIL" and assert a plausible wrong rule is caught.
 
   ---------------------------------------------------------------------------
