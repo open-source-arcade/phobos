@@ -200,7 +200,44 @@ matter rather than an inconvenience. `vsav.recordget(i).frame` exposes it. The
 join is then also robust to the ring wrapping, which an index-space base is not.
 The divergence is detectable and should be asserted rather than assumed:
 `macro.frame() - macro.base_frame()` against
-`emu.frame_confirmed() - base_cframe`. `[OPEN]` not yet measured live.
+`emu.frame_confirmed() - base_cframe`.
+
+**BUILT 2026-08-08 — the rule now has an implementation and a check.**
+`scripts/state/macro-take.lua` is the pure model (the take state machine, the
+frame join, the clock-drift witness list, the shared-document sentence),
+specced offline in `scripts/tests/macro_take_spec.lua`;
+`scripts/dev/puppet.lua` is the live driver — the record half only, no replay.
+Two things the implementation had to get right that this section did not say:
+
+- **`base_cframe` is derived from the macro's OWN row, not from the edge
+  frame**: `base_cframe = cframe - (macro.frame() - macro.base_frame())`. Which
+  row the edge lands on depends on where in the frame the caller stands — a
+  `frameadvance` loop resumes after the step and already has row 0 recorded, an
+  `emu.registerbefore` hook does not — so "latch the frame you first saw
+  `is_recording`" is correct from one standing point and silently off by one or
+  two from the other. `macro.base_frame()`'s own doc comment says as much.
+- **The negative control must be given the index rule's BEST possible base.**
+  Reproducing the panel's literal `s_takeRingBase = VsavTimelineRecordCount()`
+  from Lua tests a standing point, not a rule, and any disagreement could be
+  written off as an off-by-one. `MacroTake.index_join_disagrees` instead finds
+  the index of row 0's actual sample and walks from there: if index arithmetic
+  fails from row 0 itself, no re-latching saves it.
+
+`[ROM/source, read 2026-08-08]` The mechanism behind the plurality, which makes
+the rule predictable rather than merely observed: `VsavTimelineNoteTick` ends in
+`VsavTimelineRecordUpdate(SpecConfirmedFrame())`
+(`fbneo-rr/src/burner/vsav_timeline_record.cpp:556-557`), so **two logic ticks
+inside one emulated frame stamp the SAME confirmed frame**. A row therefore owns
+one or two samples and never more, and `max_per_row == 2` at `game_speed` 8 is a
+prediction the probe can falsify rather than a range someone hedged.
+
+`[OPEN]` **still not measured live.** `scripts/probes/macro/verify_macro_take.lua`
+runs the same take at `game_speed` 0 and at 8 — the second is the regime where
+the index rule breaks, the first is the demonstration of why nobody caught it —
+but it has never been run. Its header carries the command, the expected
+`SUMMARY: 35 passed, 0 failed`, and the gate that makes phase B mean anything:
+if the turbo regime does not engage, the index rule cannot be refuted and the
+run says nothing rather than passing.
 
 ### 4.3 A published model must be matched to the sample, not merely be fresh
 
