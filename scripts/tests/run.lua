@@ -106,6 +106,7 @@ local specs = {
   "phase_reason_spec",
   "move_index_spec",
   "scrub_spec",
+  "scrub_click_spec",
   "body_lane_spec",
   "binding_contract_spec",
   "margin_tape_spec",

@@ -50,6 +50,28 @@ end
 -- inferring intent from the counter. Explicit beats clever here: the inference
 -- ("was the landing frame one we hold?") is a ring scan per tick and it answers
 -- a slightly different question, which is how a subtle wrong answer gets in.
+-- THE ANNOUNCEMENT GOES TO BOTH SEATS, and getting that wrong blanks half the
+-- tape on every scrub.
+--
+-- `expected_seek` is per player (phase-feed.lua:76) because `record` is per
+-- player, but THE MACHINE IS NOT. One `rewind.seek` moves both players'
+-- timelines, so on the landing tick BOTH feeds see the same backwards jump in
+-- the game's counter. Announcing to one leaves the other to conclude "the
+-- machine was moved under us by something unrelated" and call `forget`, wiping
+-- that player's history -- so the tape would come back from a scrub with one
+-- player's past intact and the other's empty, which reads as a rendering bug in
+-- the half that is actually correct.
+--
+-- `player` still selects whose cells are CLASSIFIED, and that stays a choice of
+-- one seat rather than a merge: reachability is a fact about the machine, so
+-- both lists carry the same frame stamps over the same offsets. Inventing a
+-- merge here would invent a case where they can disagree.
+local PLAYERS = { 0, 1 }
+
+local function announce(cframe)
+  for _, p in ipairs(PLAYERS) do PhaseFeed.expect_seek(p, cframe) end
+end
+
 function ScrubLive.seek(player, off)
   local cells = PhaseFeed.recent(player)
   local ring  = ScrubLive.ring()
@@ -62,7 +84,7 @@ function ScrubLive.seek(player, off)
 
   -- Announce, then move. In this order, because `record` runs on the tick the
   -- seek lands on and a flag set afterwards would arrive too late.
-  PhaseFeed.expect_seek(player, plan.frame)
+  announce(plan.frame)
   local landed
   if plan.action == "seek" then
     landed = rewind.seek(plan.frame) and plan.frame or nil
@@ -74,7 +96,7 @@ function ScrubLive.seek(player, off)
     landed = rewind.seeknearest(plan.frame)
   end
   if not landed then
-    PhaseFeed.expect_seek(player, nil)
+    announce(nil)
     return { ok = false, action = "refuse",
              message = "the ring refused that frame" }
   end

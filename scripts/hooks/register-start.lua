@@ -37,6 +37,7 @@ local wakeupScenario          = require 'scripts.state.wakeup-scenario'
 -- (margin.publishconfig / margin.layout), which scripts/ui/margin.lua reads by
 -- name. A file-local called `margin` would shadow it for the rest of this file.
 local marginModule           = require 'scripts.ui.margin'
+local scrubClickModule       = require 'scripts.ui.scrub-click'
 
 return function()
 	globals.modules.frameskipService.registerStart()
@@ -101,6 +102,24 @@ return function()
 	-- for stock FBNeo; the shell then keeps its own built-in default, which is
 	-- the same arrangement.
 	marginModule.attach(function() return globals.config.options end)
+
+	-- CLICKING THE TAPE SEEKS THE REWIND RING. The scrub ribbon the band just
+	-- gained says, per cell and before any click, whether the machine can be put
+	-- back there; this is what lets you actually go.
+	--
+	-- ON THE DRAWN FRAME, NOT THE TICK, and that is forced rather than chosen:
+	-- `imgui.GetMousePos` / `IsMouseClicked` raise anywhere except inside an
+	-- `imgui.register` callback (lua_imgui.cpp's imgui_require_in_render), which
+	-- runs once per rendered frame. A press is a frame-clock event anyway -- a
+	-- human cannot click twice inside one frame -- so nothing about the seek
+	-- itself is sampled on the wrong clock. What it lands ON is a TICK offset,
+	-- and `Scrub.plan` is the thing that keeps those two straight.
+	--
+	-- Returns nil on a build without the mouse bindings (fbneo-rr 7a4f0c9b4) or
+	-- without the imgui bridge at all, which is the normal case for stock FBNeo:
+	-- the ribbon still draws and the tape is simply not clickable, rather than a
+	-- callback raising on its first frame.
+	scrubClickModule.attach()
 
 	-- state-events.lua's delta subjects must exist before any tracker
 	-- subscribes to them.
