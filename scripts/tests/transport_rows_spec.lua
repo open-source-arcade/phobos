@@ -3,7 +3,7 @@
 
     lua scripts/tests/run.lua
 
-  PASS: the whole suite green, including the 44 `deck-rows:` cases.
+  PASS: the whole suite green, including the 47 `deck-rows:` cases.
 
   WHAT IS AT RISK, in the order it would hurt:
 
@@ -30,30 +30,37 @@
      and lets live input through. If the `*` is lost, a scenario's open region
      reads as a plan the take will execute.
 
-  MADE TO FAIL -- nine perturbations, each applied alone against a green
-  control and each watched go red. `[MEASURED 2026-08-08]`, control 44/0:
+  MADE TO FAIL. Eleven perturbations, each applied ALONE to a restored copy of
+  the module, run, and restored again. `[MEASURED 2026-08-08]`, control 47/0.
+  Counts and case names below are the runner's own output, not a prediction:
 
-    * `cursor` returns `{ row = 0 }` instead of nil when there is no take
-      -> 41/3 ("no take is not row 0", "the four nothings are four different
-      lines", "an empty take says so and draws no rows").
-    * `cursor`'s machine rule uses `st.current - st.mbase` (the naive one
-      clock) instead of `base_cframe` -> 42/2 ("the join survives the two
-      clocks disagreeing", "a shifted macro clock still lands the cursor").
-    * `cursor` clamps a past-the-end playhead to `rows - 1` instead of
-      refusing -> 43/1 ("a playhead past the end is refused, not clamped").
-    * `row_text` returns "" for an unreadable row instead of a padded
-      "-- UNREADABLE --" -> 41/3 (both width sweeps, "an unreadable row is
-      loud and keeps its width").
-    * `cell_text` clamps an out-of-range dir to 5 -> 43/1 ("a bad direction
-      draws ? and is not clamped to neutral").
-    * `cell_text` drops the `open` flag -> 42/2 ("open is drawn", "an open row
-      is coloured as a claim about ownership").
-    * `TransportRows.STRENGTH` retyped as a literal with LK/MK swapped
-      -> 43/1 ("the slot letters come from MacroOracle.BUTTONS, in order").
-    * `window` centres with `n` instead of `math.floor(n/2)` -> 41/3 (the
-      three window-clamping cases).
-    * `lines` omits the summary line -> 42/2 ("the summary names counts a
-      vacuous list would show differently", "every state emits a summary").
+     #  perturbation                                    result  case that caught it
+     1  `cursor` returns row 0 when there is no take      46/1  no take is not row 0
+     2  `read` sets `base_cframe = mb` -- the naive       44/3  the join survives the two
+        one-clock rule the frame join replaces                 clocks disagreeing (+2)
+     3  a past-the-end playhead clamps to `rows - 1`      46/1  a playhead past the end is
+                                                                refused, not clamped
+     4  `row_text` pads an unreadable row with ""         45/2  an unreadable row is loud
+        instead of "-- UNREADABLE --"                           and keeps its width (+1)
+     5  an out-of-range dir clamps to 5                   46/1  a bad direction draws ?
+     6  `cell_text` drops the `open` star                 46/1  open is drawn, and only on
+                                                                the player it applies to
+     7  `STRENGTH` retyped as a literal, LK/MK swapped    46/1  the slot letters come from
+                                                                MacroOracle.BUTTONS
+     8  `window` centres with `n`, not `n/2`              41/6  the window centres on the
+                                                                cursor (+5)
+     9  `lines` omits the summary line                    46/1  every state emits a summary
+    10  an ABSENT dir draws "?" instead of neutral        46/1  a bad direction draws ?
+        -- the real defect this spec found                      and is not clamped
+    11  `lines` omits the legend                          46/1  the legend is permanent
+
+  #2 is the one worth reading twice: it is the rule that shipped in the deleted
+  Timeline panel and tested clean for five days, and it costs THREE cases here
+  because the fixtures drive both clock regimes rather than only game_speed 0.
+
+  #8 is the widest blast radius (6) because a mis-centred window changes which
+  rows are on screen, so every case that asserts about a particular row's
+  colour fails too -- which is what a window bug really looks like.
 ]]
 
 local H = require("harness")

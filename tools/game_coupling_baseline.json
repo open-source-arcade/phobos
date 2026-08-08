@@ -114,6 +114,7 @@
   "scripts.ui.menu.render",
   "scripts.ui.menu.widgets.popup",
   "scripts.ui.provenance-row",
+  "scripts.ui.transport-rows",
   "scripts.utilities.devtools",
   "scripts.utilities.format",
   "scripts.utilities.joypad-keys",

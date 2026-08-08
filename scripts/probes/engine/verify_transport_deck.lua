@@ -77,8 +77,43 @@
 
     LIVE   TAPE --   AT  0000f   RING 4.2/15.0s        <- four lamps, one line
     ------------------------------------------------
+    ROWS -- no take is loaded; record one with (o)     <- the row list, idle
+    ------------------------------------------------
     |<    ||     >|   (o)   [ ]   <<                   <- six keys, equal width
     << REVIEW rewinds and runs LIVE -- you drive; recorded inputs are NOT replayed
+
+  and once a take exists -- press `(o)` and wait a second -- the row block
+  between the two separators fills in, monospaced and column-aligned:
+
+      row  P1          P2
+       26   5 ...|...   5 ...|...
+       27   6 .M.|...   5 ...|...
+    >  30   6 .M.|..H  *2 ...|...~      <- the cursor row, in blue
+       31   5 ...|...   5 ...|...
+    ROWS 26-34 of 60                    <- which rows, out of how many
+    > row 30 -- recording here          <- where the machine is, and how it knows
+    cell: dir 1-9 (5 neutral) LMH|LMH = LP MP HP|LK MK HK, . up; * open; ~ undrawn
+
+  Read a cell as: numpad direction, then six button slots in the arcade order,
+  a dot for a button that is up and its strength letter for one that is down.
+  `*` before the direction means the row is OPEN for that player -- it does NOT
+  press what it shows there, it lets live input through. `~` at the end of a row
+  means the host did not draw that frame.
+
+  WHAT A WRONG ROW BLOCK LOOKS LIKE:
+    * `ROWS -- this build has no macro.get_row`  -> the binding is absent; the
+                                                    list is fine, the build is not
+    * rows drawn but no `>` anywhere             -> correct whenever nothing is
+                                                    playing AND the machine is
+                                                    outside the take; the line
+                                                    under the rows says which
+    * `-- UNREADABLE --` on a row                -> row_count claims a row that
+                                                    get_row will not produce.
+                                                    A REAL defect, not a display
+                                                    one
+    * the columns do not line up                 -> a cell escaped its fixed
+                                                    width, which transport_rows_spec
+                                                    sweeps for and should have caught
 
   (each of those six is an ImGui button of identical width; the faces are the
   deck symbols and the pause key shows `>` instead of `||` while the machine is
@@ -101,18 +136,57 @@
     * `RING none` in red               -> this build has no rewind ring, and
                                           `<<` and `|<` will refuse
 
-  EXPECTATIONS for the probe itself: `SUMMARY: 14 passed, 0 failed`, with
+  EXPECTATIONS for the probe itself: `SUMMARY: 31 passed, 0 failed` on a build
+  with the whole surface (5 checks gate the build, 16 cover the deck, 10 cover
+  the row list). A build missing `config.emulation` or `emu.framestep` stops
+  after the first 5 and SAYS SO -- that is a different finding from a broken
+  deck, not a smaller version of one.
+
+  `[OPEN]` 31 is counted from the Dev.check calls, NOT from a green run: this
+  section was written while the user held the rig and no live run was made. The
+  first person to run it should replace this number with the observed one.
+
+  The lines that matter, and what a wrong one looks like:
+
     # deck: paused=false reasons='' ring=1 held=N.Ns/15.0s
     # review: current C -> C-60 (asked 60, landed C-60, behind 0)
-    # click path: ScrubClick.frames rose by >= 1 while the deck was attached
-  and the NON-VACUITY line `# deck read N ticks of ring growth` with N >= 20.
-  Zero there means the ring never grew, and every ring check below it would be
-  passing by saying nothing.
+    # deck read N ticks of ring growth        <- NON-VACUITY, needs N >= 20;
+                                                 zero means the ring never grew
+                                                 and every ring check above is
+                                                 passing by saying nothing
+    # rows: idle playhead=-1 row_count=0      <- -1 is the documented idle
+                                                 sentinel; a 0 here would mean
+                                                 the deck's "no cursor" branch
+                                                 is unreachable
+    # rows: arm landed after 2-4 frames       <- deferred behind an anchor
+                                                 savestate; a fixed offset is
+                                                 not safe and is not assumed
+    # rows: N frames where both routes could be compared   <- NON-VACUITY, >= 20
+    # rows: join-vs-playhead delta +0 x58     <- ONE term. Two or more terms is
+                                                 a shift that MOVED, which is
+                                                 the frame join failing; the
+                                                 value itself may be 0, +1 or
+                                                 -1 and that is fine, because a
+                                                 constant shift is a fact about
+                                                 where each clock is read
+    # rows: take finished with 60 rows (asked 60)
+    # rows: 60/60 readable
+    # rows: widest drawn line NN chars (max 78)
+    # rows: what the deck draws right now --  <- then ~13 `#   [kind] text`
+                                                 lines, which ARE the picture:
+                                                 a header, 9 fixed-width rows,
+                                                 a ROWS n-m of 60 summary, a
+                                                 cursor line and the legend
+
+  A row block that comes back as one `[bad   ] ROWS -- this build has no
+  macro.get_row` line is a build without the binding, not a broken list.
 ]]
 
 local Dev       = require 'scripts.dev.harness'
 local Transport = require 'scripts.ui.transport'
 local ScrubClick = require 'scripts.ui.scrub-click'
+local Rows      = require 'scripts.ui.transport-rows'
+local MacroTake = require 'scripts.state.macro-take'
 
 local run = Dev.begin{
   title = "the tape deck: hold, step, record, stop, review",
@@ -273,5 +347,156 @@ local notice = Transport.notice_of("review", res)
 log("# notice: " .. tostring(notice.text))
 Dev.check(run, notice.text:find("running live from there", 1, true) ~= nil,
   "the REVIEW notice says the machine runs LIVE from there: " .. tostring(notice.text))
+
+-- ---------------------------------------------------------------------
+-- 5. THE ROW LIST: is there a document, and does it name the RIGHT row?
+-- ---------------------------------------------------------------------
+--
+-- scripts/tests/transport_rows_spec.lua is green at 47/0 against literals. It
+-- cannot prove any of the four below, and each is the "offline spec passes
+-- while nothing is wired" shape:
+--
+--   a. THAT `macro.get_row` AND `macro.playhead` ANSWER FROM A SCRIPT. The
+--      spec stubs both. `playhead` in particular is documented as -1 when idle
+--      and a row index otherwise, and nothing had confirmed the -1.
+--   b. THAT A RECORDED TAKE IS READABLE ROW BY ROW. `row_count()` saying 60
+--      and `get_row(i)` returning a table for all 60 of them are different
+--      claims, and the second is the one the list draws.
+--   c. THAT THE TWO ROUTES TO "WHICH ROW" AGREE. The engine publishes
+--      `macro.playhead()`; the deck's idle rule derives a row from the rewind
+--      ring through `MacroTake.base_cframe_of`. Those are INDEPENDENT -- one is
+--      the macro's own hook, the other is the confirmed clock plus a frame
+--      join -- so their agreement is the only live evidence the join is right.
+--      This is the check most worth the run.
+--   d. THAT NO DRAWN LINE OVERFLOWS THE PLATE AT REAL WIDTHS.
+--
+-- THE SHIFT IS MEASURED, NOT ASSERTED AWAY. macro-take.lua's header: the two
+-- stamps can sit a CONSTANT frame apart because each clock is read at a
+-- different point in the frame, and "a constant shift is a fact about where
+-- each clock is read, NOT a broken join". So this asserts the delta is SMALL
+-- and CONSTANT ACROSS THE TAKE -- the property that can actually fail -- rather
+-- than that it is zero, which would be asserting an implementation detail.
+
+local have_rows = type(macro) == "table" and type(macro.get_row) == "function"
+Dev.check(run, have_rows,
+  "macro.get_row is bound (without it the deck draws the 'no binding' line)")
+Dev.check(run, type(macro) == "table" and type(macro.playhead) == "function",
+  "macro.playhead is bound")
+
+if have_rows then
+  -- Idle first: the playhead MUST read -1, or the deck's whole "no cursor"
+  -- branch is unreachable and the spec's idle cases describe nothing.
+  local idle_head = macro.playhead()
+  log(("# rows: idle playhead=%d row_count=%d"):format(idle_head, macro.row_count()))
+
+  -- Driven through `macro.record_frames` rather than the deck's `(o)` key on
+  -- purpose: `(o)` goes through Puppet.arm, whose own arming is what
+  -- verify_macro_take covers. What is under test HERE is the row list, so the
+  -- take is made the shortest way and the deck only has to read it.
+  local TAKE = 60
+  macro.record_frames(TAKE)
+
+  -- GATED ON STATE THE ENGINE PUBLISHES, never "wait N frames then sample":
+  -- MacroRequestRecordBounded is DEFERRED behind an anchor savestate and lands
+  -- 2-4 frames late, with no safe fixed offset.
+  local armed_after = nil
+  for i = 1, MacroTake.ARM_TIMEOUT_FRAMES do
+    pcall(joypad.set, {})
+    emu.frameadvance()
+    if macro.is_recording() then armed_after = i; break end
+  end
+  log(("# rows: arm landed after %s frames"):format(tostring(armed_after)))
+  Dev.check(run, armed_after ~= nil,
+    ("the bounded take armed within %d frames"):format(MacroTake.ARM_TIMEOUT_FRAMES))
+
+  -- Poll the take out, sampling BOTH routes on every frame it is recording.
+  local seen, deltas, order = 0, {}, {}
+  local worst_line, worst_w = nil, 0
+  while macro.is_recording() do
+    local env = Rows.sample()
+    if env.playhead and env.playhead >= 0 and env.current and env.mbase
+       and env.mbase >= 0 and env.cframe and env.mframe then
+      local joined = env.current - MacroTake.base_cframe_of(env)
+      local d = joined - env.playhead
+      if deltas[d] == nil then deltas[d] = 0; order[#order + 1] = d end
+      deltas[d] = deltas[d] + 1
+      seen = seen + 1
+    end
+    -- The drawn strings, at live widths.
+    for _, l in ipairs(Rows.lines(Rows.read(env), Rows.getter())) do
+      if #l.text > worst_w then worst_w, worst_line = #l.text, l.text end
+    end
+    pcall(joypad.set, {})
+    emu.frameadvance()
+  end
+
+  -- THE NON-VACUITY CHECK. Zero comparable frames passes every agreement check
+  -- below by saying nothing, and that is exactly what a take that never
+  -- recorded looks like.
+  log(("# rows: %d frames where both routes could be compared"):format(seen))
+  Dev.check(run, seen >= 20,
+    ("both routes were readable on at least 20 frames (saw %d) -- below that "
+     .. "the agreement check passes by saying nothing"):format(seen))
+
+  local parts = {}
+  for _, d in ipairs(order) do parts[#parts + 1] = ("%+d x%d"):format(d, deltas[d]) end
+  log("# rows: join-vs-playhead delta " .. table.concat(parts, ", "))
+  Dev.check(run, #order == 1,
+    ("the shift between the frame join and the engine's playhead is CONSTANT "
+     .. "across the take (saw %d distinct: %s)")
+    :format(#order, table.concat(parts, ", ")))
+  Dev.check(run, #order >= 1 and math.abs(order[1]) <= 2,
+    ("and it is small -- within 2 frames (saw %s)")
+    :format(#order >= 1 and tostring(order[1]) or "nothing"))
+
+  -- The take is finished. It ends ITSELF -- record_frames is bounded and the
+  -- engine stops on the frames actually recorded.
+  local n = macro.row_count()
+  log(("# rows: take finished with %d rows (asked %d)"):format(n, TAKE))
+  Dev.check(run, n == TAKE,
+    ("the take holds exactly the %d rows it was armed for (got %d)"):format(TAKE, n))
+
+  -- b: every row the document CLAIMS must actually be produceable. This is the
+  -- one that separates "row_count says 60" from "the list can draw 60".
+  local readable, first_bad = 0, nil
+  for i = 0, n - 1 do
+    if type(macro.get_row(i)) == "table" then readable = readable + 1
+    elseif first_bad == nil then first_bad = i end
+  end
+  log(("# rows: %d/%d readable%s"):format(readable, n,
+      first_bad and (", first unreadable at " .. first_bad) or ""))
+  Dev.check(run, readable == n,
+    ("every row the document claims is readable (%d/%d%s)")
+    :format(readable, n, first_bad and (", first bad " .. first_bad) or ""))
+
+  -- Past the end must be nil, not a neutral row -- the list relies on that to
+  -- tell "the take ends here" from "the take is neutral here".
+  Dev.check(run, macro.get_row(n) == nil,
+    "get_row past the last row returns nil rather than a neutral row")
+
+  -- d: the widths, live.
+  log(("# rows: widest drawn line %d chars (max %d): %s")
+      :format(worst_w, Rows.MAX_CHARS, tostring(worst_line)))
+  Dev.check(run, worst_w > 0, "row lines were actually built during the take")
+  Dev.check(run, worst_w <= Rows.MAX_CHARS,
+    ("no drawn line overflowed the plate (%d <= %d)"):format(worst_w, Rows.MAX_CHARS))
+
+  -- THE PICTURE, IN THE LOG. A run judged from a log rather than a photograph
+  -- needs the actual strings, and these are what the deck draws verbatim.
+  local st_rows = Rows.read(Rows.sample())
+  log("# rows: what the deck draws right now --")
+  for _, l in ipairs(Rows.lines(st_rows, Rows.getter())) do
+    log(("#   [%-6s] %s"):format(l.kind, l.text))
+  end
+
+  -- Idle again, so the "no playhead" branch is exercised on a REAL take rather
+  -- than only on a stub. A cursor here would mean the -1 sentinel leaked.
+  local cur = Rows.cursor(st_rows)
+  log(("# rows: idle cursor how=%s why=%s")
+      :format(tostring(cur.how), tostring(cur.why)))
+  Dev.check(run, cur.how ~= "playhead",
+    ("with the take stopped, no PLAYHEAD cursor is claimed (how=%s)")
+    :format(tostring(cur.how)))
+end
 
 Dev.finish(run)
