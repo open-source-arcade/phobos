@@ -8,11 +8,18 @@ local wakeupScenario = require 'scripts.state.wakeup-scenario'
 
 local Hotkeys = {}
 
+-- SLOT 5 IS FREE, and it is free on purpose rather than by omission.
+-- Until 2026-08-08 it was registered to a handler whose entire body was
+-- `print("=======RESETTING======")` -- it reset nothing. A registered hotkey
+-- that prints is worse than an unregistered one: `input.gethotkey(5)` reports
+-- it as `registered`, so scripts/core/hotkey-bindings.lua would have offered
+-- it on a help screen as a thing you can press, and Alt+5 would have appeared
+-- to work while doing nothing at all.
+--
+-- Slot 5 is the next free slot for a new action (1-4, 6 and 7 are taken
+-- below; input.registerhotkey accepts 1..9 --
+-- fbneo-rr/src/burner/lua/lua_input.cpp:27).
 function Hotkeys.registerAll()
-	input.registerhotkey(5, function()
-		print("=======RESETTING======")
-	end)
-
 	input.registerhotkey(4, function()
 		-- Return to char select
 		globals.ui.show_menu = false

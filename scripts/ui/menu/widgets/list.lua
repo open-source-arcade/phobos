@@ -1,6 +1,9 @@
 local S = require 'scripts.i18n.strings'
 local Render = require 'scripts.ui.menu.render'
+local Defaults = require 'scripts.ui.menu.defaults'
 
+-- `_default_value` is a fallback; `:reset()` prefers scripts/config.lua's
+-- declared default. See scripts/ui/menu/defaults.lua.
 local function list_menu_item(_name, _object, _property_name, _list, _default_value, _item_description, _default_description )
   if _default_value == nil then _default_value = 1 end
   local _o = {}
@@ -37,7 +40,14 @@ local function list_menu_item(_name, _object, _property_name, _list, _default_va
   end
 
   function _o:reset()
-    self.object[self.property_name] = self.default_value
+    -- A list index outside 1..#list draws the literal text "nil" (this row
+    -- concatenates tostring(list[i])), so an out-of-range declared default is
+    -- refused here rather than rendered. `pb_type_rec = 0` did exactly that.
+    local v = Defaults.of(self.object, self.property_name, self.default_value)
+    if type(v) ~= "number" or v < 1 or v > #self.list then
+      v = self.default_value
+    end
+    self.object[self.property_name] = v
   end
 
   function _o:legend()

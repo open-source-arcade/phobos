@@ -1,6 +1,9 @@
 local S = require 'scripts.i18n.strings'
 local Render = require 'scripts.ui.menu.render'
+local Defaults = require 'scripts.ui.menu.defaults'
 
+-- `_default_value` is a fallback; `:reset()` prefers scripts/config.lua's
+-- declared default. See scripts/ui/menu/defaults.lua.
 local function integer_menu_item(_name, _object, _property_name, _min, _max, _loop, _default_value, _autofire_rate, description)
   if _default_value == nil then _default_value = _min end
   local _o = {}
@@ -48,7 +51,14 @@ local function integer_menu_item(_name, _object, _property_name, _min, _max, _lo
   end
 
   function _o:reset()
-    self.object[self.property_name] = self.default_value
+    -- Clamped to this row's own range: config.lua owns the value, this widget
+    -- owns what is representable, and a declared default outside [min,max] is
+    -- a settings bug that must not become an unreachable menu state.
+    local v = Defaults.of(self.object, self.property_name, self.default_value)
+    if type(v) ~= "number" then v = self.default_value end
+    if self.min and v < self.min then v = self.min end
+    if self.max and v > self.max then v = self.max end
+    self.object[self.property_name] = v
   end
 
   function _o:legend()

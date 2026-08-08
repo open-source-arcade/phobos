@@ -41,7 +41,8 @@
   had landed inside the window.
 
   RUN:
-    lemalta test --lua /home/nbee/dev/anita/phobos/scripts/alloc_profile_run.lua \
+    lemalta test --alongside \
+      --lua /home/nbee/dev/anita/phobos/scripts/alloc_profile_run.lua \
       --log alloc_profile_run.log --marker ALLOC_PROF_DONE --timeout 240
 ]]
 

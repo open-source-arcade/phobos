@@ -4,6 +4,65 @@
 errant configuration options". The sprawl **is** the finding, so this catalogues
 it before anything is designed.
 
+---
+
+## Amendment 2026-08-08 — Steps 1a, 1b, 2a, 2b, 2c and 2d have landed
+
+Read this before the sections below: several of them describe a tree that no
+longer exists, and each is annotated in place. **Nothing here was measured
+live** either — the user had an instance open again.
+
+| step | what shipped | where |
+|---|---|---|
+| 2b | the nine number-valued booleans are real booleans | `scripts/config.lua` |
+| 2c | the five missing defaults, **plus eight nobody had counted** | `scripts/config.lua` |
+| 2a | `:reset()` reads `config.lua`, it does not take the widget's word | `scripts/ui/menu/defaults.lua` |
+| 2d | the spec whose absence let all of this accumulate — 15 cases | `scripts/tests/settings_keys_spec.lua` |
+| 1a | 11 dead keys deleted from `config.lua`; 3 held for a decision | `scripts/config.lua` |
+| 1b | Lua Hotkey 5 unregistered | `scripts/hooks/hotkeys.lua` |
+| §3.2 | both miswired rows fixed | `scripts/ui/menu/tree.lua` |
+
+**Three things this pass found that the 2026-08-07 audit did not.** Each was
+found by the spec, which is the argument for writing it:
+
+1. **`config.lua` could not answer "what was the default?" at all.** §2.1 says
+   `app.lua:52` binds the live global to `default_training_settings` **by
+   reference**. So step 2a as written — "`:reset()` should read
+   `config.default_training_settings[key]`" — would have read back the user's
+   current value and reset would have been a **silent no-op**, which is worse
+   than the bug it replaces because the key press does nothing and says
+   nothing. The fix is `config.declared_defaults`, a shallow copy taken at
+   file-load time before `app.lua` has run.
+2. **Eight more keys had a menu row and no default**, not five:
+   `hud_hide_p1_name`, `hud_hide_p2_name`, `hud_hide_p1_frame`,
+   `hud_hide_p2_frame`, `hud_hide_p1_outer`, `hud_hide_p2_outer`,
+   `hud_hide_p1_gauge`, `hud_hide_p2_gauge`. Their rows are **generated** from
+   `HudTrainer.MENU_ITEMS` (§5 row 1's preferred pattern), so a scan of
+   `tree.lua`'s literals — which is how the 2026-08-07 table was built — cannot
+   see them. The spec sweeps the generating module instead.
+3. **`pb_type_rec = 0` is not a disagreement, it is out of range.** Both pb
+   keys index a 1-based list, `list.lua` concatenates `tostring(list[i])`, and
+   index 0 drew the literal text **"nil"** in the menu on every fresh install.
+   §3's table records it only as "menu says 1, config says 0".
+
+**Still open, and each needs a decision rather than a patch** — see §4.1 and
+Step 1a:
+
+- `bulletproof_reversal` — kept, zero readers, behaviour hardcoded at
+  `scripts/trainers/guardCancel.lua:117`.
+- `enable_custom_palette` / `p1_char_palette` / `p2_char_palette` — kept, zero
+  readers, feature never implemented. Exempted **by name** in the spec, so the
+  exemption is a check rather than an omission.
+- `show_ground_special` — live reader, no key, no row. Untouched.
+- `scripts/training_settings.json` — **not touched by this pass.** It is a
+  committed per-machine artefact and it was dirty from another session
+  throughout; the dead keys deleted from `config.lua` are still in it and get
+  merged back into the live table, harmlessly. Step 1d is still the right fix
+  and is still open.
+- The four locale files were **not touched** either, for the same reason (a
+  live edit from another session). `S.menu.choices.INPUT_EVENT_TYPE` is now an
+  unused catalog entry.
+
 This is the companion to `docs/feature-inventory.md`, which audited *features*
 on 2026-08-05 and is still broadly accurate. This one audits **mechanisms** —
 how a setting is declared, stored, read and reset — which that document does not
@@ -178,6 +237,14 @@ is there and not at the repo root. Same mechanism as the `--log` trap in
 
 ## 3. Defaults that disagree — 23 rows
 
+> **FIXED 2026-08-08.** Every row in the table below now agrees, and it agrees
+> in both directions: `:reset()` reads `config.lua` through
+> `scripts/ui/menu/defaults.lua`, and `scripts/tests/settings_keys_spec.lua`
+> asserts that the literal each widget still passes matches what `config.lua`
+> declares — because a literal that is merely *inert* is the "looks like data,
+> says nothing" failure, and the next reader of `tree.lua` believes it. The
+> section is kept as the record of what was wrong.
+
 Every menu widget takes its own `default_value` argument, used by `:reset()`
 (the "Reset to default" key, `scripts/ui/menu/navigation.lua:127-130`, which
 saves immediately). That argument is **independent of `config.lua`**, and
@@ -214,6 +281,14 @@ nothing checks the two agree.
 
 ### 3.1 `0` is truthy in Lua, so Reset turns a checkbox ON
 
+> **FIXED 2026-08-08**, in three places rather than one, because one was not
+> enough. `config.lua` declares real booleans (2b); `:reset()` reads
+> `config.lua` (2a); and `checkbox.lua:reset()` **coerces `0` to `false`
+> explicitly** rather than relying on either. That third one matters: the
+> obvious coercion `not not v` is WRONG here — `not not 0` is `true` — so a
+> widget that trusted truthiness would have reintroduced the whole bug on the
+> fallback path. `settings_keys_spec.lua` has a case for it.
+
 `scripts/ui/menu/widgets/checkbox.lua:23` draws `YES` when
 `self.object[self.property_name]` is truthy, and `:reset()` (line 39-41) assigns
 `default_value` verbatim. **`0` is truthy in Lua.**
@@ -240,6 +315,13 @@ This is one fix in one place — coerce `default_value` in `checkbox.lua`, or ma
 the widget read `config.lua` instead of taking the argument at all (§Phase 2).
 
 ### 3.2 Two rows are miswired, and the proof is committed
+
+> **FIXED 2026-08-08.** Both rows are corrected in `scripts/ui/menu/tree.lua`
+> and `settings_keys_spec.lua` now fails on a literal in the `property_name`
+> slot at all. **The committed artefacts are still there** —
+> `"1":"use_character_specific_slots"` and the `display_hud` description
+> string are both in `scripts/training_settings.json`, which this pass did not
+> touch (Step 1d).
 
 Both were already found by `docs/feature-inventory.md` on 2026-08-05 and are
 **still live**; re-verified against the current tree.
@@ -281,6 +363,21 @@ Two exceptions are called out first because a naive sweep gets them wrong:
 
 ### 4.1 Genuinely dead (34)
 
+> **PARTLY ACTIONED 2026-08-08.** Eleven of these were declared in
+> `scripts/config.lua` and are deleted from it: `counter_attack`,
+> `counter_attack_random_upback`, `delay_after`, `hb_config_draw_axis`,
+> `input_event_type`, `playkey`, `push_block_type`, `recordkey`,
+> `show_hitboxes`, `toggleloopkey`, `togglepausekey` — each re-measured on
+> the day rather than taken from this table. Four are **kept pending a
+> decision** (`bulletproof_reversal` and the palette trio). The rest were
+> never in `config.lua` at all: they live only in
+> `scripts/training_settings.json`, which Step 1d is about.
+>
+> Re-derive the list rather than trusting this one — the sweep is
+> `scripts/tests/settings_keys_spec.lua`'s
+> *"every key config.lua declares is reached by something"*, and it runs in
+> `lua scripts/tests/run.lua`.
+
 | key | why | evidence |
 |---|---|---|
 | `air_guard` | never read | no non-comment occurrence |
@@ -319,8 +416,12 @@ until touched. Three of them default the row to ON via §3.1.
 
 ### 4.3 Dead hotkey
 
-`input.registerhotkey(5)` is `print("=======RESETTING======")` and nothing else
-(`scripts/hooks/hotkeys.lua:12-14`).
+**FIXED 2026-08-08 — slot 5 is unregistered now**, and
+`scripts/hooks/hotkeys.lua` says so where the registration was. It used to be
+`print("=======RESETTING======")` and nothing else. Leaving it registered was
+the worse half: `input.gethotkey(5)` reports a registered slot, so §6.3's new
+`hotkey-bindings.lua` readout would have offered Alt+5 as a thing you can
+press.
 
 ---
 
@@ -978,6 +1079,11 @@ item, to rename it so the two are distinguishable, or to accept it and say so.
 | 2e | generate the Margins category | medium | yes |
 | 2f | persist the Input Viewer settings | medium — C++, needs `lemalta build` | yes |
 | 3 | re-group the menu, write the 9 descriptions | low | yes |
+
+**2026-08-08: 1a (partly), 1b, 2a, 2b, 2c and 2d are done** — see the
+amendment at the top of this document. 1c, 1d, 2e and 2f are still open, and
+2f (persist the Input Viewer's six settings) has since shipped on the C++ side;
+§8.1's table is the one to re-read.
 
 Steps 1d, 1a-1c, 2b, 2c and 2d are the "safe to do now" set: each is
 mechanical, each has measured evidence in this document, and none needs a
