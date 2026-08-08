@@ -68,7 +68,16 @@ mirrors it.
   aspect ratio already has letterbox/pillarbox bars that cost nothing, and
   those are spent first. Beyond them a margin takes width from the game. The
   `margin_shrink_game` setting turns that off, in which case margins may use
-  *only* the free bars.
+  *only* the space the game is not using.
+- **The layout is told the game's SIZE, not just its aspect** — `game_w`/
+  `game_h`, the aspect fit into the whole region with the **Video > Game size**
+  zoom already applied. → "The committed size" below. Absent, it falls back to
+  the aspect fit, which is the behaviour that predates it.
+- **A side whose thickness was DERIVED absorbs what the game did not take.**
+  Auto on any side, and Default on a *band* (where Default and Auto are the
+  same number) set `fill`; the seven fixed steps do not, and stay exact. The
+  leftover on an axis splits evenly between the filling sides of the pair.
+  → "What a thickness setting means" below.
 - **A side column is a FIXED 152px, and its row is one compact group.** Both
   halves of that came from a photograph and neither is a derivation. →
   "The column" below.
@@ -171,6 +180,68 @@ could not produce, and it is swept: a column that cannot have its minimum is
 that fits only partly is **clamped**, flagged `clamped`, and the panel prints
 "narrowed". It never resolves by overlapping — the game rect is computed from
 what is left after the margins are reserved, so overlap is inexpressible.
+
+## The committed size, and what a thickness setting means
+
+`[MEASURED 2026-08-08]` from `~/Documents/screencaps4claude/2026-08-08_01-38.png`,
+read straight off the pixels (the ImGui game-view background is `(12,12,14)` and
+a band is `(16,16,20)`, so all three rects separate cleanly):
+
+| | |
+|---|---|
+| content region | 1270 x 901 |
+| game drawn | **384 x 224** — exactly 1x native, i.e. Video > Game size = 1x |
+| bottom band | 52 px, granted |
+| left / right | **DROPPED**, `no room (game locked)` |
+| the rest | ~90% of the window, flat black |
+
+Every number was the rule working as written, and the rule was wrong. The
+budget under Never was `avail - fit(avail)` — the **letterbox** — and the
+letterbox is the game's leftover only when the zoom is `auto`. The user had
+picked 1x precisely to make room, and the 886 x 677 px it handed back was
+invisible to the layout: reserved against nothing, granted to nobody, painted
+black. Their own summary of the `auto` case — *"fit to window will make the
+margins not appear"* — is the same arithmetic with the leftover at zero.
+
+**The ordering was the bug.** `MarginPanelsLayout` ran first and
+`GameScaleCompute` shrank the game inside whatever it left. Now the zoom is
+decided first, against the whole region, and its result is handed in as the size
+the game is **committed** to. Three things follow:
+
+- the `Never` budget is `avail - committed`, not `avail - fit(avail)`
+- the game rect is **capped** at the committed size, so the leftover is a
+  number a margin can be given rather than a rect the game will not fill
+- `max_fit` in the Video menu now comes from the *natural* fit, because
+  "Maximum (currently 3x)" is a question about the window and the allowance now
+  equals the drawn rect under a lock
+
+### What a thickness setting means
+
+"Be exactly 120px" and "fill the leftover" cannot both hold, and picking
+silently would make the menu lie. The answer uses the setting that already
+exists rather than adding one:
+
+| choice | meaning | fills? |
+|---|---|---|
+| a fixed step (60, 90, 120, 160, 200, 240, 300) | an exact instruction, unchanged | no |
+| **Auto** | the size your content needs — *and* whatever the game left over | yes |
+| **Default** on a *band* | identical to Auto (a band has no fixed size worth designing) | yes |
+| **Default** on an *input column* | `FIXED_INPUT_COLUMN_PX`, picked so the game rect does not move while you play | no |
+
+The test is "was this number the user's?", not "which region is it".
+
+**Fill cannot rescue a dropped side**, and that is load-bearing. It runs *after*
+the drop, and only ever adds to a side already shown. A window the game exactly
+fills has no leftover, fill adds nothing, and the notice below still fires —
+make the ask elastic instead and "dropped" becomes unreachable, which is worse
+than no notice because it reads as an all-clear.
+
+`margin_shrink_game` keeps both modes meaningful. **Never** now means "the game
+keeps exactly the size it would have with no margins at all", which is what it
+always claimed and is now true in the presence of a zoom; **Allow** additionally
+lets margins push the game down to the `min_game_*` floors. Neither is
+redundant, and Never has stopped being the mode that silently kills every
+margin.
 
 ## When a margin is not there
 
