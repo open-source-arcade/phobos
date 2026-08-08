@@ -492,9 +492,30 @@ end
   showing nine rows of neutral is indistinguishable from one reading an empty
   document; this line is what tells them apart in a screenshot.
 ]]
-function TransportRows.summary_text(win)
+-- THE EMPTY CASE IS NOT ONE FACT, AND THE DEFAULT SENTENCE COLLAPSES SIX.
+--
+-- "no take is loaded" is true of a session that has loaded no savestate, of a
+-- savestate that carries no take, of one carrying a take with no rows, of one
+-- whose take did not decode, and of a build with no macro bindings at all. Those
+-- want different responses -- record one, load a different state, rebuild --
+-- and one sentence sends the reader to the wrong one four times out of five.
+--
+-- `scripts/state/savestate-take.lua`'s `headline(take)` already words all six
+-- distinctly and `scripts/state/savestate-take-live.lua`'s `current()` always
+-- carries one. So `headline` is an OPTIONAL argument rather than a second
+-- opinion computed here: this module does not know what a savestate contains
+-- and must not start guessing. Absent, the old sentence stands, which is the
+-- honest default for the live-macro case where there is genuinely nothing but
+-- "you have not recorded one".
+--
+-- Still prefixed `ROWS ` so the line keeps its place in the plate and a reader
+-- scanning for the row block finds it in the same column either way.
+function TransportRows.summary_text(win, headline)
   win = win or {}
   if num(win.rows, 0) <= 0 then
+    if type(headline) == "string" and headline ~= "" then
+      return "ROWS -- " .. headline
+    end
     return "ROWS -- no take is loaded; record one with (o)"
   end
   return ("ROWS %d-%d of %d"):format(win.first, win.last, win.rows)
@@ -531,7 +552,10 @@ function TransportRows.lines(st, get)
   local win = TransportRows.window(st)
 
   if win.count <= 0 then
-    add(TransportRows.summary_text(win), "dim")
+    -- `st.headline` is whatever the caller knows about WHY there are no rows --
+    -- savestate-take-live.lua's `current().headline` is the intended source.
+    -- Absent, summary_text falls back to its own sentence.
+    add(TransportRows.summary_text(win, st.headline), "dim")
     return out
   end
 

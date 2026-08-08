@@ -640,3 +640,58 @@ function()
      MT.base_cframe_of(obs),
      "the row list uses that function rather than re-deriving it")
 end)
+
+-- ---------------------------------------------------------------------
+-- THE EMPTY SUMMARY CARRIES A REASON, BECAUSE "no take" IS SIX FACTS.
+--
+-- `summary_text` used to print one sentence -- "no take is loaded; record one
+-- with (o)" -- for a session that has loaded no savestate, a savestate carrying
+-- no take, one carrying a take with no rows, one whose take did not decode, and
+-- a build with no macro bindings. Those want different responses, and one
+-- sentence sends the reader to the wrong one four times out of five.
+--
+-- `scripts/state/savestate-take.lua`'s `headline(take)` words all six; this
+-- module takes it as an ARGUMENT rather than computing a second opinion, since
+-- it does not know what a savestate contains and must not start guessing.
+
+H.test("deck-rows: an empty summary uses the caller's reason when it has one",
+function()
+  local empty = R.window(R.read{ binding = true, rows = 0 })
+  eq(R.summary_text(empty, "this savestate carries no take"),
+     "ROWS -- this savestate carries no take",
+     "the caller's sentence, not this module's guess")
+  eq(R.summary_text(empty, "no savestate loaded yet this session"),
+     "ROWS -- no savestate loaded yet this session",
+     "a DIFFERENT reason produces a DIFFERENT line -- which is the whole point")
+end)
+
+H.test("deck-rows: with no reason given it still says something true",
+function()
+  local empty = R.window(R.read{ binding = true, rows = 0 })
+  eq(R.summary_text(empty), "ROWS -- no take is loaded; record one with (o)",
+     "the live-macro case, where there genuinely is only one thing to say")
+  eq(R.summary_text(empty, ""), "ROWS -- no take is loaded; record one with (o)",
+     "an empty string is not a reason and must not print as one")
+  eq(R.summary_text(empty, 42), "ROWS -- no take is loaded; record one with (o)",
+     "nor is a non-string -- a caller passing the wrong thing gets the default,"
+     .. " not a concatenation error inside a draw callback")
+end)
+
+H.test("deck-rows: a non-empty take ignores the reason entirely", function()
+  -- THE CHECK CAN FAIL: a naive implementation that prefers the headline
+  -- whenever one is present would hide the counts, which are the non-vacuity
+  -- line. The reason only ever explains an ABSENCE.
+  local w = R.window(R.read{ binding = true, rows = 60, playhead = 30, playing = true })
+  eq(R.summary_text(w, "this savestate carries no take"), "ROWS 26-34 of 60",
+     "counts win when there are rows, whatever the caller passes")
+end)
+
+H.test("deck-rows: the empty line keeps its ROWS prefix in every form", function()
+  -- A reader scans the plate for the row block by that prefix; a reason that
+  -- dropped it would move the block out from under them.
+  local empty = R.window(R.read{ binding = true, rows = 0 })
+  for _, reason in ipairs({ "this savestate carries no take", "", nil }) do
+    ok(R.summary_text(empty, reason):sub(1, 5) == "ROWS ",
+       "prefixed: " .. R.summary_text(empty, reason))
+  end
+end)
