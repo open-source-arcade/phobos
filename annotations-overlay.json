@@ -551,6 +551,15 @@
       "view": "code"
     }
   },
+  "0x0225C4": {
+    "label": "Status2_Dispatch",
+    "comment": "move.b $06(A6),d0 / move.w $225EE(pc,d0.w),d1 / jsr $225EE(pc,d1.w) -- THE ACTION_SUB_STATE (+0x006) DISPATCH. Word-offset table at 0x0225EE indexed UNSCALED, so arm N is sub-state 2N: 0 -> 0x02260C neutral GROUND machine, 2 -> 0x02275A, 4 -> 0x02289E, 6 -> 0x022A0E the AIRBORNE machine (Ghidra Status2_6_AN_Unique_AirOptions), 8 -> 0x022EF4 (Status2_8), then 0x022FC0, 0x022FDA, 0x0231DC, 0x0231F4, 0x02321C, 0x023244, 0x023258. Recorded because 'which machine is this player in' is the qualifier every phase-dependent player byte needs and it was not written down anywhere: LANDED_STATE (+0x007) means STANDING in arm 0 and AIRBORNE in arm 6, which is the trap scripts/state/stance.lua and docs/qbee-float-decoded.md both describe from the other end. Ghidra's comment here is the bare 'Status 2 value'. [ROM]",
+    "source": "phobos scripts/state/airborne.lua; decoded 2026-08-07 by an opcode-pattern scan of .ghidra-cache/program-image-true.bin for every instruction addressing (0x38,A6), each site classified by whether A6 holds a player, a projectile object or the camera struct, then disassembled with r2",
+    "verify": {
+      "bytes": "102e0006323b0024",
+      "view": "code"
+    }
+  },
   "0x022A24": {
     "comment": "Five self-relative u16 offsets, read `move.w 0x22a24(pc,d0.w),d1` with d0 = LANDED_STATE (+0x007). Targets 0x022A38 (Jump_Prejump_AwaitAnimEnd), 0x022A6C, 0x022B68, 0x022C02, 0x022CCA. tools/qbee_float_from_rom.py uses this table as its VIEW CONTROL -- if it does not decode to those five, the image view is wrong and every other read in that tool is suspect. [ROM]",
     "label": "LandedState_JumpTable",
@@ -575,6 +584,25 @@
     "source": "phobos docs/qbee-float-decoded.md; decoded 2026-08-06 from tools/m68k_english.py listings, audited by tools/qbee_float_from_rom.py",
     "verify": {
       "bytes": "4a2e00216a005532",
+      "view": "code"
+    }
+  },
+  "0x022A6C": {
+    "label": "Jump_Airborne_IntegrateAndLand",
+    "override": true,
+    "comment": "The AIRBORNE arm of the shared jump machine -- LANDED_STATE (+0x007) == 2 in Status2_6 (0x022A0E), reached through that machine's own table at 0x022A24. `bsr.w $273E2` (Physics_IntegrateAndGroundTest) then `bcc.b $22ADC` to stay in the air; falling through means the floor was reached, and the landing block snaps Y to FLOOR_Y (`move.w $3A(A6),$14(A6)`) and clears AIR_STATE at 0x022A7C. THIS IS THE END OF THE AIRBORNE INTERVAL, the other side of the takeoff at 0x022A48 (Jump_Prejump_AwaitAnimEnd). It also clears +0x197, +0x175, +0x23B and CHAINS_DISABLED (+0x1B2) and sets +0x174 to 10. Ghidra's auto-generated name was case_1. [ROM]",
+    "source": "phobos scripts/state/airborne.lua; decoded 2026-08-07 by an opcode-pattern scan of .ghidra-cache/program-image-true.bin for every instruction addressing (0x38,A6), each site classified by whether A6 holds a player, a projectile object or the camera struct, then disassembled with r2",
+    "verify": {
+      "bytes": "61004974646a3d6e",
+      "view": "code"
+    }
+  },
+  "0x022A7C": {
+    "label": "Jump_ClearAirState_OnLanding",
+    "comment": "clr.b $38(A6) -- AIR_STATE goes to zero HERE, on the tick Physics_IntegrateAndGroundTest (0x0273E2) reports the floor, two instructions after Y is snapped to FLOOR_Y. This is the landing IDIOM, not one instance of it: of the 119 `clr.b $38(A6)` sites in the image, 77 sit within 40 bytes of `move.w $3A(A6),$14(A6)` and 65 within 40 bytes of a call to 0x0273E2. Anakaris's separate machine repeats it at 0x026A00, 0x026ACA, 0x026C16 and 0x026E18 (each `moveq #0,D0` then `move.b D0,$38(A6)`). Predicate: scripts/state/airborne.lua. [ROM]",
+    "source": "phobos scripts/state/airborne.lua; decoded 2026-08-07 by an opcode-pattern scan of .ghidra-cache/program-image-true.bin for every instruction addressing (0x38,A6), each site classified by whether A6 holds a player, a projectile object or the camera struct, then disassembled with r2",
+    "verify": {
+      "bytes": "422e0038422e0197",
       "view": "code"
     }
   },
@@ -686,6 +714,15 @@
     "source": "phobos tools/dispatch_map.py + ROM scan; docs/substate-graph.json",
     "verify": {
       "bytes": "1d7c00120140",
+      "view": "code"
+    }
+  },
+  "0x023954": {
+    "label": "Block_SelectAirOrGroundByAirState",
+    "comment": "tst.b $38(A6) / bne.b $23984 -- the block handler asks AIR_STATE whether this is an AIR BLOCK or a GROUND BLOCK, and nothing else. Non-zero keeps the MOVE_SUBSTATE (+0x140) 18 written unconditionally at 0x02393A (air block, anim 0x0E); zero falls through to 0x02395A which writes 2 (ground block, anim 0x0C standing / 0x0D crouching) and arms BLOCK_STUN_TIMER and TECH_HIT_TIMER to 14. Recorded because it is the cleanest demonstration that `~= 0` is the GAME's airborne predicate and not a convention this project chose -- a value of 2 (Lilith, 0x04EB42) or 0xFF (a hit launch) takes the air arm exactly as 1 does. Ghidra's comment is the bare 'check if player is in an air-state'. [ROM]",
+    "source": "phobos scripts/state/airborne.lua; decoded 2026-08-07 by an opcode-pattern scan of .ghidra-cache/program-image-true.bin for every instruction addressing (0x38,A6), each site classified by whether A6 holds a player, a projectile object or the camera struct, then disassembled with r2",
+    "verify": {
+      "bytes": "4a2e0038662a1d7c",
       "view": "code"
     }
   },
@@ -1668,6 +1705,15 @@
       "view": "code"
     }
   },
+  "0x025C72": {
+    "label": "GetHit_LaunchIntoAir_SetAirStateFF",
+    "comment": "move.b #0xFF,$38(A6) -- a representative of the 39 sites that mark AIR_STATE with 0xFF instead of 1. This one is the clearest because the launch is visible in one straight line: +0x026 := 10, Y_VELOCITY (+0x044) := 0x60000, +0x180 cleared, AIR_STATE := 0xFF, then X_VELOCITY (+0x040) := +/-0x80000 chosen by FACING. 0xFF IS AIRBORNE -- every zero-test reader sees it -- and it is cleared by the same landing idiom as 1. What it marks is HOW the player got airborne: a hit reaction (this cluster runs 0x0239BA..0x025C72, inside the MOVE_SUBSTATE handler block, ten of them within thirty instructions of the launch-kinematics call `bsr.w $28386`) or a ballistic character move (0x02DEBC Bulleta, 0x0310D4 Demitri, 0x035A94 Zabel, 0x0408DC and 0x040972 Felicia, 0x042FB0 Bishamon, each clearing it again after its own ground test). Only 0x02920C ever tests the difference. [ROM]",
+    "source": "phobos scripts/state/airborne.lua; decoded 2026-08-07 by an opcode-pattern scan of .ghidra-cache/program-image-true.bin for every instruction addressing (0x38,A6), each site classified by whether A6 holds a player, a projectile object or the camera struct, then disassembled with r2",
+    "verify": {
+      "bytes": "1d7c00ff0038",
+      "view": "code"
+    }
+  },
   "0x025D4C": {
     "comment": "MOVE_SUBSTATE (+0x140) == 48 handler, reached through the dispatch at 0x0247FA (jump table 0x0247FE, indexed by the byte UNSCALED). 206 bytes. Writes: +0x007 LANDED_STATE; +0x117; +0x145; +0x038 AIR_STATE; +0x016; +0x180; +0x026 CHARSELECT_TIMER. Calls: 0x0273E2, 0x028386, 0x02986A, 0x027D1A, 0x00394A, 0x027D52. Bounds and the write/call list are MECHANICAL, from tools/dispatch_map.py scanning between table targets.",
     "label": "MoveSubstate_48_Handler",
@@ -1750,6 +1796,15 @@
     "source": "phobos docs/qbee-float-decoded.md; decoded 2026-08-06 from tools/m68k_english.py listings, audited by tools/qbee_float_from_rom.py",
     "verify": {
       "bytes": "542e0007422e0121",
+      "view": "code"
+    }
+  },
+  "0x0267CC": {
+    "label": "AN_Jump_SetAirState",
+    "comment": "move.b #1,$38(A6) -- ANAKARIS's takeoff, in HIS OWN airborne machine (0x02678C), which 0x022A0E vectors him into with `cmpi.b #6,$382(A6)` before the shared machine's dispatch. His machine has a separate LANDED_STATE table at 0x0267BA, and its arm 0 (0x0267C4) writes the SAME pair as the shared arm at 0x022A44/0x022A48: `addq.b #2,$07(A6)`, `clr.b $121(A6)`, `move.b #1,$38(A6)`. So AIR_STATE's convention is global BY CONSTRUCTION rather than by sampling -- the one character who does not run the shared machine re-implements it. Note the contrast with prejump, where being vectored out DOES change the measured event. [ROM]",
+    "source": "phobos scripts/state/airborne.lua; decoded 2026-08-07 by an opcode-pattern scan of .ghidra-cache/program-image-true.bin for every instruction addressing (0x38,A6), each site classified by whether A6 holds a player, a projectile object or the camera struct, then disassembled with r2",
+    "verify": {
+      "bytes": "1d7c00010038",
       "view": "code"
     }
   },
@@ -2287,6 +2342,15 @@
     "source": "phobos docs/chain-and-renda-decoded.md; tools/chain_tables_from_rom.py; ROM read 2026-08-06",
     "verify": {
       "bytes": "4a2e011966000096",
+      "view": "code"
+    }
+  },
+  "0x02920C": {
+    "label": "AN_AirOption_RequiresNegativeAirState",
+    "comment": "tst.b $38(A6) / bpl.w $29170 -- THE ONLY SIGNED READ OF AIR_STATE IN THE GAME. 96 of the 97 player-context reads of +0x038 are a bare `tst.b` and 95 branch on Z; this one branches on N, so it falls through ONLY for 0x80..0xFF. CORRECTS GHIDRA'S OWN COMMENT HERE, which reads 'check if player is in an air-state, 0xFF8438 = 0x01' -- 0x01 is exactly the value `bpl` REJECTS. The gate chain is 0x029202 `cmpi.w #$202,$04(A6)` (Status1 2 and BLOCKING_OR_HIT_FLAG 2, i.e. in a hit or block reaction), this sign test, +0x11F clear, +0x117 set, then 0x029224 `cmpi.b #6,$382(A6)` -- ANAKARIS -- before setting +0x194 and calling the kick-strength allocator at 0x029062. So it is an Anakaris-only option requiring him to be airborne BY REACTION (the 39 `move.b #0xFF,$38(A6)` sites) rather than by jump (#1). A predicate written `== 0xFF` is narrower than this test and `~= 0` is wider; scripts/state/airborne.lua's is_launched() is `>= 0x80`. Same shape as the `ble` at 0x0182FA. [ROM]",
+    "source": "phobos scripts/state/airborne.lua; decoded 2026-08-07 by an opcode-pattern scan of .ghidra-cache/program-image-true.bin for every instruction addressing (0x38,A6), each site classified by whether A6 holds a player, a projectile object or the camera struct, then disassembled with r2",
+    "verify": {
+      "bytes": "4a2e00386a00ff5e",
       "view": "code"
     }
   },
@@ -3666,6 +3730,15 @@
       "view": "code"
     }
   },
+  "0x04D8CE": {
+    "label": "LI_AirThrow_TestAirState2",
+    "comment": "cmpi.b #2,$38(A6) / bne.b $4D8DC -- THE ONLY `cmpi` AGAINST AIR_STATE IN THE IMAGE, in LI_Air-Throw (0x04D8AA). When the byte is exactly 2 it re-faces Lilith from INPUT_SIDE (`move.b $120(A6),$0B(A6)`) before picking the throw animation (0x12, or 0x18 when ROLL_DIRECTION +0x00A is set). 2 is written by one site in the whole game -- 0x04EB42, also Lilith -- so this is a private handshake between two of her routines rather than a general air-state value. It matters to a PREDICATE because it proves the byte is not a boolean: `~= 0` still reports 2 as airborne, which is correct, but `== 1` would not, and enumerating 'the airborne values' as {1, 0xFF} would miss it. [ROM]",
+    "source": "phobos scripts/state/airborne.lua; decoded 2026-08-07 by an opcode-pattern scan of .ghidra-cache/program-image-true.bin for every instruction addressing (0x38,A6), each site classified by whether A6 holds a player, a projectile object or the camera struct, then disassembled with r2",
+    "verify": {
+      "bytes": "0c2e00020038",
+      "view": "code"
+    }
+  },
   "0x04D988": {
     "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Lilith's dash L/M/H threshold table at 0x04D9C6; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
     "label": "LI_ProximityNormal_Dash_Dispatch",
@@ -3709,6 +3782,15 @@
     "source": "phobos tools/attempt_tables_from_rom.py --check (decodes Special_Attempt_Handlers 0x0BD57A and every per-character recogniser block; cross-referenced against scripts/state/char-moves/*.lua)",
     "verify": {
       "bytes": "49ee03484eb9",
+      "view": "code"
+    }
+  },
+  "0x04EB42": {
+    "label": "LI_EnterAir_AirState2",
+    "comment": "move.b #2,$38(A6) -- the single site in the program image that writes 2 to AIR_STATE, and it is Lilith's. The instruction before it (0x04EB3A `move.l #$02000602,$04(A6)`) puts her into the shared AIRBORNE machine: ACTION_SUB_STATE (+0x006) 6 selects 0x022A0E through the dispatch at 0x0225C4, and LANDED_STATE (+0x007) 2 selects that machine's airborne arm (0x022A6C) -- so she is genuinely in the air, marked 2 rather than 1. Read back only at 0x04D8CE (her air throw). 2 is non-zero, so all 95 zero-test readers treat it as airborne, and non-negative, so Anakaris's sign test at 0x029210 correctly excludes it. WHICH Lilith move this is remains [OPEN]: the block is Ghidra's `case_1` at 0x04EB2E with no character-prefixed label, entered when ANIM_NEW_FLAG (+0x021) goes negative. [ROM]",
+    "source": "phobos scripts/state/airborne.lua; decoded 2026-08-07 by an opcode-pattern scan of .ghidra-cache/program-image-true.bin for every instruction addressing (0x38,A6), each site classified by whether A6 holds a player, a projectile object or the camera struct, then disassembled with r2",
+    "verify": {
+      "bytes": "1d7c00020038",
       "view": "code"
     }
   },

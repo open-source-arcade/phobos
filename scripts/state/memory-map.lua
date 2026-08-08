@@ -493,7 +493,78 @@ MemoryMap.Player = {
   FLOAT_TIMER            = 0x026, -- Q-Bee, and only while LANDED_STATE == 0x10
   CHARSELECT_TIME_LIMIT  = 0x027, -- only ever referenced commented-out ("infinite char select time")
 
-  AIR_STATE              = 0x038, -- byte, ~= 0 means airborne
+  -- THE AIRBORNE BYTE. `~= 0` is right, and unlike most one-line claims in
+  -- this file it is the GAME's test rather than ours: of the 418 instructions
+  -- addressing $38(A6) in code where A6 is a player, 96 are reads, 95 of those
+  -- are a bare `tst.b`, and 94 of those branch on Z. The two exceptions are
+  -- both decoded below. 418 is an UPPER BOUND -- the split is by address range
+  -- (0x01F000..0x0546A3) minus the one object handler found inside a character
+  -- block, and other intruders may remain. [ROM 2026-08-07]
+  --
+  -- SET AT TAKEOFF, CLEARED BY THE GROUND TEST. The shared airborne machine is
+  -- Status2_6 (0x022A0E), reached when ACTION_SUB_STATE (+0x006) is 6 through
+  -- the dispatch at 0x0225C4 / table 0x0225EE, and dispatching internally on
+  -- LANDED_STATE (+0x007) through the table at 0x022A24:
+  --   arm 0 (0x022A38) PREJUMP -- waits for ANIM_NEW_FLAG, then 0x022A48
+  --                    `move.b #1,$38(A6)`
+  --   arm 2 (0x022A6C) AIRBORNE -- `bsr $273E2` (integrate + ground test);
+  --                    on the floor, 0x022A72 snaps Y to FLOOR_Y and 0x022A7C
+  --                    `clr.b $38(A6)`
+  -- That landing idiom is the rule: of 119 `clr.b $38(A6)` sites, 77 sit
+  -- within 40 bytes of `move.w $3A(A6),$14(A6)` and 65 within 40 bytes of a
+  -- call to 0x0273E2.
+  --
+  -- THE VALUES. 138 sites write #1 (takeoff), 100 clear it, 39 write #0xFF,
+  -- 1 writes #2, and 44 are register-fed or table-fed and unread. 0xFF is ALSO airborne -- it marks becoming airborne by a HIT
+  -- REACTION (the 0x0239BA..0x025C72 cluster inside the MOVE_SUBSTATE handler
+  -- block, ten of them beside the launch-kinematics call `bsr $28386`) or by a
+  -- ballistic character move (0x02DEBC Bulleta, 0x0310D4 Demitri, 0x035A94
+  -- Zabel, 0x0408DC/0x040972 Felicia, 0x042FB0 Bishamon). It is cleared by the
+  -- same landing idiom.
+  --
+  -- IT IS SIGNED AT EXACTLY ONE SITE. 0x02920C `tst.b $38(A6)` / 0x029210
+  -- `bpl.w` falls through only for 0x80..0xFF, inside a gate gated on
+  -- `cmpi.b #6,$382(A6)` -- an ANAKARIS-only option requiring him to be
+  -- airborne BY REACTION rather than by jump. `== 0xFF` is narrower than the
+  -- ROM and `~= 0` wider; scripts/state/airborne.lua's is_launched() is the
+  -- test. Same shape as guard.lua's `ble`.
+  --
+  -- 2 IS LILITH'S, and hers alone: 0x04EB42 writes it while entering the
+  -- airborne machine (0x04EB3A sets +0x004 to 0x02000602), and her air throw
+  -- is the one `cmpi.b` in the image -- 0x04D8CE `cmpi.b #2,$38(A6)`, which
+  -- re-faces her from INPUT_SIDE. It is non-zero so every zero-test sees it as
+  -- airborne, and non-negative so Anakaris's sign test excludes it.
+  --
+  -- GLOBAL BY CONSTRUCTION. Anakaris is vectored out of the shared machine at
+  -- 0x022A0E, and his own machine re-implements the convention: 0x0267CC
+  -- `move.b #1,$38(A6)` at takeoff, and 0x026A00 / 0x026ACA / 0x026C16 /
+  -- 0x026E18 clearing it (each a `moveq #0,D0` then `move.b D0,$38(A6)`) right
+  -- after the FLOOR_Y snap. Q-Bee is NOT vectored out, and her Float arm
+  -- (0x022DDA) never touches this byte -- which is why AIR_STATE survives
+  -- Float and LANDED_STATE == 2 does not. PREFER IT TO LANDED_STATE.
+  --
+  -- BEWARE THE OBJECT BANK. Projectiles and helper objects share the player
+  -- struct's shape (MemoryMap.Projectile), and +0x038 on one is an unrelated
+  -- scratch field -- that is where the exotic values (3, 4, 8, 0x18, 0x20),
+  -- the `subq.b #1` countdowns and the 37 `cmp.b $38(A6),Dn` sites live. Most
+  -- sit above 0x0546A4 but NOT all: 0x04FA1A..0x04FB1C is an object handler
+  -- inside LILITH's character block. Classify a site by its field usage, not
+  -- by its address. 0x01DC96/0x01DE04/0x01E332/0x01E722 and the `eori.b` sites
+  -- at 0x01DF16/0x01E47C/0x01E822 are ?_ManageStage&Camera, where A6 is the
+  -- camera. 0x03E686 is a data-region false positive.
+  --
+  -- [OPEN] 44 player-context writers are register-fed or table-fed and were
+  -- not read; 0x03EB68 copies ANIM_FRAME_MARK (+0x023) into this byte and
+  -- 0x044648 writes it from a ROM table at 0x044655. Also [OPEN] whether 0xFF
+  -- can ever be live while the player is on the floor.
+  --
+  -- Sub-states are NOT in this byte: Float is LANDED_STATE 0x10
+  -- (qbee-float.lua), air block is MOVE_SUBSTATE 18 (chosen off THIS byte at
+  -- 0x023954), air guard is guard kind 3 (guard.lua), and rising/falling is
+  -- Y_VELOCITY's sign, which this decode did not establish.
+  -- Predicate: scripts/state/airborne.lua.
+  -- Probe: scripts/probes/physics/verify_airborne_state.lua.
+  AIR_STATE              = 0x038, -- byte ~= 0 (values 0, 1, 2, 0xFF)
   -- Ghidra calls this "Attack Hit Flag". It is the CHAIN PERMISSION: set to 1
   -- on the ATTACKER at 0x018230, in the routine that registers a connection
   -- (hit or block), and cleared at 0x028EFA the instant a chain consumes it --

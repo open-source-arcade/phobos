@@ -98,6 +98,7 @@ local specs = {
   "qbee_float_spec",
   "stance_spec",
   "guard_spec",
+  "airborne_spec",
   "video_layers_spec",
   "margin_layout_spec",
   "provenance_row_spec",
