@@ -1,0 +1,411 @@
+# When a move is over: the animation terminator, decoded
+
+The phase timeline ends a move when the animation block under the cursor ends.
+For about a third of every attack block in the game that moment does not exist:
+the block never terminates on its own. The strip publishes an exact
+time-to-actionable anyway, and it is wrong in the dangerous direction — it says
+the attacker has recovered while they are still committed.
+
+This page decodes the terminator from the ROM, corrects two claims that this
+repo has had backwards since `docs/wakeup-decoded.md` §14, counts how many
+blocks are affected per character, and recommends a fix.
+
+Claims are marked `[ROM]` (decoded from the program image, bytes cited),
+`[MEASURED]` (a live capture in this repo), `[OBSERVED]` (seen, not
+instrumented), `[OPEN]` (a question).
+
+---
+
+## 1. What the timeline uses today
+
+`scripts/state/phase-model.lua:449-451`:
+
+```lua
+if ahead.block_end then
+  out.actionable = { frames = ahead.block_end, exact = true }
+end
+```
+
+`ahead.block_end` comes from `scripts/state/anim-block.lua:313-314`:
+
+```lua
+out.block_end = at
+if b.terminator == AnimBlock.FLAG_LOOP then out.block_end = at + 1 end
+```
+
+`at` is the duration sum of the walk, and the walk stops at the first frame
+whose `+0x01` flags byte has bit 6 or bit 7 set
+(`scripts/state/anim-block.lua:167-186`). So **the signal is "the first
+terminator byte in the animation block under the cursor"**, and nothing else.
+That figure is then the attacker's term in `PhaseModel.advantage`
+(`scripts/state/phase-model.lua:591`), so a wrong value here becomes a wrong
+frame-advantage number, which is the number a player would actually act on.
+
+---
+
+## 2. The ROM: there are TWO copies of the stepper, and the named one is not
+the player's `[ROM]`
+
+Ghidra names `ReduceAnimationTimer` at `0x015030`. There is a **second,
+unnamed copy immediately after it at `0x01505A`**, byte-for-byte identical
+except for three displacements. The named one steps **8-byte** records; the
+unnamed one steps **`0x18` = 24-byte** records, which is the player animation
+format. Code view, `tools/ghidra_rom.py 0x015020 0x0150A0 --code`:
+
+```
+0x015030: 53 2E 00 20 66 22 20 6E 00 1C 10 28 00 01 67 08
+0x015040: 6B 0C 08 00 00 06 66 0C 41 E8 00 08 60 44 20 68
+0x015050: 00 08 60 3E 50 EE 00 21 4E 75 53 2E 00 20 66 22
+0x015060: 20 6E 00 1C 10 28 00 01 67 08 6B 0C 08 00 00 06
+0x015070: 66 0C 41 E8 00 18 60 1A 20 68 00 18 60 14 50 EE
+0x015080: 00 21 4E 75 02 40 00 FF D0 40 30 30 00 00 41 F0
+0x015090: 00 00 2D 48 00 1C 2D 50 00 20 4E 75
+```
+
+The player copy, `0x01505A`, in full:
+
+```
+0x01505A  53 2E 00 20   subq.b  #1, 0x20(a6)      ; ANIM_TIMER--
+0x01505E  66 22         bne.b   0x015082          ; still running -> rts
+0x015060  20 6E 00 1C   movea.l 0x1C(a6), a0      ; a0 = ANIM_FRAME_PTR
+0x015064  10 28 00 01   move.b  0x01(a0), d0      ; d0 = this record's FLAGS
+0x015068  67 08         beq.b   0x015072          ; flags == 0   -> advance
+0x01506A  6B 0C         bmi.b   0x015078          ; flags & 0x80 -> GOTO
+0x01506C  08 00 00 06   btst.b  #6, d0
+0x015070  66 0C         bne.b   0x01507E          ; flags & 0x40 -> END
+0x015072  41 E8 00 18   lea.l   0x18(a0), a0      ; next record, +0x18
+0x015076  60 1A         bra.b   0x015092          ; -> SetPlayerAnimation
+0x015078  20 68 00 18   movea.l 0x18(a0), a0      ; FOLLOW THE LONG AT +0x18
+0x01507C  60 14         bra.b   0x015092          ; -> SetPlayerAnimation
+0x01507E  50 EE 00 21   st.b    0x21(a6)          ; ANIM_NEW_FLAG = 0xFF
+0x015082  4E 75         rts                       ; cursor does NOT move
+```
+
+and the routine both arms tail into, `SetPlayerAnimation` (`0x015092`):
+
+```
+0x015092  2D 48 00 1C   move.l a0, 0x1C(a6)       ; ANIM_FRAME_PTR = a0
+0x015096  2D 50 00 20   move.l (a0), 0x20(a6)     ; copy the record's FIRST LONG
+0x01509A  4E 75         rts                       ;   into +0x20..+0x23
+```
+
+That last instruction is the one everything else follows from. The frame
+record's first long is `{duration, flags, ?, mark}` and the player struct's is
+`{ANIM_TIMER, ANIM_NEW_FLAG, ?, ANIM_FRAME_MARK}`, so **loading a frame copies
+its flags byte straight into `ANIM_NEW_FLAG` (+0x21)**. This is also the
+independent confirmation that the record is 24 bytes with `+0x00` duration and
+`+0x01` flags — `scripts/state/anim-block.lua:24-28` had it right.
+
+### The two terminators, corrected `[ROM]`
+
+| flags | this repo said | the ROM does |
+|---|---|---|
+| `0x40` | "loop back to the block's start" | `st.b ANIM_NEW_FLAG` and **return** — the cursor does not move. The animation is **over** and holds its last frame |
+| `0x80` | "stop" | `movea.l 0x18(a0),a0` — **follow a pointer** stored where the next record would be, and keep animating. The animation is **not** over |
+
+**Both descriptions are backwards.** `0x40` is the end; `0x80` is a `GOTO`.
+
+The control settles it, and it is the cheapest one available: an idle animation
+must loop forever. `[ROM]`
+
+```
+DE_idle          0x12C362  12f  GOTO-SELF -> 0x12C362
+DE_walk_forward  0x12C5AA  12f  GOTO-SELF -> 0x12C5AA
+MO_idle          0x17902E  14f  GOTO-SELF -> 0x17902E
+DE_crouch        0x12C822   3f  END
+5LP              0x12D272   3f  END
+```
+
+Idle and walk loop via `0x80` with a pointer back to their own first record.
+Crouch — which holds a pose — is `0x40`. If `0x40` were the loop-back, idle
+would end and crouch would cycle.
+
+### Why the OLD arithmetic still measured correctly
+
+The existing rule is "a `0x40`'s duration counts, a `0x80`'s does not"
+(`scripts/state/anim-block.lua:30-42`), anchored on Zabel's roll at 20 ticks and
+Aulbath's at 24. That arithmetic is **right**, and this decode explains why
+rather than overturning it — which is worth stating, because the obvious reading
+of §2 is that those measurements were wrong. They were not.
+
+`docs/dasm/roll.asm:426` shows the consumer: the animation-driven slide exits on
+`tst.b 0x21(a6) / bmi` — ANIM_NEW_FLAG going **negative**. From the ROM above:
+
+- a `0x40` frame makes it negative only when its **timer expires**
+  (`st.b` writes `0xFF`), so its duration is spent first — it **counts**;
+- a `0x80` frame makes it negative the instant it is **loaded**, because
+  `SetPlayerAnimation` copies `0x80` into `+0x21` — so a watcher bails before
+  the frame is spent, and its duration **does not count**.
+
+So the measured asymmetry is real and now has a mechanism instead of a
+coincidence. `[ROM]` explains `[MEASURED]`.
+
+What the old rule does **not** support is the inference that was built on top of
+it: that the first terminator is where the *animation*, and therefore the
+*move*, ends. `ANIM_NEW_FLAG` going negative is a **cue to the state machine**,
+not an end. The roll handler happens to respond by leaving. An attack handler
+may respond by loading the next animation of the same move — or by nothing at
+all, while the animation engine follows the `GOTO` and keeps playing.
+
+`docs/wakeup-decoded.md:410-421` had already noticed the gap and left it open —
+*"Flag `0x40` is a loop-back, not an end-of-animation marker … the animation is
+a 6-tick loop and something else decides when it ends"*. The polarity was
+wrong; the instinct was right.
+
+### The `0x80` operand is a real pointer, validated `[ROM]`
+
+The long sits at `record + 0x18` — where the next record would begin — so a
+`GOTO`-terminated run is followed by 4 bytes of pointer and then, usually, more
+animation data. Zabel's roll block:
+
+```
+0x16E3F2: 04 80 00 00 00 17 45 B8 ...      <- the 0x80 record
+0x16E402: 61 10 00 00 00 00 00 FF
+0x16E40A: 00 16 E2 D2                      <- the GOTO operand
+0x16E40E: 0C 00 00 00 00 17 35 BE ...      <- the next block, inline
+```
+
+All **24** `GOTO-AWAY` targets across the cast's movement tables land in
+`0x100000..0x400000`, are even-aligned, and themselves walk to a valid
+terminator — 0/24 garbage. Several are semantically obvious: `DE 0x12CE42 ->
+0x12C362` and `MO 0x17960A -> 0x17902E` are blocks falling into that
+character's **idle**.
+
+A wrong start address produces visibly wrong output, which is the failure signal
+that makes the 24/24 meaningful: walking from a guessed `BI_idle` address gave
+`GOTO-AWAY -> 0x5D3E3D19`.
+
+---
+
+## 3. This is the mechanism behind the "two animation blocks" `[OPEN]`
+
+`docs/attack-phases-decoded.md:284-287` records:
+
+> Four of the five chain **two animation blocks inside one attack** — Aulbath
+> `0x1DA89C → 0x1DAA20`, Anakaris `0x18F19C → 0x18F304` … **Nothing in a frame
+> record says another block follows**, so the model cannot see the second one
+> coming.
+
+Something does say it: the `0x80` operand. But the answer is more awkward than
+"follow the pointer", and the awkwardness is the finding.
+
+**Demitri's Demon Cradle.** `scripts/state/anim-names.lua` carries
+`LP_Demon_Cradle` (3 frames, `0x12E9FA`) and `LP_Demon_Cradle_2` (4 frames,
+`0x12EA42`) as separate blocks. From ROM: `[ROM]`
+
+```
+0x12E9FA   7f  sum=22  GOTO -> 0x12EA42
+           04/00 03/00 03/00 03/00 03/00 03/00 03/80
+0x12EA42   4f  sum=12  GOTO -> 0x12EA42          (itself)
+```
+
+`0x12EA42` is `0x12E9FA + 3*0x18` — **frame 3 of the same run**. The two labels
+are one 7-frame run the annotator split in half, exactly the
+`CLAUDE.md`-recorded "terminator ⊇ label, 20 of 111" effect (this census
+reproduces that count exactly: 20 of 111). And the run's terminator jumps back
+to its own frame 3, so the animation plays frames 0-6 and then **loops frames
+3-6 forever** — rise, then spin until something else intervenes.
+
+So `_2` is not a second part in the data. It is the loop target, and the
+annotator's split lines up with it.
+
+Every Demitri special is this shape. `Demon_Billion_Start` (`0x12FE56`) is 7
+frames then loops frames 4-6; all four `Chaos_Flare` projectile blocks
+(`0x1333D4` etc.) loop to their own start.
+
+Aulbath's `0x1DA89C` behaves the same way — 16 frames, `03/80` at `0x1DAA04`,
+operand at `0x1DAA1C` pointing to `0x1DA98C` = frame 10 of itself. The block
+observed live *after* it, `0x1DAA20`, is the record immediately past that
+4-byte operand and is **not** the `GOTO` target. So Aulbath's measured
+transition is the **state machine** loading a new animation, not the animation
+engine chaining. Anakaris's `0x18F19C` terminates `07/40` — a clean END — with
+no operand at all, so its transition to `0x18F304` is also the state machine.
+
+**There are therefore two different ways a move outlives its block, and they
+need different fixes:** `[ROM]`
+
+1. **`GOTO` inside the animation data.** The engine follows a pointer with no
+   state-machine involvement. Readable from ROM, statically.
+2. **The state machine loads the next animation** after `ANIM_NEW_FLAG` goes
+   negative. Nothing in the animation data says which animation comes next, or
+   that one does.
+
+The user's hypothesis — "look at animptrs" — is correct about mechanism 1 and
+about where the `0x40`/`0x80` semantics were wrong. It does not reach mechanism
+2, and mechanism 2 is what the two documented cast-sweep failures actually are.
+
+---
+
+## 4. How many moves, and on which characters `[ROM]`
+
+Walked every block in `scripts/state/anim-attacks.lua` (the per-character
+Attacks tables, all 16 characters) and classified its terminator. `END` = `0x40`
+= terminates on its own. `GOTO-SELF` = `0x80` whose operand points inside the
+run just walked = an **infinite loop, no end exists**. `GOTO-AWAY` = `0x80`
+pointing elsewhere = the animation continues in another block.
+
+| char | blocks | END | GOTO-SELF | GOTO-AWAY | never ends |
+|---|---|---|---|---|---|
+| BU | 81 | 46 | 32 | 3 | 35 (43.2%) |
+| DE | 97 | 68 | 25 | 4 | 29 (29.9%) |
+| GA | 106 | 69 | 36 | 1 | 37 (34.9%) |
+| VI | 57 | 51 | 5 | 1 | 6 (10.5%) |
+| ZA | 30 | 27 | 3 | 0 | 3 (10.0%) |
+| HZ | 9 | 5 | 2 | 2 | 4 (44.4%) |
+| MO | 86 | 45 | 37 | 4 | 41 (47.7%) |
+| AN | 49 | 39 | 4 | 6 | 10 (20.4%) |
+| FE | 111 | 51 | 59 | 1 | 60 (54.1%) |
+| BI | 98 | 65 | 31 | 2 | 33 (33.7%) |
+| AU | 77 | 55 | 22 | 0 | 22 (28.6%) |
+| SA | 32 | 30 | 1 | 1 | 2 (6.2%) |
+| QB | 23 | 12 | 11 | 0 | 11 (47.8%) |
+| LE | 106 | 67 | 39 | 0 | 39 (36.8%) |
+| LI | 99 | 54 | 45 | 0 | 45 (45.5%) |
+| JE | 80 | 63 | 17 | 0 | 17 (21.2%) |
+
+**394 of 1141 attack blocks (34.5%) never terminate on their own.** Restricting
+to blocks that actually carry an attack box (`+0x0A` non-zero on some frame):
+**210 of 639, 32.9%**.
+
+**The spread is 6.2% to 54.1%, so this is per-character by an order of
+magnitude** — Sasquatch has two such blocks and Felicia has sixty. Any rule
+measured on one character is that character's rule here, emphatically.
+
+On Demitri, where `scripts/state/anim-names.lua` gives real names, the split is
+clean and is exactly the user's report: `[ROM]`
+
+- **all 30 normals** (`5LP`…`jHK`) are `END`;
+- **every Demon Cradle, Dash Demon Cradle, Bat Spin Reappear and Chaos Flare
+  block** — 24 attack-carrying blocks — is `GOTO-SELF`.
+
+## 5. Why it was not caught
+
+`scripts/probes/anim/verify_phase_lanes.lua:145-151` drives the whole cast
+sweep with this input plan:
+
+```lua
+p1 = { hp = phase == 1, hk = phase == 17 },
+```
+
+Two buttons, no motion inputs — so **no special move is ever performed**. The
+probe scored 0 wrong on Demitri over 122 ticks while every one of his specials
+was mismodelled, because it only ever pressed normals, and all 30 of his
+normals are `END` blocks where `block_end` is correct.
+
+The same probe already fails on five characters (Aulbath 99/115, Anakaris
+27/79, Felicia 25/89, Jedah 20/95, Lei-Lei 17/98), and
+`docs/attack-phases-decoded.md` flags Aulbath's 99 as "far more than one extra
+block should cost". A partial explanation, `[OPEN]`: Aulbath is the only one of
+seven characters checked whose Attacks-table indices 4 and 5 are `GOTO-SELF`
+where every other character's are `END` — and on Demitri, indices 4 and 5 are
+the two `5HP` blocks, which is one of the two buttons this probe presses.
+
+**Do not promote that to a cause.** `scripts/state/anim-attacks.lua`'s own
+docstring says cross-character index alignment is proven for movement states and
+**never verified for attacks**, so "Aulbath's index 4 is his 5HP" is an
+assumption, not a fact. It is also not a general explanation: the `GOTO` rate
+does not track the pass/fail split at all — Morrigan passes at 47.7% and
+Anakaris fails at 20.4%.
+
+---
+
+## 6. Recommended fix
+
+### The part that is not fixable as designed
+
+**For a `GOTO-SELF` block there is no animation end to compute.** The animation
+is an infinite loop; the move ends when the state machine decides, and that
+decision is frequently not about animation at all — a Demon Cradle ends when
+Demitri **lands**, which is `Physics_IntegrateAndGroundTest`, not a frame
+counter. No amount of pointer-following at the animation layer will produce a
+number here, because the number is not in the animation data.
+
+So: the current model is unfixable as designed for ~33% of attack blocks. Say
+so rather than deriving a plausible figure for them.
+
+### Step 1 — stop publishing the wrong number (small, safe, do this first)
+
+In `scripts/state/anim-block.lua`:
+
+- rename `FLAG_LOOP`/`FLAG_STOP` to `FLAG_END` (`0x40`) / `FLAG_GOTO` (`0x80`)
+  and correct the header comment. **Keep the arithmetic byte-identical** — it
+  correctly models the `ANIM_NEW_FLAG` edge and is anchored on two live
+  measurements;
+- have `walk()` also return `next_ptr` (the long at `terminator_record + 0x18`,
+  for a `0x80`) and `ends_here` — true **only** for `0x40`;
+- carry `ends_here` out through `ahead()`. Consider renaming `block_end` to
+  `flag_edge`: it is when `ANIM_NEW_FLAG` first goes negative, which is what it
+  has always computed, and the current name asserts something it does not know.
+
+In `scripts/state/phase-model.lua:449-451`, publish an exact `actionable` only
+when `ahead.ends_here`; otherwise leave `actionable` unset and set the reason to
+`R.pending` (`"committed, length unknown"` / `?LEN`), which this model already
+has for exactly this case (`scripts/state/phase-model.lua:93`, `:113`).
+
+**Cost, stated plainly.** About a third of attack blocks — including nearly
+every special — stop showing a time-to-actionable and start showing `?LEN`, and
+`PhaseModel.advantage` will withhold the frame-advantage figure whenever either
+side is in one (`scripts/state/phase-model.lua:596`). That is a visible loss of
+coverage. It replaces a confident wrong number with an honest admission, which
+is the trade this repo already made deliberately when it removed the `then a
+gap` lane. The startup/active/recovery **lanes** are unaffected — those come
+from the box slots and are still correct for the frames walked.
+
+### Step 2 — follow the `GOTO` where it goes somewhere
+
+For `GOTO-AWAY` (25 attack blocks, 24 movement blocks) the true animation
+extent *is* derivable: follow the pointer, keep summing, stop at an `END` or a
+repeat. Worth doing, and it is the natural place for a `--check` tool. It is
+**not** where the volume is — 369 of the 394 are `GOTO-SELF`.
+
+### Step 3 — the actual answer: ask the state machine, not the animation
+
+Time-to-actionable for an attacker should come from the committed-state machine.
+`scripts/probes/wakeup/investigate_attacker_actionable.lua` already measured
+`IS_ATTACKING`'s own run and matched `block_end` exactly on Demitri's normals —
+that is the right observable, and on `END` blocks the two agree, which is why
+the animation shortcut looked sound. On `GOTO` blocks only `IS_ATTACKING` has
+the answer. Predicting it ahead of time (rather than observing it elapse) needs
+the per-move handler decoded, which is a much larger piece of work and should
+not block steps 1 and 2.
+
+---
+
+## 7. `[OPEN]`, and the probe that settles each
+
+- **By how much does the timeline under-report a real special?** `[OBSERVED]`
+  by the user; not instrumented. Drive Demitri `LP_Demon_Cradle` (623+LP) and
+  record `IS_ATTACKING`, `ANIM_FRAME_PTR` and the model's `actionable` per tick.
+  Pass: `IS_ATTACKING`'s run exceeds `block_end` (19 for `0x12E9FA` from frame
+  0) and the cursor is seen re-entering `0x12EA42`, proving the loop runs. This
+  is the one live probe this page needs and does not have.
+- **What ends a looping attack animation, per move?** The handler that writes a
+  new animation id after `ANIM_NEW_FLAG` goes negative. `LoadAnimationById`
+  (`0x015084`) is the choke point — every caller of it is a candidate, and
+  `tools/annotations_xref.py` can enumerate them.
+- **Is `ReduceAnimationTimer` at `0x015030` (8-byte records) used for
+  projectiles/effects?** Two record formats coexist; only the 24-byte one is
+  decoded here. Anything reading a projectile's animation with a `0x18` stride
+  may be reading the wrong format.
+- **Attacks-table index alignment across characters.** Needed before the
+  Aulbath explanation in §5 can be promoted above a coincidence. Two annotated
+  characters exist (Demitri, Bishamon); match a handful of moves by hand.
+- **One `RUNAWAY`**: `AN` has a movement block that hits the 64-frame guard.
+  Not chased.
+
+---
+
+## 8. Reproducing this page
+
+```bash
+python3 tools/ghidra_rom.py 0x015020 0x0150A0 --code   # the stepper, both copies
+python3 tools/m68k_english.py 0x015084                 # LoadAnimationById/SetPlayerAnimation
+python3 tools/ghidra_rom.py 0x16E3F2 0x16E45A          # a GOTO operand in situ
+```
+
+The census in §4 was produced by walking every address in
+`scripts/state/anim-attacks.lua` with the rule in §2. **It is not yet a
+committed tool** — it should become one (a `--terminators` mode on
+`tools/box_tables_from_rom.py`, which already walks these blocks with an
+independently written walker) so the table above can be re-derived rather than
+trusted. See `fbneo-rr/TODO.md`.

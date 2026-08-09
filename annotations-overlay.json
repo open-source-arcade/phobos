@@ -351,6 +351,62 @@
       "view": "code"
     }
   },
+  "0x015030": {
+    "comment": "OVERRIDES Ghidra's bare 'ReduceAnimationTimer'. There are TWO byte-identical copies of this stepper back to back, differing only in three displacements, and THIS ONE IS NOT THE PLAYER'S: it advances the cursor by 8 (`lea 0x8(a0),a0` at 0x015048, `movea.l 0x8(a0),a0` at 0x01504E), so it steps 8-BYTE animation records. The player's animation records are 0x18 = 24 bytes, and the copy that steps them is the unnamed one at 0x01505A. The undifferentiated name is why this project reasoned about 'the animation handler' for a long time without noticing the terminator semantics were inverted. [OPEN] which object kind uses the 8-byte format -- projectiles and effects are the candidates.",
+    "label": "ReduceAnimationTimer_8ByteRecords",
+    "override": true,
+    "source": "phobos docs/move-extent-decoded.md section 2 (tools/ghidra_rom.py 0x015020 0x0150A0 --code)",
+    "verify": {
+      "bytes": "532e00206622206e001c",
+      "view": "code"
+    }
+  },
+  "0x01505A": {
+    "comment": "THE PLAYER'S animation-frame stepper, and it was completely unnamed -- Ghidra's 'ReduceAnimationTimer' is the 8-byte-record copy at 0x015030. Decrements ANIM_TIMER (+0x20) and, on the tick it reaches zero, dispatches on the CURRENT frame record's flags byte (+0x01) three ways: 0 -> advance 0x18 to the next record (0x015072); bit 7 -> FOLLOW A POINTER (0x015078); bit 6 -> raise ANIM_NEW_FLAG and return with the cursor parked (0x01507E). Both moving arms tail into SetPlayerAnimation (0x015092). This is the whole of the animation engine's control flow.",
+    "label": "Anim_StepFrame_24ByteRecords",
+    "source": "phobos docs/move-extent-decoded.md section 2 (tools/ghidra_rom.py 0x015020 0x0150A0 --code)",
+    "verify": {
+      "bytes": "532e00206622206e001c",
+      "view": "code"
+    }
+  },
+  "0x015072": {
+    "comment": "`lea.l 0x18(a0),a0` -- the ordinary frame advance, taken when the frame record's flags byte (+0x01) is ZERO. Confirms the player animation frame record is 0x18 = 24 bytes, from the instruction rather than from a measured stride.",
+    "label": "Anim_StepFrame_NextRecord",
+    "source": "phobos docs/move-extent-decoded.md section 2",
+    "verify": {
+      "bytes": "41e80018601a",
+      "view": "code"
+    }
+  },
+  "0x015078": {
+    "comment": "`movea.l 0x18(a0),a0` -- flags bit 7 (0x80) is a GOTO, NOT a stop. The longword stored at record+0x18, where the next record would begin, is the address of the animation block to continue with, and the engine jumps there and keeps animating. This is the mechanism docs/attack-phases-decoded.md left [OPEN] as 'nothing in a frame record says another block follows'. VALIDATED: all 24 such operands in the cast's movement tables land in 0x100000..0x400000, are even-aligned and themselves walk to a valid terminator (0/24 garbage); several point at that character's own idle block. Most operands point back INSIDE the run just walked, which makes the animation an infinite loop with no end -- 369 of 394 non-terminating attack blocks are this shape. scripts/state/anim-block.lua calls 0x80 'stop' and excludes its duration; that arithmetic is right for a consumer watching ANIM_NEW_FLAG, but the name is backwards and the inference 'the move ends here' does not follow.",
+    "label": "Anim_StepFrame_GotoBlock",
+    "source": "phobos docs/move-extent-decoded.md sections 2-4",
+    "verify": {
+      "bytes": "206800186014",
+      "view": "code"
+    }
+  },
+  "0x01507E": {
+    "comment": "`st.b 0x21(a6)` then rts -- flags bit 6 (0x40) is the TRUE END OF ANIMATION, not a loop-back. It sets ANIM_NEW_FLAG to 0xFF (negative) and returns WITHOUT moving the cursor, so the last frame is held indefinitely until a state machine loads a new animation. docs/dasm/roll.asm:426 shows the consumer side: the animation-driven slide exits on `tst.b 0x21(a6) / bmi`. This is why a 0x40 frame's duration COUNTS while a 0x80's does not -- a 0x40 only goes negative when its timer expires here, whereas a 0x80 is copied into ANIM_NEW_FLAG the moment the frame is loaded (see 0x015092). scripts/state/anim-block.lua and docs/wakeup-decoded.md section 14 both describe 0x40 as 'loop back to the block's start'; the control is that idle animations loop and they loop via 0x80, while DE_crouch -- which holds a pose -- is the 0x40.",
+    "label": "Anim_StepFrame_EndOfAnimation",
+    "source": "phobos docs/move-extent-decoded.md section 2",
+    "verify": {
+      "bytes": "50ee00214e75",
+      "view": "code"
+    }
+  },
+  "0x015092": {
+    "comment": "`move.l a0,0x1c(a6)` / `move.l (a0),0x20(a6)` -- sets ANIM_FRAME_PTR to the new record AND copies that record's FIRST LONG into +0x20..+0x23. The record's first long is {duration, flags, ?, mark} and the player struct's is {ANIM_TIMER, ANIM_NEW_FLAG, ?, ANIM_FRAME_MARK}, so loading a frame copies its flags byte straight into ANIM_NEW_FLAG. That single instruction is the mechanism behind the 0x40/0x80 duration asymmetry (see 0x01507E) and is independent confirmation of the 24-byte record's +0x00 duration / +0x01 flags layout.",
+    "label": "SetPlayerAnimation",
+    "override": true,
+    "source": "phobos docs/move-extent-decoded.md section 2",
+    "verify": {
+      "bytes": "2d48001c2d5000204e75",
+      "view": "code"
+    }
+  },
   "0x018230": {
     "comment": "move.b #1, 0x39(a6) on the ATTACKER (a6 is the attacker in this routine; 0x0182D8's annotation records that a1 is the defender). +0x39 is Ghidra's 'Attack Hit Flag' and it is the CHAIN PERMISSION -- the chain path refuses without it at 0x028E66, and 0x028EFA clears it the instant a chain consumes it, so it is one chain per connection. Renda is tested before this gate and never reads it, which is exactly why renda works on whiff.",
     "label": "Attack_Registered_GrantChain",
