@@ -53,6 +53,11 @@
     3. deleted the `"timeline republish"` entry from the policy -> the policy
        case FAILS, which is the only thing standing between the mirror below
        and a policy that does not actually carry the entry it mirrors.
+    4. `[MEASURED 2026-08-08]` deleted the `"readout republish"` entry from the
+       policy -> `1767 passed, 1 failed`, the one red being
+       `scrub-rebuild: the policy carries the READOUT republish entry`. Restored
+       -> 1768/0. That entry is the FIFTH publication, which neither of the two
+       fixes above covered; see the block above the case itself.
 ]]
 
 local H     = require("harness")
@@ -376,4 +381,53 @@ H.test("scrub-rebuild: the policy actually carries the MARGIN republish entry",
     .. "so every invalidation above must already have run; the margin one is "
     .. "after the timeline one because the tape it publishes is built from the "
     .. "feed that one rebuilds")
+end)
+
+-- ---------------------------------------------------------------------
+-- FIX 4 -- THE FIFTH PUBLICATION, which neither of the two fixes above
+-- covered. `vsav.publishreadout` carries the SAME 0xFF8081 stamp
+-- (fbneo-rr src/burner/vsav_timeline_record.cpp:519) and the same
+-- `((now - stamp) + 256) % 256 > 8` refusal (:532), is written only by
+-- scripts/state/video/publish.lua off register-after, and had no policy entry
+-- at all. The census is exact -- `grep -rn --binary-files=text "256) % 256"
+-- src/` and the same grep for GAME_TICK_COUNTER both return five and no more.
+-- See phobos/docs/unified-state-store.md §1.
+--
+-- It gets the REPUBLISH, not the clock conversion: exactly one publication
+-- (`margin.publishconfig`) moved to SpecConfirmedFrame() so that conversion
+-- stays verifiable and revertible on its own.
+-- ---------------------------------------------------------------------
+
+H.test("scrub-rebuild: the policy carries the READOUT republish entry, the "
+       .. "fifth publication", function()
+  -- Same argument as the two cases above, and one more: this entry has no
+  -- mirror anywhere -- the live probe calls videoPublish.tick through the real
+  -- stack -- so reading the source IS the check. An unreadable file FAILS
+  -- rather than skipping; "I could not look" must not report as "it is fine".
+  local path = "scripts/hooks/machine-jump-policy.lua"
+  local f = io.open(path, "r")
+  ok(f ~= nil, "the policy is readable at " .. path .. " (run the suite from "
+    .. "the repo root)")
+  if not f then return end
+  local src = f:read("*a")
+  f:close()
+  ok(src:find('{ name = "readout republish", fact = "anchors_survive"', 1, true)
+     ~= nil,
+    "the policy declares a `readout republish` entry on `anchors_survive` -- "
+    .. "false for every jump, which is what a stranded freshness stamp is")
+  ok(src:find("videoPublish%.tick%(%)") ~= nil,
+    "and it calls videoPublish.tick(), which re-samples memory and republishes. "
+    .. "There is deliberately no Publish.republish: the readout holds no model "
+    .. "of its own, so `tick` IS the republish and a second name for it would "
+    .. "be a seam that can drift")
+  ok(src:find("require 'scripts.state.video.publish'", 1, true) ~= nil,
+    "and the module is actually required -- without this the entry would be an "
+    .. "upvalue-nil call that only fails on a live jump")
+  local mi = src:find('name = "margin republish"', 1, true)
+  local ri = src:find('name = "readout republish"', 1, true)
+  ok(mi and ri and ri > mi,
+    "and it runs after the other two republishes. It does NOT depend on them "
+    .. "(readout.lua reads memory-map addresses directly and never touches the "
+    .. "feed) -- this is ordering by the rule that live-state publishers go "
+    .. "last, not by need, which is worth knowing before moving it")
 end)

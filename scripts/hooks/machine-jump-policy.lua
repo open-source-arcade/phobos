@@ -34,9 +34,12 @@
   WHAT A SCRUB REACHES, AND WHAT IT DOES NOT.
 
   A rewind seek declares history_survives = true, anchors_survive = false,
-  session_survives = true (machine-jump.lua). So of the seventeen entries below,
-  a scrub runs exactly the four gated on `anchors_survive` plus phase-feed's
-  `on_kept` branch. It does NOT close the menu, reload config, re-enable both
+  session_survives = true (machine-jump.lua). So of the NINETEEN entries below,
+  a scrub runs exactly the SEVEN gated on `anchors_survive` plus phase-feed's
+  `on_kept` branch. (The count said "seventeen entries ... four" until
+  2026-08-08 and had been wrong since the margin republish landed; it is
+  countable, so count it rather than trusting this line.) It does NOT close the
+  menu, reload config, re-enable both
   players, reload a macro slot, or re-read the savestate's carried take --
   which is precisely what firing registerload on a seek would have done, and
   why that was not the fix.
@@ -84,6 +87,7 @@ local inputStreamModule = require 'scripts.state.input-stream'
 local frameskipService  = require 'scripts.core.frameskip-service'
 local PhaseFeed         = require 'scripts.state.phase-feed'
 local Margin            = require 'scripts.ui.margin'
+local videoPublish      = require 'scripts.state.video.publish'
 
 local Policy = {}
 
@@ -290,6 +294,50 @@ function Policy.entries()
     ]]
     { name = "margin republish", fact = "anchors_survive",
       on_lost = function() Margin.republish() end },
+
+    --[[ AND THE FIFTH PUBLICATION, WHICH BOTH EARLIER FIXES MISSED.
+
+      There are FIVE latches in the shell stamped with 0xFF8081 and refused at
+      `((now - stamp) + 256) % 256 > 8`, not four. The morning's fix covered
+      one (`vsav.publishlanes`), the afternoon's covered four (those three plus
+      the band's config, chips and tape), and `vsav.publishreadout` was in
+      neither. The census is exact and re-derivable:
+
+          grep -rn --binary-files=text "256) % 256" src/     # in fbneo-rr
+          grep -rn --binary-files=text "GAME_TICK_COUNTER" src/
+
+      both return the same five and nothing else. The readout's pair is
+      fbneo-rr src/burner/vsav_timeline_record.cpp:519 (stamp) and :532 (test),
+      and its consumer refuses it past 8 ticks (vsav_readout_panel.cpp:53).
+
+      WHY IT WAS MISSED TWICE, and it is not carelessness: the other four are
+      written by scripts/ui/margin.lua and scripts/state/phase-feed.lua, which
+      an author chasing "the timeline disappeared" reads. This one is written by
+      scripts/state/video/publish.lua off scripts/hooks/register-after.lua, on a
+      surface nobody was looking at -- the VSAV Readout tab. A design where the
+      publications cannot be enumerated is a design where "fix all of them" is a
+      list somebody has to remember. See phobos/docs/unified-state-store.md §1.
+
+      IT GETS THE REPUBLISH, NOT THE CLOCK CONVERSION. `margin.publishconfig`
+      is the one publication moved to SpecConfirmedFrame() in this change,
+      alone, so that conversion is verifiable and revertible in isolation. This
+      one is given the same treatment the other four already have.
+
+      THERE IS NO `Publish.republish` TO CALL, and there should not be. Unlike
+      Margin and PhaseFeed, the readout holds no model of its own: `tick` samples
+      memory and publishes what it read, which IS a republish. Adding a second
+      name for the same call would be a seam that can drift. Its own guard is
+      the `type(vsav.publishreadout) ~= "function"` early return at the top of
+      that file -- an older build simply has no tab to feed.
+
+      LAST, after the two above, for the same reason they are last: it reads
+      live state. It has no dependency on either of them (readout.lua reads
+      memory-map addresses directly and never touches the feed), so this is
+      ordering by rule rather than by need -- stated so a successor moving it
+      knows which it is.
+    ]]
+    { name = "readout republish", fact = "anchors_survive",
+      on_lost = function() videoPublish.tick() end },
   }
 end
 

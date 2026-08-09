@@ -67,11 +67,27 @@ entry in `phobos/scripts/hooks/machine-jump-policy.lua`'s subscription list. Its
 consumer refuses it past 8 ticks
 (`READOUT_MAX_AGE_TICKS`, `vsav_readout_panel.cpp:53`, used at `:159` and `:197`).
 
-`[OPEN]` **Prediction, untested — the game was not launched for this review.**
-Scrub backwards more than 8 ticks and leave the machine paused: the **VSAV
-Readout** tab should read `STALE - last published N logic ticks ago (limit 8)`
-and draw no rows, and should recover on a single frame advance. That is the same
-sentence the user said twice about the timeline, on a different panel.
+`[MEASURED 2026-08-08]` **The prediction held, and is now fixed.** Run on the
+tree as it stood, with `vsav.publishedreadout(8)` added to
+`phobos/scripts/probes/engine/verify_scrub_keeps_the_band.lua`'s phase-B poll,
+30-tick backwards seek, machine paused on the landing frame:
+
+```
+# B/wired: tick=207 cframe=152 cfg=yes band=yes tape=yes cells=37 lanes=yes readout=NO
+```
+
+`readout=NO` beside **four** `yes` — exactly the shape this section predicted.
+It stayed NO through all five paused polls and recovered at `# C/resume`, which
+is the same "it comes back when advancing frames" sentence the user said twice
+about the timeline, on a different panel.
+
+**Fixed 2026-08-08** by a `readout republish` entry in
+`phobos/scripts/hooks/machine-jump-policy.lua`, on `anchors_survive`, last of the
+three republishes. It calls `videoPublish.tick()` directly: unlike Margin and
+PhaseFeed the readout holds no model of its own, so `tick` re-samples memory and
+publishes, which *is* the republish, and a second name for it would be a seam
+that can drift. Post-fix the same line reads `readout=yes`, and it holds at
+every paused poll.
 
 This is the finding that matters most about *process*: the bug was fixed twice,
 by two people, and the count was under by one both times. A design where the
@@ -384,9 +400,13 @@ Two things it is worth being exact about:
 
 ## §10. How to check any of this
 
-Nothing here was measured live — **the game was not launched for this review**,
-so every live-behaviour claim above is either sourced to an existing `[MEASURED]`
-run recorded in a commit message or a probe header, or marked `[OPEN]`.
+Nothing was measured live **for the review itself** — the game was not launched
+for it, so every live-behaviour claim above was sourced to an existing
+`[MEASURED]` run or marked `[OPEN]`.
+
+**That is no longer the state of this document.** The two checks below were run
+on 2026-08-08, before and after the change, and both predictions held; §1 and §5
+now carry the numbers. Anything still marked `[OPEN]` here is still open.
 
 The existing probe already reproduces and asserts the whole cure, and is the
 right place to extend:
@@ -404,19 +424,52 @@ optional; without it the harness tears down every instance of this checkout on
 every display (`phobos/CLAUDE.md` gate 4). A timeout is **not** a result; only a
 pass is trustworthy — re-run before believing anything.
 
-**Two checks that would settle the open questions here:**
+**Two checks that would settle the open questions here — BOTH NOW RUN, BOTH
+CONFIRMED.** `[MEASURED 2026-08-08]`, both as additions to that existing probe
+rather than new files (`phobos/CLAUDE.md` gate 2):
 
-1. **The fifth publication (§1).** Add `vsav.publishedreadout(8)` to that probe's
-   phase-B poll, beside the existing `cfg/band/tape/lanes`. Expectation on the
-   current tree: it answers **not-fresh** while the other four now answer fresh —
-   i.e. the line reads `readout=NO` beside `cfg=yes band=yes tape=yes lanes=yes`.
-   A run where it answers fresh refutes §1 and this document should be corrected.
-2. **The key's behaviour across the seek (§3).** Log `emu.frame_confirmed()` at
-   the same three points the probe already logs the tick byte. Expectation:
-   **unchanged across all three** (before seek, after seek, and every poll while
-   paused), against a tick byte that moves 218 → 187 and then holds. Any movement
-   in the confirmed frame across a seek refutes §2 and the whole recommendation
-   with it.
+1. **The fifth publication (§1).** `vsav.publishedreadout(8)` added to the
+   phase-B poll. Predicted `readout=NO` beside four `yes`; **that is what it
+   returned**, on the tree before any change. §1 stands. Now fixed — see §1.
+2. **The key's behaviour across the seek (§3).** `emu.frame_confirmed()` logged
+   at every point the tick byte is. Predicted unchanged everywhere; **that is
+   what it returned**: `cframe 132 → 132` across phase A's seek, `152 → 152`
+   across phase B's, and `UNCHANGED` at all five paused polls, against a tick
+   byte that moved `218 → 187` and then held. §2 stands.
 
-Both are additions to an existing probe, not new files — `phobos/CLAUDE.md`
-gate 2.
+**§5's first step is DONE.** `margin.publishconfig` alone was converted to
+`SpecConfirmedFrame()`, plus the `DefaultConfig()` fallback fix from §4. The
+other four publications remain on the tick byte and keep working through the
+republish seam — that staging is what made the conversion checkable in
+isolation, and it paid: reverting each fix on its own turned exactly one check
+red and nothing else (`40 passed, 1 failed`, twice, naming DEFECT 1 and DEFECT 3
+respectively).
+
+The single measurement that shows the conversion working, from phase A, with
+**nothing wired at all** — no republish, no policy, no mirror:
+
+```
+# A/control: tick=187 cframe=132 cfg=yes band=NO tape=NO cells=0 lanes=NO readout=NO
+```
+
+`cfg=yes` beside `band=NO tape=NO` is the whole of §9 in one line: the converted
+publication survives a seek on its own, and the ones still on the tick byte
+still do not — so the control still controls.
+
+**§4's fallback fix, checked by FORCING the branch.** The clock fix means a seek
+no longer reaches the stale path, and an unreached branch is an unchecked one, so
+the probe calls `margin.publishedconfig(-1)` — a max age no age can satisfy — to
+take the same branch the renderer takes. Before: `published=false
+bottom.content=none want_px=0` (DefaultConfig, no band, region gone). After:
+`published=false bottom.content=band want_px=129` — the reading is still refused
+and the **furniture is retained**, so the band draws empty rather than vanishing.
+
+`[OPEN]` **Read back, not photographed.** The retained-furniture path is now
+genuinely hard to reach live: a scrub no longer strands the config, so the only
+way to see it is a publisher that stops (`Margin.detach()`, or the trainer
+quitting) followed by more than 8 confirmed frames. What the read-back proves is
+that `MarginEffectiveConfig` — the exact function `MarginPanelsLayout` calls at
+`margin_panels.cpp:1666` to reserve each region from `content[i]`/`want_px[i]` —
+returns a band region. That the resulting empty region then draws "publisher
+stopped" is `DrawBand`'s existing `if (!band)` branch and is not new here, but no
+pixel of it was captured.
