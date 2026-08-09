@@ -423,6 +423,21 @@ the worse half: `input.gethotkey(5)` reports a registered slot, so §6.3's new
 `hotkey-bindings.lua` readout would have offered Alt+5 as a thing you can
 press.
 
+**REUSED 2026-08-09 — slot 5 now walks the tape's transitions backwards**
+(`scripts/state/tape-marks-live.lua`'s `jump_back`). It is worth recording *why*
+this slot rather than slot 8: `scripts/state/scrub-live.lua`'s header refuses a
+new binding outright — *"NO NEW HOTKEY, deliberately … an eighth undocumented
+one is the thing CLAUDE.md names"* — so a feature that needs a key spends a dead
+slot instead of growing the count. Seven bindings before, seven after.
+
+**It is the first one that documents itself.** The marks list carries a `JUMP`
+row naming the key, and that row is *derived* from `input.gethotkey(5)` through
+`HotkeyBindings.describe` rather than hand-written — so on a build where nothing
+reaches the slot it says *"no key reaches the jump slot on this build"* instead
+of instructing the user to press a key that does not exist. That is the caller
+sketch §6.3 below says is still owed for `CONTROLS_HELP`, built once for one
+row; the same shape works for the other six.
+
 ---
 
 ## 5. Duplicates — one fact with two writers
@@ -502,13 +517,13 @@ project-level paths.
 
 | binding | action | file:line |
 |---|---|---|
-| Lua Hotkey 1 | toggle the training menu | `hotkeys.lua:37` |
-| Lua Hotkey 2 | state capture -> test fixture | `hotkeys.lua:41` |
-| Lua Hotkey 3 | toggle macro loop | `hotkeys.lua:33` |
-| Lua Hotkey 4 | return to character select, clear stats | `hotkeys.lua:16` |
-| Lua Hotkey 5 | **dead** — prints a string | `hotkeys.lua:12` |
-| Lua Hotkey 6 | arm the wakeup scenario | `hotkeys.lua:56` |
-| Lua Hotkey 7 | ask the oracle | `hotkeys.lua:66` |
+| Lua Hotkey 1 | toggle the training menu | `hotkeys.lua:67` |
+| Lua Hotkey 2 | state capture -> test fixture | `hotkeys.lua:71` |
+| Lua Hotkey 3 | toggle macro loop | `hotkeys.lua:63` |
+| Lua Hotkey 4 | return to character select, clear stats | `hotkeys.lua:46` |
+| Lua Hotkey 5 | jump back one tape transition | `hotkeys.lua:41` |
+| Lua Hotkey 6 | arm the wakeup scenario | `hotkeys.lua:86` |
+| Lua Hotkey 7 | ask the oracle | `hotkeys.lua:96` |
 | game input **Volume Up** | record dummy | `scripts/core/controller.lua:77` |
 | game input **Volume Down** | play back dummy | `scripts/core/controller.lua:64` |
 | game input **Coin** | stage select on CSS / swap control to dummy | `scripts/vendor/macro.lua:125` |

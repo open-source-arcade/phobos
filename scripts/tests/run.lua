@@ -111,6 +111,7 @@ local specs = {
   "scrub_spec",
   "scrub_click_spec",
   "scrub_readout_spec",
+  "tape_marks_spec",
   "body_lane_spec",
   "binding_contract_spec",
   "margin_tape_spec",

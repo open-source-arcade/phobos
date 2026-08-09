@@ -56,6 +56,25 @@ PhaseStrip.filters = {
   hide_empty = true,    -- drop lanes with nothing to say
 }
 
+-- WHICH TICKS ARE MARKED -- a set of tick offsets, pushed in by
+-- scripts/state/tape-marks-live.lua, read on the next draw. Empty by default,
+-- which is the honest state on a build where nothing publishes marks.
+--
+-- *** IT IS NOT A NEW COLOUR, AND IT MUST NEVER BECOME ONE. ***
+--
+-- A mark is drawn as a TREATMENT ON THE EVENT ALREADY THERE -- a short tick
+-- above the cell, in that event's OWN hue (see draw_one) -- and it therefore
+-- needs no legend row of its own. That is a hard constraint rather than a
+-- preference: `build_entries` below measures the cost of a chip at 25px, the
+-- shipped legend ALREADY drops 13 chips at the 104px grant, and a mark whose
+-- key is in the `+N` overflow is an undecodable colour, which is the exact
+-- defect the legend exists to prevent. A highlight nobody can look up is worse
+-- than no highlight.
+--
+-- PUSHED RATHER THAN PULLED so this file requires nothing new; see the require
+-- note at the top of tape-marks-live.lua for why the other direction is a cycle.
+PhaseStrip.marked = {}
+
 -- How many draws `P1 FREE` stays up after the strip empties. See `free_hold`.
 PhaseStrip.FREE_HOLD = 14
 
@@ -390,7 +409,14 @@ end
 -- simply empty, `reach` 0 -- and a caller with no past, no events and no lanes
 -- still gets nil from the check below. "Nothing at all" and "no claim yet" stay
 -- different answers; only the second one now draws.
-function PhaseStrip.layout(pub, filters, history, events, scrub)
+-- `marked` is a set of TICK OFFSETS to treat -- scripts/state/tape-marks.lua's
+-- `highlight`. Optional and additive: absent, every event is unmarked and this
+-- function behaves exactly as it did, which is what lets the four probes and
+-- the offline callers pass five arguments unchanged.
+--
+-- A SET RATHER THAN AN INDEX, so "mark the whole of the last exchange" is the
+-- same seam with more entries rather than a second argument.
+function PhaseStrip.layout(pub, filters, history, events, scrub, marked)
   local f = filters or PhaseStrip.filters
 
   local bars = {}
@@ -556,7 +582,13 @@ function PhaseStrip.layout(pub, filters, history, events, scrub)
   -- happened", and a tall thin mark cannot be read as a duration.
   for i, e in ipairs(evs) do
     out.events[i] = { kind = e.kind, label = e.label, at = e.at,
-                      side = (e.at or 0) <= 0 and "past" or "future" }
+                      side = (e.at or 0) <= 0 and "past" or "future",
+                      -- AFTER the filter, so a mark on a kind the user switched
+                      -- off is not carried on an event that is no longer here.
+                      -- The list computes its cursor over the same filtered
+                      -- set, so the two agree by construction rather than by
+                      -- both getting it right.
+                      marked = (marked ~= nil and marked[e.at]) and true or false }
   end
 
   -- ---- what the machine can be put back on ------------------------------
@@ -980,6 +1012,20 @@ end
 -- absolute, because below ~4px a phase has a colour but no shape.
 local ROW_GAP = 1
 
+-- HOW TALL THE MARK TICK IS, above the block. Three pixels, absolute, and NOT
+-- proportional to H like the row height is -- for `TEXT_H`'s reason one section
+-- up: this sits in the gap between the block and its label line, and that gap
+-- is a text line, which does not scale with the surface. A proportional mark
+-- would be a hairline on the 131px rig and would run into the label on a
+-- 1136px one.
+--
+-- IT DOES NOT CHANGE THE STACK. `PhaseStrip.stack` reserves TEXT_H (~26px) for
+-- the label above every block, so 3px plus the 2px standoff is spent inside
+-- room that already exists -- adding a mark costs the layout nothing and moves
+-- nothing else, which is what keeps this a treatment rather than a feature with
+-- a footprint.
+local MARK_H = 3
+
 -- ---------------------------------------------------------------------
 -- THE VERTICAL RESERVE -- the fixed axis, one dimension over
 -- ---------------------------------------------------------------------
@@ -1153,8 +1199,25 @@ function PhaseStrip.draw_one(g, x, y, w, h, label, clip_w, label_y)
   -- read as a duration, which is exactly the confusion to avoid.
   for _, e in ipairs(g.events or {}) do
     local ex = px_at(e.at or 0)
-    cbox(ex, y - 1, ex + (px < 3 and 2 or px), y + blockh + 1,
-         COL[e.kind] or COL.event)
+    local ew = (px < 3 and 2 or px)
+    local col = COL[e.kind] or COL.event
+    cbox(ex, y - 1, ex + ew, y + blockh + 1, col)
+    -- MARKED: the transition the marks list has its cursor on.
+    --
+    -- A TREATMENT, NOT A COLOUR. The tick sits ABOVE the cell, clear of the
+    -- block, and it is painted in THE EVENT'S OWN HUE -- so it adds no ink the
+    -- legend does not already name, and it cannot be mistaken for a sixth kind
+    -- of event. See PhaseStrip.marked for why a new legend chip was not an
+    -- option: at the 104px grant the band already drops 13 keys, and a mark
+    -- whose key is in the `+N` overflow is an undecodable colour.
+    --
+    -- ABOVE rather than below or wider. Below is the scrub ribbon's two pixels
+    -- and the top two are `disagreed`'s, both on the block itself; widening the
+    -- cell would make a one-tick event look like a two-tick one, which is the
+    -- one thing the full-height-thin-mark rule exists to prevent.
+    if e.marked then
+      cbox(ex, y - MARK_H - 2, ex + ew, y - 2, col)
+    end
   end
 
   -- NOW, last and over everything: the line that says which half of this
@@ -1604,7 +1667,14 @@ function PhaseStrip.draw()
     gs[player] = PhaseStrip.layout(pubs[player], PhaseStrip.filters,
                                    PhaseFeed.recent(player),
                                    PhaseFeed.recent_events(player),
-                                   ScrubLive.classify(player, 120))
+                                   ScrubLive.classify(player, 120),
+                                   -- BOTH SEATS GET THE SAME SET, and that is
+                                   -- correct rather than lazy: a mark is a
+                                   -- TICK, merged across the two seats
+                                   -- (scripts/state/tape-marks.lua), so it
+                                   -- belongs on both lanes at the same offset
+                                   -- exactly as the scrub verdicts do.
+                                   PhaseStrip.marked)
     nrows[player] = gs[player] and gs[player].rows or nil
   end
 

@@ -17,6 +17,7 @@
 
 local Readout = require 'scripts.state.video.readout'
 local WakeupScenario = require 'scripts.state.wakeup-scenario'
+local MarksLive = require 'scripts.state.tape-marks-live'
 
 local Publish = {}
 
@@ -60,6 +61,25 @@ function Publish.tick()
   local ok_s, srows = pcall(WakeupScenario.readout_rows)
   if ok_s and type(srows) == "table" then
     for _, r in ipairs(srows) do rows[#rows + 1] = r end
+  end
+
+  -- THE TAPE'S TRANSITIONS, and which of them the machine can be put back on.
+  -- Appended here for the same reason the scenario's rows are: the list is not
+  -- about the video hardware, and readout.lua's sample() would otherwise have
+  -- to sample something that is not memory.
+  --
+  -- THE SAME PER-FRAME RULE APPLIES AND IS OBEYED: no spec.*, no macro.*, no
+  -- memory.*. `MarksLive.build` reads two ~100-entry rings, one `rewind.current`
+  -- and one `rewind.has` per mark -- bounded by TapeMarks.MAX_ROWS's list length
+  -- rather than by anything that grows.
+  --
+  -- LAST, so a mark row is what the panel drops first if the 64-row cap is ever
+  -- reached. The video readout and the scenario's arming line both answer
+  -- questions this list cannot, and the loss is reported on the tab's banner
+  -- either way.
+  local ok_m, mrows = pcall(MarksLive.readout_rows)
+  if ok_m and type(mrows) == "table" then
+    for _, r in ipairs(mrows) do rows[#rows + 1] = r end
   end
 
   local published, res = pcall(vsav.publishreadout, { rows = rows })

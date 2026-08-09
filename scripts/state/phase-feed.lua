@@ -245,6 +245,23 @@ end
 -- only in a phase counter that both states pass through.
 local BLOCK_SENTINEL = 0xFF
 
+-- EVERY KIND `detect_events` CAN PUSH -- the DECLARED vocabulary.
+--
+-- IT EXISTS SO A CONSUMER CANNOT SILENTLY FALL BEHIND. `scripts/state/tape-marks.lua`
+-- ranks these for display, and without a list to assert against, a sixth kind
+-- added below would sort last by accident in the marks list and draw in the
+-- legend's fallback grey with nothing saying so. That is drift this repo has
+-- paid for before: `committed`, `free` and `skipped` were the three keys the
+-- legend advertised and `key_for` could not name.
+--
+-- NOT USED BY `detect_events` ITSELF, deliberately. Pushing `K[1]` instead of
+-- "attack" would make the pushed string depend on this table's ORDER, so a
+-- reorder here would silently change what the detector emits -- a worse bug
+-- than the one being prevented. The two are held together by a spec that drives
+-- each branch and asserts the kinds actually pushed are exactly this set, which
+-- catches a typo in either place rather than only a missing entry in one.
+PhaseFeed.EVENT_KINDS = { "attack", "hit", "blocked", "knockdown", "downed" }
+
 PhaseFeed.EVENT_TICKS = 100
 
 local function new_events(n)
