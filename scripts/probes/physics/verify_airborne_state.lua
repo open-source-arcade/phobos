@@ -56,9 +56,9 @@
   duration is claimed anywhere in this probe, deliberately -- in particular
   "airborne ticks" is a non-vacuity COUNT, never a jump length.
 
-    lemalta test --alongside \
+    lemalta test vsavj --alongside \
       --lua scripts/probes/physics/verify_airborne_state.lua \
-      --log verify_airborne_state.log --marker AIRBORNE_STATE_DONE --timeout 400
+      --log verify_airborne_state.log --marker AIRBORNE_STATE_DONE --timeout 500
 
   Output lands beside the script:
   scripts/probes/physics/verify_airborne_state.log
@@ -114,11 +114,30 @@
 
   PASS looks like, exactly:
 
+    * `# 20 catalogued savestates` FIRST. If it says 0, stop reading: the
+      savestate library did not resolve and every per-character number below
+      is absent rather than wrong. That was a real failure on 2026-08-08 --
+      the library resolved relative to the process cwd, which FBNeo had
+      already moved to this script's own folder, so a headless run catalogued
+      nothing. Fixed in fbneo-rr savestate_panel.cpp autoResolveDir(), which
+      now anchors to fbnCWD; `savestate.library_dir()` prints where it looked.
     * one line per character, of the form
-      `# 0x06 Anakaris   ground=0 jump=1 trip=yes rises=2 falls=1 air_ticks=58  OK`
+      `# 0x01 Demitri    ground=0 jump=1 trip=yes rises=2 falls=1 air_ticks=51  OK`
       -- `jump=1` is the decoded takeoff mark and the only value expected, and
       `trip=yes` is the round trip. `rises=2` is EXPECTED, not a problem: up is
       held, so they take off again on the landing tick
+    * ANAKARIS IS THE ONE EXCEPTION AND HIS LINE LOOKS DIFFERENT:
+      `# 0x06 Anakaris    ground=0 jump=1 trip=yes rises=2 falls=1 air_ticks=146 OK`
+      -- ~146, not ~51, because his rollout is 150 rows and everyone else's is
+      60. Holding up is not a jump for him: 0x022A0E vectors CHAR_ID 6 to
+      0x0267CC, whose phase 0 arms a Float timer of 0x77 = 119 ticks
+      (0x0267D8). At 60 rows he reported `trip=NO rises=1 falls=0
+      air_ticks=58`, and at 100 rows `air_ticks=98` -- airborne tracking the
+      window exactly, which is a state outlasting its window rather than a
+      long jump, so widening on a hunch would never have terminated. 150 is
+      119 plus margin, taken from the ROM. His MISMATCH at 60 was never
+      evidence against the AIR_STATE decode: he WAS airborne on all 58 rows
+      and the byte said so.
     * `# qbee: dir 8  float_run=24  float_ticks=24  air_nonzero=24/24` for each
       of dirs 7/8/9, then `# qbee: 3 of 3 directions entered Float, N Float
       ticks total`. The run lengths should fall in {16, 24, 32}; they are
@@ -133,7 +152,8 @@
     * `# invariant: 0 rows with AIR_STATE ~= 0 while ACTION_SUB_STATE == 0`
     * `# airborne observed on <n> ticks across <m> characters` -- the
       non-vacuity line, and both numbers must be well above zero
-    * `SUMMARY: <n> passed, 0 failed`
+    * `# 15 of 15 characters follow the shared airborne rule`, then
+      `SUMMARY: 9 passed, 0 failed` -- measured twice, identically, 2026-08-08
 
   A WRONG result is recognisable as one:
 
@@ -301,7 +321,33 @@ for _, e in ipairs(lib) do
         -- HOLDING UP ALSO MEANS THEY JUMP AGAIN THE TICK THEY LAND, which is
         -- the whole reason this block counts TRANSITIONS instead of reading
         -- the last row. See the header's note on the 2026-08-07 failure.
-        local ra = roll(60, function() return 8 end)
+        -- ANAKARIS NEEDS A LONGER WINDOW, AND THE LENGTH COMES FROM THE ROM.
+        --
+        -- At 60 rows he alone reported `trip=NO rises=1 falls=0
+        -- air_ticks=58`; widening to 100 gave `air_ticks=98`, still no
+        -- landing. Airborne tracking the window exactly (58/60, 98/100) is
+        -- not a long jump -- it is a state that outlasts whatever window it
+        -- is given, so widening on a hunch would never have terminated.
+        --
+        -- The reason is that holding up does not MEAN "jump" for him.
+        -- docs/qbee-float-decoded.md: 0x022A0E vectors CHAR_ID 6 out of the
+        -- shared airborne machine to 0x0267CC, and "Anakaris does not have a
+        -- Neutral Jump, and pressing Up will place him in a Float". His
+        -- phase 0 at 0x0267D8 arms the Float timer:
+        --
+        --   0267D8  move.b  #$77,$152(A6)   ; Anakaris Float-State Timer
+        --
+        -- 0x77 = 119 ticks. The rollout holds up for its whole length (Q-Bee's
+        -- Float needs that), so for Anakaris the window has to outlast 119
+        -- ticks or the round trip is unobservable BY CONSTRUCTION. 150 rows is
+        -- that number plus margin, taken from the ROM rather than tuned until
+        -- the check went green.
+        --
+        -- His MISMATCH was never evidence against the AIR_STATE decode. He was
+        -- airborne on every one of those rows and the byte said so; the probe
+        -- was asking a character with no neutral jump to complete one.
+        local steps = (id == 0x06) and 150 or 60
+        local ra = roll(steps, function() return 8 end)
         local peak, air_n = nil, 0
         local rises, falls, round_trip = 0, 0, false
         if ra then
