@@ -34,7 +34,13 @@ local DEMITRI_5HP_FAR = {
   { dur = 10 }, { dur = 7 },
   { dur = 7, flags = 0x40 },
 }
-local function d5hp() return rom(D5HP, DEMITRI_5HP_FAR) end
+-- Cleared for the same reason `cradle()` below is -- anim_block_spec walks this
+-- address too. Those two fixtures happen to agree today, so nothing is broken
+-- by the leak; that is luck, and luck is what this call removes.
+local function d5hp()
+  require("scripts.state.anim-block").forget()
+  return rom(D5HP, DEMITRI_5HP_FAR)
+end
 
 local function labels(o)
   local out = {}
@@ -526,3 +532,107 @@ H.test("phase-model: attacking is carried because the sign cannot say it",
     H.assert.eq(a.frames, b.frames, "identical figures")
     H.assert.ok(a.attacking ~= b.attacking, "reached from opposite roles")
   end)
+
+-- ------------------------------------- a special does not end with its block --
+--
+-- THE BUG THIS FILE DID NOT CATCH. Every fixture above is a Demitri NORMAL,
+-- and all thirty of his normals terminate on a 0x40 where `block_end` really
+-- is the end of the move. His specials do not: they terminate on a 0x80, which
+-- is a GOTO, and 24 of his attack-carrying blocks jump back INSIDE themselves
+-- and loop forever. The model published `block_end` as an exact
+-- time-to-actionable for all of them, and `advantage` turned that into a wrong
+-- frame-advantage number -- the one figure a player actually acts on.
+--
+-- Demitri LP_Demon_Cradle (0x12E9FA), verbatim ROM: seven frames terminating
+-- 03/80, operand 0x12EA42 == 0x12E9FA + 3*0x18, frame 3 of itself.
+
+local DEMON_CRADLE = 0x12E9FA
+local DEMON_CRADLE_LP = {
+  { dur = 4 }, { dur = 3 }, { dur = 3 },
+  { dur = 3, slot = 0x11 },
+  { dur = 3 }, { dur = 3 },
+  { dur = 3, flags = 0x80, goto_to = 0x12EA42 },
+}
+
+-- The local `rom` above predates the jump operand, so this spec needs its own
+-- reader rather than quietly changing the shared one under the tests that use
+-- it. Same layout, plus the longword at the terminator record's +0x18.
+local function rom_goto(base, frames)
+  local mem = {}
+  for i, f in ipairs(frames) do
+    local at = base + (i - 1) * 0x18
+    mem[at + 0x00] = f.dur
+    mem[at + 0x01] = f.flags or 0
+    mem[at + 0x0A] = f.slot or 0
+    if f.goto_to then
+      local o = at + 0x18
+      mem[o + 0] = math.floor(f.goto_to / 0x1000000) % 0x100
+      mem[o + 1] = math.floor(f.goto_to / 0x10000) % 0x100
+      mem[o + 2] = math.floor(f.goto_to / 0x100) % 0x100
+      mem[o + 3] = f.goto_to % 0x100
+    end
+  end
+  return function(a) return mem[a] or 0 end
+end
+-- `AnimBlock.forget()` IS NOT OPTIONAL HERE, and leaving it out cost a real
+-- debugging round. The walk is memoised BY POINTER and the cache is module
+-- state, so anim_block_spec -- which walks this very address with a fixture
+-- carrying no attack box -- poisons it for this file when both run in the same
+-- suite. The symptom is a missing `startup` lane, which reads as a bug in the
+-- model rather than as a leaked cache. CLAUDE.md: a spec that passes alone and
+-- fails in the suite is a real defect, not a test-ordering annoyance.
+local AnimBlock = require("scripts.state.anim-block")
+local function cradle()
+  AnimBlock.forget()
+  return rom_goto(DEMON_CRADLE, DEMON_CRADLE_LP)
+end
+
+H.test("phase-model: a looping special publishes NO actionable figure",
+function()
+  local o = PhaseModel.lanes(
+    { attacking = 1, anim = DEMON_CRADLE, anim_t = 4 }, cradle())
+  H.assert.eq(o.actionable.frames, nil,
+    "the animation loops forever -- a Demon Cradle ends when Demitri LANDS, "
+    .. "which is physics and is not in the animation data")
+  H.assert.eq(o.actionable.exact, false, "and nothing about it is exact")
+  H.assert.eq(o.reason.code, PhaseModel.REASON.pending,
+    "committed, length unknown -- not `free`, and not a number")
+end)
+
+H.test("phase-model: the same move still draws its startup and its hit",
+function()
+  -- Withholding the TOTAL must not withhold what IS known. The frames walked
+  -- are real, and an empty strip would read as "you are free".
+  local o = PhaseModel.lanes(
+    { attacking = 1, anim = DEMON_CRADLE, anim_t = 4 }, cradle())
+  H.assert.eq(by_label(o, "startup").frames, 10, "4+3+3, exact and knowable")
+  H.assert.eq(by_label(o, "active").frames, 3, "the box is out for 3")
+  local rc = by_label(o, "recovery")
+  H.assert.ok(rc ~= nil, "and the player is visibly still committed after it")
+  H.assert.eq(rc.frames, nil,
+    "but the recovery carries NO figure: the animation does not stop there, "
+    .. "so any number would be the ticks to the JUMP, not to being free")
+end)
+
+H.test("phase-model: frame advantage refuses when a term is a loop", function()
+  -- `advantage` is only as good as its weaker term, and this is the case that
+  -- used to poison it silently.
+  local atk = PhaseModel.lanes(
+    { attacking = 1, anim = DEMON_CRADLE, anim_t = 4 }, cradle())
+  local def = PhaseModel.lanes(
+    { st2 = 0x02, status2 = 0x02, substate = 0x00, landed = 0x00,
+      strength = 0, pushback = 0 }, cradle())
+  H.assert.eq(PhaseModel.advantage(atk, def), nil,
+    "no figure at all, rather than one built on a number that is not the end")
+end)
+
+H.test("phase-model: THE CONTROL -- a normal is unaffected and still exact",
+function()
+  -- Without this the three tests above pass for a model that withholds
+  -- everything, which is the failure this whole file exists to catch.
+  local o = PhaseModel.lanes({ attacking = 1, anim = D5HP, anim_t = 2 }, d5hp())
+  H.assert.eq(o.actionable.frames, 36, "5HP far still ends at 36")
+  H.assert.eq(o.actionable.exact, true, "still exact")
+  H.assert.eq(o.reason.code, PhaseModel.REASON.committed, "still `committed`")
+  H.assert.eq(by_label(o, "recovery").frames, 24, "and still carries its 24")
+end)

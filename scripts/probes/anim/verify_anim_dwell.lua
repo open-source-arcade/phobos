@@ -226,10 +226,13 @@ for i, u in ipairs(runs) do
       -- whole exclusion rests on these being SHORT.
       if u.dwell > rom_dur then
         overran = overran + 1
-        -- A LOOP-BACK TERMINATOR OVERRUNS BY EXACTLY ONE, and that is a
-        -- measured claim rather than a tolerance. See the header.
-        local loop = AnimBlock.band(flags, AnimBlock.FLAG_LOOP) ~= 0
-        if loop and u.dwell == rom_dur + 1 then
+        -- AN END TERMINATOR OVERRUNS BY EXACTLY ONE, and that is a measured
+        -- claim rather than a tolerance. See the header. `[ROM]` the extra
+        -- tick is the one where ANIM_TIMER reads 0 and `st.b 0x21(a6)`
+        -- (0x01507E) raises ANIM_NEW_FLAG -- the cursor does not move, so the
+        -- frame is still on screen for it.
+        local ends = AnimBlock.band(flags, AnimBlock.FLAG_END) ~= 0
+        if ends and u.dwell == rom_dur + 1 then
           loop_plus_one = loop_plus_one + 1
         else
           unexplained = unexplained + 1

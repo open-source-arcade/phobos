@@ -26,6 +26,10 @@ local AnimBlock = require("scripts.state.anim-block")
 -- Build a read_byte over a table of frame records, laid out at `base` exactly
 -- as the ROM lays them out: 24 bytes apart, duration at +0x00, flags at +0x01,
 -- slot at +0x0A.
+-- `goto_to` writes the 0x80 jump operand -- the longword at THIS record's
+-- +0x18, i.e. where the next record would have begun (`movea.l 0x18(a0),a0`
+-- at 0x015078). Without it a 0x80 fixture reads an operand of 0, which is
+-- what every pre-existing fixture here does and is why they still pass.
 local function rom(base, frames)
   local mem = {}
   for i, f in ipairs(frames) do
@@ -34,6 +38,13 @@ local function rom(base, frames)
     mem[at + 0x01] = f.flags or 0
     mem[at + 0x0A] = f.slot or 0
     mem[at + 0x03] = f.mark or 0
+    if f.goto_to then
+      local o = at + 0x18
+      mem[o + 0] = math.floor(f.goto_to / 0x1000000) % 0x100
+      mem[o + 1] = math.floor(f.goto_to / 0x10000) % 0x100
+      mem[o + 2] = math.floor(f.goto_to / 0x100) % 0x100
+      mem[o + 3] = f.goto_to % 0x100
+    end
   end
   return function(a) return mem[a] or 0 end, mem
 end
@@ -314,4 +325,85 @@ function()
   A.eq(AnimBlock.ptr_plausible(0x18C054), true, "Anakaris's")
   A.eq(AnimBlock.ptr_plausible(0x204066), true, "Q-Bee's")
   A.eq(AnimBlock.ptr_plausible(0x000100), true, "the floor itself is in")
+end)
+
+-- ------------------------------------------------- does it END, or GOTO? --
+--
+-- These are the specs that were missing, and their absence is the whole bug:
+-- `block_end` is a perfectly good number for BOTH terminators, so nothing
+-- downstream could tell "the animation is over" from "the animation jumps
+-- somewhere else and carries on". phase-model.lua published the second as the
+-- first for every special move in the game.
+--
+-- The fixtures below are Demitri's LP_Demon_Cradle, verbatim from ROM
+-- (tools/ghidra_rom.py 0x12E9FA 0x12EAA6, and the operand at 0x12EAA2):
+-- seven frames, terminating 03/80, whose operand points at 0x12EA42 -- which
+-- is 0x12E9FA + 3*0x18, FRAME 3 OF ITSELF. It rises, then spins forever.
+
+local DEMON_CRADLE_LP = {
+  { dur = 4 }, { dur = 3 }, { dur = 3 }, { dur = 3 },
+  { dur = 3 }, { dur = 3 },
+  { dur = 3, flags = 0x80, goto_to = 0x12EA42 },
+}
+
+H.test("anim-block: a 0x40 block says the animation ENDS here", function()
+  AnimBlock.forget()
+  local b = AnimBlock.walk(rom(0x1DDFA8, AULBATH_ROLL), 0x1DDFA8)
+  H.assert.eq(b.ends, true, "0x40 is the end of the animation")
+  H.assert.eq(b.next_ptr, nil, "an END has no jump operand")
+  H.assert.eq(b.loops, false, "and nothing to loop to")
+end)
+
+H.test("anim-block: a 0x80 block says the animation does NOT end here",
+function()
+  AnimBlock.forget()
+  local b = AnimBlock.walk(rom(0x12E9FA, DEMON_CRADLE_LP), 0x12E9FA)
+  H.assert.eq(b.terminator, 0x80, "Demon Cradle terminates on a GOTO")
+  H.assert.eq(b.ends, false,
+    "a GOTO is not an end -- the engine follows the pointer and keeps going")
+  H.assert.eq(b.next_ptr, 0x12EA42,
+    "the operand is the longword at the terminator record's own +0x18")
+  H.assert.eq(b.loops, true,
+    "and it points back inside this very block: frame 3 of 7, so the "
+    .. "animation is an infinite cycle with no end at all")
+  -- The old model's answer, kept explicit so the size of the error is visible.
+  H.assert.eq(b.total, 19,
+    "19 is the duration sum to the GOTO -- a real number about the block, "
+    .. "and NOT when Demitri is actionable")
+end)
+
+H.test("anim-block: a GOTO that leaves the block is a chain, not a loop",
+function()
+  AnimBlock.forget()
+  -- Zabel's roll block really does jump to 0x16E2D2, a different block that
+  -- itself ends on a 0x40 (tools/ghidra_rom.py 0x16E3F2 0x16E45A).
+  local ZA = {}
+  for i = 1, 5 do ZA[i] = { dur = 4 } end
+  ZA[6] = { dur = 4, flags = 0x80, goto_to = 0x16E2D2 }
+  local b = AnimBlock.walk(rom(0x16E37A, ZA), 0x16E37A)
+  H.assert.eq(b.ends, false, "still not an end")
+  H.assert.eq(b.next_ptr, 0x16E2D2, "it chains onward")
+  H.assert.eq(b.loops, false,
+    "the target is OUTSIDE the frames just walked, so this one is a chain "
+    .. "into another block rather than a cycle")
+  H.assert.eq(b.total, 20, "the tick count is unchanged -- 20, as measured")
+end)
+
+H.test("anim-block: `ahead` carries ends_here out to its callers", function()
+  AnimBlock.forget()
+  local ends = AnimBlock.ahead(rom(0x1DDFA8, AULBATH_ROLL), 0x1DDFA8, 2)
+  AnimBlock.forget()
+  local goes = AnimBlock.ahead(rom(0x12E9FA, DEMON_CRADLE_LP), 0x12E9FA, 4)
+
+  H.assert.eq(ends.ends_here, true, "the 0x40 block ends")
+  H.assert.eq(goes.ends_here, false, "the 0x80 block does not")
+  H.assert.eq(goes.loops, true, "and it loops")
+  H.assert.eq(goes.next_ptr, 0x12EA42, "and says where it goes")
+
+  -- THE CONTROL THIS SPEC NEEDS. Both still produce a block_end, which is
+  -- exactly why `ends_here` had to exist: a caller reading only the number
+  -- cannot tell these two apart, and for months none of them could.
+  H.assert.ok(ends.block_end and ends.block_end > 0, "the END block has one")
+  H.assert.ok(goes.block_end and goes.block_end > 0,
+    "and so does the GOTO block -- the number alone carries no warning")
 end)

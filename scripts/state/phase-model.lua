@@ -397,9 +397,18 @@ function PhaseModel.lanes(s, read_byte)
 
       if ahead.recovery and ahead.recovery > 0 then
         local last = ahead.windows[#ahead.windows]
-        add(lane(PhaseModel.KIND.recovery, "recovery", ahead.recovery,
+        -- ONLY A BLOCK THAT ENDS HAS A RECOVERY LENGTH. On a 0x80 the
+        -- animation carries on -- usually looping back inside itself -- so
+        -- `ahead.recovery` is the ticks to the JUMP, not to being free, and
+        -- drawing it with a figure claims the move stops there.
+        --
+        -- The lane is still drawn, because the player IS in recovery and an
+        -- empty strip reads as free. It just carries no number: rule 4, the
+        -- same treatment an undecoded handler gets.
+        add(lane(PhaseModel.KIND.recovery, "recovery",
+                 ahead.ends_here and ahead.recovery or nil,
                  { start = last and (last.start + last.ticks) or 0,
-                   exact = true, pending = true }))
+                   exact = ahead.ends_here, pending = true }))
       elseif n == 0 and ahead.remaining and ahead.remaining > 0 then
         -- PAST THE LAST ACTIVE FRAME, with nothing else ahead.
         --
@@ -413,9 +422,12 @@ function PhaseModel.lanes(s, read_byte)
         -- from being free. That is the dangerous direction -- the whole point
         -- of the view is knowing you are still committed.
         --
-        -- Everything left in the block is recovery, and its length is exact.
-        add(lane(PhaseModel.KIND.recovery, "recovery", ahead.remaining,
-                 { exact = true }))
+        -- Everything left in the block is recovery, and its length is exact --
+        -- but only if the block is the end of the animation. Same reasoning as
+        -- the branch above.
+        add(lane(PhaseModel.KIND.recovery, "recovery",
+                 ahead.ends_here and ahead.remaining or nil,
+                 { exact = ahead.ends_here, pending = not ahead.ends_here }))
       end
 
       -- THE BLOCK'S END IS THE ACTIONABLE MOMENT. `[MEASURED 2026-08-04]`
@@ -446,10 +458,35 @@ function PhaseModel.lanes(s, read_byte)
       -- `block_end`, NOT `remaining`: the cursor sits on a 0x40 terminator for
       -- its duration plus one, so the duration sum is one short of when the
       -- move actually ends.
-      if ahead.block_end then
+      --
+      -- AND ONLY WHEN THE BLOCK IS THE END OF THE ANIMATION. `[ROM]`
+      -- docs/move-extent-decoded.md. Every measurement above was taken on
+      -- Demitri's normals, and all thirty of those end on a 0x40 where
+      -- `block_end` is right. A 0x80 is a GOTO -- the engine follows a pointer
+      -- and keeps animating -- so `block_end` there is when ANIM_NEW_FLAG first
+      -- goes negative, which the attack machine is free to ignore. 369 of the
+      -- 394 non-terminating attack blocks jump back INSIDE themselves, so the
+      -- animation is an infinite loop and there is no length to publish at all:
+      -- a Demon Cradle ends when Demitri LANDS, which is physics and is not in
+      -- the animation data.
+      --
+      -- 394 of 1141 attack blocks (34.5%) are affected -- every one of
+      -- Demitri's specials, 6.2% of Sasquatch's blocks and 54.1% of Felicia's.
+      -- Until this gate they all published an exact, confident, wrong figure,
+      -- and `advantage` below turned it into a wrong frame-advantage number.
+      --
+      -- THE HONEST ANSWER IS `pending`: committed, length unknown. Withholding
+      -- it costs the ADV readout on those moves -- `advantage` refuses when
+      -- either term is missing -- and that is the correct trade. A number a
+      -- player acts on must not be a guess.
+      if ahead.block_end and ahead.ends_here then
         out.actionable = { frames = ahead.block_end, exact = true }
+        out.reason = why(R.committed, "attack_block")
+      else
+        out.actionable = { frames = nil, exact = false }
+        out.reason = why(R.pending, ahead.loops and "attack_block_loops"
+                                                or "attack_block_continues")
       end
-      out.reason = why(R.committed, "attack_block")
     else
       -- Attacking, but the block could not be read. Say that, rather than
       -- drawing nothing (which would read as neutral) or a shape (which would

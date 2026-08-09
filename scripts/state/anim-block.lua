@@ -28,18 +28,57 @@
       +0x0A  attack-box slot id; non-zero means this frame is ACTIVE
 
   THE TERMINATOR, and the asymmetry that is easy to get backwards
-  [ROM]+[MEASURED], docs/wakeup-decoded.md #14:
+  [ROM] docs/move-extent-decoded.md #2, [MEASURED] docs/wakeup-decoded.md #14:
 
-      0x40   loop back to the block's start.  Its duration COUNTS.
-      0x80   stop.  Its duration does NOT count -- it is the sign bit of the
-             flag byte, and the handlers branch on `ANIM_NEW_FLAG` going
-             negative, so the frame carrying it is never spent.
+      0x40   END OF ANIMATION.  Its duration COUNTS.
+      0x80   GOTO another block.  Its duration does NOT count.
+
+  THE ARITHMETIC ABOVE IS RIGHT AND THE NAMES USED TO BE BACKWARDS. This file
+  said 0x40 was "loop back to the block's start" and 0x80 was "stop", and both
+  are the wrong way round. The stepper is the UNNAMED copy at 0x01505A --
+  Ghidra's `ReduceAnimationTimer` (0x015030) is a byte-identical copy stepping
+  8-BYTE records, not the player's 24-byte ones, which is most of why this went
+  unnoticed:
+
+      0x01507E  st.b    0x21(a6)       0x40 -> raise ANIM_NEW_FLAG and RETURN.
+                                       The cursor does not move; the last frame
+                                       is held until something loads a new
+                                       animation. This is the real end.
+      0x015078  movea.l 0x18(a0),a0    0x80 -> FOLLOW THE LONG stored where the
+                                       next record would be, and keep animating.
+                                       Emphatically NOT a stop.
+      0x015072  lea.l   0x18(a0),a0    flags 0 -> the ordinary advance.
+
+  THE CONTROL, and it is the cheapest one available: an idle animation must
+  loop forever. DE_idle (0x12C362) and MO_idle (0x17902E) terminate on 0x80
+  with an operand pointing back at their own first record, while DE_crouch
+  (0x12C822) -- which HOLDS a pose -- terminates on 0x40. If 0x40 were the
+  loop-back, idle would end and crouch would cycle.
+
+  WHY THE OLD ARITHMETIC STILL MEASURED CORRECTLY, which is the part worth
+  keeping: `SetPlayerAnimation` (0x015092) does `move.l (a0),0x20(a6)`, copying
+  a frame record's FIRST LONG into the player struct. The record's first long
+  is {duration, flags, ?, mark} and the struct's is {ANIM_TIMER, ANIM_NEW_FLAG,
+  ?, ANIM_FRAME_MARK} -- so a frame's flags byte reaches ANIM_NEW_FLAG THE
+  MOMENT IT LOADS. A 0x80 therefore reads negative immediately and a consumer
+  watching that flag (docs/dasm/roll.asm:426, `tst.b 0x21(a6) / bmi`) bails
+  before the frame is spent; a 0x40 goes negative only when its timer expires.
+  Hence: 0x40 counts, 0x80 does not.
 
   Both branches are anchored against blocks whose length was known from another
   direction: Zabel's roll block 0x16E37A is `4/00 x5` then `4/80`, giving 20 --
   exactly the measured slide -- while Aulbath's 0x1DDFA8 terminates on a 0x40
   at frame 12 and gives 24, also exactly measured. A rule anchored on only one
   branch is a coincidence; this one is anchored on both.
+
+  WHAT DOES NOT FOLLOW, and it is what this file was read as saying for months:
+  that the first terminator is where the MOVE ends. ANIM_NEW_FLAG going
+  negative is a CUE TO A STATE MACHINE, not an end. On a 0x40 the animation
+  really is over. On a 0x80 it is not -- the engine follows the pointer and
+  keeps playing, and 369 of the 394 non-terminating attack blocks point back
+  INSIDE themselves, which is an infinite loop with no end to compute at all.
+  So callers must ask `ends_here`, not `block_end`. 394 of 1141 attack blocks
+  (34.5%) are affected, from 6.2% of Sasquatch's to 54.1% of Felicia's.
 
   +0x17 IS NOT A TERMINATOR. It was used as one and it is not: on Morrigan's
   roll-away block 0x17B60C it reads 0xFF on EVERY frame including the first, so
@@ -111,8 +150,17 @@ function AnimBlock.ptr_plausible(ptr)
      and ptr >= 0x000100 and ptr % 1 == 0
 end
 
-AnimBlock.FLAG_LOOP = 0x40   -- loop back; this frame's duration counts
-AnimBlock.FLAG_STOP = 0x80   -- stop; this frame's duration does not
+-- NAMED FOR WHAT THE ROM DOES, not for what they were once believed to do.
+-- The old names were `FLAG_LOOP = 0x40` and `FLAG_STOP = 0x80` and they were
+-- exactly inverted; they are not kept as aliases, because an alias for a name
+-- that means the opposite of the truth is worse than a broken require.
+AnimBlock.FLAG_END  = 0x40   -- end of animation; this frame's duration counts
+AnimBlock.FLAG_GOTO = 0x80   -- jump to GOTO_OPERAND; this frame's does not
+
+-- Where the 0x80 jump operand lives: the longword at the terminator record's
+-- own +0x18, i.e. where the NEXT record would have begun. `movea.l 0x18(a0),a0`
+-- at 0x015078. [ROM]
+AnimBlock.GOTO_OPERAND = 0x18
 
 -- A RUNAWAY GUARD, NOT A LENGTH. A block that does not terminate inside this
 -- many frames is a MISREAD POINTER, not a long block, and the difference
@@ -149,28 +197,39 @@ AnimBlock.band = band
 --     terminator = 0x40 | 0x80 | nil,
 --     total  = ticks in the block, terminator's duration included only when
 --              it is a 0x40,
+--     ends   = TRUE ONLY FOR A 0x40. The single most important field here.
+--     next_ptr = for a 0x80, the block the engine jumps to. nil otherwise.
+--     loops  = true when next_ptr points back inside the frames just walked,
+--              which makes the animation an infinite cycle with NO end.
 --   }
 --
 -- `counts` is per frame so a caller never has to re-apply the asymmetry.
 -- `terminator = nil` means the guard was hit: cannot say.
+--
+-- `ends` EXISTS BECAUSE `total` CANNOT CARRY THAT NEWS. Both terminators
+-- produce a perfectly good tick count, so a caller reading only the number has
+-- no way to tell "the animation is over after this" from "the animation
+-- reaches here and then carries on somewhere else". phase-model.lua published
+-- the second as the first for every special in the game.
 function AnimBlock.walk(read_byte, ptr)
   if type(read_byte) ~= "function" then return nil end
   if type(ptr) ~= "number" or ptr <= 0 then return nil end
 
   local frames, terminator, total = {}, nil, 0
+  local next_ptr = nil
   for i = 0, AnimBlock.MAX_FRAMES - 1 do
     local at    = ptr + i * AnimBlock.FRAME_SIZE
     local dur   = read_byte(at + AnimBlock.OFF.DURATION)
     local flags = read_byte(at + AnimBlock.OFF.FLAGS)
     if type(dur) ~= "number" or type(flags) ~= "number" then return nil end
 
-    local stop = band(flags, AnimBlock.FLAG_STOP) ~= 0
-    local loop = band(flags, AnimBlock.FLAG_LOOP) ~= 0
-    -- STOP IS TESTED FIRST, and the order is load-bearing rather than
-    -- stylistic: a frame carrying both bits stops, because the handler's test
-    -- is the byte's SIGN and 0xC0 is negative. Testing loop first would keep
-    -- walking past the end of the block.
-    local counts = not stop
+    local goto_ = band(flags, AnimBlock.FLAG_GOTO) ~= 0
+    local end_  = band(flags, AnimBlock.FLAG_END)  ~= 0
+    -- GOTO IS TESTED FIRST, and the order is load-bearing rather than
+    -- stylistic: a frame carrying both bits jumps, because the ROM's own test
+    -- is the byte's SIGN (`bmi` at 0x01506A, before the `btst #6` at 0x01506C)
+    -- and 0xC0 is negative. Testing the end bit first would take the wrong arm.
+    local counts = not goto_
 
     frames[#frames + 1] = {
       addr   = at,
@@ -182,16 +241,42 @@ function AnimBlock.walk(read_byte, ptr)
     }
     if counts then total = total + dur end
 
-    if stop then terminator = AnimBlock.FLAG_STOP break end
-    if loop then terminator = AnimBlock.FLAG_LOOP break end
+    if goto_ then
+      terminator = AnimBlock.FLAG_GOTO
+      -- The jump operand. Composed from four byte reads rather than a
+      -- readdword so this stays pure by injection like everything else here --
+      -- a spec drives it with a literal block and no emulator.
+      local o = at + AnimBlock.GOTO_OPERAND
+      local b0, b1, b2, b3 = read_byte(o), read_byte(o + 1),
+                             read_byte(o + 2), read_byte(o + 3)
+      if type(b0) == "number" and type(b1) == "number"
+         and type(b2) == "number" and type(b3) == "number" then
+        next_ptr = b0 * 0x1000000 + b1 * 0x10000 + b2 * 0x100 + b3
+      end
+      break
+    end
+    if end_ then terminator = AnimBlock.FLAG_END break end
   end
 
   -- No terminator inside the guard: a misread pointer. Say nothing rather than
   -- return a sum over 64 frames of unrelated ROM.
   if not terminator then
-    return { frames = frames, terminator = nil, total = nil }
+    return { frames = frames, terminator = nil, total = nil, ends = false }
   end
-  return { frames = frames, terminator = terminator, total = total }
+
+  -- Does the jump land back inside the frames just walked? Then the animation
+  -- is a cycle and has no end at all -- 369 of the 394 non-terminating attack
+  -- blocks are this shape, so it is the common case, not the exotic one.
+  local loops = false
+  if next_ptr then
+    local lo = ptr
+    local hi = ptr + #frames * AnimBlock.FRAME_SIZE
+    loops = next_ptr >= lo and next_ptr < hi
+  end
+
+  return { frames = frames, terminator = terminator, total = total,
+           ends = terminator == AnimBlock.FLAG_END,
+           next_ptr = next_ptr, loops = loops }
 end
 
 -- Memoised by pointer. A block's bytes are ROM and do not change, so walking
@@ -228,9 +313,21 @@ function AnimBlock.forget() cache = {} end
 --     windows     = { {start=, ticks=, boxes={id,...}}, ... } from NOW,
 --     recovery    = ticks after the last active frame ends,
 --     remaining   = ticks left in the block from now, by the DURATION SUM,
---     block_end   = ticks until the cursor actually LEAVES the block,
+--     block_end   = ticks until the cursor LEAVES THIS BLOCK. NOT the end of
+--                   the move, and not the end of the animation unless
+--                   `ends_here` -- see below,
+--     ends_here   = the animation is genuinely OVER at `block_end` (a 0x40),
+--     next_ptr    = for a 0x80, the block the engine jumps to,
+--     loops       = that jump lands back inside this block: no end exists,
 --     truncated   = the walk hit its guard; every figure above is nil,
 --   }
+--
+-- `block_end` WITHOUT `ends_here` IS A TRAP, and it is the one this module
+-- shipped. `block_end` is when ANIM_NEW_FLAG first goes negative, which is a
+-- CUE to whichever state machine is watching -- the roll handler answers it by
+-- leaving, an attack handler may answer it by loading the next animation of the
+-- same move, and a looping animation just carries on. Only a 0x40 means the
+-- animation is over. Read `ends_here` before you believe `block_end`.
 --
 -- `remaining` AND `block_end` ARE TWO NUMBERS AND NEED TWO NAMES.
 --
@@ -288,6 +385,11 @@ function AnimBlock.ahead(read_byte, ptr, timer)
     startup    = nil,
     recovery   = nil,
     truncated  = false,
+    -- Carried straight out of the walk. These are the fields a caller must
+    -- consult before treating `block_end` as an end.
+    ends_here  = b.ends or false,
+    next_ptr   = b.next_ptr,
+    loops      = b.loops or false,
   }
 
   -- Elapsed time from NOW to the start of frame i (1-based), where frame 1
@@ -299,8 +401,8 @@ function AnimBlock.ahead(read_byte, ptr, timer)
     if f.counts then at = at + d end
   end
   out.remaining = at
-  -- The loop-back terminator's extra tick. UNIFORM -- it applies whether that
-  -- frame is still ahead or is the one under the cursor.
+  -- The END terminator's extra tick. UNIFORM -- it applies whether that frame
+  -- is still ahead or is the one under the cursor.
   --
   -- A `#b.frames > 1` guard was here first, on the theory that sitting ON the
   -- terminator meant `left` already carried the tick. It does not, and the live
@@ -311,7 +413,7 @@ function AnimBlock.ahead(read_byte, ptr, timer)
   -- there are t+1 ticks left on that frame, not t. The +1 is the tick where it
   -- reads 0, and that tick exists no matter where the cursor is when you ask.
   out.block_end = at
-  if b.terminator == AnimBlock.FLAG_LOOP then out.block_end = at + 1 end
+  if b.terminator == AnimBlock.FLAG_END then out.block_end = at + 1 end
 
   local i = 1
   while i <= #spans do

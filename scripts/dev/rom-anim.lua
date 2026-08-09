@@ -188,9 +188,10 @@ end
   and hitting it is reported rather than silently truncating.
 
   Returns  frames, capped, terminator   where terminator is AnimBlock's
-  FLAG_LOOP / FLAG_STOP, or nil when the walk ended on the validity test or
-  the cap. A caller that needs "is this a whole animation" must look at it:
-  nil means the length is a floor, not a length.
+  FLAG_END (0x40) / FLAG_GOTO (0x80), or nil when the walk ended on the
+  validity test or the cap. A caller that needs "is this a whole animation"
+  must look at it: nil means the length is a floor, not a length -- and so
+  does FLAG_GOTO, which is a jump to another block and not an end at all.
 ]]
 RomAnim.MAX_FRAMES = 64
 
@@ -210,14 +211,15 @@ function RomAnim.length(rd, anim_addr)
 
     local okf, flags = pcall(rd.u8, rec + AnimBlock.OFF.FLAGS)
     if okf and type(flags) == "number" then
-      -- STOP BEFORE LOOP, and the order is load-bearing rather than
-      -- stylistic -- see anim-block.lua: the handler tests the byte's SIGN,
-      -- so a frame carrying both bits stops.
-      if AnimBlock.band(flags, AnimBlock.FLAG_STOP) ~= 0 then
-        return i, false, AnimBlock.FLAG_STOP
+      -- GOTO BEFORE END, and the order is load-bearing rather than
+      -- stylistic -- see anim-block.lua: the ROM tests the byte's SIGN
+      -- (`bmi` at 0x01506A) before the `btst #6`, so a frame carrying both
+      -- bits jumps.
+      if AnimBlock.band(flags, AnimBlock.FLAG_GOTO) ~= 0 then
+        return i, false, AnimBlock.FLAG_GOTO
       end
-      if AnimBlock.band(flags, AnimBlock.FLAG_LOOP) ~= 0 then
-        return i, false, AnimBlock.FLAG_LOOP
+      if AnimBlock.band(flags, AnimBlock.FLAG_END) ~= 0 then
+        return i, false, AnimBlock.FLAG_END
       end
     end
   end

@@ -16,9 +16,15 @@ instrumented), `[OPEN]` (a question).
 
 ---
 
-## 1. What the timeline uses today
+> **Status: sections 1-5 are the diagnosis and stand as written. Step 1 of
+> section 6 has since LANDED** — `anim-block.lua` now reports `ends_here` and
+> `phase-model.lua` publishes an exact `actionable` only when it is set. The
+> census is a tool (`tools/anim_names_from_rom.py --terminators`). Steps 2 and
+> 3 are still open. Section 1 below describes the code as it was.
 
-`scripts/state/phase-model.lua:449-451`:
+## 1. What the timeline used to use
+
+`scripts/state/phase-model.lua`:
 
 ```lua
 if ahead.block_end then
@@ -26,7 +32,7 @@ if ahead.block_end then
 end
 ```
 
-`ahead.block_end` comes from `scripts/state/anim-block.lua:313-314`:
+`ahead.block_end` comes from `scripts/state/anim-block.lua`:
 
 ```lua
 out.block_end = at
@@ -323,7 +329,7 @@ number here, because the number is not in the animation data.
 So: the current model is unfixable as designed for ~33% of attack blocks. Say
 so rather than deriving a plausible figure for them.
 
-### Step 1 — stop publishing the wrong number (small, safe, do this first)
+### Step 1 — stop publishing the wrong number `[LANDED]`
 
 In `scripts/state/anim-block.lua`:
 
@@ -348,8 +354,29 @@ every special — stop showing a time-to-actionable and start showing `?LEN`, an
 side is in one (`scripts/state/phase-model.lua:596`). That is a visible loss of
 coverage. It replaces a confident wrong number with an honest admission, which
 is the trade this repo already made deliberately when it removed the `then a
-gap` lane. The startup/active/recovery **lanes** are unaffected — those come
-from the box slots and are still correct for the frames walked.
+gap` lane. The startup and active **lanes** are unaffected — those come from
+the box slots and are still correct for the frames walked. The **recovery**
+lane is still drawn (an empty strip reads as "you are free") but carries no
+figure on a non-ending block, because any number there would be the ticks to
+the *jump*, not to being free.
+
+**What landed, and how it is held.** `AnimBlock.walk` now returns `ends`,
+`next_ptr` and `loops`; `AnimBlock.ahead` carries `ends_here` out to callers;
+`FLAG_LOOP`/`FLAG_STOP` are renamed `FLAG_END`/`FLAG_GOTO` with **no aliases**
+— an alias for a name meaning the opposite of the truth is worse than a broken
+require, and the two callers it broke (`scripts/dev/rom-anim.lua`,
+`scripts/probes/anim/verify_anim_dwell.lua`) were caught by the suite and
+fixed. Nine specs were added across `scripts/tests/anim_block_spec.lua` and
+`scripts/tests/phase_model_spec.lua`, and **each was made to fail once**:
+reverting the gate to `if ahead.block_end then` reproduces the original bug as
+`expected nil, got 19` on LP_Demon_Cradle. Suite 1768 → 1777.
+
+One of those specs found a **real cross-spec leak** on the way in, worth
+recording because it presented as a model bug: `AnimBlock`'s walk is memoised
+by pointer in module state, so `anim_block_spec` walking `0x12E9FA` with a
+slotless fixture poisoned `phase_model_spec`'s reading of the same address —
+the symptom was a missing `startup` lane. Both fixture factories now call
+`AnimBlock.forget()`.
 
 ### Step 2 — follow the `GOTO` where it goes somewhere
 
@@ -403,9 +430,30 @@ python3 tools/m68k_english.py 0x015084                 # LoadAnimationById/SetPl
 python3 tools/ghidra_rom.py 0x16E3F2 0x16E45A          # a GOTO operand in situ
 ```
 
-The census in §4 was produced by walking every address in
-`scripts/state/anim-attacks.lua` with the rule in §2. **It is not yet a
-committed tool** — it should become one (a `--terminators` mode on
-`tools/box_tables_from_rom.py`, which already walks these blocks with an
-independently written walker) so the table above can be re-derived rather than
-trusted. See `fbneo-rr/TODO.md`.
+The census in §4 is re-derivable, not transcribed:
+
+```bash
+python3 tools/anim_names_from_rom.py --terminators           # the table in §4
+python3 tools/anim_names_from_rom.py --terminators --check   # validate the decode
+python3 tools/anim_names_from_rom.py --terminators --only DE # one character
+```
+
+`--terminators` walks every block in each character's Attacks table straight
+from ROM, with a **second implementation** of the rule rather than a shared
+one — same reasoning as `box_tables_from_rom.py --check-phases`. Two walks of
+the same bytes written separately is a cross-check; one walk called twice is
+not. It reproduces §4 exactly.
+
+`--check` validates the **decode** rather than a stored baseline, so there is
+no second copy to go stale: every GOTO operand must be an even address inside
+the ROM and must itself walk to a real terminator, and a run finding **zero**
+GOTOs fails rather than reporting a cheerful pass. Expect:
+
+```
+OK 394 GOTO operands all decode (in ROM, even, and walking to a terminator);
+   394 of 1141 blocks never terminate on their own
+```
+
+It is a check that can fail, and was made to: moving the operand read by a
+single byte (`+0x19` instead of `+0x18`) turns it into `394 of 394 GOTO
+operands do not decode`, which is what pins the offset.

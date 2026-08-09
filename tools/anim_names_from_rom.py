@@ -1424,6 +1424,158 @@ def cmd_write_projectile(ann: dict[int, dict]) -> int:
                                 PROJECTILE_DOC)
 
 
+FRAME_SIZE = 0x18
+FLAG_END = 0x40          # end of animation; this frame's duration counts
+FLAG_GOTO = 0x80         # jump to the long at record+0x18; duration does not
+GOTO_OPERAND = 0x18
+
+
+def walk_terminator(img, u8f, ptr: int, max_frames: int = 64):
+    """Walk one animation block and say HOW it ends.
+
+    The rule is scripts/state/anim-block.lua's, and this is deliberately a
+    SECOND implementation of it rather than a shared one -- same reason
+    --check-phases exists in box_tables_from_rom.py. Two walks of the same
+    bytes written separately is a cross-check; one walk called twice is not.
+
+    `[ROM]` docs/move-extent-decoded.md section 2, from the player's frame
+    stepper at 0x01505A (NOT Ghidra's `ReduceAnimationTimer` at 0x015030,
+    which is a byte-identical copy stepping 8-byte records):
+
+        flags & 0x80 -> movea.l 0x18(a0),a0   follow a POINTER; keep animating
+        flags & 0x40 -> st.b 0x21(a6) / rts   raise ANIM_NEW_FLAG; the end
+        flags == 0   -> lea.l 0x18(a0),a0     the next record
+
+    The sign test comes FIRST in the ROM (`bmi` at 0x01506A, before the
+    `btst #6`), so a frame carrying both bits jumps.
+
+    Returns (kind, frames, total, next_ptr) where kind is one of
+    "END" / "GOTO-SELF" / "GOTO-AWAY" / "RUNAWAY".
+    """
+    frames, total = [], 0
+    for i in range(max_frames):
+        at = ptr + i * FRAME_SIZE
+        try:
+            dur = u8f(img, 0, at)
+            flags = u8f(img, 0, at + 0x01)
+            slot = u8f(img, 0, at + 0x0A)
+        except IndexError:
+            return "RUNAWAY", frames, None, None
+        frames.append((at, dur, flags, slot))
+        if flags & FLAG_GOTO:
+            o = at + GOTO_OPERAND
+            try:
+                nxt = ((u8f(img, 0, o) << 24) | (u8f(img, 0, o + 1) << 16)
+                       | (u8f(img, 0, o + 2) << 8) | u8f(img, 0, o + 3))
+            except IndexError:
+                return "RUNAWAY", frames, None, None
+            lo, hi = ptr, ptr + len(frames) * FRAME_SIZE
+            kind = "GOTO-SELF" if lo <= nxt < hi else "GOTO-AWAY"
+            return kind, frames, total, nxt
+        total += dur                      # a GOTO frame is never spent
+        if flags & FLAG_END:
+            return "END", frames, total, None
+    return "RUNAWAY", frames, None, None
+
+
+def cmd_terminators(ann: dict[int, dict], kind: str, chars, check: bool) -> int:
+    """Census every block in a sibling table by HOW IT ENDS.
+
+    About a third of the game's attack blocks never terminate on their own,
+    which is why phobos/scripts/state/phase-model.lua published a confident
+    wrong time-to-actionable for every special move. This is the table in
+    docs/move-extent-decoded.md section 4, re-derived rather than trusted.
+
+    --check validates the DECODE rather than a stored baseline, so there is no
+    second copy to go stale: every GOTO operand must be an even address inside
+    the ROM, and must itself walk to a real terminator. A misread pointer fails
+    all three loudly -- walking from a guessed block address yielded an operand
+    of 0x5D3E3D19, which is exactly what this catches.
+    """
+    owned = {}
+    for a, v in ann.items():
+        m = CHAR_TABLE.match(v.get("label", ""))
+        if m:
+            owned[true_addr(a)] = m.group(1)
+    owned[0x13B494] = "GA"
+
+    roster = roster_from_main_table(owned)
+    table_owner = char_table_owners(roster)
+    bases = sorted((tab, ch) for tab, (ch, k) in table_owner.items() if k == kind)
+    if not bases:
+        print(f"no {kind} tables found via char_table_owners()", file=sys.stderr)
+        return 2
+
+    dumpf, u8f, _u16f, _u32f = _rom_data()
+    img = dumpf(0, 0x400000)
+
+    grand = {"END": 0, "GOTO-SELF": 0, "GOTO-AWAY": 0, "RUNAWAY": 0}
+    bad = []
+    if not check:
+        print(f"{kind} tables -- how each animation block ENDS  "
+              f"[ROM, docs/move-extent-decoded.md]\n")
+        print(f"{'char':<6}{'blocks':>7}{'END':>6}{'GOTO-SELF':>11}"
+              f"{'GOTO-AWAY':>11}{'RUNAWAY':>9}   never ends")
+
+    for tab, ch in bases:
+        if chars and ch not in chars:
+            continue
+        addrs = sorted(set(anim_table_for(tab)))
+        c = {"END": 0, "GOTO-SELF": 0, "GOTO-AWAY": 0, "RUNAWAY": 0}
+        for a in addrs:
+            k, _frames, _total, nxt = walk_terminator(img, u8f, a)
+            c[k] += 1
+            grand[k] += 1
+            if nxt is not None:
+                # The operand must be a plausible block, and must itself end.
+                why = None
+                if not (0x100000 <= nxt < 0x400000):
+                    why = f"operand 0x{nxt:08X} is outside the ROM"
+                elif nxt % 2:
+                    why = f"operand 0x{nxt:06X} is odd -- not a record boundary"
+                else:
+                    tk, _tf, _tt, _tn = walk_terminator(img, u8f, nxt)
+                    if tk == "RUNAWAY":
+                        why = f"operand 0x{nxt:06X} does not walk to a terminator"
+                if why:
+                    bad.append(f"{ch} 0x{a:06X}: {why}")
+        tot = sum(c.values())
+        if tot and not check:
+            ne = tot - c["END"]
+            print(f"{ch:<6}{tot:>7}{c['END']:>6}{c['GOTO-SELF']:>11}"
+                  f"{c['GOTO-AWAY']:>11}{c['RUNAWAY']:>9}   "
+                  f"{ne:>4} ({100 * ne / tot:4.1f}%)")
+
+    tot = sum(grand.values())
+    ne = tot - grand["END"]
+    if check:
+        n_goto = grand["GOTO-SELF"] + grand["GOTO-AWAY"]
+        if bad:
+            for b in bad:
+                print(f"FAIL {b}", file=sys.stderr)
+            print(f"\n{len(bad)} of {n_goto} GOTO operands do not decode",
+                  file=sys.stderr)
+            return 1
+        # A pass that could not have failed is worth nothing: say what was
+        # actually exercised, so "0 bad" and "nothing checked" cannot look alike.
+        if n_goto == 0:
+            print("FAIL no GOTO terminators found at all -- the walk is not "
+                  "exercising the rule it claims to check", file=sys.stderr)
+            return 1
+        print(f"OK {n_goto} GOTO operands all decode "
+              f"(in ROM, even, and walking to a terminator); "
+              f"{ne} of {tot} blocks never terminate on their own")
+        return 0
+
+    print(f"\n{'ALL':<6}{tot:>7}{grand['END']:>6}{grand['GOTO-SELF']:>11}"
+          f"{grand['GOTO-AWAY']:>11}{grand['RUNAWAY']:>9}   "
+          f"{ne:>4} ({100 * ne / tot:4.1f}%)")
+    print(f"\n{ne} of {tot} blocks never terminate on their own. A GOTO-SELF "
+          f"is an infinite\nloop with NO end to compute -- see "
+          f"docs/move-extent-decoded.md section 6.")
+    return 0
+
+
 def read_ptrs(path: Path) -> dict[int, int]:
     """anim_ptr -> count, from an ndjson capture. Tolerant of nesting."""
     out: dict[int, int] = {}
@@ -1616,6 +1768,15 @@ def main() -> int:
                    help="correlate observed piece offsets against the +0x06 data")
     g.add_argument("--confirm", type=Path, metavar="OBS.json",
                    help="fold live observations into the confirmed flags")
+    g.add_argument("--terminators", action="store_true",
+                   help="census every block by HOW IT ENDS (END / GOTO-SELF / "
+                        "GOTO-AWAY) -- docs/move-extent-decoded.md section 4")
+    ap.add_argument("--table", default="Attacks",
+                    help="which sibling table --terminators walks "
+                         "(Attacks, Throw, Projectile; default Attacks)")
+    ap.add_argument("--check", action="store_true",
+                    help="with --terminators: validate every GOTO operand "
+                         "instead of printing the census; exit 1 on any bad one")
     ap.add_argument("--only", help="restrict --write to these chars, e.g. DE,BI")
     ap.add_argument("--apply", action="store_true",
                     help="with --confirm: actually set the flags (default: report)")
@@ -1639,6 +1800,9 @@ def main() -> int:
         return cmd_audit(n, ann)
     if a.decode:
         return cmd_decode(n, int(a.decode, 0))
+    if a.terminators:
+        chars = [c.strip().upper() for c in a.only.split(",")] if a.only else None
+        return cmd_terminators(ann, a.table, chars, a.check)
     if a.write:
         chars = [c.strip().upper() for c in a.only.split(",")] if a.only else None
         return cmd_write(n, chars)
