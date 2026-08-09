@@ -797,6 +797,12 @@ end
   first rather than stacking.
 ]]
 local unsubscribe = nil
+-- RETAINED FOR `republish`, which needs the same options the tick uses. Held as
+-- the FUNCTION rather than the resolved table, for the reason attach() takes a
+-- function in the first place: globals.config.options is REPLACED when the
+-- settings reload, so a captured table pins the margins to whatever was
+-- configured at startup.
+local attached_options_fn = nil
 
 function Margin.attach(options_fn)
   if type(margin) ~= "table" or type(margin.publishconfig) ~= "function" then
@@ -805,10 +811,81 @@ function Margin.attach(options_fn)
   local frameskip = require 'scripts.core.frameskip-service'
   if not (frameskip and frameskip.get_current_frame_frameskip_data) then return nil end
   Margin.detach()
+  attached_options_fn = options_fn
   unsubscribe = frameskip.get_current_frame_frameskip_data():subscribe(function()
     Margin.tick(options_fn and options_fn() or nil)
   end)
   return unsubscribe
+end
+
+--[[ ---------------------------------------------------------------------
+  republish() -- RE-STAMP THE BAND AT THE TICK THE MACHINE LANDED ON.
+
+  Returns the resolved config, or nil when this module is not currently the
+  publisher (no margin seam, or never attached).
+
+  THE DEFECT IT CLOSES, and it is the user's report twice over: "the timeline
+  still disappears on scrub. it comes back when advancing frames."
+
+  `[MEASURED 2026-08-08]` scripts/probes/engine/verify_scrub_keeps_the_band.lua,
+  30-tick backwards seek, morrigan savestate, before this function existed:
+
+      # before:   tick=218 cfg=yes band=yes tape=yes cells=43 lanes=yes
+      # B/wired:  tick=207 cfg=NO  band=NO  tape=NO  cells=0  lanes=yes
+      # B/poll 1..5: tick=207 (UNCHANGED) cfg=NO band=NO tape=NO
+      # C/resume: tick=217 cfg=yes band=yes tape=yes cells=6  lanes=yes
+
+  Read the `lanes=yes` beside the three NOs: PhaseFeed.republish -- the fix that
+  landed in b9e3c83 -- works, on the ONE publication it covers. The band is made
+  of three more, all written only by `Margin.tick` above, which rides the
+  frameskip service and therefore runs once per LOGIC TICK:
+
+      margin.publishconfig -> MarginConfigIsPublished  (margin_publish.cpp:450)
+      margin.publish       -> MarginBandStatus         (margin_publish.cpp:175)
+      margin.publishtape   -> MarginTapeStatus         (margin_publish.cpp:334)
+
+  Each is stamped with the game's own tick byte 0xFF8081 and refused at
+  `((now - stamp) + 256) % 256 > 8`, exactly as the lanes are; a rewind seek
+  moves that byte BACKWARDS with the machine (218 -> 187 above, read as 225
+  ticks old). scripts/state/scrub-live.lua then pauses on the landing frame, so
+  no tick runs, so `Margin.tick` never fires, so nothing is re-stamped -- and
+  `# C/resume` is the user's "it comes back when advancing frames", reproduced.
+
+  WHY THE CONFIG ONE IS THE DISAPPEARANCE RATHER THAN A GREYING-OUT.
+  `MarginEffectiveConfig` (margin_publish.cpp:458) falls back to
+  `DefaultConfig()` when the config is stale, and DefaultConfig has NO BAND --
+  "with nothing published a band would be an empty stripe taking space off the
+  game for no reason" (margin_publish.cpp:106). So the timeline is not drawn
+  empty. The REGION it is drawn in stops existing, and the game image grows to
+  fill the space. That is what "disappears" looks like.
+
+  IT PUBLISHES THE PAYLOAD IT ALREADY HAS, and that is correct rather than a
+  shortcut: the tape's cells are SIGNED TICK OFFSETS from the playhead, built
+  from scripts/state/phase-feed.lua's ring, and the run above measures that ring
+  as untouched across a seek (`seq 150/150`). A rewind moves the playhead into
+  ticks we already hold; it does not change them.
+
+  `[OPEN]` The one part that IS re-derived per drawn frame rather than here is
+  the scrub reachability ribbon, which scripts/ui/phase-strip.lua's `draw` sets
+  through `Margin.set_tape`. If the shell stops issuing draws while paused, that
+  row is one seek stale until the user resumes. Not measured either way.
+
+  NOT WIRED HERE. scripts/hooks/machine-jump-policy.lua owns the order in which
+  a jump's consequences run, and this must go LAST for the same reason the
+  timeline republish does -- it publishes what it finds, so every invalidation
+  has to have run first.
+]]
+function Margin.republish()
+  if type(margin) ~= "table" or type(margin.publishconfig) ~= "function" then
+    return nil   -- not running under a build with the margin seam
+  end
+  -- NOT ATTACHED IS NOT "PUBLISH THE DEFAULTS". This module going quiet is how
+  -- detach() hands the margins back to the shell's own layout, deliberately
+  -- (see the note there); re-stamping a config from here when nobody asked this
+  -- module to publish would assert a layout at exactly the moment it is not
+  -- responsible for one.
+  if not unsubscribe then return nil end
+  return Margin.tick(attached_options_fn and attached_options_fn() or nil)
 end
 
 --[[
@@ -830,6 +907,9 @@ function Margin.detach()
   if unsubscribe then
     pcall(unsubscribe)
     unsubscribe = nil
+    -- Dropped with the subscription, so `republish` cannot resurrect a layout
+    -- from a detached module's remembered settings.
+    attached_options_fn = nil
     return true
   end
   return false

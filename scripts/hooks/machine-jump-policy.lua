@@ -83,6 +83,7 @@ local snapshotHistory   = require 'scripts.state.snapshot-history'
 local inputStreamModule = require 'scripts.state.input-stream'
 local frameskipService  = require 'scripts.core.frameskip-service'
 local PhaseFeed         = require 'scripts.state.phase-feed'
+local Margin            = require 'scripts.ui.margin'
 
 local Policy = {}
 
@@ -259,6 +260,36 @@ function Policy.entries()
     ]]
     { name = "timeline republish", fact = "anchors_survive",
       on_lost = function() PhaseFeed.republish() end },
+
+    --[[ AND THE BAND THE USER IS ACTUALLY LOOKING AT.
+
+      The entry above rebuilds ONE publication -- `vsav.publishlanes`, which
+      feeds the C++ timeline panel and the strip's claim -- and that was
+      reported as the fix for "the timeline disappears when you scrub". It was
+      not. `[MEASURED 2026-08-08]`
+      scripts/probes/engine/verify_scrub_keeps_the_band.lua, on the tree with
+      only the entry above wired:
+
+          # B/wired: tick=207 cfg=NO band=NO tape=NO cells=0 lanes=yes
+
+      `lanes=yes` is the entry above working. The three NOs are the margin
+      band's own publications -- config, chips and tape -- which are stamped
+      with the SAME 0xFF8081 clock, refused by the same modular age test, and
+      written only by scripts/ui/margin.lua's `tick`, i.e. once per logic tick.
+      A scrub pauses on the landing frame, so that tick never comes.
+
+      THE CONFIG ONE IS THE DISAPPEARANCE. A stale config makes the shell fall
+      back to `DefaultConfig()` (fbneo-rr src/burner/margin_publish.cpp:458),
+      which has no band at all -- so the timeline is not drawn blank, the region
+      it lives in stops existing. See Margin.republish for the whole reading.
+
+      LAST, after the timeline republish, for the reason that one is last: both
+      read live state and publish what they find, so every invalidation above
+      must already have run. This one is last of the two because the tape it
+      publishes is built from the feed the entry above rebuilds.
+    ]]
+    { name = "margin republish", fact = "anchors_survive",
+      on_lost = function() Margin.republish() end },
   }
 end
 

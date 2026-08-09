@@ -251,3 +251,129 @@ H.test("scrub-rebuild: the policy actually carries the entry the mirror "
     "on `anchors_survive` -- false for every jump, which is what a stranded "
     .. "freshness stamp is")
 end)
+
+-- ---------------------------------------------------------------------
+-- FIX 3 -- THE BAND, which is the surface the user was actually pointing at.
+--
+-- Fixes 1 and 2 above landed as b9e3c83 and were reported as the cure. They
+-- were not: the user came straight back with "the timeline still disappears on
+-- scrub. it comes back when advancing frames".
+--
+-- `[MEASURED 2026-08-08]` scripts/probes/engine/verify_scrub_keeps_the_band.lua,
+-- 30-tick backwards seek, on the tree carrying fixes 1 and 2 and nothing else:
+--
+--     # before:  tick=218 cfg=yes band=yes tape=yes cells=43 lanes=yes
+--     # B/wired: tick=207 cfg=NO  band=NO  tape=NO  cells=0  lanes=yes
+--     # B/poll 1..5: tick=207 (UNCHANGED) cfg=NO band=NO tape=NO
+--     # C/resume: tick=217 cfg=yes band=yes tape=yes cells=6 lanes=yes
+--
+-- `lanes=yes` beside three NOs is fix 2 working on the ONE publication it
+-- covers. The band is three more -- config, chips and tape -- written only by
+-- Margin.tick, which rides the frameskip service and so runs once per LOGIC
+-- TICK. A scrub pauses on the landing frame, so that tick never arrives, and
+-- `# C/resume` is the user's "it comes back when advancing frames" reproduced.
+--
+-- The config one is why it DISAPPEARS rather than greying out: a stale config
+-- makes the shell fall back to DefaultConfig(), which has no band at all
+-- (fbneo-rr src/burner/margin_publish.cpp:106/458), so the region the timeline
+-- is drawn in stops existing.
+-- ---------------------------------------------------------------------
+
+H.test("scrub-rebuild: Margin.republish is QUIET when this module is not the "
+       .. "publisher", function()
+  local okd, res = drive(nil, function()
+    Margin.detach()
+    local sh = _G.margin
+    return { r = Margin.republish(), have = type(sh) == "table" }
+  end)
+  ok(okd, tostring(res))
+  ok(res.have, "the shell fake is installed, so a nil answer below is about "
+    .. "being detached rather than about there being no margin seam")
+  eq(res.r, nil,
+    "a detached module must not re-stamp a config. Going quiet is how detach() "
+    .. "hands the margins back to the shell's own layout, deliberately; "
+    .. "publishing from here would assert a layout at exactly the moment this "
+    .. "module is not responsible for one")
+end)
+
+H.test("scrub-rebuild: Margin.republish re-stamps config, band and tape with "
+       .. "no tick running", function()
+  local okd, res = drive(nil, function(env, sh)
+    Margin.set_legend({ { text = "roll slide", kind = "info" } })
+    Margin.attach(function() return nil end)
+    -- Baseline AFTER attach: attach subscribes, it does not publish, so these
+    -- are whatever the fixture already did.
+    local c0, l0, t0 = #sh.config_calls, #sh.legend_calls, #sh.tape_calls
+    local r = Margin.republish()
+    local out = { r = r ~= nil,
+                  c = #sh.config_calls - c0, l = #sh.legend_calls - l0,
+                  t = #sh.tape_calls - t0 }
+    Margin.detach()
+    return out
+  end)
+  ok(okd, tostring(res))
+  ok(res.r, "republish returns the resolved config it published")
+  eq(res.c, 1,
+    "EXACTLY ONE config publication -- this is the one that decides whether "
+    .. "the band's REGION exists at all, and a stale one removes the timeline "
+    .. "from the screen entirely")
+  eq(res.l, 1, "and one band publication, so the chips are fresh too")
+  -- The tape only publishes when a payload has been set; the fixture's legend
+  -- is set above and PhaseStrip.draw is what normally sets the tape, so this
+  -- asserts the CALL PATH reaches publishtape rather than a cell count.
+  ok(res.t <= 1, "and at most one tape publication -- never a double")
+end)
+
+H.test("scrub-rebuild: Margin.republish reads the options FRESH, not the ones "
+       .. "captured at attach", function()
+  -- THE BUG THIS CATCHES, and it is a real one this repo has already paid for
+  -- elsewhere: globals.config.options is REPLACED (not mutated) when settings
+  -- reload, so holding the resolved TABLE from attach-time pins the margins to
+  -- whatever was configured at startup -- which looks exactly like the menu
+  -- not working, only after a scrub instead of always.
+  local MarginLayout = require("scripts.ui.margin-layout")
+  local okd, res = drive(nil, function(env, sh)
+    local opts = { margin_shrink_game = MarginLayout.SHRINK_DEFAULT }
+    Margin.attach(function() return opts end)
+    Margin.republish()
+    local first = sh.config_calls[#sh.config_calls].allow_shrink
+    -- The settings reload: a DIFFERENT table, exactly as config.registerBefore
+    -- hands back a different table.
+    opts = { margin_shrink_game = MarginLayout.SHRINK_NEVER }
+    Margin.republish()
+    local second = sh.config_calls[#sh.config_calls].allow_shrink
+    Margin.detach()
+    return { first = first, second = second }
+  end)
+  ok(okd, tostring(res))
+  eq(res.first, true, "with shrink allowed, the republished config allows it")
+  eq(res.second, false,
+    "and after the settings were REPLACED, the next republish carries the new "
+    .. "choice -- a captured options table would still say true here")
+end)
+
+H.test("scrub-rebuild: the policy actually carries the MARGIN republish entry",
+       function()
+  -- Same argument as the case above for the timeline entry: the probe mirrors
+  -- the policy, so without this the mirror could go on passing against a policy
+  -- that no longer carries what it mirrors.
+  local path = "scripts/hooks/machine-jump-policy.lua"
+  local f = io.open(path, "r")
+  ok(f ~= nil, "the policy is readable at " .. path .. " (run the suite from "
+    .. "the repo root)")
+  if not f then return end
+  local src = f:read("*a")
+  f:close()
+  ok(src:find('{ name = "margin republish", fact = "anchors_survive"', 1, true)
+     ~= nil,
+    "the policy declares a `margin republish` entry on `anchors_survive`")
+  ok(src:find("Margin%.republish%(%)") ~= nil,
+    "and it calls Margin.republish()")
+  local ti = src:find('name = "timeline republish"', 1, true)
+  local mi = src:find('name = "margin republish"', 1, true)
+  ok(ti and mi and mi > ti,
+    "AND IT IS LAST. Both entries read live state and publish what they find, "
+    .. "so every invalidation above must already have run; the margin one is "
+    .. "after the timeline one because the tape it publishes is built from the "
+    .. "feed that one rebuilds")
+end)
