@@ -26,14 +26,29 @@
       # lanes: stored=yes fresh=NO                         <- and hidden anyway
       # layout: with-pub=NO without-pub=NO past-cells=0    <- so nothing drew
 
-  fbneo-rr stamps every publication with the GAME's tick byte (0xFF8081) and
-  rejects it when `((now - stamp) + 256) % 256 > 8`
-  (src/burner/vsav_timeline_record.cpp:416, and three more copies of the same
-  test in src/burner/margin_publish.cpp). A rewind seek moves that byte
-  BACKWARDS, so EVERY backwards seek of 1..247 ticks makes every publication
-  read as ancient. `PhaseStrip.layout` then returned nil for want of a claim and
-  took the intact past down with it, and `ScrubLive.pause_after_seek` stopped
-  the machine so nothing republished -- blank until the user resumed.
+  fbneo-rr stamped every publication with the GAME's tick byte (0xFF8081) and
+  rejected it when `((now - stamp) + 256) % 256 > 8` -- five copies of the same
+  test across src/burner/vsav_timeline_record.cpp and
+  src/burner/margin_publish.cpp. A rewind seek moves that byte BACKWARDS, so
+  EVERY backwards seek of 1..247 ticks made every publication read as ancient.
+  `PhaseStrip.layout` then returned nil for want of a claim and took the intact
+  past down with it, and `ScrubLive.pause_after_seek` stopped the machine so
+  nothing republished -- blank until the user resumed.
+
+  THAT CLOCK IS GONE as of 2026-08-08: all five publications are stamped with
+  `SpecConfirmedFrame()` instead, which a seek does not move. The measurement is
+  `# A/control: cfg=yes band=yes tape=yes lanes=yes readout=yes` from
+  scripts/probes/engine/verify_scrub_keeps_the_band.lua, phase A, with nothing
+  wired at all.
+
+  THE REPUBLISH CASES BELOW ARE NOT MADE REDUNDANT BY THAT, AND MUST NOT BE
+  DELETED WITH THE ENTRIES THEY GUARD. `SpecConfirmedFrame()`'s increment is
+  gated on `!SpecIsResim()`, so during a rollback resim burst the machine moves
+  while that counter stalls: a publication from before the burst reads age 0
+  afterwards, a false FRESH. The clock kills false STALE; the policy entries
+  kill false FRESH. Two failure modes, two mechanisms, both required -- and
+  since the clock swap THIS FILE is the only thing that fails when an entry is
+  removed, because the probe's phase B now survives the seek unaided.
 
   Two fixes, one case each below:
 
@@ -385,13 +400,18 @@ end)
 
 -- ---------------------------------------------------------------------
 -- FIX 4 -- THE FIFTH PUBLICATION, which neither of the two fixes above
--- covered. `vsav.publishreadout` carries the SAME 0xFF8081 stamp
--- (fbneo-rr src/burner/vsav_timeline_record.cpp:519) and the same
--- `((now - stamp) + 256) % 256 > 8` refusal (:532), is written only by
+-- covered. `vsav.publishreadout` carried the SAME 0xFF8081 stamp and the same
+-- `((now - stamp) + 256) % 256 > 8` refusal, is written only by
 -- scripts/state/video/publish.lua off register-after, and had no policy entry
--- at all. The census is exact -- `grep -rn --binary-files=text "256) % 256"
--- src/` and the same grep for GAME_TICK_COUNTER both return five and no more.
--- See phobos/docs/unified-state-store.md §1.
+-- at all. The census was exact -- `grep -rn --binary-files=text "256) % 256"
+-- src/` and the same grep for GAME_TICK_COUNTER both returned five and no more,
+-- and re-running both after the 2026-08-08 conversion returns the arithmetic in
+-- COMMENTS ONLY. See phobos/docs/unified-state-store.md §1.
+--
+-- ITS STAMP MOVED TO SpecConfirmedFrame() ON 2026-08-08 AND THIS ENTRY STILL
+-- HAS A JOB: the clock covers the seek, the entry covers a resim burst, where
+-- the machine moves and that counter does not. Deleting it because "the clock
+-- fixed it" trades false STALE for false FRESH.
 --
 -- It gets the REPUBLISH, not the clock conversion: exactly one publication
 -- (`margin.publishconfig`) moved to SpecConfirmedFrame() so that conversion

@@ -14,9 +14,13 @@
   bottom margin BAND, and the band is three more publications that nothing
   republished:
 
-    margin.publishconfig  -> MarginConfigIsPublished  (margin_publish.cpp:450)
-    margin.publish        -> MarginBandStatus         (margin_publish.cpp:175)
-    margin.publishtape    -> MarginTapeStatus         (margin_publish.cpp:334)
+    margin.publishconfig  -> MarginConfigIsPublished  (margin_publish.cpp)
+    margin.publish        -> MarginBandStatus         (margin_publish.cpp)
+    margin.publishtape    -> MarginTapeStatus         (margin_publish.cpp)
+
+  Named by FUNCTION, not by line: these two files are the first thing every fix
+  in this thread edits, and the line numbers that used to be here were already
+  wrong by the time the last conversion landed.
 
   Each WAS stamped with the game's own tick byte 0xFF8081 and refused when
   `((now - stamp) + 256) % 256 > 8`, exactly as the lanes are. And the CONFIG
@@ -26,17 +30,33 @@
   space off the game for no reason" (margin_publish.cpp:106). So a stale config
   did not grey the timeline out. It removed the region the timeline is drawn in.
 
-  BOTH OF THOSE WERE FIXED ON 2026-08-08 and both are still asserted here --
-  see "THREE MORE DEFECTS" below. The config is on SpecConfirmedFrame() now and
-  the stale fallback retains the layout; the band, the tape, the lanes and the
-  readout are all still on the tick byte and still depend on the republish.
+  ALL FIVE PUBLICATIONS ARE NOW ON SpecConfirmedFrame() (2026-08-08): the
+  config first, then the band, the tape, vsav.publishlanes and
+  vsav.publishreadout, each as its own C++ edit and each revert-tested on its
+  own against this file. The stale fallback retains the layout. Every one of those
+  is still asserted here, on its own line -- see "SEVEN DEFECTS" below.
+
+  THE REPUBLISH ENTRIES IN scripts/hooks/machine-jump-policy.lua STAY, and a
+  reader who concludes from the above that they are now dead weight would be
+  introducing a different bug. SpecConfirmedFrame()'s `++` is gated on
+  `!SpecIsResim()`, so during a rollback resim burst THE MACHINE MOVES WHILE THE
+  KEY STALLS and a pre-burst publication reads age 0 -- a false FRESH. The clock
+  kills false STALE; the jump seam kills false FRESH. Two failure modes, two
+  mechanisms, both required. Since the conversion the thing that goes red when a
+  policy entry is deleted is scripts/tests/scrub_rebuild_spec.lua, not phase B
+  of this probe, because phase B's publications now survive the seek unaided.
 
   scripts/ui/margin.lua's `tick` is the only writer of all three and it rides
   the frameskip service, i.e. one call per LOGIC TICK. A scrub pauses the
   machine on the frame it landed on (ScrubLive.pause_after_seek), so no tick
-  runs and none of the three is ever re-stamped -- until the user advances a
-  frame, which is precisely the "it comes back when advancing frames" half of
-  the report.
+  runs and NONE OF THE THREE IS EVER RE-STAMPED -- which used to be the whole
+  bug, because the stamp they carried was judged against a clock that had moved.
+  That is still true and no longer matters: a stamp that is not re-taken is
+  correct when the clock it is compared against did not move either, which is
+  exactly what SpecConfirmedFrame() does through a seek and through a pause. The
+  "it comes back when advancing frames" half of the report was the machine
+  eventually running a tick and re-stamping; there is nothing to come back from
+  now.
 
   WHAT THIS RUN ASSERTS, and it is the USER-VISIBLE outcome rather than the
   mechanism underneath it: with the machine standing exactly where the seek
@@ -50,9 +70,15 @@
   the run is measuring the recovery instead of the bug, and every check below
   it is worthless -- so that is a check of its own.
 
-  PHASE A IS THE CONTROL AND IT IS SUPPOSED TO GO STALE. It seeks with nothing
-  wired and asserts the band DOES blank, which is what makes phase B's green
-  mean something: a cure whose defect cannot be reproduced is not evidence.
+  PHASE A IS WHERE THE CLOCK IS MEASURED, WITH NOTHING WIRED -- no republish,
+  no policy, no mirror. It used to be the control in the strict sense: it seeked
+  and asserted the band DID blank. Since all five publications moved to
+  SpecConfirmedFrame() nothing blanks there any more, so the control had to be
+  rebuilt out of two things that CAN still fail: the game's tick byte must still
+  go backwards past the limit (the staleness the old clock would have computed,
+  measured on the same run), and every publication must still come back REFUSED
+  when asked at maxAge=-1. Without that second one "all five fresh" and "the
+  freshness test was deleted" are the same green run.
 
   RUN IT (the whole line; --alongside is not optional -- without it the harness
   tears down every instance of this checkout on every display, including the
@@ -70,23 +96,37 @@
   `lemalta status` must be EMPTY first -- a second instance stalls inside
   Dev.begin's settle and looks exactly like a hang in here.
 
-  WHAT IT ALSO COVERS SINCE 2026-08-08 -- THREE MORE DEFECTS, EACH ASSERTED
-  SEPARATELY SO A RED LINE NAMES ONE OF THEM RATHER THAN "THE BAND".
+  SEVEN DEFECTS, EACH ASSERTED SEPARATELY SO A RED LINE NAMES ONE OF THEM
+  RATHER THAN "THE BAND". Defects 1 and 4-7 are the five clock conversions, one
+  publication each, and each was reverted on its own and rebuilt to prove that
+  exactly its own line goes red.
 
-    DEFECT 1, THE CLOCK. `margin.publishconfig` is no longer stamped with
-    0xFF8081. It carries SpecConfirmedFrame() (fbneo-rr
+    DEFECT 1, THE CLOCK (config). `margin.publishconfig` is no longer stamped
+    with 0xFF8081. It carries SpecConfirmedFrame() (fbneo-rr
     src/burner/margin_publish.cpp, MarginConfigIsPublished), which does not step
     during a seek and does not step during a pause -- so after a seek the stamp
     equals now and the age is 0. Asserted in PHASE A, with nothing wired at all,
-    which is the only place it can be seen in isolation. THE OTHER FOUR
-    PUBLICATIONS STAY ON THE TICK BYTE deliberately, so phase A's band and tape
-    still go stale and the control still controls.
+    which is the only place any of these can be seen in isolation.
 
-    DEFECT 2, THE FIFTH PUBLICATION. `vsav.publishreadout` carries the same
-    stamp (vsav_timeline_record.cpp:519) and the same > 8 refusal (:532) and had
-    NO entry in scripts/hooks/machine-jump-policy.lua -- the morning's fix
-    covered 1 of 5, the afternoon's 4 of 5. It now gets a republish entry, and
-    phase B mirrors it.
+    DEFECT 2, THE FIFTH PUBLICATION. `vsav.publishreadout` carried the same
+    stamp (vsav_timeline_record.cpp) and the same > 8 refusal and had NO entry
+    in scripts/hooks/machine-jump-policy.lua -- the morning's fix covered 1 of
+    5, the afternoon's 4 of 5. It has a republish entry now, phase B mirrors it,
+    and the entry STAYS: since defect 7 the clock also covers the seek, but only
+    the entry covers a resim burst. Its guard is
+    scripts/tests/scrub_rebuild_spec.lua.
+
+    DEFECT 4, THE CLOCK (band). `margin.publish` -> MarginBandStatus.
+    DEFECT 5, THE CLOCK (tape). `margin.publishtape` -> MarginTapeStatus. Phase
+    A also asserts the CELL COUNT is unchanged across the seek, so this is the
+    same latch surviving rather than a rebuilt one.
+    DEFECT 6, THE CLOCK (lanes). `vsav.publishlanes` -> VsavPublishedLanes.
+    DEFECT 7, THE CLOCK (readout). `vsav.publishreadout` -> VsavReadoutStatus.
+    All four converted 2026-08-08.
+
+    THE CONTROL that replaced the four stale publications: every one of the five
+    read-backs is asked again at maxAge=-1 and must come back REFUSED. See
+    `# A/refusal`.
 
     DEFECT 3, REFUSE READINGS / RETAIN FURNITURE. `MarginEffectiveConfig` used
     to fall back to `DefaultConfig()` when it judged a config stale, and
@@ -99,29 +139,42 @@
   WHAT A PASS LOOKS LIKE, specific enough that a wrong result is recognisable.
   `[MEASURED 2026-08-08]`, twice, byte-for-byte identical:
 
-    SUMMARY: 41 passed, 0 failed
+    SUMMARY: 44 passed, 0 failed
     # region: bottom
     # before:    tick=218 cframe=132 cfg=yes band=yes tape=yes cells=43 lanes=yes readout=yes
-    # A/control: tick=187 cframe=132 cfg=yes band=NO  tape=NO  cells=0  lanes=NO  readout=NO
+    # A/control: tick=187 cframe=132 cfg=yes band=yes tape=yes cells=43 lanes=yes readout=yes
+    # A/control: tick 218 -> 187, which the modular age test reads as 225 ticks old against a limit of 8
     # A/clocks:  tick 218 -> 187 (-31), cframe 132 -> 132 (UNCHANGED)
     # A/order:   announcements=1 tick-inside-callback=187 (leaving=218, landed=187)
+    # A/refusal: cfg=yes band=yes tape=yes lanes=yes readout=yes (all must be REFUSED at maxAge=-1)
     # stale-fallback: published=false bottom.content=band want_px=129
     # B/wired:   tick=207 cframe=152 cfg=yes band=yes tape=yes cells=37 lanes=yes readout=yes
     # B/poll 1..5: tick=207 (UNCHANGED) cframe=152 (UNCHANGED) cfg=yes band=yes tape=yes cells=37 readout=yes
     # C/resume:  tick=217 cframe=162 cfg=yes band=yes tape=yes cells=6 lanes=yes readout=yes
 
-  FIVE LINES DECIDE WHETHER TO BELIEVE THE REST:
+  `# A/control` IS THE HEADLINE. Five `yes` with NOTHING WIRED -- no republish,
+  no policy, no mirror -- against a tick byte that just went 218 -> 187, which
+  the clock these publications used to be judged on reads as 225 ticks old. And
+  `cells=43` on both sides of the seek: the same latch, not a rebuilt one.
 
-    `# A/control: cfg=NO` is the PRE-FIX tree. It means this build still ages
-    the config against 0xFF8081 and defect 1 is not in it.
+  SIX LINES DECIDE WHETHER TO BELIEVE THE REST:
 
-    `# A/control: band=yes` or `tape=yes` invalidates the whole run the other
-    way: those two are still on the tick byte, so freshness there would mean
-    this build no longer ages publications at all and phase B cures nothing.
+    ANY `NO` IN `# A/control` names exactly which publication is not converted
+    in this build -- cfg -> MarginConfigIsPublished, band -> MarginBandStatus,
+    tape -> MarginTapeStatus, lanes -> VsavPublishedLanes, readout ->
+    VsavReadoutStatus. That mapping is the point of the five separate checks.
+
+    ANY `NO` IN `# A/refusal` is the opposite failure and is WORSE, because it
+    makes the line above green for the wrong reason: a publication that is
+    still fresh at maxAge=-1 is one whose age test is not running at all.
+
+    `# A/control: tick 218 -> 187 ... reads as 225 ticks old` is the mechanism.
+    If the tick byte does NOT go backwards past the limit, the seek did not
+    reproduce the condition and nothing above it means what it says.
 
     `# A/clocks: cframe ... MOVED` refutes the entire recommendation in
     phobos/docs/unified-state-store.md. The clock swap rests on that counter
-    standing still across a seek; if it moves, revert it.
+    standing still across a seek; if it moves, revert the lot.
 
     `# B/poll: tick MOVED` invalidates every freshness reading under it -- a
     tick ran, and the run measured the recovery instead of the pause. That is
@@ -129,9 +182,12 @@
 
     `# A/order: tick-inside-callback` equal to `leaving` rather than `landed`
     would mean rewind.registerseek fires BEFORE the RAM swap, in which case the
-    cure below is worthless and the fix belongs in C++ instead.
+    republish mirrors below are worthless and that fix belongs in C++ instead.
 
-  MEASURED RED FIRST, THREE TIMES, EACH FIX REVERTED ON ITS OWN.
+  MEASURED RED FIRST, SEVEN TIMES, EACH FIX REVERTED ON ITS OWN AND REBUILT.
+  This is the only reason any single line here is attributable to any single
+  C++ edit; a five-in-one change would have been one green run proving nothing.
+
   `[MEASURED 2026-08-08]`
 
     * the whole pre-fix tree (C++ unbuilt, no readout mirror): 37 passed,
@@ -142,11 +198,28 @@
       `readout=NO` beside FOUR yes is defect 2 exactly as
       phobos/docs/unified-state-store.md §1 predicted it, and `cframe 132 -> 132`
       confirmed the replacement clock before a line of C++ was compiled.
-    * the clock swap alone reverted (MarginConfigIsPublished back on the tick
-      byte): 40 passed, 1 failed -- only `DEFECT 1`, with `A/control: cfg=NO`.
+    * the config clock swap alone reverted (MarginConfigIsPublished back on the
+      tick byte): 40 passed, 1 failed -- only `DEFECT 1`, `A/control: cfg=NO`.
     * the fallback alone reverted (MarginEffectiveConfig back to
       DefaultConfig()): 40 passed, 1 failed -- only `DEFECT 3`, with
       `stale-fallback: bottom.content=none want_px=0`.
+    * the readout policy entry alone deleted: 1767 passed, 1 failed in
+      `lua scripts/tests/run.lua` -- `scrub-rebuild: the policy carries the
+      READOUT republish entry`.
+
+  `[MEASURED 2026-08-08]` the four remaining conversions, each reverted alone in
+  fbneo-rr, rebuilt with `lemalta build`, and re-run. Every one: 43 passed,
+  1 failed, and the four reds are four DIFFERENT lines --
+
+    | reverted                | red        | # A/control          |
+    |-------------------------|------------|----------------------|
+    | MarginBandStatus        | DEFECT 4   | band=NO              |
+    | MarginTapeStatus        | DEFECT 5   | tape=NO cells=0      |
+    | VsavPublishedLanes      | DEFECT 6   | lanes=NO             |
+    | VsavReadoutStatus       | DEFECT 7   | readout=NO           |
+
+  `# A/refusal` stayed all-yes through all four, which is what says the reds
+  were the clock and not the rig.
 
   And on the tree before the fix in scripts/ui/margin.lua (2026-08-08, the
   afternoon): 21 passed, 5 failed, phase A green and every band check RED --
@@ -468,38 +541,102 @@ Dev.check(run, in_cb.tick == A.tick and in_cb.tick ~= a0,
    .. "nothing (it does not fire on a seek at all: SpecLoadFrom never reaches "
    .. "CallRegisteredLuaLoadFunctions)")
   :format(tostring(in_cb.tick), A.tick, a0))
---[[ THE CONTROL, AND ITS MEANING CHANGED ON 2026-08-08. READ THIS BEFORE
-  "FIXING" A RED LINE HERE.
+--[[ THE CONTROL, AND ITS MEANING CHANGED TWICE. READ THIS BEFORE "FIXING" A
+  RED LINE HERE.
 
-  This used to assert `(not A.cfg) and (not A.band) and (not A.tape)` -- the
-  WHOLE band refused with nothing wired -- and that was right while all three
-  were stamped with the game's tick byte. `margin.publishconfig` is now stamped
-  with SpecConfirmedFrame() instead (fbneo-rr src/burner/margin_publish.cpp,
-  MarginConfigIsPublished), so it is EXPECTED FRESH here, with nothing wired at
-  all. That is the fix, measured at the only place it can be seen in isolation.
+  ORIGINALLY it asserted `(not A.cfg) and (not A.band) and (not A.tape)` -- the
+  WHOLE band refused with nothing wired -- which was right while all five
+  publications were stamped with the game's tick byte.
 
-  The control still controls, because BAND AND TAPE ARE STILL ON THE TICK BYTE
-  and are asserted stale below. If those two came back fresh here, this build no
-  longer ages publications against 0xFF8081 and phase B would be curing nothing.
+  ON 2026-08-08 `margin.publishconfig` alone moved to SpecConfirmedFrame(), so
+  `A.cfg` flipped to EXPECTED FRESH and the other four stayed stale. The four
+  stale ones WERE the control: they proved the config's freshness came from the
+  clock and not from the rig.
+
+  LATER THE SAME DAY THE OTHER FOUR FOLLOWED, so all five are expected fresh and
+  THAT CONTROL IS GONE. It is replaced by two that can still fail, because
+  "everything is fresh" is also what a build with no freshness test at all
+  looks like:
+
+    1. THE MECHANISM. 0xFF8081 must still go backwards past the limit across
+       this seek (`a_fwd > MAX_AGE`, asserted above). That is the staleness the
+       old clock would have computed, measured on the same run.
+    2. THE REFUSAL PATH. Each converted read-back is asked again with maxAge=-1,
+       which no age can satisfy, and must come back nil. If a publication is
+       fresh at -1 the age test is not running at all and every yes below is
+       worthless. This is the "make the check fail once" half of
+       phobos/docs/measurement.md, wired in permanently rather than done by hand.
+
+  EACH PUBLICATION GETS ITS OWN LINE, and that is the whole design of this
+  block: reverting one conversion in fbneo-rr must turn exactly ONE of these
+  red. A single `A.cfg and A.band and A.tape and A.lanes and A.readout` would
+  have been one red line naming nothing.
 ]]
 Dev.check(run, A.cfg,
-  "DEFECT 1, THE CLOCK: THE CONFIG SURVIVES THE SEEK WITH NOTHING WIRED. It is "
-  .. "stamped with SpecConfirmedFrame(), which does not step during a seek and "
-  .. "does not step during a pause, so stamp == now and the age is 0 -- against "
-  .. "a tick byte that just moved backwards by " .. tostring(BACK) .. ". A NO "
-  .. "here is the pre-fix tree: the modular test read the same publication as "
-  .. "225 ticks old and the shell fell back to DefaultConfig")
-Dev.check(run, (not A.band) and (not A.tape),
-  "AND THE TWO STILL ON THE TICK BYTE ARE REFUSED -- band stale, tape stale, "
-  .. "with nothing wired. This is what keeps the line above meaningful: the "
-  .. "defect still reproduces for every publication that was NOT converted, so "
-  .. "the config's freshness is the clock and not the rig")
-Dev.check(run, A.readout == false,
-  "DEFECT 2, THE FIFTH PUBLICATION: the readout is refused too. It carries the "
-  .. "same 0xFF8081 stamp (fbneo-rr src/burner/vsav_timeline_record.cpp:519) "
-  .. "and the same > 8 refusal (:532), and until today it had NO entry in "
-  .. "scripts/hooks/machine-jump-policy.lua -- so on the tree as it stood, this "
-  .. "stayed NO through phase B as well, beside four yes")
+  "DEFECT 1, THE CLOCK (config): THE CONFIG SURVIVES THE SEEK WITH NOTHING "
+  .. "WIRED. It is stamped with SpecConfirmedFrame(), which does not step "
+  .. "during a seek and does not step during a pause, so stamp == now and the "
+  .. "age is 0 -- against a tick byte that just moved backwards by "
+  .. tostring(BACK) .. ". A NO here is the pre-conversion tree: the modular "
+  .. "test read the same publication as 225 ticks old and the shell fell back "
+  .. "to DefaultConfig. REVERT TARGET: MarginConfigIsPublished")
+Dev.check(run, A.band,
+  "DEFECT 4, THE CLOCK (band): margin.publish SURVIVES THE SEEK WITH NOTHING "
+  .. "WIRED, converted 2026-08-08. Its chips are the band's legend, and before "
+  .. "the conversion this read NO here and depended entirely on the "
+  .. "machine-jump republish to come back. REVERT TARGET: MarginBandStatus in "
+  .. "fbneo-rr src/burner/margin_publish.cpp")
+Dev.check(run, A.tape and A.cells > 0 and A.cells == before.cells,
+  ("DEFECT 5, THE CLOCK (tape): margin.publishtape SURVIVES THE SEEK WITH "
+   .. "NOTHING WIRED, converted 2026-08-08 -- and it is the SAME publication, "
+   .. "not a rebuilt one: %d cells before the seek, %d after, and no republish "
+   .. "ran in this phase. A latch with a correct identity stamp is simply still "
+   .. "there. REVERT TARGET: MarginTapeStatus")
+  :format(before.cells, A.cells))
+Dev.check(run, A.lanes,
+  "DEFECT 6, THE CLOCK (lanes): vsav.publishlanes SURVIVES THE SEEK WITH "
+  .. "NOTHING WIRED, converted 2026-08-08. This is the publication the FIRST "
+  .. "fix of this bug covered with a republish entry; the republish STAYS (it "
+  .. "closes false-FRESH during a resim burst, which the clock does not) and "
+  .. "this line is the other half. REVERT TARGET: VsavPublishedLanes in "
+  .. "fbneo-rr src/burner/vsav_timeline_record.cpp")
+Dev.check(run, A.readout == true,
+  "DEFECT 7, THE CLOCK (readout): vsav.publishreadout SURVIVES THE SEEK WITH "
+  .. "NOTHING WIRED, converted 2026-08-08. This is the fifth publication -- the "
+  .. "one neither earlier fix counted -- and this line asserted the OPPOSITE "
+  .. "until today, because on the tick byte it was refused here and rescued in "
+  .. "phase B by the republish entry added on 2026-08-08. That entry STAYS and "
+  .. "is asserted by scripts/tests/scrub_rebuild_spec.lua. REVERT TARGET: "
+  .. "VsavReadoutStatus")
+
+--[[ THE REFUSAL PATH MUST STILL EXIST. See the block above: with all five
+  converted, "everything is fresh" and "the age test was deleted" produce the
+  same green run, so the test is forced to refuse once, deliberately, on each
+  converted publication. maxAge = -1 cannot be satisfied by any age >= 0, which
+  is the same branch a genuinely stopped publisher takes. This is the control
+  that replaced the four stale publications.
+]]
+local refused = {
+  cfg     = (margin.publishedconfig(-1) or {}).published == false,
+  band    = margin.published(REGION, -1) == nil,
+  tape    = margin.publishedtape(REGION, -1) == nil,
+  lanes   = vsav.publishedlanes(0, -1) == nil,
+  readout = vsav.publishedreadout(-1) == nil,
+}
+log(("# A/refusal: cfg=%s band=%s tape=%s lanes=%s readout=%s (all must be "
+     .. "REFUSED at maxAge=-1)")
+    :format(yn(refused.cfg), yn(refused.band), yn(refused.tape),
+            yn(refused.lanes), yn(refused.readout)))
+Dev.check(run,
+  refused.cfg and refused.band and refused.tape and refused.lanes
+  and refused.readout,
+  "THE CONTROL: EVERY CONVERTED PUBLICATION IS STILL REFUSABLE. Asked at "
+  .. "maxAge=-1, which no age can satisfy, all five come back refused. A `yes` "
+  .. "in that line means the freshness test is not running for that "
+  .. "publication at all -- which is the OTHER way this probe could go green "
+  .. "for the wrong reason, and the reason the four still-stale publications "
+  .. "could be retired as the control")
+
 Dev.check(run, a0c ~= nil and A.cframe == a0c,
   ("THE CONFIRMED FRAME DID NOT MOVE ACROSS THE SEEK: %s -> %s, against a tick "
    .. "byte that went %d -> %d. This is the property the whole recommendation "
@@ -562,9 +699,10 @@ Dev.check(run, forced_r ~= nil and forced_r.content == "band"
 -- would report ONE red line about a missing function instead of the six red
 -- lines that say what the user sees. It runs either way.
 Dev.check(run, type(Margin.republish) == "function",
-  "Margin.republish() exists -- the band's three publications are stamped "
-  .. "with the same clock the lanes are and nothing re-stamps them, so the "
-  .. "timeline's REGION disappears for the whole time the machine is paused")
+  "Margin.republish() exists -- the seam the machine-jump policy calls. It is "
+  .. "no longer what rescues the band from a seek (the clock is), but it is "
+  .. "what re-stamps the band after a jump the confirmed frame does not see, "
+  .. "so it must still be there")
 local margin_republish = type(Margin.republish) == "function"
                          and Margin.republish or function() end
 
@@ -605,8 +743,9 @@ log(("# B/wired: moved=%s tick %d -> %d layout=%s past-cells=%d seq %s/%s")
             tostring(Feed.history[0].seq)))
 Dev.check(run, moved_b == true, "phase B's seek moved the machine")
 Dev.check(run, ((B.tick - b0) + 256) % 256 > MAX_AGE,
-  "and it moved the stamp clock backwards by more than the age limit, so the "
-  .. "rebuild is being asked to cure a real staleness rather than none")
+  "and it moved the GAME'S tick byte backwards by more than the age limit -- "
+  .. "the staleness the pre-conversion clock would have computed, still "
+  .. "measured on this run even though nothing is judged on it any more")
 Dev.check(run, B.cfg,
   "THE CONFIG IS FRESH ON THE LANDING FRAME, so the shell uses the published "
   .. "layout instead of DefaultConfig -- the band REGION is still on screen. "
@@ -621,10 +760,15 @@ Dev.check(run, g_b ~= nil and #g_b.past > 0,
   "and the strip lays out a tape, past and claim together, on the frame the "
   .. "user is looking at")
 Dev.check(run, B.readout == true,
-  "AND THE FIFTH PUBLICATION IS FRESH TOO -- the readout republish entry added "
-  .. "on 2026-08-08. Before it existed this line read readout=NO beside four "
-  .. "yes, which is exactly the shape phobos/docs/unified-state-store.md §1 "
-  .. "predicted and is why the count was under by one, twice")
+  "AND THE FIFTH PUBLICATION IS FRESH TOO. THIS LINE NO LONGER DISCRIMINATES "
+  .. "THE REPUBLISH: since the conversion the readout is on SpecConfirmedFrame() "
+  .. "and would be fresh here with no republish at all, so what phase B now "
+  .. "shows is that the wired stack still works, not that the republish cures "
+  .. "anything. The republish entry is NOT redundant and must not be deleted -- "
+  .. "it closes false-FRESH during a resim burst, which the clock cannot -- and "
+  .. "the thing that still fails when it is removed is "
+  .. "scripts/tests/scrub_rebuild_spec.lua's 'the policy carries the READOUT "
+  .. "republish entry' case, not this line")
 Dev.check(run, b0c ~= nil and B.cframe == b0c,
   ("and the confirmed frame held across phase B's seek as well: %s -> %s "
    .. "(tick %d -> %d). Two seeks agreeing is the cheapest control there is")
@@ -677,9 +821,10 @@ Dev.check(run, held == POLLS,
    .. "back when advancing frames' demands, because a one-shot taken a tick "
    .. "later passes with the bug at its worst"):format(POLLS, held))
 Dev.check(run, held_readout == POLLS,
-  ("and the readout held at every one of the %d polls too (%d) -- the fifth "
-   .. "publication is on the tick byte still, so this is the republish entry "
-   .. "working rather than the clock swap"):format(POLLS, held_readout))
+  ("and the readout held at every one of the %d polls too (%d). Since "
+   .. "2026-08-08 that is the clock, not the republish: a paused machine "
+   .. "confirms no frames, so the age cannot grow while the user sits still")
+  :format(POLLS, held_readout))
 
 -- ---------------------------------------------------------------------
 -- PHASE C -- and the ordinary path still works. A rebuild that somehow left

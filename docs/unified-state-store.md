@@ -52,13 +52,20 @@ capture work stay optional, exactly as you suspected.
 `grep -rn --binary-files=text "GAME_TICK_COUNTER" src/`, which returns the same
 five and nothing else.
 
-| # | Publication | Stamped at | Tested at | Republished on a jump? |
-|---|---|---|---|---|
-| 1 | `vsav.publishlanes` | `vsav_timeline_record.cpp:427` | `:443` | yes — `PhaseFeed.republish()` |
-| 2 | `margin.publish` (band) | `margin_publish.cpp:171` | `:183` | yes — `Margin.republish()` |
-| 3 | `margin.publishtape` | `margin_publish.cpp:330` | `:340` | yes — `Margin.republish()` |
-| 4 | `margin.publishconfig` | `margin_publish.cpp:446` | `:454` | yes — `Margin.republish()` |
-| 5 | **`vsav.publishreadout`** | `vsav_timeline_record.cpp:519` | `:532` | **NO** |
+| # | Publication | Stamped in | Tested in | Republished on a jump? | Converted |
+|---|---|---|---|---|---|
+| 1 | `vsav.publishlanes` | `VsavPublishLanes` | `VsavPublishedLanes` | yes — `PhaseFeed.republish()` | 2026-08-08 |
+| 2 | `margin.publish` (band) | `MarginPublishBand` | `MarginBandStatus` | yes — `Margin.republish()` | 2026-08-08 |
+| 3 | `margin.publishtape` | `MarginPublishTape` | `MarginTapeStatus` | yes — `Margin.republish()` | 2026-08-08 |
+| 4 | `margin.publishconfig` | `MarginPublishConfig` | `MarginConfigIsPublished` | yes — `Margin.republish()` | 2026-08-08 |
+| 5 | **`vsav.publishreadout`** | `VsavPublishReadout` | `VsavReadoutStatus` | **added 2026-08-08** | 2026-08-08 |
+
+Named by FUNCTION rather than by line, because the line numbers in the original
+table were already wrong by a few by the time the conversions landed — the two
+files are the first thing every fix in this thread edits. `[MEASURED 2026-08-08]`
+the census re-run after all five conversions returns `256) % 256` in **comments
+only**, and `GAME_TICK_COUNTER` only at the surviving witness stamps. **There was
+no sixth.**
 
 `[OBSERVED]` #5 is written only by `Publish.tick()`
 (`phobos/scripts/state/video/publish.lua:28`), wired at
@@ -266,6 +273,30 @@ the units are not a lie.
 
 Then #5 (`vsav.publishreadout`, the unfixed one), then lanes, band, tape.
 
+**`[MEASURED 2026-08-08]` That staging is what the rollout actually followed, and
+it paid a second time.** The four remaining conversions are mechanically
+identical to the first — a `cframe` field beside the `tick` field, a stamp beside
+the stamp, `((now - stamp) + 256) % 256` replaced by a subtraction — but they
+were still landed and reverted **one at a time**, five builds and six runs. A
+single five-in-one change would have produced one green run and no evidence about
+any of the five. See §10 for the four-revert table.
+
+Two things the mechanical repeat turned up that the first conversion had not:
+
+- **The units leak past the function signature.** `maxAgeTicks` → `maxAgeFrames`
+  is not the whole rename: `MARGIN_MAX_AGE_TICKS` (`margin_panels.cpp`) and
+  `READOUT_MAX_AGE_TICKS` (`vsav_readout_panel.cpp`) are the *callers*, the
+  `@luadoc` strings say "how many of the game's logic ticks ago", and the readout
+  panel's STALE banner prints `"last published %d logic ticks ago"` **on screen**.
+  All renamed. The banner also said a stale readout can mean "the game is
+  paused", which the conversion makes false — a paused machine confirms no
+  frames, so the age cannot grow.
+- **`MARGIN_BAND_NODRIVER` / `VSAV_READOUT_NODRIVER` now guard nothing about the
+  clock**, since `SpecConfirmedFrame()` is driver-agnostic. They are kept anyway,
+  for the reason the config already gave: those states are Lua-visible reason
+  strings, and dropping them would change what every non-VSAV driver reports as a
+  *side effect* of a clock change. That is a separate decision.
+
 ---
 
 ## §6. Why *not* a unified pull-by-frame-key store
@@ -437,24 +468,67 @@ rather than new files (`phobos/CLAUDE.md` gate 2):
    across phase B's, and `UNCHANGED` at all five paused polls, against a tick
    byte that moved `218 → 187` and then held. §2 stands.
 
-**§5's first step is DONE.** `margin.publishconfig` alone was converted to
-`SpecConfirmedFrame()`, plus the `DefaultConfig()` fallback fix from §4. The
-other four publications remain on the tick byte and keep working through the
-republish seam — that staging is what made the conversion checkable in
-isolation, and it paid: reverting each fix on its own turned exactly one check
-red and nothing else (`40 passed, 1 failed`, twice, naming DEFECT 1 and DEFECT 3
-respectively).
+**§5 IS DONE — ALL FIVE.** `margin.publishconfig` alone was converted on
+2026-08-08, plus the `DefaultConfig()` fallback fix from §4. `margin.publish`
+(band), `margin.publishtape`, `vsav.publishlanes` and `vsav.publishreadout`
+followed on 2026-08-08. **The count really was five**: re-running §1's census
+(`grep -rn --binary-files=text "256) % 256" src/` and the same grep for
+`GAME_TICK_COUNTER`) after the conversion returns the arithmetic **in comments
+only**, and no sixth publication ever appeared.
 
-The single measurement that shows the conversion working, from phase A, with
-**nothing wired at all** — no republish, no policy, no mirror:
+**Each conversion was reverted on its own, rebuilt, and re-run**, which is what
+makes any single green line attributable to any single C++ edit. `[MEASURED
+2026-08-08]`, every one `43 passed, 1 failed`, four reverts and four *different*
+reds:
+
+| reverted (fbneo-rr) | the one red | `# A/control` |
+|---|---|---|
+| `MarginBandStatus` | DEFECT 4 | `band=NO` |
+| `MarginTapeStatus` | DEFECT 5 | `tape=NO cells=0` |
+| `VsavPublishedLanes` | DEFECT 6 | `lanes=NO` |
+| `VsavReadoutStatus` | DEFECT 7 | `readout=NO` |
+
+and, from 2026-08-08, `MarginConfigIsPublished` → DEFECT 1 and
+`MarginEffectiveConfig` → DEFECT 3, at `40 passed, 1 failed` each.
+
+The single measurement, from phase A, with **nothing wired at all** — no
+republish, no policy, no mirror:
 
 ```
-# A/control: tick=187 cframe=132 cfg=yes band=NO tape=NO cells=0 lanes=NO readout=NO
+# A/control: tick=187 cframe=132 cfg=yes band=yes tape=yes cells=43 lanes=yes readout=yes
+# A/clocks:  tick 218 -> 187 (-31), cframe 132 -> 132 (UNCHANGED)
 ```
 
-`cfg=yes` beside `band=NO tape=NO` is the whole of §9 in one line: the converted
-publication survives a seek on its own, and the ones still on the tick byte
-still do not — so the control still controls.
+Five `yes` across a seek that carried the old clock backwards by 31 — which that
+clock's modular test reads as **225 ticks old against a limit of 8**. `cells=43`
+on both sides of the seek says it is the *same latch*, not a rebuilt one: §6's
+argument that these are latches and that a latch with a correct identity stamp is
+a perfectly good design, measured rather than asserted.
+
+**The control had to be rebuilt, and this is the part worth copying.** While four
+publications were still on the tick byte they *were* the control — their
+staleness proved the config's freshness came from the clock and not the rig. With
+all five converted nothing goes stale in phase A, and **"all five fresh" and "the
+freshness test was deleted" are the same green run**. So the probe now asks each
+read-back again at `maxAge = -1`, which no age can satisfy, and requires all five
+to come back refused:
+
+```
+# A/refusal: cfg=yes band=yes tape=yes lanes=yes readout=yes (all must be REFUSED at maxAge=-1)
+```
+
+That line stayed all-yes through all four reverts, which is what says those reds
+were the clock and not the rig. A conversion that retires its own control has to
+supply a new one in the same change.
+
+**No republish entry was removed, and removing one would introduce a different
+bug.** §3's hole is unchanged by any of this: the `++` is gated on
+`!SpecIsResim()`, so during a resim burst the machine moves while the key stalls
+— a false FRESH. The clock kills false STALE; the jump seam kills false FRESH.
+The observable consequence of the conversion is that **the probe's phase B no
+longer discriminates the republish** (its publications survive the seek unaided),
+so the only thing that fails when a policy entry is deleted is now
+`phobos/scripts/tests/scrub_rebuild_spec.lua`. That file says so, at the entry.
 
 **§4's fallback fix, checked by FORCING the branch.** The clock fix means a seek
 no longer reaches the stale path, and an unreached branch is an unchecked one, so
