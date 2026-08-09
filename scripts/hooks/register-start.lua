@@ -39,6 +39,7 @@ local wakeupScenario          = require 'scripts.state.wakeup-scenario'
 -- name. A file-local called `margin` would shadow it for the rest of this file.
 local marginModule           = require 'scripts.ui.margin'
 local scrubClickModule       = require 'scripts.ui.scrub-click'
+local scrubReadoutModule     = require 'scripts.ui.scrub-readout'
 local transportModule        = require 'scripts.ui.transport'
 
 return function()
@@ -160,6 +161,25 @@ return function()
 	-- that cost the band 25px would cost the game its pixels. The deck is a
 	-- floating ImGui plate anchored to the band's own published geometry.
 	transportModule.attach(scrubClickModule.frame)
+
+	-- WHICH FRAME A CLICK WOULD LAND ON, DRAWN AT THE POINTER. The deck above
+	-- already renders `Transport.hover_text` and it is the right line; it is in
+	-- the wrong PLACE, because the deck is a floating window the user can
+	-- collapse -- and every screenshot taken on 2026-08-08 shows it collapsed to
+	-- `> TAPE DECK`, so the answer was computed and drawn where it could not be
+	-- read. This draws the SAME STRING beside the pointer as ink on the `debug`
+	-- gui layer, in addition to the deck's copy rather than instead of it.
+	--
+	-- AFTER `transportModule.attach`, and it has to be: this reads
+	-- `ScrubClick.hover`, which `ScrubClick.frame` writes from inside the shared
+	-- `imgui.register` slot the line above owns. The gui layers run later in the
+	-- same rendered frame (`FBA_LuaRenderImGui` at vid_imguioverlay.cpp:740, the
+	-- layers at :742), so the plate is drawn at the pointer that frame's hover
+	-- was computed from -- not last frame's.
+	--
+	-- Returns nil on a build with no `gui.registerlayer` or no hires drawing;
+	-- the deck's copy is then the only one, which is where this started.
+	scrubReadoutModule.attach()
 
 	-- state-events.lua's delta subjects must exist before any tracker
 	-- subscribes to them.

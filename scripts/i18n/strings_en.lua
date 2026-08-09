@@ -57,10 +57,14 @@ return {
 			REVERSAL_STRENGTH = { "Light", "Medium", "Heavy", "ES" },
 			MIN_PB_INPUTS = { "Normal", "4", "5", "6" },
 			SHOW_PUSHBOX_DISTANCE = { "Off", "X Only", "X,Y,Triangle" },
-			-- Interface-language selector options (index matches
-			-- strings.lua's LANGUAGES list). Displayed as language names,
-			-- not translated per-locale.
-			LANGUAGE = { "English", "Japanese", "Spanish", "Portuguese" },
+			-- Interface-language selector options. Index matches the roster
+			-- in scripts/i18n/languages.lua, which is the ONE place the set
+			-- of shipped locales is named -- this list must stay the same
+			-- length and order, and i18n_locale_spec.lua fails if it drifts.
+			-- Displayed as language names, not translated per-locale, so a
+			-- user who cannot read the current language can still find
+			-- their own. APPEND only: the index is the persisted setting.
+			LANGUAGE = { "English", "Japanese", "Spanish", "Portuguese", "French" },
 
 			-- Operator test-menu settings. Index 1 is always "Game Default"
 			-- and writes nothing. The numbered entries are the cabinet test
@@ -91,12 +95,14 @@ return {
 			-- LABELS for those indices, so reordering one without the other
 			-- silently arms a different layout than the one that is shown.
 			MARGIN_PLACE = { "Default", "Left", "Right", "Top", "Bottom", "Off" },
-			-- Index 1 is Auto: the panel's own derived size (the widest row it
-			-- can be asked to draw without wrapping, for an input column; the
-			-- published content's own height for a band). The rest are fixed
-			-- pixel steps -- a menu list cannot offer a slider.
-			MARGIN_THICK = { "Auto", "60 px", "90 px", "120 px", "160 px",
-			                 "200 px", "240 px", "300 px" },
+			-- Index 1 is Default: for an input column that is the FIXED design
+			-- width (a constant, so the game never resizes under you); for a
+			-- band it is the published content's own height. 2..8 are fixed
+			-- pixel steps -- a menu list cannot offer a slider. Auto is LAST,
+			-- appended rather than inserted, so a settings file written before
+			-- it existed still selects the width it selected then.
+			MARGIN_THICK = { "Default", "60 px", "90 px", "120 px", "160 px",
+			                 "200 px", "240 px", "300 px", "Auto (fit content)" },
 			MARGIN_SHRINK = { "Default", "May Shrink Game", "Never Shrink Game" },
 		},
 
@@ -300,7 +306,7 @@ return {
 			MARGIN_INPUTS_P1_DESC = "Which margin around the game shows P1's inputs.\nDefault puts P1 on the left and P2 on the right.\nOff hides the column and gives the space back to the game.\nPointing both players at the same side is refused, loudly, in that margin -- it never picks a winner.",
 			MARGIN_INPUTS_P2_DESC = "Which margin around the game shows P2's inputs.\nDefault puts P1 on the left and P2 on the right.\nOff hides the column and gives the space back to the game.\nPointing both players at the same side is refused, loudly, in that margin -- it never picks a winner.",
 			MARGIN_LEGEND_DESC = "Which margin shows the phase legend -- the key to the colours on the frame strip.\nDefault is the band along the bottom.\nIt used to be drawn over the play area, where it had to be small; in a band it does not cover anything.",
-			MARGIN_THICK_DESC = "How thick this margin asks to be.\nAuto is the size its content needs: an input column sized for one row, a band sized for what was published into it.\nA margin spends the letterbox bars first -- those are free -- and only then takes space from the game.\nA side too thin to say anything true is dropped entirely rather than half-drawn, and a thickness that could not be honoured says \"narrowed\".",
+			MARGIN_THICK_DESC = "How thick this margin asks to be.\nDefault is a FIXED width for an input column -- the same number whatever you are pressing and whichever viewer mode is set, so the game image never resizes under you. For a band, Default sizes to what was published into it.\nAuto sizes an input column to its content instead, which is narrower but moves.\nA margin spends the letterbox bars first -- those are free -- and only then takes space from the game.\nA side too thin to say anything true is dropped entirely rather than half-drawn, and a thickness that could not be honoured says \"narrowed\".",
 			MARGIN_SHRINK_DESC = "Whether a margin may make the game image smaller to make room.\nDefault (and May Shrink) lets it: the free letterbox bars are spent first, and past those the game shrinks.\nNever Shrink Game holds the picture at its size, so margins get only the bars the aspect fit was already wasting -- on a window close to the game's own shape that can mean no margins at all, and they will say so.",
 			PUSHBOX_AXIS_DESC = "Display the x center of the pushbox",
 			LANGUAGE_DESC = "Select the interface language.\nTakes effect after reloading the Lua script.",
@@ -352,6 +358,15 @@ return {
 
 		CONTROLLING_P1 = "Controlling: P1",
 		CONTROLLING_P2 = "Controlling: P2",
+	},
+
+	-- The "Game size" read-out. GameScale.label is the ONE formatter behind
+	-- both the menu row and the on-screen clamp notice, so these two phrases
+	-- are the whole vocabulary. "%dx" is NOT here: it is a format, not a
+	-- word, and game_scale_spec.lua asserts on it.
+	game_scale = {
+		FIT_TO_WINDOW = "fit to window",
+		FIT_TO_WINDOW_CLAMPED = "fit to window (no whole multiple fits)",
 	},
 
 	timers = {

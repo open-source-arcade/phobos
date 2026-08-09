@@ -17,7 +17,13 @@
   back deep-equal to the merged table before it is considered good.
 ]]
 
-local LANGS = { "ja", "es", "pt" } -- languages to generate (besides hand-authored en)
+-- Languages to generate, from the shared roster (i18n/languages.lua), minus
+-- English -- strings_en.lua is hand-authored and is the merge base, so
+-- generating it would overwrite the source with itself.
+local LANGS = {}
+for _, entry in ipairs(dofile("i18n/languages.lua")) do
+	if entry.code ~= "en" then LANGS[#LANGS + 1] = entry.code end
+end
 
 local HEADER = [[
 -- GENERATED FILE -- do not edit by hand.

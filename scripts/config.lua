@@ -167,9 +167,12 @@ local default_training_settings = {
 	-- the game's own CSS starting cursors: Demitri and Morrigan.
 	matchup_p1_char = 2,
 	matchup_p2_char = 6,
-	-- i18n: 1-based index into strings.lua's LANGUAGES list (1 = English,
-	-- 2 = Japanese, 3 = Spanish). Read by scripts/strings.lua to pick the
-	-- locale. Changing it in the menu applies live (see strings.refresh).
+	-- i18n: 1-based index into the roster in scripts/i18n/languages.lua,
+	-- which is the ONE place the shipped locales are named -- do not restate
+	-- the list here. It went stale once already: this comment said
+	-- "1 = English, 2 = Japanese, 3 = Spanish" long after Portuguese shipped
+	-- as 4. Read by scripts/i18n/strings.lua to pick the locale. Changing it
+	-- in the menu applies live (see strings.refresh).
 	language = 1,
 	-- Set true once the user has chosen a language (via the first-run
 	-- picker or the menu). While false, scripts/language-picker.lua shows

@@ -72,6 +72,8 @@
   `python3 tools/selftest_check.py --check` under the tag `GameScale`.
 ]]
 
+local S = require 'scripts.i18n.strings'
+
 local GameScale = {}
 
 -- What `nWindowSize` means. The names are the shell menu's rows; the numbers
@@ -171,9 +173,11 @@ end
 function GameScale.label(result)
   if not result then return "" end
   if result.fill then
-    return result.clamped and "fit to window (no whole multiple fits)"
-                          or  "fit to window"
+    return result.clamped and S.game_scale.FIT_TO_WINDOW_CLAMPED
+                          or  S.game_scale.FIT_TO_WINDOW
   end
+  -- Not localised: "2x" is a number and a unit, not a word, and
+  -- game_scale_spec.lua asserts on this exact form.
   return string.format("%dx", result.scale)
 end
 

@@ -22,6 +22,10 @@ return {
 		NOT_PREPARED_PREFIX = "no preparado para ",
 		NOT_PREPARED_SUFFIX = " datos de frames"
 	},
+	game_scale = {
+		FIT_TO_WINDOW = "fit to window",
+		FIT_TO_WINDOW_CLAMPED = "fit to window (no whole multiple fits)"
+	},
 	guard_cancel = {
 		DEBUG_ONE_FRAME_SPECIAL_COUNTER = "ejecutando contra especial de 1 frame",
 		DEBUG_ONE_FRAME_SPECIAL_REV = "ejecutando reversal especial de 1 frame",
@@ -268,7 +272,8 @@ Dash",
 				"English",
 				"Japanese",
 				"Spanish",
-				"Portuguese"
+				"Portuguese",
+				"French"
 			},
 			MARGIN_PLACE = {
 				"Predeterminado",
@@ -284,14 +289,15 @@ Dash",
 				"Nunca reducir el juego"
 			},
 			MARGIN_THICK = {
-				"Automático",
+				"Predeterminado",
 				"60 px",
 				"90 px",
 				"120 px",
 				"160 px",
 				"200 px",
 				"240 px",
-				"300 px"
+				"300 px",
+				"Automático (según contenido)"
 			},
 			MIN_PB_INPUTS = {
 				"Normal",
@@ -485,7 +491,8 @@ Antes se dibujaba sobre el área de juego, donde tenía que ser pequeña; en una
 Predeterminado (y Puede reducir el juego) lo permite: primero se gastan las franjas negras y, pasadas esas, el juego se encoge.\
 Nunca reducir el juego mantiene la imagen a su tamaño, así que los márgenes solo usan las franjas que la relación de aspecto ya desperdiciaba; en una ventana parecida a la forma del juego eso puede significar ningún margen, y lo dirán.",
 			MARGIN_THICK_DESC = "Grosor que pide este margen.\
-Automático es el que necesita su contenido: una columna de entradas para una fila, una banda para lo que se haya publicado.\
+Predeterminado es un ancho FIJO para una columna de entradas: el mismo número pulses lo que pulses y sea cual sea el modo del visor, así la imagen del juego nunca cambia de tamaño bajo tus pies. Para una banda, Predeterminado se ajusta a lo que se haya publicado.\
+Automático ajusta la columna a su contenido: más estrecha, pero se mueve.\
 Un margen gasta primero las franjas negras (son gratis) y solo después quita espacio al juego.\
 Un lado demasiado estrecho para decir algo cierto se elimina entero en vez de dibujarse a medias, y un grosor que no se pudo respetar avisa con \"narrowed\".",
 			MATCHUP_GO_DESC = "Return to character select and load the matchup above.\

@@ -38,7 +38,7 @@ return {
 			SHOW_PUSHBOX_DISTANCE = { "Desligado", "Só X", "X,Y,Triângulo" },
 			VIDEO_HIDE = { "Padrão do jogo", "Oculto" },
 			MARGIN_PLACE = { "Padrão", "Esquerda", "Direita", "Topo", "Base", "Desligado" },
-			MARGIN_THICK = { "Automático", "60 px", "90 px", "120 px", "160 px", "200 px", "240 px", "300 px" },
+			MARGIN_THICK = { "Padrão", "60 px", "90 px", "120 px", "160 px", "200 px", "240 px", "300 px", "Automático (conforme conteúdo)" },
 			MARGIN_SHRINK = { "Padrão", "Pode reduzir o jogo", "Nunca reduzir o jogo" },
 		},
 
@@ -221,7 +221,7 @@ return {
 			MARGIN_INPUTS_P1_DESC = "Em qual margem aparecem os comandos do 1P.\nPadrão põe o 1P à esquerda e o 2P à direita.\nDesligado oculta a coluna e devolve o espaço ao jogo.\nApontar os dois jogadores para o mesmo lado é recusado, com aviso naquela margem: nunca escolhe um vencedor.",
 			MARGIN_INPUTS_P2_DESC = "Em qual margem aparecem os comandos do 2P.\nPadrão põe o 1P à esquerda e o 2P à direita.\nDesligado oculta a coluna e devolve o espaço ao jogo.\nApontar os dois jogadores para o mesmo lado é recusado, com aviso naquela margem: nunca escolhe um vencedor.",
 			MARGIN_LEGEND_DESC = "Em qual margem aparece a legenda de fases: a chave das cores da barra de frames.\nO padrão é a faixa inferior.\nAntes era desenhada sobre a área de jogo, onde tinha de ser pequena; numa faixa não cobre nada.",
-			MARGIN_THICK_DESC = "Espessura que esta margem pede.\nAutomático é o tamanho de que o conteúdo precisa: uma coluna de comandos para uma linha, uma faixa para o que foi publicado nela.\nUma margem gasta primeiro as barras pretas (são de graça) e só depois tira espaço do jogo.\nUm lado estreito demais para dizer algo verdadeiro é removido inteiro em vez de meio desenhado, e uma espessura que não pôde ser respeitada avisa com \"narrowed\".",
+			MARGIN_THICK_DESC = "Espessura que esta margem pede.\nPadrão é uma largura FIXA para uma coluna de comandos: o mesmo número independentemente do que você aperta e do modo do visor, então a imagem do jogo nunca muda de tamanho sob você. Para uma faixa, Padrão se ajusta ao que foi publicado nela.\nAutomático ajusta a coluna ao conteúdo: mais estreita, mas se move.\nUma margem gasta primeiro as barras pretas (são de graça) e só depois tira espaço do jogo.\nUm lado estreito demais para dizer algo verdadeiro é removido inteiro em vez de meio desenhado, e uma espessura que não pôde ser respeitada avisa com \"narrowed\".",
 			MARGIN_SHRINK_DESC = "Se uma margem pode encolher a imagem do jogo para abrir espaço.\nPadrão (e Pode reduzir o jogo) permite: gastam-se primeiro as barras pretas e, passadas essas, o jogo encolhe.\nNunca reduzir o jogo mantém a imagem no tamanho, então as margens só usam as barras que o ajuste de proporção já desperdiçava; numa janela parecida com o formato do jogo isso pode significar nenhuma margem, e elas dirão isso.",
 			PUSHBOX_AXIS_DESC = "Mostra o centro X do pushbox",
 			LANGUAGE_DESC = "Seleciona o idioma da interface.\nEntra em vigor ao recarregar o script Lua.",

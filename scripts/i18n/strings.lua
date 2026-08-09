@@ -30,7 +30,11 @@
   per-frame reads (menu, HUD) switch live.
 ]]
 
-local LANGUAGES = { "en", "ja", "es", "pt" } -- index -> strings_<code>.lua
+-- index -> strings_<code>.lua. The roster is owned by languages.lua so the
+-- set of shipped locales is stated once; see the header there.
+local ROSTER = require 'scripts.i18n.languages'
+local LANGUAGES = {}
+for i, entry in ipairs(ROSTER) do LANGUAGES[i] = entry.code end
 
 local function idx_from_file()
 	local ok, content = pcall(function()

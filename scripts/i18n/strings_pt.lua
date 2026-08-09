@@ -22,6 +22,10 @@ return {
 		NOT_PREPARED_PREFIX = "não preparado para ",
 		NOT_PREPARED_SUFFIX = " dados de frames"
 	},
+	game_scale = {
+		FIT_TO_WINDOW = "fit to window",
+		FIT_TO_WINDOW_CLAMPED = "fit to window (no whole multiple fits)"
+	},
 	guard_cancel = {
 		DEBUG_ONE_FRAME_SPECIAL_COUNTER = "executando contra especial de 1 frame",
 		DEBUG_ONE_FRAME_SPECIAL_REV = "executando reversal especial de 1 frame",
@@ -268,7 +272,8 @@ Dash",
 				"English",
 				"Japanese",
 				"Spanish",
-				"Portuguese"
+				"Portuguese",
+				"French"
 			},
 			MARGIN_PLACE = {
 				"Padrão",
@@ -284,14 +289,15 @@ Dash",
 				"Nunca reduzir o jogo"
 			},
 			MARGIN_THICK = {
-				"Automático",
+				"Padrão",
 				"60 px",
 				"90 px",
 				"120 px",
 				"160 px",
 				"200 px",
 				"240 px",
-				"300 px"
+				"300 px",
+				"Automático (conforme conteúdo)"
 			},
 			MIN_PB_INPUTS = {
 				"Normal",
@@ -485,7 +491,8 @@ Antes era desenhada sobre a área de jogo, onde tinha de ser pequena; numa faixa
 Padrão (e Pode reduzir o jogo) permite: gastam-se primeiro as barras pretas e, passadas essas, o jogo encolhe.\
 Nunca reduzir o jogo mantém a imagem no tamanho, então as margens só usam as barras que o ajuste de proporção já desperdiçava; numa janela parecida com o formato do jogo isso pode significar nenhuma margem, e elas dirão isso.",
 			MARGIN_THICK_DESC = "Espessura que esta margem pede.\
-Automático é o tamanho de que o conteúdo precisa: uma coluna de comandos para uma linha, uma faixa para o que foi publicado nela.\
+Padrão é uma largura FIXA para uma coluna de comandos: o mesmo número independentemente do que você aperta e do modo do visor, então a imagem do jogo nunca muda de tamanho sob você. Para uma faixa, Padrão se ajusta ao que foi publicado nela.\
+Automático ajusta a coluna ao conteúdo: mais estreita, mas se move.\
 Uma margem gasta primeiro as barras pretas (são de graça) e só depois tira espaço do jogo.\
 Um lado estreito demais para dizer algo verdadeiro é removido inteiro em vez de meio desenhado, e uma espessura que não pôde ser respeitada avisa com \"narrowed\".",
 			MATCHUP_GO_DESC = "Return to character select and load the matchup above.\

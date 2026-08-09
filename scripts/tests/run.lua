@@ -110,6 +110,7 @@ local specs = {
   "move_index_spec",
   "scrub_spec",
   "scrub_click_spec",
+  "scrub_readout_spec",
   "body_lane_spec",
   "binding_contract_spec",
   "margin_tape_spec",
@@ -120,6 +121,7 @@ local specs = {
   "transport_rows_spec",
   "scrub_rebuild_spec",
   "settings_keys_spec",
+  "i18n_locale_spec",
   "vocabulary_spec",
   -- LAST ON PURPOSE. It installs the fork's own bindings (`vsav`, `rewind`,
   -- `margin`) and drives PhaseStrip.draw for real, so it is the spec with the

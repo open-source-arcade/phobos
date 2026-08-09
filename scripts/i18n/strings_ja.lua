@@ -22,6 +22,10 @@ return {
 		NOT_PREPARED_PREFIX = "未対応: ",
 		NOT_PREPARED_SUFFIX = " のフレームデータ"
 	},
+	game_scale = {
+		FIT_TO_WINDOW = "fit to window",
+		FIT_TO_WINDOW_CLAMPED = "fit to window (no whole multiple fits)"
+	},
 	guard_cancel = {
 		DEBUG_ONE_FRAME_SPECIAL_COUNTER = "1F必殺カウンター実行中",
 		DEBUG_ONE_FRAME_SPECIAL_REV = "1F必殺リバーサル実行中",
@@ -267,7 +271,8 @@ Luaホットキー4でいつでもCSSに戻る",
 				"English",
 				"Japanese",
 				"Spanish",
-				"Portuguese"
+				"Portuguese",
+				"French"
 			},
 			MARGIN_PLACE = {
 				"デフォルト",
@@ -283,14 +288,15 @@ Luaホットキー4でいつでもCSSに戻る",
 				"縮小しない"
 			},
 			MARGIN_THICK = {
-				"自動",
+				"デフォルト",
 				"60 px",
 				"90 px",
 				"120 px",
 				"160 px",
 				"200 px",
 				"240 px",
-				"300 px"
+				"300 px",
+				"自動（内容に合わせる）"
 			},
 			MIN_PB_INPUTS = {
 				"ノーマル",
@@ -484,7 +490,8 @@ Luaスクリプトの再読み込み後に反映されます。",
 デフォルト（および縮小を許可）は許可します。まず黒帯を使い、足りなければ画面が縮みます。\
 縮小しないは画面サイズを維持するので、余白はアスペクト比の都合で元から余っていた黒帯しか使えません。ゲームの縦横比に近いウィンドウでは余白がまったく出ないこともあり、その旨が表示されます。",
 			MARGIN_THICK_DESC = "この余白が要求する幅（高さ）。\
-自動は中身に必要なサイズです。入力列は1行分、バンドは publish された内容に合わせます。\
+デフォルトは入力列の場合は固定幅です。何を押していても、ビューアのモードが何であっても同じ値なので、ゲーム画面のサイズが勝手に変わりません。バンドの場合は publish された内容に合わせます。\
+「自動」は入力列を内容に合わせます。狭くなりますが、幅が動きます。\
 余白はまず黒帯（レターボックス）を使い、それを使い切ってからゲーム画面の領域を取ります。\
 正しく表示できないほど狭い側は中途半端に描かず丸ごと省かれ、要求どおりにできなかった場合は「narrowed」と表示します。",
 			MATCHUP_GO_DESC = "Return to character select and load the matchup above.\

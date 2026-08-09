@@ -38,7 +38,7 @@ return {
 			SHOW_PUSHBOX_DISTANCE = { "Apagado", "Solo X", "X,Y,Triángulo" },
 			VIDEO_HIDE = { "Predeterminado", "Oculto" },
 			MARGIN_PLACE = { "Predeterminado", "Izquierda", "Derecha", "Arriba", "Abajo", "Desactivado" },
-			MARGIN_THICK = { "Automático", "60 px", "90 px", "120 px", "160 px", "200 px", "240 px", "300 px" },
+			MARGIN_THICK = { "Predeterminado", "60 px", "90 px", "120 px", "160 px", "200 px", "240 px", "300 px", "Automático (según contenido)" },
 			MARGIN_SHRINK = { "Predeterminado", "Puede reducir el juego", "Nunca reducir el juego" },
 		},
 
@@ -221,7 +221,7 @@ return {
 			MARGIN_INPUTS_P1_DESC = "En qué margen se muestran las entradas de 1P.\nPredeterminado pone a 1P a la izquierda y a 2P a la derecha.\nDesactivado oculta la columna y devuelve el espacio al juego.\nPoner a los dos jugadores en el mismo lado se rechaza, y se avisa en ese margen: nunca elige a uno.",
 			MARGIN_INPUTS_P2_DESC = "En qué margen se muestran las entradas de 2P.\nPredeterminado pone a 1P a la izquierda y a 2P a la derecha.\nDesactivado oculta la columna y devuelve el espacio al juego.\nPoner a los dos jugadores en el mismo lado se rechaza, y se avisa en ese margen: nunca elige a uno.",
 			MARGIN_LEGEND_DESC = "En qué margen se muestra la leyenda de fases: la clave de los colores de la barra de frames.\nPor defecto, la banda inferior.\nAntes se dibujaba sobre el área de juego, donde tenía que ser pequeña; en una banda no tapa nada.",
-			MARGIN_THICK_DESC = "Grosor que pide este margen.\nAutomático es el que necesita su contenido: una columna de entradas para una fila, una banda para lo que se haya publicado.\nUn margen gasta primero las franjas negras (son gratis) y solo después quita espacio al juego.\nUn lado demasiado estrecho para decir algo cierto se elimina entero en vez de dibujarse a medias, y un grosor que no se pudo respetar avisa con \"narrowed\".",
+			MARGIN_THICK_DESC = "Grosor que pide este margen.\nPredeterminado es un ancho FIJO para una columna de entradas: el mismo número pulses lo que pulses y sea cual sea el modo del visor, así la imagen del juego nunca cambia de tamaño bajo tus pies. Para una banda, Predeterminado se ajusta a lo que se haya publicado.\nAutomático ajusta la columna a su contenido: más estrecha, pero se mueve.\nUn margen gasta primero las franjas negras (son gratis) y solo después quita espacio al juego.\nUn lado demasiado estrecho para decir algo cierto se elimina entero en vez de dibujarse a medias, y un grosor que no se pudo respetar avisa con \"narrowed\".",
 			MARGIN_SHRINK_DESC = "Si un margen puede encoger la imagen del juego para hacer sitio.\nPredeterminado (y Puede reducir el juego) lo permite: primero se gastan las franjas negras y, pasadas esas, el juego se encoge.\nNunca reducir el juego mantiene la imagen a su tamaño, así que los márgenes solo usan las franjas que la relación de aspecto ya desperdiciaba; en una ventana parecida a la forma del juego eso puede significar ningún margen, y lo dirán.",
 			PUSHBOX_AXIS_DESC = "Muestra el centro X del pushbox",
 			LANGUAGE_DESC = "Selecciona el idioma de la interfaz.\nSurte efecto al recargar el script Lua.",
