@@ -547,3 +547,180 @@ H.test("no rewind ring refuses instead of raising", function()
   ok(plan.message:find("rewind ring", 1, true) ~= nil,
      "and says the build has none, rather than 'nothing is retained'")
 end)
+
+-- ---------------------------------------------------------------------
+-- The DRAG, where the gesture meets the seek
+-- ---------------------------------------------------------------------
+--
+-- `Scrub.drag` is specced on its own in scrub_spec. What is at risk HERE is the
+-- join: that `step` performs exactly the seeks the rule asked for and no
+-- others, that the counters can tell a drag from a click, and that a gesture
+-- does not survive a `reset`.
+--
+-- MADE TO FAIL `[MEASURED 2026-08-09]`:
+--
+--   * `step` calling `act` on every frame rather than only when `d.seek` is set
+--     -> 2 reds here ("a drag seeks once per cell, through the real act path",
+--     "a held pointer on one cell acts once") and 3 in scrub_spec.
+--   * `reset` not clearing `ScrubClick.drag` -> 1 red, "reset ends any gesture
+--     in progress".
+--   * `pause_after_seek` dropping the already-paused guard -> 1 red, "a seek on
+--     an ALREADY PAUSED machine arms nothing".
+
+H.test("a drag seeks once per cell, through the real act path", function()
+  -- The counters are the non-vacuity check: `steps` rising is what separates a
+  -- drag from a click whose button happened to stay down.
+  SC.reset()
+  local asked = {}
+  local seek = function(_, off)
+    asked[#asked + 1] = off
+    return { ok = true, action = "seek", frame = 1000 + off, behind = 0,
+             landed = 1000 + off }
+  end
+  local frames = { { pressed = true, down = true, off = -3 } }
+  for _, off in ipairs({ -3, -4, -4, -5, -5, -5 }) do
+    frames[#frames + 1] = { down = true, off = off }
+  end
+  frames[#frames + 1] = { down = false, off = -5 }
+  for _, s in ipairs(frames) do SC.step(s, seek) end
+
+  eq(table.concat(asked, ","), "-3,-4,-5", "three cells, three seeks, in order")
+  eq(SC.hits, 1, "one press landed on the tape")
+  eq(SC.steps, 2, "and two more seeks happened while it was held")
+  eq(SC.drags, 1, "which is one confirmed gesture, not three clicks")
+  eq(SC.drag.active, false, "the release closed it")
+  eq(SC.drag.at, -5, "committed where the pointer left off")
+  SC.reset()
+end)
+
+H.test("a held pointer on one cell acts once", function()
+  SC.reset()
+  local n = 0
+  local seek = function() n = n + 1
+    return { ok = true, action = "seek", frame = 7, behind = 0, landed = 7 } end
+  SC.step({ pressed = true, down = true, off = -20 }, seek)
+  for _ = 1, 59 do SC.step({ down = true, off = -20 }, seek) end
+  eq(n, 1, "sixty frames on one cell is one SpecLoadFrom, not sixty")
+  eq(SC.steps, 0, "and no continuation steps were counted")
+  eq(SC.drags, 1, "though it is still a gesture -- it outlived its press")
+  SC.reset()
+end)
+
+H.test("a press and release inside one frame pair is a click, not a drag", function()
+  SC.reset()
+  local seek = function()
+    return { ok = true, action = "seek", frame = 7, behind = 0, landed = 7 } end
+  SC.step({ pressed = true, down = true, off = -2 }, seek)
+  SC.step({ down = false, off = -2 }, seek)
+  eq(SC.hits, 1, "the press landed")
+  eq(SC.drags, 0, "and nothing was dragged")
+  eq(SC.steps, 0)
+  SC.reset()
+end)
+
+H.test("a press off the tape performs nothing at all", function()
+  SC.reset()
+  local n = 0
+  local seek = function() n = n + 1 return { ok = true, action = "seek" } end
+  SC.step({ pressed = true, down = true, off = nil }, seek)
+  SC.step({ down = true, off = -40 }, seek)     -- dragged onto the tape
+  SC.step({ down = false, off = -40 }, seek)
+  eq(n, 0, "arriving over the tape mid-press does not seek")
+  eq(SC.hits, 0)
+  SC.reset()
+end)
+
+H.test("reset ends any gesture in progress", function()
+  -- A gesture left ACTIVE would read the next released button as the end of a
+  -- drag nobody made, and would report a previous run's `origin`.
+  SC.reset()
+  local seek = function() return { ok = true, action = "seek" } end
+  SC.step({ pressed = true, down = true, off = -6 }, seek)
+  ok(SC.drag.active, "a gesture is open")
+  SC.reset()
+  eq(SC.drag, nil, "and reset closed it")
+  eq(SC.steps, 0); eq(SC.drags, 0)
+end)
+
+H.test("mouse_down falls back to the press edge on a build without the level", function()
+  -- Not gated in `attach`: gating would turn a build that can still click into
+  -- one with no scrubbing at all.
+  local real_imgui = imgui
+  imgui = { IsMouseClicked = function() return false end }
+  local without = { SC.mouse_down(true), SC.mouse_down(false), SC.drag_supported() }
+  imgui = { IsMouseClicked = function() return false end,
+            IsMouseDown = function() return true end }
+  local with = { SC.mouse_down(false), SC.drag_supported() }
+  imgui = real_imgui
+
+  eq(without[1], true,  "no level binding: the edge stands in for it")
+  eq(without[2], false, "so a frame with no press is not held")
+  eq(without[3], false, "and the build says it cannot drag")
+  eq(with[1], true,  "with the binding, the level is read directly")
+  eq(with[2], true,  "and the build says it can drag")
+end)
+
+H.test("a seek on an ALREADY PAUSED machine arms nothing", function()
+  -- `[SOURCE 2026-08-09]` GameLoop.requestPause's flag can only be consumed by
+  -- GameLoop.tick, and tick cannot run while the machine is stopped: emu.pause
+  -- yields the coroutine and run.cpp's paused branch never reaches a Lua frame
+  -- boundary (run.cpp:223, :629-665). So a flag armed while paused OUTLIVES the
+  -- pause and stops the machine again one frame after the user resumes -- the
+  -- resume key looks broken. A drag makes that certain rather than rare: every
+  -- gesture after the first happens on a paused machine.
+  local ScrubLive = require("scripts.state.scrub-live")
+  local GameLoop  = require("scripts.core.game-loop")
+  local PhaseFeed = require("scripts.state.phase-feed")
+  local MachineJump = require("scripts.core.machine-jump")
+
+  local real_recent, real_rewind, real_config = PhaseFeed.recent, rewind, config
+  PhaseFeed.recent = function()
+    return { { seq = 1, cframe = 700, first = true },
+             { seq = 2, cframe = 701, first = true } }
+  end
+  rewind = { has = function() return true end,
+             oldest = function() return 700 end,
+             newest = function() return 701 end,
+             count  = function() return 2 end,
+             seek   = function() return true end,
+             seeknearest = function(f) return f end }
+  MachineJump.reset()
+  GameLoop.takePause()
+
+  config = { emulation = { paused = true } }
+  local _, held = pcall(ScrubLive.seek, 0, -1)
+  local pending_after_held = GameLoop.pausePending()
+
+  config = { emulation = { paused = false } }
+  local _, running = pcall(ScrubLive.seek, 0, -1)
+  local pending_after_running = GameLoop.pausePending()
+
+  PhaseFeed.recent, rewind, config = real_recent, real_rewind, real_config
+  MachineJump.reset()
+  GameLoop.takePause()
+
+  eq(held.ok, true, "the seek itself still happens on a paused machine")
+  eq(held.paused, false, "but it asks for no pause -- the machine is already stopped")
+  eq(pending_after_held, false, "so nothing is left armed to survive the pause")
+  eq(running.paused, true, "while a running machine IS stopped, as before")
+  eq(pending_after_running, true, "and that request is pending for the next tick")
+end)
+
+H.test("machine_paused reads the emulator, not a flag of our own", function()
+  -- `config.emulation.paused` is `bRunPause` itself (lua_config.cpp:160), so it
+  -- is true whoever stopped the machine -- including the user's own pause key,
+  -- which a flag owned by GameLoop could not see.
+  local ScrubLive = require("scripts.state.scrub-live")
+  local real_config = config
+  config = nil
+  local none = ScrubLive.machine_paused()
+  config = { emulation = {} }
+  local unset = ScrubLive.machine_paused()
+  config = { emulation = { paused = true } }
+  local set = ScrubLive.machine_paused()
+  config = real_config
+
+  eq(none, false, "no config table at all is 'running', not a raise")
+  eq(unset, false, "and neither is an unset property")
+  eq(set, true)
+end)

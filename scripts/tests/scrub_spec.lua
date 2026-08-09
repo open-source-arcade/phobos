@@ -522,3 +522,209 @@ H.test("scrub: coverage taken after the fact sees no gone at all", function()
   local during = S.coverage(c, ring(100, 101))
   eq(during.gone, 1, "but exactly one is gone while the newest is in flight")
 end)
+
+-- ---------------------------------------------------------------------
+-- THE DRAG -- a gesture, not a stream of clicks
+-- ---------------------------------------------------------------------
+--
+-- What is actually at risk here, in order of what it costs to get wrong:
+--
+--   1. A SEEK PER FRAME instead of a seek per CHANGED CELL. A slow hand sits on
+--      one cell for many frames, and every redundant seek is a SpecLoadFrom
+--      plus an announcement to nineteen subscribers plus a republish -- for a
+--      state the machine is already on. Nothing on screen would look wrong, so
+--      only a counted assertion can catch it.
+--   2. OPENING ON THE LEVEL. If a gesture can begin without a press edge over a
+--      cell, then a press begun anywhere in the window and dragged onto the
+--      tape scrubs -- to a cell the user never aimed at.
+--   3. DYING OFF THE BAND. The tape is about twenty pixels tall and a
+--      horizontal drag leaves it constantly. A gesture that ends there feels
+--      like the tape dropping the pointer, and reads as a flaky click path.
+--   4. THE RELEASE. It commits. A release that seeked back to `origin` would
+--      undo the choice at the instant the user stopped to look at it.
+--
+-- MADE TO FAIL `[MEASURED 2026-08-09]`, suite 1780/0 before and after each
+-- revert:
+--
+--   * `Scrub.drag` emitting `seek = off` on the hold branch (a seek every frame)
+--     -> 3 reds: "a held pointer on one cell seeks ONCE", "a drag across cells
+--     seeks once per CELL, not once per frame", and "a pointer that wanders off
+--     the band holds".
+--   * opening on `down` instead of `pressed` -> 1 red, "a press that began off
+--     the tape never becomes a scrub".
+--   * `end` carrying `seek = origin` (revert-on-release) -> 1 red, "releasing
+--     commits where you are".
+--   * the close branch reading the release edge rather than the level (i.e.
+--     requiring an explicit `released` field) -> 1 red, "a gesture ends when
+--     the button is not down, whether or not the release edge was seen".
+
+local function drag_run(samples)
+  -- Feed a whole gesture through and collect what it asked for. `seeks` is the
+  -- list of offsets that would actually move the machine -- the number that
+  -- matters, and the one a per-frame implementation inflates.
+  local d, actions, seeks = nil, {}, {}
+  for _, s in ipairs(samples) do
+    d = S.drag(d, s)
+    actions[#actions + 1] = d.action
+    if d.seek then seeks[#seeks + 1] = d.seek end
+  end
+  return d, actions, seeks
+end
+
+H.test("scrub: a press over a cell opens a gesture and seeks to it", function()
+  local d = S.drag(nil, { pressed = true, down = true, off = -12 })
+  eq(d.active, true)
+  eq(d.action, S.DRAG.open)
+  eq(d.seek, -12, "the opening press seeks, exactly as a click did")
+  eq(d.origin, -12)
+  eq(d.at, -12)
+  eq(d.steps, 1)
+end)
+
+H.test("scrub: a press that began off the tape never becomes a scrub", function()
+  -- THE REASON THE EDGE IS READ AT ALL. Opening on the level means a press
+  -- anywhere in the window that wanders onto the tape starts seeking, at a cell
+  -- nobody aimed at.
+  local d = S.drag(nil, { pressed = true, down = true, off = nil })
+  eq(d.active, false, "a press off the tape opens nothing")
+  eq(d.seek, nil)
+  -- ...and holding it while moving ONTO the tape still opens nothing, because
+  -- the edge has passed.
+  d = S.drag(d, { pressed = false, down = true, off = -30 })
+  eq(d.active, false, "arriving over a cell mid-press is not a press over a cell")
+  eq(d.seek, nil, "and nothing moved")
+end)
+
+H.test("scrub: a held pointer on one cell seeks ONCE", function()
+  -- THE COST ASSERTION. Sixty frames on the same cell is one seek, not sixty.
+  local samples = { { pressed = true, down = true, off = -20 } }
+  for _ = 1, 59 do samples[#samples + 1] = { down = true, off = -20 } end
+  local d, actions, seeks = drag_run(samples)
+  eq(#seeks, 1, "one seek for sixty frames on one cell")
+  eq(seeks[1], -20)
+  eq(actions[2], S.DRAG.hold, "every frame after the first is a hold")
+  eq(actions[60], S.DRAG.hold)
+  eq(d.steps, 1, "and the gesture counts one step")
+  eq(d.frames, 60, "while still knowing how long it lasted")
+end)
+
+H.test("scrub: a drag across cells seeks once per CELL, not once per frame", function()
+  -- Three frames per cell, five cells: five seeks, fifteen frames.
+  local samples = { { pressed = true, down = true, off = -10 } }
+  for _, off in ipairs({ -10, -10, -11, -11, -11, -12, -12, -12,
+                         -13, -13, -13, -14, -14, -14 }) do
+    samples[#samples + 1] = { down = true, off = off }
+  end
+  local d, _, seeks = drag_run(samples)
+  eq(#seeks, 5, "five cells were visited, so five seeks")
+  eq(table.concat(seeks, ","), "-10,-11,-12,-13,-14", "in order, each once")
+  eq(d.at, -14, "and the gesture is on the last one")
+  eq(d.origin, -10, "while still remembering where it began")
+end)
+
+H.test("scrub: a fast drag visits only the cell each frame ENDED on", function()
+  -- A hand crossing thirty cells in one frame produces ONE seek. The
+  -- twenty-nine passed through are not visited: nothing would have drawn them,
+  -- and seeking through them is twenty-nine loads for no picture.
+  local _, _, seeks = drag_run{
+    { pressed = true, down = true, off = -5 },
+    { down = true, off = -35 },
+    { down = true, off = -65 },
+  }
+  eq(#seeks, 3, "one seek per frame at most, however far the pointer jumped")
+  eq(seeks[3], -65)
+end)
+
+H.test("scrub: a pointer that wanders off the band holds, it does not end", function()
+  -- The band is ~20px tall; a horizontal drag leaves it constantly. Ending
+  -- there would read as the tape dropping the pointer.
+  local d, actions, seeks = drag_run{
+    { pressed = true, down = true, off = -8 },
+    { down = true, off = nil },          -- off the band
+    { down = true, off = nil },
+    { down = true, off = -8 },           -- back on the same cell
+    { down = true, off = -9 },           -- and onward
+  }
+  eq(actions[2], S.DRAG.hold, "off the band is a hold")
+  eq(actions[3], S.DRAG.hold)
+  eq(actions[4], S.DRAG.hold, "returning to the cell it never left is still a hold")
+  eq(actions[5], S.DRAG.move, "and the gesture picks up again")
+  eq(d.active, true, "it was alive the whole time")
+  eq(table.concat(seeks, ","), "-8,-9", "and it seeked twice, not four times")
+end)
+
+H.test("scrub: dragging past the end of the track stops AT the edge", function()
+  -- No clamp rule is written for this and none is needed: you passed through
+  -- the edge cell on the way out, so holding IS stopping there. A second rule
+  -- would be a second thing to disagree with the first.
+  local d, _, seeks = drag_run{
+    { pressed = true, down = true, off = -88 },
+    { down = true, off = -90 },          -- the last drawn cell
+    { down = true, off = nil },          -- past the track -- `hit` returns nil
+    { down = true, off = nil },
+  }
+  eq(seeks[#seeks], -90, "the last seek is the edge cell")
+  eq(d.at, -90, "and that is where the machine is left")
+  eq(d.active, true, "with the gesture still live, so coming back resumes it")
+end)
+
+H.test("scrub: releasing commits where you are", function()
+  -- It does not seek back to `origin`. The machine has been on these cells the
+  -- whole gesture and the picture has been showing them; jumping back at the
+  -- release would undo the choice at the instant it was made, and nothing on
+  -- screen offers a cancel for it to be discoverable.
+  local d, actions, seeks = drag_run{
+    { pressed = true, down = true, off = -4 },
+    { down = true, off = -40 },
+    { down = false, off = -40 },
+  }
+  eq(actions[3], S.DRAG.close)
+  eq(#seeks, 2, "the release moves nothing")
+  eq(d.active, false, "and the gesture is over")
+  eq(d.at, -40, "committed where the pointer left off")
+  eq(d.origin, -4, "and it still says where that was, for a caller that reports")
+end)
+
+H.test("scrub: a gesture ends when the button is not down, edge or no edge", function()
+  -- The close is driven by the LEVEL, so a frame on which no callback ran
+  -- cannot strand a gesture open. A release edge is one frame's event and can
+  -- be missed; a level cannot.
+  local d = S.drag(nil, { pressed = true, down = true, off = -3 })
+  d = S.drag(d, { down = false })          -- no `released` field anywhere
+  eq(d.action, S.DRAG.close)
+  eq(d.active, false)
+end)
+
+H.test("scrub: with no gesture and no press, nothing is active and nothing seeks", function()
+  local d = S.drag(nil, { pressed = false, down = false, off = -7 })
+  eq(d.active, false)
+  eq(d.action, nil, "hovering is not an action")
+  eq(d.seek, nil)
+  eq(d.steps, 0)
+  -- And a release with no gesture open is not an `end`.
+  eq(S.drag(d, { down = false }).action, nil, "releasing a button nobody pressed")
+end)
+
+H.test("scrub: drag_idle hands out a fresh table every time", function()
+  -- A shared constant is a table a caller can write into, and the next gesture
+  -- would open on somebody else's leftovers -- the `reset` discipline.
+  local a, b = S.drag_idle(), S.drag_idle()
+  ok(a ~= b, "two calls, two tables")
+  a.at = 99
+  eq(b.at, nil, "and writing one does not reach the other")
+end)
+
+H.test("scrub: a build with only the press edge still clicks", function()
+  -- `ScrubClick.mouse_down` falls back to the edge when `imgui.IsMouseDown` is
+  -- absent, so `down` is true only on the opening frame. That has to degrade to
+  -- exactly one seek per press rather than to no scrubbing at all.
+  local d, actions, seeks = drag_run{
+    { pressed = true, down = true, off = -15 },   -- level == edge
+    { pressed = false, down = false, off = -15 },
+    { pressed = false, down = false, off = -16 },
+  }
+  eq(#seeks, 1, "one press, one seek")
+  eq(seeks[1], -15)
+  eq(actions[2], S.DRAG.close, "and it closes on the very next frame")
+  eq(d.active, false)
+end)

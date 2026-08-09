@@ -75,13 +75,33 @@
   above the band, which is indistinguishable from "the click is not being read".
 
   ---------------------------------------------------------------------------
-  EDGE, NOT LEVEL.
+  EDGE **AND** LEVEL -- the two mouse readings do different jobs.
   ---------------------------------------------------------------------------
 
-  `imgui.IsMouseClicked(0)` -- one seek per press. `IsMouseDown` is the level
-  and is what a DRAG would want; reconstructing the edge from it by remembering
-  last frame's answer would be a second copy of state ImGui already owns, and
-  the two copies would disagree on the frame a callback did not run.
+  This block used to say "edge, not level", and argued that reconstructing an
+  edge from `IsMouseDown` by remembering last frame's answer would be a second
+  copy of state ImGui already owns. THAT ARGUMENT STILL HOLDS and nothing here
+  reconstructs anything: both readings are asked for directly, because ImGui
+  publishes both and they answer different questions.
+
+    imgui.IsMouseClicked(0)   THE EDGE -- true for one frame. OPENS a gesture.
+    imgui.IsMouseDown(0)      THE LEVEL -- true while held. CONTINUES one.
+
+  They are not interchangeable in either direction. Opening on the level means
+  a press begun anywhere in the window and dragged onto the tape starts
+  scrubbing, at a cell the user never aimed at. Continuing on the edge is not
+  possible at all -- it is true for exactly one frame.
+
+  The rule that consumes them is `Scrub.drag`, which is pure and lives in
+  scripts/state/scrub.lua with everything else that decides anything. This file
+  reads the pointer and performs what that rule asks for; a drag rule written
+  here could only be checked by dragging a mouse across a running emulator,
+  which is the definition of a rule that will not be checked.
+
+  A BUILD WITHOUT `IsMouseDown` STILL CLICKS. `mouse_down` falls back to the
+  edge, and a gesture whose level is only ever true on its opening frame opens
+  and closes immediately -- exactly the one-seek-per-press behaviour this file
+  had before. The drag is additive rather than a new requirement.
 
   ---------------------------------------------------------------------------
   `near` IS NEVER SILENT, AND `gone` IS NEVER NOTHING.
@@ -160,10 +180,19 @@ ScrubClick.NOTICE_FRAMES = 180
 -- those apart reads a feature nobody clicked as a feature that does not work.
 ScrubClick.frames     = 0
 ScrubClick.clicks     = 0      -- presses seen anywhere in the window
-ScrubClick.hits       = 0      -- presses that landed on the tape
+ScrubClick.hits       = 0      -- presses that landed on the tape (gesture opens)
+ScrubClick.drags      = 0      -- gestures that lasted past their opening frame
+ScrubClick.steps      = 0      -- seeks made WHILE HELD, after the opening one
 ScrubClick.last       = nil    -- { off, plan, at }
 ScrubClick.last_error = nil
 ScrubClick.notice     = nil    -- { text, kind }
+
+-- THE GESTURE IN PROGRESS, as `Scrub.drag` returns it -- never written by hand.
+-- Kept here rather than as a file-local so a probe can read `steps`, `origin`
+-- and `at` without the pointer, and so `reset` can clear it: a gesture left
+-- `active` across a reset would treat the next release as the end of a drag
+-- nobody made.
+ScrubClick.drag       = nil
 
 -- WHAT THE POINTER IS OVER RIGHT NOW, or nil when it is not over the tape.
 -- Written once per drawn frame by `frame()` and read by the tape deck, which
@@ -268,6 +297,32 @@ end
 function ScrubClick.x_of(tape, off)
   if type(tape) ~= "table" or type(tape.centre_x) ~= "number" then return nil end
   return Scrub.x_of(off, tape.centre_x, ScrubClick.px_per_tick())
+end
+
+--[[
+  mouse_down(pressed) -> boolean
+
+  THE BUTTON LEVEL, with the one fallback this file needs. `imgui.IsMouseDown`
+  landed alongside `IsMouseClicked` and `IsMouseReleased`, but a build that
+  predates it must still CLICK -- so the level degrades to the edge, and a
+  gesture whose level is true only on its opening frame opens and closes at
+  once. That is the pre-drag behaviour exactly, reached without a second code
+  path to keep in step.
+
+  Only callable from inside the render callback (`imgui_require_in_render`,
+  lua_imgui.cpp), which is where `frame()` calls it.
+]]
+function ScrubClick.mouse_down(pressed)
+  if type(imgui) == "table" and type(imgui.IsMouseDown) == "function" then
+    return imgui.IsMouseDown(0) and true or false
+  end
+  return pressed and true or false
+end
+
+-- Whether this build can drag at all, for a probe and for a handoff line. The
+-- answer is "does it have the level", because the edge alone is a click.
+function ScrubClick.drag_supported()
+  return type(imgui) == "table" and type(imgui.IsMouseDown) == "function"
 end
 
 -- The live classifier `frame()` hands to `hover_of`. A named field rather than
@@ -413,13 +468,66 @@ function ScrubClick.draw_notice(tape)
 end
 
 --[[
+  step(sample, [seek]) -> drag
+
+  ONE POINTER SAMPLE, ADVANCED THROUGH THE GESTURE. `sample` is
+  { pressed, down, off } exactly as `Scrub.drag` takes it; `seek` is injected so
+  a probe or a spec can drive a whole gesture with no emulator and no pointer.
+
+  Split out of `frame()` deliberately. `frame()` is unspeccable -- it needs
+  `imgui`, `margin` and a rig -- so anything left inside it is a rule nobody
+  will check. What is left inside it is reading three values and calling this.
+
+  THE COUNTERS ARE THE NON-VACUITY CHECK. `steps` rising is what separates "a
+  drag happened" from "a click happened and the button stayed down", and those
+  are what a broken drag and a working one respectively look like from a log.
+]]
+function ScrubClick.step(sample, seek)
+  local d = Scrub.drag(ScrubClick.drag, sample)
+  local was_open = ScrubClick.drag and ScrubClick.drag.active
+
+  if d.action == Scrub.DRAG.open then
+    ScrubClick.hits = (ScrubClick.hits or 0) + 1
+  elseif d.action == Scrub.DRAG.move then
+    ScrubClick.steps = (ScrubClick.steps or 0) + 1
+  end
+  -- Counted on the frame the gesture is CONFIRMED to be one -- i.e. it outlived
+  -- the frame it opened on -- rather than on the press. A press and a drag are
+  -- the same event until the second frame, and a counter that could not tell
+  -- them apart is the counter a vacuous probe passes.
+  if d.active and was_open and (ScrubClick.drag.frames or 0) == 1 then
+    ScrubClick.drags = (ScrubClick.drags or 0) + 1
+  end
+
+  ScrubClick.drag = d
+  if d.seek then ScrubClick.act(d.seek, seek) end
+  return d
+end
+
+--[[
   One drawn frame. Registered through `imgui.register`, so this is the only
-  place `GetMousePos` / `IsMouseClicked` may legally be called.
+  place `GetMousePos` / `IsMouseClicked` / `IsMouseDown` may legally be called.
 
   WRAPPED IN pcall, and the error is KEPT. A callback that raises every frame
   turns into a notification storm and the underlying cause scrolls away; a
   callback that raises and is swallowed looks like a callback that never ran.
   `ScrubClick.last_error` is the difference.
+
+  IT RUNS WHILE THE MACHINE IS PAUSED, and the whole drag depends on that.
+  `[SOURCE 2026-08-09]` run.cpp's paused branch is `RunFrame(1, 1, 1)` then
+  `VidRedraw()` then `VidPaint(3)` (run.cpp:634-663), and `VidPaint` reaches
+  `dx9Render` -> `VidImGuiOverlayRender()` -> `FBA_LuaRenderImGui()`
+  (vid_directx9.cpp:1113, :1194). So this callback keeps being called at paint
+  cadence after the first seek stops the machine -- which is the only reason a
+  gesture can continue past its opening seek at all.
+
+  THE PICTURE FOLLOWS FOR FREE, AND `emu.redraw()` IS NOT CALLED. The same
+  paused branch calls `VidRedraw()` unconditionally every iteration, so each
+  seek's state is rendered on the next paint without Lua asking. That is just as
+  well: `emu.redraw()` RAISES from inside any draw callback, this one included
+  (`fba_redraw`, lua_fba.cpp:504) -- it re-enters the video backend, which locks
+  the surface the callback is drawing into. There is no legal place in a drag to
+  call it from, and no need for one.
 ]]
 function ScrubClick.frame()
   ScrubClick.frames = (ScrubClick.frames or 0) + 1
@@ -436,14 +544,15 @@ function ScrubClick.frame()
       -- press rather than after it.
       ScrubClick.hover = ScrubClick.hover_of(tape, mx, my, ScrubClick.classifier)
       if ScrubClick.hover then ScrubClick.hovers = (ScrubClick.hovers or 0) + 1 end
-      if imgui.IsMouseClicked(0) then
-        ScrubClick.clicks = ScrubClick.clicks + 1
-        local off = ScrubClick.hit(tape, mx, my)
-        if off then
-          ScrubClick.hits = ScrubClick.hits + 1
-          ScrubClick.act(off)
-        end
-      end
+
+      local pressed = imgui.IsMouseClicked(0) and true or false
+      if pressed then ScrubClick.clicks = ScrubClick.clicks + 1 end
+      -- The hover already IS the hit-test plus the verdict, so the cell comes
+      -- from it rather than from a second `hit` call -- the property
+      -- scrub_click_spec pins, applied here too.
+      ScrubClick.step{ pressed = pressed,
+                       down    = ScrubClick.mouse_down(pressed),
+                       off     = ScrubClick.hover and ScrubClick.hover.off }
     end
     ScrubClick.draw_notice(tape)
   end)
@@ -458,6 +567,11 @@ end
   mouse bindings (they landed in fbneo-rr 7a4f0c9b4) rather than registering a
   callback that would raise on its first frame -- a stock build should be quiet,
   not broken.
+
+  `IsMouseDown` is NOT required, and deliberately not gated on: without it the
+  gesture degrades to one seek per press (see `mouse_down`). Gating here would
+  turn a build that can still click into a build with no scrubbing at all.
+  `ScrubClick.drag_supported()` is how a probe or a handoff says which it got.
 
   THE SLOT IS SINGULAR. `ClearLuaCallback("imgui")` means a second
   `imgui.register` anywhere REPLACES this one; the `playground_*` scripts each
@@ -479,9 +593,13 @@ end
 -- parameterised is a reset that can leave a fixture behind.
 function ScrubClick.reset()
   ScrubClick.frames, ScrubClick.clicks, ScrubClick.hits = 0, 0, 0
+  ScrubClick.drags, ScrubClick.steps = 0, 0
   ScrubClick.last, ScrubClick.last_error, ScrubClick.notice = nil, nil, nil
   ScrubClick.notice_until, ScrubClick.last_tape, ScrubClick.last_mouse = nil, nil, nil
   ScrubClick.hover, ScrubClick.hovers = nil, 0
+  -- A gesture left ACTIVE here would read the next frame's released button as
+  -- the end of a drag nobody made, and `origin`/`at` would be a previous run's.
+  ScrubClick.drag = nil
 end
 
 return ScrubClick

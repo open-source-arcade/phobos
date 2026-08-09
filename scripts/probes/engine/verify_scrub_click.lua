@@ -1,7 +1,8 @@
 --[[
-  verify_scrub_click -- the tape is now CLICKABLE. Is the click path wired, does
-  the pixel it reads invert to the tick the shell drew, and does the seek it
-  performs move the machine without wiping the tape it was read from?
+  verify_scrub_click -- the tape is CLICKABLE and DRAGGABLE. Is the click path
+  wired, does the pixel it reads invert to the tick the shell drew, does the
+  seek it performs move the machine without wiping the tape it was read from --
+  and does a whole held gesture seek once per CELL rather than once per frame?
 
   WHY THIS PROBE EXISTS AT ALL, given scrub_click_spec is green.
   scripts/tests/scrub_click_spec.lua proves the arithmetic against literals. It
@@ -31,13 +32,16 @@
        rendering bug in the half that is correct. Found by reading, fixed in
        scripts/state/scrub-live.lua, asserted here against the real feed.
 
-  WHAT THIS RUN CANNOT CHECK, said plainly. NO MOUSE IS PRESSED. There is no
-  binding that injects a click, and `xdotool` against the headless rig is
-  explicitly not how this repo drives things. So the run exercises everything
-  the click path does EXCEPT the press itself: it reads the same geometry from
-  the same callback, inverts a real drawn pixel through the real `hit`, and
-  drives the real `act`/`ScrubLive.seek`. The press is verified by a human
-  clicking and a photograph -- see the header's second command.
+  WHAT THIS RUN CANNOT CHECK, said plainly. NO MOUSE IS PRESSED AND NO POINTER
+  IS MOVED. lua_imgui.cpp exposes `GetMousePos`, `IsMouseClicked`,
+  `IsMouseDown` and `IsMouseReleased` and NO SETTER for any of them, and
+  `xdotool` against the headless rig is explicitly not how this repo drives
+  things. So the run exercises everything the click and drag paths do EXCEPT
+  the three numbers read off the mouse: it reads the same geometry from the
+  same callback, inverts a real drawn pixel through the real `hit`, and drives
+  the real `ScrubClick.step` / `act` / `ScrubLive.seek` with the samples a
+  pointer would have produced. The pointer itself is verified by a human
+  dragging and a photograph -- see the header's second command.
 
   AND `near` CANNOT APPEAR HERE. `Dev.begin` pins `game_speed` 0, so VSAV
   computes one logic tick per frame and every cell is the first of its frame.
@@ -63,7 +67,7 @@
 
   WHAT A PASS LOOKS LIKE -- specific enough that a WRONG result is recognisable:
 
-    SUMMARY: 11 passed, 0 failed
+    SUMMARY: 17 passed, 0 failed
     # frames drawn: N > 0                     the imgui callback ran at all
     # tape: region=bottom centre_x=... track=[...]  geometry read from inside it
     # invert: first cell from=-K  x1=...  hit=-K  (agree)
@@ -72,6 +76,19 @@
     # seek: asked -20  plan=seek  landed=<newest-20>  current=<same>
     # feed after seek: P1 kept N ticks, P2 kept M ticks   BOTH non-zero
     # refuse: asked -9000  action=refuse  current unchanged
+    # drag: 13 frames -> actions begin hold hold step hold hold hold hold step
+                                 hold step hold end
+    # drag: seeks -10@F -11@G -12@H -13@I      FOUR entries, not thirteen
+    # drag: hits=1 steps=3 drags=1  origin=-10 at=-13 active=false
+    # hold: 20 frames on one cell, steps=0, current X -> X   (the same X)
+
+  The two lines to read hardest are `# drag: seeks` and `# hold:`. FOUR seeks
+  for a thirteen-frame gesture across four cells is the whole point -- thirteen
+  would be a seek per frame, which draws an identical picture and costs
+  thirteen SpecLoadFroms, thirteen announcements and thirteen republishes. And
+  `# hold:` reporting the same frame either side of twenty held frames is the
+  control for it: a counter that says 0 can be a counter nobody incremented,
+  and `rewind.current()` standing still cannot be.
 
   Read `near 0` as the pin, not as an absence of coverage (see above). Read
   `# feed after seek:` with EITHER seat at 0 as the both-seats announcement
@@ -312,6 +329,116 @@ Dev.check(run, ScrubClick.notice ~= nil and ScrubClick.notice.kind == "bad"
               and ScrubClick.notice.text:find("refused", 1, true) ~= nil,
   ("the refusal is SHOWN, not silent (%s)")
   :format(tostring(ScrubClick.notice and ScrubClick.notice.text)))
+
+-- ---------------------------------------------------------------------
+-- THE DRAG -- a whole gesture, through the real seek
+-- ---------------------------------------------------------------------
+--
+-- WHAT THIS CAN AND CANNOT SHOW, stated before the run rather than after it.
+--
+-- NO POINTER IS MOVED AND NO BUTTON IS PRESSED. There is no binding that
+-- injects a mouse position or a button state -- lua_imgui.cpp exposes
+-- GetMousePos / IsMouseClicked / IsMouseDown / IsMouseReleased and no setter
+-- for any of them -- so a probe cannot synthesise a gesture at the pointer.
+-- What it CAN do is feed the samples a pointer would have produced into
+-- `ScrubClick.step`, which is the function `frame()` calls with them, and let
+-- the REAL `ScrubLive.seek` act on the result. So the rule, the counting and
+-- the seeking are all live; only the three numbers `frame()` reads off the
+-- mouse are supplied here.
+--
+-- That split is the reason `step` was pulled out of `frame` at all. Everything
+-- below this line is checkable; everything left in `frame` needs a hand.
+--
+-- THE CHECK WORTH THE RUN is the seek COUNT. A gesture of 13 frames that
+-- crosses 4 cells must move the machine 4 times. An implementation that seeks
+-- per frame draws an identical picture, produces an identical final state and
+-- costs 13 SpecLoadFroms plus 13 announcements plus 13 republishes -- nothing
+-- on screen would look wrong, so only a count can catch it.
+
+ScrubClick.reset()
+local ring_now = rewind.newest()
+local drag_ring0 = rewind.current()
+
+-- A gesture the shape a hand makes: press, dwell, cross four cells with three
+-- frames each, wander off the band, come back, release. 13 frames, 4 cells.
+local GESTURE = {
+  { pressed = true, down = true, off = -10 },
+  { down = true, off = -10 },
+  { down = true, off = -10 },
+  { down = true, off = -11 },
+  { down = true, off = -11 },
+  { down = true, off = nil  },     -- the pointer left the ~20px band
+  { down = true, off = nil  },
+  { down = true, off = -11 },      -- and came back to the cell it never left
+  { down = true, off = -12 },
+  { down = true, off = -12 },
+  { down = true, off = -13 },
+  { down = true, off = -13 },
+  { down = false, off = -13 },     -- release
+}
+
+local seen, landings = {}, {}
+for i, sample in ipairs(GESTURE) do
+  local d = ScrubClick.step(sample)
+  seen[#seen + 1] = tostring(d.action)
+  if d.seek then
+    landings[#landings + 1] = ("%d@%s"):format(d.seek, tostring(rewind.current()))
+  end
+end
+
+log(("# drag: %d frames -> actions %s"):format(#GESTURE, table.concat(seen, " ")))
+log(("# drag: seeks %s"):format(table.concat(landings, " ")))
+log(("# drag: hits=%d steps=%d drags=%d  origin=%s at=%s active=%s")
+    :format(ScrubClick.hits, ScrubClick.steps, ScrubClick.drags,
+            tostring(ScrubClick.drag and ScrubClick.drag.origin),
+            tostring(ScrubClick.drag and ScrubClick.drag.at),
+            tostring(ScrubClick.drag and ScrubClick.drag.active)))
+
+-- THE COUNT. 4 cells visited, so 4 seeks: 1 opening + 3 continuations.
+Dev.check(run, ScrubClick.hits == 1 and ScrubClick.steps == 3,
+  ("13 frames across 4 cells is 1 press + 3 steps (got %d + %d) -- a larger "
+   .. "`steps` is a seek per frame, which looks identical on screen")
+  :format(ScrubClick.hits, ScrubClick.steps))
+Dev.check(run, ScrubClick.drags == 1,
+  ("the gesture was counted as one drag, not %d clicks"):format(ScrubClick.drags))
+-- NON-VACUITY, and it is the one that catches a `step` that did nothing at all:
+-- 0 seeks passes every count above by saying nothing.
+Dev.check(run, #landings == 4,
+  ("the drag actually moved the machine four times (got %d) -- 0 is a gesture "
+   .. "that decided nothing"):format(#landings))
+Dev.check(run, ScrubClick.drag ~= nil and ScrubClick.drag.active == false
+              and ScrubClick.drag.at == -13 and ScrubClick.drag.origin == -10,
+  ("the release committed at the last cell rather than reverting to the first "
+   .. "(origin=%s at=%s active=%s)")
+  :format(tostring(ScrubClick.drag and ScrubClick.drag.origin),
+          tostring(ScrubClick.drag and ScrubClick.drag.at),
+          tostring(ScrubClick.drag and ScrubClick.drag.active)))
+
+-- AND THE MACHINE IS WHERE THE GESTURE LEFT IT. Reading `rewind.current()`
+-- rather than the plan, for the reason the single-seek check above does: a plan
+-- reporting success while the machine stands still is the defect, not the
+-- report.
+local want = ring_now - 13
+log(("# drag: current %s -> %s (newest at gesture start %s, wanted ~%s)")
+    :format(tostring(drag_ring0), tostring(rewind.current()),
+            tostring(ring_now), tostring(want)))
+Dev.check(run, rewind.current() ~= drag_ring0,
+  ("the gesture moved the machine off where it started (%s -> %s)")
+  :format(tostring(drag_ring0), tostring(rewind.current())))
+
+-- A HOLD MOVES NOTHING. The control for the count above: with the button down
+-- and the pointer still, nothing may seek, and `rewind.current()` proves it
+-- rather than a counter proving itself.
+ScrubClick.reset()
+ScrubClick.step{ pressed = true, down = true, off = -8 }
+local held_at = rewind.current()
+for _ = 1, 20 do ScrubClick.step{ down = true, off = -8 } end
+ScrubClick.step{ down = false, off = -8 }
+log(("# hold: 20 frames on one cell, steps=%d, current %s -> %s")
+    :format(ScrubClick.steps, tostring(held_at), tostring(rewind.current())))
+Dev.check(run, ScrubClick.steps == 0 and rewind.current() == held_at,
+  ("20 frames on one cell seeks nothing (steps=%d, current %s->%s)")
+  :format(ScrubClick.steps, tostring(held_at), tostring(rewind.current())))
 
 Margin.set_tape(nil)
 Dev.finish(run)

@@ -176,6 +176,149 @@ function Scrub.plan(cells, off, ring)
                      or "that far back is no longer held" }
 end
 
+-- ---------------------------------------------------------------------
+-- The DRAG, as a state machine over pointer samples
+-- ---------------------------------------------------------------------
+
+--[[
+  A SCRUB IS A GESTURE, NOT A STREAM OF CLICKS, and this is the whole rule.
+
+  The click path asks "which cell was pressed"; a drag asks "which cell am I on
+  NOW, and is that a different one from the cell I last acted on". Everything
+  that makes the second question cheap is in here, pure, so it is checked
+  without a rig -- scripts/tests/scrub_spec.lua sweeps it.
+
+      Scrub.drag(prev, { pressed, down, off }) -> d
+
+    pressed  the PRESS EDGE       (imgui.IsMouseClicked(0))
+    down     the BUTTON LEVEL     (imgui.IsMouseDown(0))
+    off      the cell under the pointer, or nil when it is not on the tape
+
+  Both mouse readings are needed and they are not interchangeable. The edge
+  opens a gesture; the level continues it. Using the level to open would mean a
+  press that began ANYWHERE in the window and wandered onto the tape starts
+  scrubbing, which is a press the user never aimed at a cell. Using the edge to
+  continue is not possible at all -- it is true for exactly one frame.
+
+  `d` is returned every frame and carries:
+
+    active  is a gesture in progress
+    action  "begin" | "step" | "hold" | "end" | nil
+    seek    the offset to seek to THIS frame, or nil -- THE ONLY OUTPUT THAT
+            MOVES ANYTHING. `hold` and `end` never carry one.
+    origin  the cell the gesture opened on
+    at      the cell last ACTED on (not the cell under the pointer)
+    steps   how many seeks this gesture has asked for
+    frames  how many frames it has lasted, for a probe
+
+  ---------------------------------------------------------------------------
+  ONE SEEK PER CHANGED CELL, NOT ONE PER FRAME.
+  ---------------------------------------------------------------------------
+
+  A seek is a `SpecLoadFrom` plus an announcement to scripts/core/machine-jump.lua's
+  subscribers plus a `PhaseFeed.republish`. At 5px per tick a hand moving slowly
+  sits on one cell for many frames, and re-seeking to the cell the machine is
+  ALREADY on is that whole cost for a state that does not change. So `step` is
+  emitted only when the cell differs from `at`, and `at` is the cell last acted
+  on rather than the cell last hovered -- otherwise a pointer wobbling across a
+  boundary would re-seek to a cell it never left.
+
+  The other half of the bound is that this is driven from a DRAWN FRAME, so a
+  hand crossing thirty cells in one frame produces ONE step, to the cell it
+  ended on. The twenty-nine it passed through are not visited: nothing would
+  see them, and seeking through them is twenty-nine loads for no picture.
+
+  ---------------------------------------------------------------------------
+  OFF THE TAPE MID-DRAG IS `hold`, NOT `end`, AND NOT A CLAMP.
+  ---------------------------------------------------------------------------
+
+  The band is about twenty pixels tall and a horizontal drag leaves it
+  constantly; ending the gesture there would make the tape feel like it drops
+  the pointer. Ending on the track's own ends would be worse -- that is where
+  you are heading when you drag to the edge.
+
+  So the gesture survives and simply stops acting: the machine stays on the
+  last cell it landed on and picks the drag up again when the pointer comes
+  back. Note what that gives for free at the track's end -- you passed through
+  the edge cell to get there, so holding IS stopping at the edge, which is what
+  `rewind.seeknearest`'s own luadoc says a scrubber wants. No clamp rule is
+  invented to produce it, so there is no second rule to disagree with the first.
+
+  ---------------------------------------------------------------------------
+  RELEASE COMMITS. It does not return you to `origin`.
+  ---------------------------------------------------------------------------
+
+  `origin` is carried anyway, because a caller may want to say how far the
+  gesture travelled -- but nothing here seeks back to it. Two reasons, and the
+  second is the one that decides it:
+
+    * the machine has been ON the cells you dragged over the whole time, and
+      the picture has been showing them (scripts/state/scrub-live.lua's pause
+      is what makes that true). A release that jumped back would undo the
+      choice at the exact instant the user stopped to look at it.
+    * there is nothing on screen offering a cancel, so a revert would be an
+      unsignposted behaviour. A gesture that can only be abandoned by a rule
+      nobody was told about is a gesture that will be reported as a bug.
+
+  `end` therefore emits no seek: by construction `at` already IS where the
+  pointer left off, so committing is doing nothing.
+]]
+
+Scrub.DRAG = {
+  open  = "begin",
+  move  = "step",
+  hold  = "hold",
+  close = "end",
+}
+
+-- A fresh idle state. A FUNCTION rather than a shared constant, for
+-- `PhaseFeed.reset`'s reason: a shared table is a table a caller can write
+-- into, and the next gesture would open on somebody else's leftovers.
+function Scrub.drag_idle()
+  return { active = false, action = nil, seek = nil,
+           origin = nil, at = nil, steps = 0, frames = 0 }
+end
+
+function Scrub.drag(prev, s)
+  s = s or {}
+  local down    = s.down and true or false
+  local pressed = s.pressed and true or false
+  local off     = tonumber(s.off)
+
+  local was = (type(prev) == "table" and prev.active) and prev or nil
+
+  -- CLOSE. Driven by the LEVEL going false rather than by the release edge, so
+  -- a frame on which no callback ran cannot strand a gesture open: the level is
+  -- a state and the edge is one frame's event, and only one of them can be
+  -- missed.
+  if was and not down then
+    return { active = false, action = Scrub.DRAG.close, seek = nil,
+             origin = was.origin, at = was.at,
+             steps = was.steps or 0, frames = (was.frames or 0) + 1 }
+  end
+
+  -- OPEN. The press edge, and only over a cell -- see the header for why a
+  -- press that began off the tape must never become a scrub.
+  if not was then
+    if pressed and down and off then
+      return { active = true, action = Scrub.DRAG.open, seek = off,
+               origin = off, at = off, steps = 1, frames = 1 }
+    end
+    return Scrub.drag_idle()
+  end
+
+  -- CONTINUE.
+  local frames = (was.frames or 0) + 1
+  if off and off ~= was.at then
+    return { active = true, action = Scrub.DRAG.move, seek = off,
+             origin = was.origin, at = off,
+             steps = (was.steps or 0) + 1, frames = frames }
+  end
+  return { active = true, action = Scrub.DRAG.hold, seek = nil,
+           origin = was.origin, at = was.at,
+           steps = was.steps or 0, frames = frames }
+end
+
 -- HOW MUCH OF THE TAPE IS SCRUBBABLE AT ALL, as a sentence for the strip.
 --
 -- The honest headline number is not the ring's depth in frames -- it is how

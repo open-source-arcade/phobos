@@ -203,11 +203,53 @@ end
   plus Alt+L, and an eighth undocumented one is the thing CLAUDE.md names.
   `[OPEN]` A paused emulator with nothing on screen saying why reads as a hang;
   the readout belongs on the phase strip beside the playhead and is NOT built.
+
+  ---------------------------------------------------------------------------
+  *** A PAUSE ASKED FOR WHILE THE MACHINE IS ALREADY PAUSED WEDGES THE RESUME.
+  ---------------------------------------------------------------------------
+
+  `[SOURCE 2026-08-09]` and it is the bug a DRAG turns from rare into certain.
+
+  `GameLoop.requestPause` sets a flag that only `GameLoop.tick` can consume, and
+  `tick` cannot run while the machine is stopped: `emu.pause()` yields the
+  coroutine (`fba_pause`, lua_fba.cpp:204) and the run loop's paused branch
+  takes `RunFrame(1, 1, 1)`'s `if (bPause)` arm, which never reaches a Lua frame
+  boundary (run.cpp:223, :629-665). So a flag armed while paused SURVIVES the
+  pause -- and the first tick after the user resumes consumes it and stops the
+  machine again, one frame in. From the outside the resume key looks broken.
+
+  That was already true of a single click on a paused machine. A drag makes
+  dozens of seeks per gesture and every gesture after the first happens while
+  paused, so it would arm it every time.
+
+  THE FIX IS TO ASK THE MACHINE, not to count gestures. `config.emulation.paused`
+  reads `bRunPause` itself (lua_config.cpp:160), so it is true no matter who
+  stopped the machine -- this module's own pause on the previous scrub, or the
+  user's pause key, which a flag owned by GameLoop could not see. Already
+  stopped is already what the pause was for, so there is nothing to arm.
 ]]
 ScrubLive.pause_on_seek = true
 
+-- IS THE MACHINE STOPPED RIGHT NOW -- `bRunPause`, through the one property
+-- that publishes it. Not `GameLoop.pausePending()`, which is "a pause was
+-- REQUESTED and not yet consumed" and whose own header says it is for an
+-- assertion rather than for control flow; the two differ for exactly the frame
+-- that matters here.
+--
+-- Returns false on a build with no `config` table rather than raising, which
+-- restores the old unconditional behaviour instead of silently never pausing.
+function ScrubLive.machine_paused()
+  if type(config) ~= "table" or type(config.emulation) ~= "table" then
+    return false
+  end
+  return config.emulation.paused and true or false
+end
+
 function ScrubLive.pause_after_seek()
   if not ScrubLive.pause_on_seek then return false end
+  -- See the block above: a flag armed here would outlive the pause and stop the
+  -- machine again one frame after the user resumed.
+  if ScrubLive.machine_paused() then return false end
   local ok, GameLoop = pcall(require, 'scripts.core.game-loop')
   if not ok or type(GameLoop) ~= "table"
      or type(GameLoop.requestPause) ~= "function" then
