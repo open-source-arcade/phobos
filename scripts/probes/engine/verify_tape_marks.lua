@@ -9,7 +9,44 @@
   Run it from the repo root. `--alongside` is not optional: without it a
   harness tears down every instance of this checkout on every display.
 
-  PASS: `SUMMARY: 9 passed, 0 failed`.
+  PASS: `SUMMARY: 10 passed, 0 failed`.
+
+  ***  IT DOES NOT REACH SUMMARY YET, AND THE REASON IS NOT THE RIG.  ***
+
+  `[MEASURED 2026-08-09]` five runs on a cleared rig:
+
+      run  PUNCH resolved to   result
+      1    "lp" (a no-op)      stalled
+      2    "lp" (a no-op)      SUMMARY: 6 passed, 6 failed
+      3    "lp" (a no-op)      SUMMARY: 6 passed, 7 failed
+      4    "P1 Weak Punch"     stalled after the neutral control
+      5    "P1 Weak Punch"     stalled after the neutral control
+
+  CLAUDE.md is emphatic that a stall POINT carries no information on a short
+  probe, and that the intermittent spin tracks RUN LENGTH rather than which
+  probe -- so "it stopped at the same line twice" is not the argument here. The
+  argument is the VARIABLE: runs 2 and 3 executed the identical 90-frame loop
+  and finished; the only thing that changed in 4 and 5 is that `joypad.set` was
+  handed a pad name that exists. **Two out of two runs that pressed a real
+  button stalled; zero out of three that pressed nothing did.** That is a small
+  sample and it is not proof, but it is the opposite of the spin's signature and
+  it must not be written off as one.
+
+  So this probe is COMMITTED RED, deliberately, rather than deleted or quietly
+  narrowed: what it has already established is real (see below), and what it
+  cannot yet do is a live question worth someone's next hour. → fbneo-rr/TODO.md,
+  "Thread: tape marks".
+
+  WHAT RUNS 2 AND 3 DID ESTABLISH, on a completed run:
+
+    * the list builds live, and the neutral control holds -- `0` marks before
+      any input, so a later non-zero is attributable to the inputs;
+    * the rewind ring is present in this build;
+    * **the rows reach the panel**: `readback: 2 rows in group "Tape marks",
+      0 truncated`, read back through `vsav.publishedreadout`, which is what the
+      tab would draw. The publish path is confirmed end to end. The `2` is the
+      heading plus the empty-case sentence, which is exactly right for a run
+      where nothing was pressed.
 
   What a WRONG result looks like, so a red run is attributable:
 
@@ -81,6 +118,72 @@ local function key(n) return (KEYS and KEYS[n]) or n end
 local P1 = MemoryMap.P1_BASE
 local P  = MemoryMap.Player
 
+-- WHAT THE PAD IS ACTUALLY CALLED, logged rather than assumed.
+--
+-- `Dev.begin` discovers the names and CLAUDE.md's rule is never to invent one:
+-- a probe that pressed `"hp P2"` ran to completion, passed its neutral control
+-- and reported zero exchanges, because `joypad.set` had pressed nothing for 180
+-- frames. This run hit exactly that -- `attacks seen: 0` on the first pass --
+-- so the names are printed here and a missing role is a named failure below
+-- rather than a silent no-op.
+do
+  local roles = {}
+  for r, n in pairs(KEYS or {}) do roles[#roles + 1] = ("%s=%q"):format(r, n) end
+  table.sort(roles)
+  log(("# discovered keys: %s"):format(#roles > 0 and table.concat(roles, " ")
+                                       or "NONE"))
+  local ok, pad = pcall(joypad.get, 1)
+  if ok and type(pad) == "table" then
+    local names = {}
+    for n in pairs(pad) do names[#names + 1] = n end
+    table.sort(names)
+    log(("# joypad.get(1) names: %s"):format(table.concat(names, ", ")))
+  else
+    log(("# joypad.get(1) FAILED: %s"):format(tostring(pad)))
+  end
+end
+
+--[[
+  *** `run.keys` CAME BACK EMPTY, AND THAT IS A FINDING ABOUT THE HARNESS. ***
+
+  `[MEASURED 2026-08-09]` this probe, first two runs: `# discovered keys: NONE`
+  while `joypad.get(1)` in the very next line returns all 29 names including
+  `P1 Weak Punch`. So `Dev.begin`'s own discovery ran too early -- before the
+  pad table was populated -- and every probe that resolves a role through
+  `run.keys` presses NOTHING while looking completely healthy.
+
+  That is exactly the failure CLAUDE.md records ("a probe that pressed `hp P2`
+  ran to completion, passed its neutral control, and reported zero exchanges"),
+  arriving through the front door this time: the recommended API returned an
+  empty table rather than the name being invented.
+
+  THE FIX HERE IS NOT TO TYPE A LITERAL. `scripts/utilities/joypad-keys.lua` is
+  the one authority for this mapping and its rules are load-bearing (the player
+  tag match is case-insensitive; the untagged fallback must never serve a key
+  tagged for the other player). So it is called AGAIN, here, where the game is
+  demonstrably up -- reusing the resolver rather than reimplementing or
+  hardcoding it. `run.keys` still wins when it has an answer.
+
+  Written up in fbneo-rr/TODO.md under "Thread: tape marks".
+]]
+local JoypadKeys = require 'scripts.utilities.joypad-keys'
+local RE = JoypadKeys.discover(log, 1)
+do
+  local roles = {}
+  for r, n in pairs(RE or {}) do roles[#roles + 1] = ("%s=%q"):format(r, n) end
+  table.sort(roles)
+  log(("# re-discovered keys: %s"):format(#roles > 0 and table.concat(roles, " ")
+                                          or "NONE"))
+end
+
+-- The punch this probe presses. Named once so the failure below can say which
+-- role was missing rather than "something did not press".
+local PUNCH = (KEYS and KEYS.lp) or (RE and RE.lp) or "lp"
+Dev.check(run, PUNCH ~= "lp",
+          ("a P1 weak punch resolved to a real pad name (using %q) -- %q means "
+           .. "no resolver produced one and joypad.set will press nothing")
+          :format(PUNCH, "lp"))
+
 -- INDEPENDENT OF THE THING UNDER TEST. This counts IS_ATTACKING's own rising
 -- edges by reading the byte directly, so "the list is empty" can be told from
 -- "nothing was pressed" -- which is exactly the failure a probe pressing an
@@ -119,7 +222,7 @@ Dev.check(run, st0 and #st0.marks == 0,
 -- however long it lasts. The gap is 12 frames, comfortably longer than a jab's
 -- own run, so each press is its own edge.
 for _ = 1, 6 do
-  for _ = 1, 3  do step{ [key("lp")] = true } end
+  for _ = 1, 3  do step{ [PUNCH] = true } end
   for _ = 1, 12 do step{} end
 end
 
