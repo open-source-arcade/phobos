@@ -452,8 +452,9 @@ already in the observed shape, so it costs no new read.
 
 ### The repaired probe, and the perturbation that proves it bites
 
-`[MEASURED 2026-08-08]` run `special_extent-20260808-233741`, **9 passed, 0
-failed**, and **two runs byte-identical**:
+`[MEASURED 2026-08-08]` runs `special_extent-20260808-233741` and
+`-234944`, **9 passed, 0 failed**, **byte-identical across three runs** — the
+last of them on exactly the committed code:
 
 ```
 # complete attack runs: 3   >=10 ticks: 3   dropped as truncated: 0
