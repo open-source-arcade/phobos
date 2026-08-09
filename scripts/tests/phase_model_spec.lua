@@ -636,3 +636,65 @@ function()
   H.assert.eq(o.reason.code, PhaseModel.REASON.committed, "still `committed`")
   H.assert.eq(by_label(o, "recovery").frames, 24, "and still carries its 24")
 end)
+
+-- ------------------------------ an AIRBORNE attack ends when you LAND --------
+--
+-- THE SECOND HALF OF THE SAME BUG, and the live run is what found it.
+-- `[MEASURED 2026-08-08]` special_extent-20260808-232628: LP_Demon_Cradle
+-- loops out into Demon_Cradle_Air_Recovery (0x12ED0A), which DOES terminate on
+-- a 0x40 -- so gating on `ends_here` alone let it publish a figure again, and
+-- that figure was wrong on 18 of 18 ticks. Short by exactly 2 for fifteen of
+-- them, then INVERTED to +2/+3 for the last three as the cursor parked on the
+-- spent terminator and the countdown climbed 1 -> 4 -> 4.
+--
+-- The animation is 16 ticks. The move was 18, because Demitri was still in the
+-- air, and landing is physics. Fired from a different height it differs again,
+-- which is exactly why this is not a constant to subtract.
+--
+-- Demon_Cradle_Air_Recovery, verbatim from ROM: 3/00 x4 then 3/40.
+
+local AIR_RECOVERY = 0x12ED0A
+local DEMON_CRADLE_AIR_RECOVERY = {
+  { dur = 3 }, { dur = 3 }, { dur = 3 }, { dur = 3 },
+  { dur = 3, flags = 0x40 },
+}
+local function air_recovery()
+  require("scripts.state.anim-block").forget()
+  return rom_goto(AIR_RECOVERY, DEMON_CRADLE_AIR_RECOVERY)
+end
+
+H.test("phase-model: an airborne attacker names no length, even on a 0x40",
+function()
+  local o = PhaseModel.lanes(
+    { attacking = 1, air = 1, anim = AIR_RECOVERY, anim_t = 3 }, air_recovery())
+  H.assert.eq(o.actionable.frames, nil,
+    "the block ends at 16 but the move ended at 18 -- landing decides, and "
+    .. "the animation cannot see the floor")
+  H.assert.eq(o.reason.code, PhaseModel.REASON.pending, "committed, length unknown")
+  H.assert.eq(by_label(o, "recovery").frames, nil,
+    "and the recovery lane carries no figure either")
+end)
+
+H.test("phase-model: THE CONTROL -- the same block GROUNDED still names it",
+function()
+  -- Without this the test above passes for a gate that withholds on every
+  -- 0x40 block, which would silently break all thirty of Demitri's normals
+  -- and every other character's. The ONLY difference between these two calls
+  -- is `air`.
+  local o = PhaseModel.lanes(
+    { attacking = 1, air = 0, anim = AIR_RECOVERY, anim_t = 3 }, air_recovery())
+  H.assert.eq(o.actionable.frames, 16, "3*5 + the 0x40's extra tick")
+  H.assert.eq(o.actionable.exact, true, "and exact")
+  H.assert.eq(o.reason.code, PhaseModel.REASON.committed, "committed")
+end)
+
+H.test("phase-model: airborne withholds the advantage rather than skewing it",
+function()
+  -- The -2 would have gone straight into the ADV readout with the wrong sign
+  -- confidence. `advantage` is only as good as its weaker term.
+  local atk = PhaseModel.lanes(
+    { attacking = 1, air = 1, anim = AIR_RECOVERY, anim_t = 3 }, air_recovery())
+  local def = PhaseModel.lanes(
+    { attacking = 1, air = 0, anim = AIR_RECOVERY, anim_t = 3 }, air_recovery())
+  H.assert.eq(PhaseModel.advantage(atk, def), nil, "no figure at all")
+end)

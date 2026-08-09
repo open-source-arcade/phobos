@@ -372,6 +372,37 @@ function PhaseModel.lanes(s, read_byte)
   -- to a plausible shape.
   if ahead and ahead.truncated then ahead = nil end
 
+  -- DOES THIS ANIMATION'S END TELL YOU WHEN THE ATTACKER IS FREE?
+  --
+  -- Two things have to be true, and the second was missed the first time.
+  --
+  -- 1. The animation must actually END here -- a 0x80 is a GOTO and the engine
+  --    keeps playing. `ahead.ends_here`. See docs/move-extent-decoded.md #2.
+  --
+  -- 2. THE ATTACKER MUST BE ON THE GROUND. `[MEASURED 2026-08-08]`, run
+  --    special_extent-20260808-232628. An AIRBORNE attack ends when the
+  --    character LANDS, and landing is the physics integrator's business, not
+  --    the animation's. Demitri's LP_Demon_Cradle loops out into
+  --    Demon_Cradle_Air_Recovery (0x12ED0A), which DOES terminate on a 0x40 --
+  --    so `ends_here` alone happily published a figure for it, and that figure
+  --    was wrong on 18 of 18 ticks: SHORT BY EXACTLY 2 for fifteen of them
+  --    (block_end 16 against 18 truly remaining, 15/13, ... 1/3) and then
+  --    INVERTED to +2 and +3 for the last three, when the cursor parks on the
+  --    spent terminator and the figure climbs 1 -> 4 -> 4.
+  --
+  --    A countdown that goes back up is the tell, and it is why this is not a
+  --    constant to subtract: the animation is 16 ticks and the move is 18
+  --    THIS time, at THIS height. Fired from a jump it would differ again.
+  --
+  -- phase-feed.lua's own history-ring comment recorded the symptom long before
+  -- anyone had the mechanism -- "the airborne `actionable` said 45 against a
+  -- true ~117". That is this, at a bigger amplitude.
+  --
+  -- `air` is already in the observed shape (phase-feed.lua's `observe`), so
+  -- this costs nothing and needs no new read.
+  local airborne = (s.air or 0) ~= 0
+  local names_its_end = ahead and ahead.ends_here and not airborne
+
   if role == PhaseModel.ROLE.attacking then
     if ahead then
       if ahead.startup then
@@ -406,9 +437,9 @@ function PhaseModel.lanes(s, read_byte)
         -- empty strip reads as free. It just carries no number: rule 4, the
         -- same treatment an undecoded handler gets.
         add(lane(PhaseModel.KIND.recovery, "recovery",
-                 ahead.ends_here and ahead.recovery or nil,
+                 names_its_end and ahead.recovery or nil,
                  { start = last and (last.start + last.ticks) or 0,
-                   exact = ahead.ends_here, pending = true }))
+                   exact = names_its_end or false, pending = true }))
       elseif n == 0 and ahead.remaining and ahead.remaining > 0 then
         -- PAST THE LAST ACTIVE FRAME, with nothing else ahead.
         --
@@ -426,8 +457,9 @@ function PhaseModel.lanes(s, read_byte)
         -- but only if the block is the end of the animation. Same reasoning as
         -- the branch above.
         add(lane(PhaseModel.KIND.recovery, "recovery",
-                 ahead.ends_here and ahead.remaining or nil,
-                 { exact = ahead.ends_here, pending = not ahead.ends_here }))
+                 names_its_end and ahead.remaining or nil,
+                 { exact = names_its_end or false,
+                   pending = not names_its_end }))
       end
 
       -- THE BLOCK'S END IS THE ACTIONABLE MOMENT. `[MEASURED 2026-08-04]`
@@ -479,13 +511,14 @@ function PhaseModel.lanes(s, read_byte)
       -- it costs the ADV readout on those moves -- `advantage` refuses when
       -- either term is missing -- and that is the correct trade. A number a
       -- player acts on must not be a guess.
-      if ahead.block_end and ahead.ends_here then
+      if ahead.block_end and names_its_end then
         out.actionable = { frames = ahead.block_end, exact = true }
         out.reason = why(R.committed, "attack_block")
       else
         out.actionable = { frames = nil, exact = false }
-        out.reason = why(R.pending, ahead.loops and "attack_block_loops"
-                                                or "attack_block_continues")
+        out.reason = why(R.pending,
+          airborne and "attack_airborne"
+          or (ahead.loops and "attack_block_loops" or "attack_block_continues"))
       end
     else
       -- Attacking, but the block could not be read. Say that, rather than

@@ -398,14 +398,128 @@ not block steps 1 and 2.
 
 ---
 
+## 6a. The live confirmation, and the second bug it found `[MEASURED 2026-08-08]`
+
+Run `special_extent-20260808-232628`,
+`scripts/probes/anim/verify_special_extent.lua`, Demitri, speed 0, 180 ticks.
+
+**The ROM decode is confirmed live.** Everything §2 predicted from bytes was
+observed in a running game:
+
+```
+# GOTO block at tick 38  anim 0x12E9FA  next 0x12EA42  block_end 19
+# cursor re-entered 0x12EA42 on 6 later ticks
+# attack run had 45 ticks left; the block claimed 19 -- overrun 26
+```
+
+The jump operand is `0x12EA42`, exactly as read out of the ROM. The cursor
+really does come back to it — six times — so the loop is a loop and not an
+inference. And the move ran **45 ticks against a block claiming 19: an overrun
+of 26**. The old model would have told a player they were free 26 ticks early.
+
+### The second bug: `ends_here` is necessary and NOT sufficient
+
+The same run failed three checks, and the reason is the more interesting half.
+
+At tick 64 the cursor left the loop for `0x12ED0A`
+(`Demon_Cradle_Air_Recovery`) — a **different animation, loaded by the state
+machine**, which terminates on a `0x40`. So `ends_here` was satisfied and the
+model published an exact figure again, for 18 ticks. **All 18 were wrong:**
+
+| ticks | model said | truly remained | delta |
+|---|---|---|---|
+| 64–79 (15) | 16, 15, … 1 | 18, 17, … 3 | **−2** |
+| 80–81 (3) | 4, 4 | 2, 1 | **+2, +3** |
+
+The `−2` is not a constant to subtract. The animation is 16 ticks; the move was
+18 **because Demitri was still in the air**, and landing is the physics
+integrator's business. Fired from a different height it differs again.
+
+The `+2/+3` is the tell that makes this unmistakable: once the terminator's
+timer is spent the cursor **parks**, `ANIM_NEW_FLAG` reads `0xFF`, and
+`block_end` stops being a countdown and climbs back up `1 -> 4 -> 4`. A
+countdown that goes up is not an off-by-N.
+
+**So the gate needed a second term, and it is `AIR_STATE`.** An airborne
+attacker's actionable moment is not in the animation data at all — the same
+argument §6 already made for a Demon Cradle, now measured. `phase-feed.lua`'s
+own history-ring comment had recorded the symptom long before anyone had the
+mechanism: *"the airborne `actionable` said 45 against a true ~117"*. That is
+this, at a larger amplitude.
+
+`phase-model.lua` now requires `ahead.ends_here and not airborne`. `air` was
+already in the observed shape, so it costs no new read.
+
+### The repaired probe, and the perturbation that proves it bites
+
+`[MEASURED 2026-08-08]` run `special_extent-20260808-233741`, **9 passed, 0
+failed**, and **two runs byte-identical**:
+
+```
+# complete attack runs: 3   >=10 ticks: 3   dropped as truncated: 0
+# GOTO block at tick 92  anim 0x12E9FA  next 0x12EA42  block_end 19
+# cursor re-entered 0x12EA42 on 6 later ticks
+# attack run had 45 ticks left; the block claimed 19 -- overrun 26
+# ticks inside a non-ending block: 27   of those naming a length: 0
+# ticks naming a length: 72   wrong: 0
+# grounded ending-block runs: 2   naming their length correctly: 2
+```
+
+The control now has subjects: **72 ticks name a length and none is wrong**, so
+normals are demonstrably unbroken rather than merely unexamined.
+
+And the perturbation was **run, not asserted** — `special_extent-20260808-233826`,
+with `names_its_end` reverted to `ends_here` alone:
+
+```
+# ticks naming a length: 90   wrong: 18   tick 119  anim 0x12ED0A  air 1
+  said 16  truly 18  delta -2
+SUMMARY: 8 passed, 1 failed
+```
+
+Exactly one check went red, and **the control stayed green (2 of 2)** — which
+is what makes the two independent, and is the difference between "this check
+catches the bug" and "this check catches any change at all".
+
+### What the failure taught about the CHECK, not the code
+
+Two lessons worth more than the fix:
+
+- **The first probe's window was wrong, and it reported a real defect in the
+  wrong place.** It asserted "nothing published between entering the loop and
+  the end of the attack" and reported `18 did` — but those 18 ticks were not in
+  the loop at all. Read literally it says the GOTO gate leaks, and the tempting
+  repair is to widen a gate that was never at fault. The check is now bounded
+  by the loop, and a separate **per-tick oracle** covers every attacking tick.
+- **The control had no subject and the run still looked mostly green.**
+  `ending-block runs: 0` — the 5HP presses never came out, so nothing verified
+  that normals still work. *The fix could have broken every normal in the game
+  and that run would have looked identical.* Cause: a one-tick press, and every
+  other tick of the cycle left as an **open** row, which a rollout fills with
+  live input rather than neutral. Both fixed; the control now requires a
+  **grounded** ending block, and `0 of 0` is kept a FAILURE.
+
 ## 7. `[OPEN]`, and the probe that settles each
 
-- **By how much does the timeline under-report a real special?** `[OBSERVED]`
-  by the user; not instrumented. Drive Demitri `LP_Demon_Cradle` (623+LP) and
-  record `IS_ATTACKING`, `ANIM_FRAME_PTR` and the model's `actionable` per tick.
-  Pass: `IS_ATTACKING`'s run exceeds `block_end` (19 for `0x12E9FA` from frame
-  0) and the cursor is seen re-entering `0x12EA42`, proving the loop runs. This
-  is the one live probe this page needs and does not have.
+- ~~By how much does the timeline under-report a real special?~~ **SETTLED** —
+  `[MEASURED 2026-08-08]` overrun 26 on LP_Demon_Cradle. See §6a.
+- **Is the parked-cursor climb reachable while GROUNDED?** `[OPEN]` Once a
+  `0x40`'s timer is spent the cursor parks and `block_end` climbs back up
+  (`1 -> 4 -> 4`, ticks 79–81 of the run above). Here it is masked by the
+  airborne gate, and on a grounded normal the attack appears to end exactly
+  with the animation, so the parked stretch may never occur while
+  `IS_ATTACKING`. If it can, `block_end` is wrong there for a second and
+  independent reason. Settle it by gating on `ANIM_NEW_FLAG` (+0x21) being
+  negative — it is NOT currently in `phase-feed.lua`'s `observe()` and would
+  need adding — and looking for a grounded move that outlives its animation.
+  A guard was deliberately NOT added for a case nobody has observed.
+- **Does the airborne gate withhold too much?** `[OPEN]` It now refuses a
+  figure for every airborne attacker, which includes ordinary jump normals
+  (`jHP`, `8jMK`, …). The argument that it should is the same one — you are not
+  free until you land — but it is an argument, not a measurement, and no probe
+  has driven an air normal to check whether `IS_ATTACKING` there ends with the
+  animation or with the landing. `verify_phase_lanes.lua` presses only `hp` and
+  `hk` from neutral, so it has never exercised one either.
 - **What ends a looping attack animation, per move?** The handler that writes a
   new animation id after `ANIM_NEW_FLAG` goes negative. `LoadAnimationById`
   (`0x015084`) is the choke point — every caller of it is a candidate, and
