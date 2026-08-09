@@ -78,18 +78,48 @@ H.test("stance: of() returns the three kinds", function()
   H.assert.eq(Stance.of(1, 0), "airborne", "airborne")
 end)
 
-H.test("stance: of() reports airborne even if the crouch flag is stale", function()
-  -- [ROM] says unreachable: every takeoff path found clears +0x121
-  -- (0x022A44 shared, 0x0267C8 Anakaris). If it ever happens, airborne is the
-  -- safer answer AND contradiction() makes it visible -- Stance.of must not
-  -- be the only thing that sees it.
+H.test("stance: of() reports airborne when the crouch byte is also set", function()
+  -- This used to be captioned "if the crouch flag is STALE" and to cite [ROM]
+  -- as saying it was unreachable. Both were wrong, and the caption was the
+  -- more misleading half: the byte is not stale, the player really is
+  -- crouching AND really is airborne. See the measured case below.
   H.assert.eq(Stance.of(1, 1), "airborne",
     "airborne wins over a set crouch flag")
   H.assert.eq(Stance.contradiction(1, 1), true,
     "and the disagreement stays assertable rather than being swallowed")
 end)
 
-H.test("stance: contradiction() is false for every reachable combination", function()
+--[[ THE COMBINATION THE GAME ACTUALLY PRODUCES, in the bytes it produces it in.
+
+  `[MEASURED 2026-08-08]` A crouching player who is SWEPT keeps IS_CROUCHING
+  set for the whole airborne reaction: 731 ticks across all 15 characters, two
+  byte-identical cast runs, every one of them AIR_STATE = 0xFF and
+  IS_CROUCHING = 1 (scripts/probes/physics/investigate_posture_exclusivity.lua).
+  A launch is not a takeoff -- 0x0239A8 writes 0xFF and does not clear +0x121,
+  and 0x028F1C is gated out while airborne.
+
+  THE VALUE MATTERS AND IS WHY THIS IS NOT A DUPLICATE OF THE TEST ABOVE. That
+  one uses AIR_STATE = 1, the JUMP mark, which is exactly the combination the
+  ROM does prevent. The reachable case is the LAUNCH mark, 0x80..0xFF, and a
+  predicate written as `== 1` or `> 0 and < 0x80` would pass every assertion
+  above and fail on every real tick this was measured on.
+]]
+H.test("stance: the measured launch-from-crouch case, in its real bytes", function()
+  H.assert.eq(Stance.of(0xFF, 1), "airborne",
+    "swept out of a crouch: airborne is the stance")
+  H.assert.eq(Stance.contradiction(0xFF, 1), true,
+    "and both bytes being set is visible, not swallowed")
+  H.assert.eq(Stance.is_crouching(1), true,
+    "the crouch byte is still a true crouch reading")
+  H.assert.eq(Stance.is_airborne(0xFF), true,
+    "and 0xFF is airborne -- every zero-test in the ROM sees it")
+  -- The control that makes the pair a measurement: swept while STANDING gives
+  -- 0 overlap, so the byte is CARRIED rather than being noise in the air.
+  H.assert.eq(Stance.contradiction(0xFF, 0), false,
+    "swept while standing is not a contradiction")
+end)
+
+H.test("stance: contradiction() is false for every consistent combination", function()
   H.assert.eq(Stance.contradiction(0, 0), false, "standing is consistent")
   H.assert.eq(Stance.contradiction(0, 1), false, "crouching is consistent")
   H.assert.eq(Stance.contradiction(0, 2), false, "crouch attack is consistent")

@@ -101,15 +101,55 @@
        3px row would let the unmeasured one inherit the measured ones' standing,
        and nothing on screen could tell them apart.
 
+    3. AND THE THIRD REASON IS THE ONE THAT ACTUALLY DECIDES THE DESIGN.
+       `[MEASURED 2026-08-08]` A "posture lane" -- standing / crouching /
+       airborne as ONE property with three values, sharing this row and one
+       legend chip -- was proposed on the premise that crouch and airborne are
+       mutually exclusive. THEY ARE NOT.
+
+       scripts/probes/physics/investigate_posture_exclusivity.lua measured
+       15 of 15 characters, two byte-identical cast runs: **731 ticks with
+       IS_CROUCHING and AIR_STATE both non-zero**, every one of them
+       `AIR_STATE=0xFF, IS_CROUCHING=1, MOVE_SUBSTATE=4` -- a crouching player
+       who has been SWEPT. The same lane with the player STANDING when swept
+       gives 0, which is the control that makes it "the crouch byte is carried
+       into the air" rather than "the crouch byte is garbage in the air".
+       Overlap was 0 in every other lane driven: jump, crouch, ground block
+       and air block.
+
+       The cause is in the ROM and it is not a bug: a LAUNCH is not a TAKEOFF.
+       Takeoff clears the crouch byte (0x022A44, 0x0267C8); `SetSubstate_04_1`
+       (0x0239A8) writes AIR_STATE = 0xFF at 0x0239BA and does not; and
+       `Neutral_RederiveCrouchFromInput` (0x028F1C) is gated out while airborne
+       by `0x028F0E tst.b $38(a6)` / `0x028F12 bne`.
+
+       SO THE VOCABULARY DOES NOT COLLAPSE THE WAY GUARD AND CROUCH DO. Guard
+       and crouch share a row because guard kind ENCODES stance, so the
+       redundancy is real and exploitable. Crouch and airborne are independent
+       axes that merely usually differ, which is a different thing and gives no
+       such licence. Adding airborne here therefore still costs a chip AND
+       needs a precedence rule DECIDED and written down -- exactly like
+       `guard` winning above, with its reason -- rather than being waved
+       through as "they never overlap". `Stance.of()` already picks airborne
+       and says why; that is the precedent to follow, not a fourth invention.
+
   WHEN THE BAND'S HEIGHT PROBLEM IS SOLVED it is the first thing to add, and the
-  work is one arm in `of()` plus one code on the wire. Two things to carry over
-  rather than rediscover:
+  work is one arm in `of()` plus one code on the wire. Three things to carry
+  over rather than rediscover:
 
     * IT IS NOT A BOOLEAN. 138 sites write 1, 100 clear it, 39 write 0xFF
       (airborne BY REACTION -- launched) and one writes 2 (Lilith, read back in
       her air throw). airborne.lua exposes `is_launched()` as `>= 0x80`
       separately, so "airborne" and "launched" are separable if the ribbon ever
       has room for both -- one byte, not two states that must be merged.
+    * AND 0xFF IS NO LONGER `[ROM]`-ONLY. `[MEASURED 2026-08-08]` 1464 ticks of
+      it in the run above, on all 15 characters -- the first time the launch
+      value has been seen live, closing what verify_airborne_state.lua still
+      logged as `launch: NOT OBSERVED`. Lilith's `2` remains `[ROM]` only.
+      This matters to the provenance argument in reason 2 above: the airborne
+      decode is no longer the weakest of the three, so if that reason ever
+      stood alone it no longer does -- reasons 1 and 3 are what block the lane
+      now.
     * RISING vs FALLING IS `[OPEN]`. It is Y_VELOCITY and the sign was
       deliberately not established. Do not infer it.
 
@@ -163,8 +203,13 @@ BodyLane.NAME = { [0] = "none", [1] = "crouch", [2] = "guard" }
 BodyLane.AIRBORNE_OPEN =
   "airborne is DECODED (scripts/state/airborne.lua, AIR_STATE +0x038 ~= 0) but " ..
   "deliberately not on this ribbon: no third legend chip fits at the rig's " ..
-  "band width, and its provenance is [ROM] while crouch and guard are " ..
-  "[MEASURED] live. Never rebuild it from LANDED_STATE -- Q-Bee's Float " ..
+  "band width, and -- MEASURED 2026-08-08, 731 ticks on all 15 characters -- " ..
+  "it is NOT mutually exclusive with crouch, so it cannot share crouch's row " ..
+  "as a three-valued posture property. A crouching player who is SWEPT keeps " ..
+  "IS_CROUCHING set while AIR_STATE is 0xFF, because a launch is not a " ..
+  "takeoff (0x0239A8 does not clear it; 0x028F1C is gated out while " ..
+  "airborne). Adding it needs a DECIDED precedence rule, like guard's. " ..
+  "Never rebuild it from LANDED_STATE -- Q-Bee's Float " ..
   "leaves that 0x10 while AIR_STATE stays correct."
 
 --[[ The state, or nil.

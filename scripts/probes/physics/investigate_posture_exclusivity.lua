@@ -135,7 +135,7 @@
 
   ----------------------------------------------------------------------------
 
-    lemalta test vsavj --alongside \
+    lemalta test vsavj --alongside --no-wait-window \
       --lua scripts/probes/physics/investigate_posture_exclusivity.lua \
       --log posture_exclusivity.log --marker POSTURE_EXCL_DONE --timeout 900
 
@@ -143,8 +143,35 @@
   the shared machine plus both known outliers, in about a fifth of the time:
 
     VSAV_POSTURE_CAST=demitri,anakaris,qbee lemalta test vsavj --alongside \
+      --no-wait-window \
       --lua scripts/probes/physics/investigate_posture_exclusivity.lua \
       --log posture_exclusivity.log --marker POSTURE_EXCL_DONE --timeout 300
+
+  `--no-wait-window` IS LOAD-BEARING HERE, FOR TWO SEPARATE REASONS, and the
+  second one is temporary:
+
+    1. It is CORRECT for this probe regardless. Nothing here is drawn: every
+       reading is a memory byte inside spec.rollout, so the wait for a mapped
+       window buys nothing. The default wait exists for objtap-style harnesses
+       that need pBurnDraw set.
+    2. `[MEASURED 2026-08-08]` WITHOUT IT, THE RIG WAS DOWN. Against
+       build/debug/fbneods.exe built 2026-08-08 22:42, four consecutive
+       window-waiting runs on :3 died before Lua ran, with the process exiting
+       on an Xlib error and lemalta reporting `no FBNeo window mapped on :3
+       within 45s`:
+
+           X Error of failed request:  BadWindow (invalid Window parameter)
+             Major opcode of failed request:  10 (X_UnmapWindow)
+             Resource id in failed request:  0x4200003
+
+       Byte-identical resource id and serial numbers every time, so this is
+       deterministic rather than the documented intermittent spin -- and the
+       CONTROL says it is not this probe:
+       scripts/probes/engine/investigate_savestate_stall.lua, which is known
+       good, failed the same way on the same rig in the same minute. Evidence
+       under fbneo-rr/logs/evidence/20260808-2256*-no-window/. Read a
+       `no-window` on this rig as the rig, and re-check with the control before
+       spending a run on it.
 
   Output lands beside this script:
   scripts/probes/physics/posture_exclusivity.log
@@ -155,18 +182,73 @@
       savestate library did not resolve and every number below is ABSENT rather
       than zero -- the exact failure that made verify_airborne_state report
       `0 ticks across 0 characters` on 2026-08-08.
-    * one line per character per lane:
-      `# 0x01 Demitri     sweep-crouch   air=41 crouch=118 overlap=33 launch=33 kd=33 airblk=0`
-    * `# floors:` with every category at or above its floor. Any `UNMET` there
-      turns the verdict into `VERDICT SUPPRESSED` and nothing may be concluded.
-    * `# lane totals` showing overlap 0 for `jump`, `crouch` and `sweep-stand`,
-      and overlap > 0 for `sweep-crouch`.
-    * `# VERDICT: NOT EXCLUSIVE` with the overlapping lanes named, or
-      `# VERDICT: EXCLUSIVE` with every lane at 0.
+    * one line per character per lane, e.g.
+      `# 0x01 Demitri     sweep-crouch air=60 crouch=139 overlap=60 launch=60 kd=57 airblk=0 gndblk=0`
+    * `# lane totals` with overlap 0 for `jump`, `crouch`, `block-low` and
+      `sweep-stand`, and overlap > 0 for `sweep-crouch` -- the SHAPE the ROM
+      predicts. A different shape is the finding; see below.
+    * `# floors:` and then the verdict. An `UNMET` floor can only suppress a
+      NEGATIVE conclusion; see the note above `VERDICT` in the code for why an
+      observed overlap is not retractable by an undriven lane.
+    * `# VERDICT: NOT EXCLUSIVE -- overlap observed in sweep-crouch(N)`, then
+      the two follow-up lines: which lanes were clean AND exercised, and which
+      are `UNMEASURED`.
     * up to 20 `# overlap` sample lines, each carrying the character, the lane,
       the row, and BOTH bytes plus MOVE_SUBSTATE -- so the case is identifiable
-      rather than merely counted.
-    * `SUMMARY: 6 passed, 0 failed`
+      rather than merely counted. Every one of them should read
+      `AIR=0xff CROUCH=1 SUBSTATE=0x04`.
+
+  `[MEASURED 2026-08-08]` THE FULL CAST, 15 of 15 characters, run TWICE with
+  byte-identical output, `SUMMARY: 7 passed, 0 failed`, every floor met:
+
+      jump         rows=990   air=875   crouch=0     OVERLAP=0
+      crouch       rows=600   air=0     crouch=591   OVERLAP=0
+      block-low    rows=1500  air=0     crouch=1491  OVERLAP=0    gndblk=371
+      air-block    rows=2100  air=1138  crouch=0     OVERLAP=0    airblk=28
+      sweep-crouch rows=2100  air=731   crouch=2091  OVERLAP=731  launch=731 kd=849
+      sweep-stand  rows=2100  air=733   crouch=0     OVERLAP=0    launch=733 kd=854
+      AIR_STATE census: 0x00 x5913, 0x01 x2013, 0xff x1464
+
+  VERDICT: NOT EXCLUSIVE. The overlap is 45-61 ticks on EVERY ONE of the 15
+  characters in `sweep-crouch` and exactly 0 on every one in `sweep-stand`, so
+  the case and its control separate cleanly per character -- this is not one
+  character's quirk. Every sampled overlap row reads
+  `AIR=0xff CROUCH=1 SUBSTATE=0x04`.
+
+  `[MEASURED 2026-08-08]` 0xFF IS NOW OBSERVED, 1464 ticks of it across all 15,
+  which closes the last `[ROM]`-only value in the airborne decode.
+  airborne.lua's `is_launched()` and the 39 `move.b #$FF` sites were image-only
+  until this run; scripts/probes/physics/verify_airborne_state.lua had logged
+  `launch: NOT OBSERVED` because nothing there hits a player into the air.
+  Lilith's `2` is still `[ROM]` only -- no lane here enters air via 0x04EB42.
+
+  THE AIR-BLOCK LANE IS THIN AND SAYS SO: 28 ticks, and they are all LILITH's.
+  It clears its floor, so the branch at 0x023954 was genuinely taken and the
+  overlap-0 there is a measurement rather than a silence -- but it is ONE
+  character, which is exactly the shape CLAUDE.md warns about. Treat "an air
+  block does not carry a crouch byte" as `[MEASURED]` on Lilith and `[ROM]` on
+  the rest (0x023954 branches the air arm past every +0x121 write, which is a
+  claim about a shared branch, not a per-character one).
+
+  DEAD END, RECORDED SO IT IS NOT RE-CHASED. Getting even those 28 ticks took
+  three tries, and the two failures look like findings and are not:
+
+    1. P1 four rows up then twenty-six back, P2 SWEEPING. Hits landed
+       (launch=62, kd=57) but never as a block: a sweep is a LOW attack and
+       what came back was the airborne player being HIT.
+    2. P1 holding up-back for the whole lane, P2 standing HP. P1 was airborne
+       on 379 of 420 rows and NOTHING connected (kd=0, launch=0) -- he
+       chain-back-jumps across the stage and outruns the aggressor.
+
+  Neither is the block direction: the `block-low` lane reports gndblk > 0 using
+  the same `away`, which is what that lane is there to prove. It is reach -- an
+  aggressor walking in on the ground rarely catches a jumping defender, and on
+  14 of 15 characters it never did. `[OPEN]` To widen it, drive an air-to-air
+  (P2 jumping in with an attack) or start from
+  dev-scripts/savestates/vsavj_p1_morrigan_midjump.fs, which `roll()` currently
+  refuses because it begins airborne -- that refusal is visible in the log as
+  six `NO RESULT: not grounded at the start` lines and is the guard working,
+  not a fault.
 
   A WRONG result is recognisable as one:
 
@@ -177,14 +259,17 @@
     * `overlap > 0` in `sweep-stand` as well as `sweep-crouch` means the byte
       is NOT being carried from a crouch -- it is being written by something in
       the launch path this decode did not read, and the two lanes stop being a
-      case and a control.
-    * `launch=0` everywhere means no hit ever landed and the whole
-      knockdown/air-block half of this run is vacuous -- the floors catch it and
-      suppress the verdict.
-    * `airblk=0` with `launch > 0` means hits landed but P1 was never airborne
-      when one arrived: the air-block branch was never taken and nothing may be
-      said about it, which is why it has its own floor rather than being folded
-      into a total.
+      case and a control. This is the single most important line to check: the
+      whole reading "the crouch byte SURVIVES the launch" rests on the control
+      staying at 0.
+    * `overlap > 0` in `block-low` would mean the assigned crouch byte
+      (0x024AB2..0x024ACE) coincides with airborne, which the ROM says it
+      cannot -- 0x023954 branches the air arm past every +0x121 write.
+    * `launch=0` everywhere means no hit ever landed anywhere and the whole
+      contact half of the run is vacuous -- the floors catch it.
+    * `gndblk=0` in `block-low` means P1 never blocked, so `away` is inverted
+      and every block-derived number is meaningless. Check this BEFORE reading
+      an airblk=0 as a finding about the game.
     * fewer than 3 characters measured fails outright.
 
   Characters with no savestate are skipped with a reason. Hidden slots
@@ -251,7 +336,8 @@ end
 
 -- Totals. Per LANE, because the whole point is that the lanes are predicted to
 -- differ -- one grand total would average the case into the control.
-local LANES = { "jump", "crouch", "air-block", "sweep-crouch", "sweep-stand" }
+local LANES = { "jump", "crouch", "block-low", "air-block",
+                "sweep-crouch", "sweep-stand" }
 local total = {}
 for _, n in ipairs(LANES) do
   total[n] = { rows = 0, air = 0, crouch = 0, overlap = 0,
@@ -292,21 +378,46 @@ end
 
 -- Which characters to sweep. Default is the whole library; the env knob exists
 -- so the pilot in the header is one paste rather than an edit.
+--
+-- MATCHED AGAINST BOTH `p1` AND `file`, and that is not belt-and-braces. The
+-- first pilot asked for `demitri,anakaris,qbee` and measured TWO characters:
+-- the manifest's `p1` is a display name, and matching it alone silently drops
+-- whichever entries spell it differently from the filename. A filter that
+-- drops a character without saying so is indistinguishable from a character
+-- with no savestate, so unmatched entries are LISTED below rather than
+-- skipped in silence.
 local only = nil
 do
   local want = os.getenv("VSAV_POSTURE_CAST")
   if want and want ~= "" then
     only = {}
-    for s in want:gmatch("[^,]+") do only[s:lower()] = true end
+    for s in want:gmatch("[^,%s]+") do only[s:lower()] = true end
   end
+end
+
+local function wanted(e)
+  if not only then return true end
+  local p1, file = tostring(e.p1 or ""):lower(), tostring(e.file or ""):lower()
+  for s in pairs(only) do
+    if p1 == s or p1:find(s, 1, true) or file:find(s, 1, true) then return true end
+  end
+  return false
 end
 
 local lib = savestate.library()
 log(("# %d catalogued savestates"):format(#lib))
-if only then log("# VSAV_POSTURE_CAST is set: this is a PILOT, not a cast sweep") end
+if only then
+  log("# VSAV_POSTURE_CAST is set: this is a PILOT, not a cast sweep")
+  local rejected = {}
+  for _, e in ipairs(lib) do
+    if not wanted(e) then rejected[#rejected + 1] = tostring(e.p1 or e.file) end
+  end
+  log(("# filter kept %d of %d; not selected: %s")
+    :format(#lib - #rejected, #lib, table.concat(rejected, " ")))
+end
 
 for _, e in ipairs(lib) do
-  if e.p1 and e.p1 ~= "" and (not only or only[tostring(e.p1):lower()]) then
+  if e.p1 and e.p1 ~= "" and wanted(e) then
     local ok, why = savestate.library_load(e.file)
     if not ok then
       log(("# %-24s SKIP: %s"):format(e.file, tostring(why)))
@@ -320,13 +431,31 @@ for _, e in ipairs(lib) do
       -- toward P1, and P1 blocks by holding the SAME direction (away from P2).
       local left = memory.readword(P2 + P.X_POS) > memory.readword(P1 + P.X_POS)
       local toward, away = left and 4 or 6, left and 4 or 6
+      local up_away      = left and 7 or 9
       local low_block    = left and 1 or 3
 
-      -- P2's sweep: crouching heavy kick. buttons is a 6-array, LP MP HP LK MK
-      -- HK (src/intf/video/win32/input_icons.cpp), so HK is index 6.
-      local HK = { false, false, false, false, false, true }
+      -- P2's attacks. `buttons` is a 6-array, LP MP HP LK MK HK
+      -- (src/intf/video/win32/input_icons.cpp), so HP is index 3 and HK is 6.
+      local HP = { false, false, true,  false, false, false }
+      local HK = { false, false, false, false, false, true  }
+
+      -- SWEEP: crouching heavy kick, for the launch lanes. It knocks down
+      -- reliably, which is what puts AIR_STATE at 0xFF.
       local function sweeper(i)
         if (i % 24) < 4 then return { dir = 2, buttons = HK } end
+        return { dir = toward, buttons = {} }
+      end
+
+      -- STANDING HEAVY PUNCH, for the air-block lane, and the swap is a
+      -- MEASURED correction rather than a preference. The first pilot used the
+      -- sweep here and got `airblk=0` with `launch=62` -- P1 was airborne and
+      -- was HIT rather than blocking, because a sweep is a LOW attack and a
+      -- low attack is not what an airborne defender blocks. Driving the
+      -- air-block branch needs an attack an airborne player can block at all.
+      local function puncher(i)
+        local m = i % 14
+        if m < 3 then return { dir = 5, buttons = HP } end
+        if m < 6 then return { dir = 5, buttons = HK } end
         return { dir = toward, buttons = {} }
       end
 
@@ -344,13 +473,39 @@ for _, e in ipairs(lib) do
           function() return { dir = 8, buttons = {} } end },
         { "crouch",       40,
           function() return { dir = 2, buttons = {} } end },
-        -- Up for four rows to take off, then hold BACK: back-in-the-air is the
-        -- air block, and back-on-the-ground is the ground block, so this lane
-        -- exercises both arms of 0x023954 and the cycle repeats.
+        -- CROUCH-BLOCKING a sweep. Two jobs, and the second one is why it is
+        -- worth its own lane rather than being folded into the air-block one.
+        --
+        --   * it measures THE ASSIGNED CROUCH BYTE. stance.lua records that in
+        --     blockstun +0x121 is written from the OPPONENT (0x024AB2..0x024ACE)
+        --     rather than from this player's stick, so a block is the one place
+        --     the crouch byte is not input-derived -- and therefore the one
+        --     place a posture lane could be reading something it did not expect.
+        --   * it is the DIAGNOSTIC for `away`. If this lane reports gndblk=0
+        --     then P1 is not blocking at all and the direction is inverted --
+        --     which is the first thing to suspect when the air-block lane
+        --     reports airblk=0, because the two share `away`. Told apart from a
+        --     reach problem by kd: hits landing with no blocks means the
+        --     defender is walking into them.
+        { "block-low",    100,
+          function(i) return { dir = low_block, buttons = {} }, sweeper(i) end },
+        -- STRAIGHT UP, then BACK HELD. Both halves are measured corrections.
+        --
+        -- The takeoff is dir 8 rather than up-back because a held up-BACK made
+        -- P1 chain back-jumps across the stage: airborne on 379 of 420 rows
+        -- with kd=0 and launch=0, i.e. perfectly airborne and completely out
+        -- of reach, which reads exactly like a broken air-block branch and is
+        -- not one. Jumping straight up keeps him where the aggressor is.
+        --
+        -- Then BACK for the rest of the cycle, which is the air block while he
+        -- is up and a ground block when he lands. That `away` is the right way
+        -- round is not assumed: the block-low lane above reports gndblk > 0
+        -- using the same value, so a zero here is about reach or about the
+        -- attack, never about the direction.
         { "air-block",    140,
           function(i)
-            local d = ((i % 30) < 4) and 8 or away
-            return { dir = d, buttons = {} }, sweeper(i)
+            local d = ((i % 26) < 3) and 8 or away
+            return { dir = d, buttons = {} }, puncher(i)
           end },
         -- THE CASE: crouching and NOT blocking, so the sweep connects.
         { "sweep-crouch", 140,
@@ -399,15 +554,26 @@ end
 -- NON-VACUITY FIRST, and it GATES the verdict rather than sitting beside it.
 -- Each floor names a category that must have been genuinely exercised; 0 in
 -- any of them passes every downstream check by saying nothing.
+--
+-- THE TWO STANCE FLOORS ARE PER-CHARACTER, and that is a correction the first
+-- pilot forced. They were absolute (100 each), which a three-character pilot
+-- CANNOT reach: the crouch lane is 40 rows, so 3 characters cap it at 120 and
+-- 2 at 80. `crouch ticks 79 (floor 100) UNMET` therefore suppressed a verdict
+-- for a reason that had nothing to do with the game -- a floor no run of that
+-- size could clear is not a non-vacuity check, it is a broken one, and it
+-- would have trained the next reader to ignore the suppression line. Scaling
+-- by `measured` keeps the thing the floor is FOR (a joypad that pressed
+-- nothing reports ~0 per character) at every cast size.
 local floors = {
   { "characters measured",         measured,                 3 },
-  { "airborne ticks (jump lane)",  total["jump"].air,        100 },
-  { "crouch ticks (crouch lane)",  total["crouch"].crouch,   100 },
+  { "airborne ticks (jump lane)",  total["jump"].air,        30 * measured },
+  { "crouch ticks (crouch lane)",  total["crouch"].crouch,   20 * measured },
   { "knockdown ticks",             total["sweep-crouch"].kd
                                  + total["sweep-stand"].kd,  5 },
   { "launch ticks (AIR_STATE>=0x80)", total["sweep-crouch"].launch
                                     + total["sweep-stand"].launch, 5 },
   { "air-block ticks (SUBSTATE 0x12)", total["air-block"].airblk, 5 },
+  { "ground-block ticks (SUBSTATE 0x02)", total["block-low"].gndblk, 5 },
 }
 log("#")
 log("# floors:")
@@ -418,25 +584,79 @@ for _, f in ipairs(floors) do
   log(("#   %-36s %-6d (floor %d)  %s"):format(f[1], f[2], f[3], met and "ok" or "UNMET"))
 end
 
+--[[ WHAT AN UNMET FLOOR MAY AND MAY NOT SUPPRESS.
+
+  The first two pilots printed VERDICT SUPPRESSED while holding 106 and then
+  150 identified overlap ticks, because a DIFFERENT lane -- air-block -- had
+  not been driven. That is the wrong rule, and it is wrong in the expensive
+  direction: it withholds a positive observation on the strength of a gap
+  somewhere else.
+
+  Vacuity is a threat to a NEGATIVE. "Never overlaps" is only as good as the
+  cases that were driven, and a case that never happened cannot support it. A
+  POSITIVE is not symmetrical: an observed overlap, in a lane that met its own
+  floor, is a fact about the game that no other lane's emptiness can retract.
+  Absence of evidence in one category does not retract evidence of presence in
+  another.
+
+  So the rule is per-claim:
+
+    * any lane with overlap > 0 AND its own category exercised -> NOT
+      EXCLUSIVE, stated flatly. This cannot be suppressed.
+    * a lane with overlap == 0 supports "no overlap HERE" only if its category
+      was exercised; otherwise it is listed as UNMEASURED and claims nothing.
+    * the blanket "EXCLUSIVE" verdict needs every lane exercised, and is the
+      only conclusion an unmet floor can suppress.
+]]
 log("#")
-if vacuous then
-  log("# VERDICT SUPPRESSED: a category above was never exercised, so the")
-  log("#   overlap counts for it are a statement about nothing. Fix the")
-  log("#   driving and re-run before reading any number above as a finding.")
-else
-  local bad = {}
+do
+  -- Which lanes carry their own evidence: the stance lanes need their own
+  -- ticks, the contact lanes need a hit to have actually landed in them.
+  local exercised = {
+    ["jump"]         = total["jump"].air > 0,
+    ["crouch"]       = total["crouch"].crouch > 0,
+    ["block-low"]    = total["block-low"].gndblk > 0,
+    ["air-block"]    = total["air-block"].airblk > 0,
+    ["sweep-crouch"] = total["sweep-crouch"].launch > 0,
+    ["sweep-stand"]  = total["sweep-stand"].launch > 0,
+  }
+
+  local positive, unmeasured, clean = {}, {}, {}
   for _, n in ipairs(LANES) do
-    if total[n].overlap > 0 then
-      bad[#bad + 1] = ("%s(%d)"):format(n, total[n].overlap)
+    if total[n].overlap > 0 and exercised[n] then
+      positive[#positive + 1] = ("%s(%d)"):format(n, total[n].overlap)
+    elseif total[n].overlap > 0 then
+      -- Overlap in a lane whose category never fired: the ticks are real, but
+      -- they did not come from the case the lane is named for.
+      positive[#positive + 1] = ("%s(%d, category not exercised)"):format(n, total[n].overlap)
+    elseif not exercised[n] then
+      unmeasured[#unmeasured + 1] = n
+    else
+      clean[#clean + 1] = n
     end
   end
-  if #bad > 0 then
-    log("# VERDICT: NOT EXCLUSIVE -- overlap observed in " .. table.concat(bad, ", "))
+
+  if #positive > 0 then
+    log("# VERDICT: NOT EXCLUSIVE -- overlap observed in " .. table.concat(positive, ", "))
     log("#   IS_CROUCHING and AIR_STATE are BOTH non-zero on real ticks, so a")
-    log("#   shared posture lane needs a decided precedence rule, not a")
-    log("#   three-valued property. Do not build it on exclusivity.")
+    log("#   shared posture lane is not one property with three values. It")
+    log("#   needs a precedence rule that is DECIDED and written down.")
+    log("#   This finding stands whatever the floors below say: an observed")
+    log("#   overlap is not retracted by a category that went undriven.")
+  elseif vacuous then
+    log("# VERDICT SUPPRESSED: no overlap was seen anywhere, but a category")
+    log("#   above was never exercised, so 'they never overlap' is partly a")
+    log("#   statement about nothing. Fix the driving and re-run.")
   else
-    log("# VERDICT: EXCLUSIVE across every lane driven here.")
+    log("# VERDICT: EXCLUSIVE across every lane driven here, all exercised.")
+  end
+
+  if #clean > 0 then
+    log("#   no overlap, and the category DID fire: " .. table.concat(clean, ", "))
+  end
+  if #unmeasured > 0 then
+    log("#   UNMEASURED (category never fired -- these lanes claim NOTHING, in")
+    log("#   either direction): " .. table.concat(unmeasured, ", "))
   end
 end
 
@@ -452,16 +672,21 @@ end
 -- that can silently fail.
 Dev.check(run, measured >= 3,
   ("at least 3 characters measured (got %d)"):format(measured))
-Dev.check(run, total["jump"].air >= 100,
-  ("the jump lane put players in the air (%d ticks)"):format(total["jump"].air))
-Dev.check(run, total["crouch"].crouch >= 100,
-  ("the crouch lane put players in a crouch (%d ticks)"):format(total["crouch"].crouch))
+Dev.check(run, total["jump"].air >= 30 * measured,
+  ("the jump lane put players in the air (%d ticks, floor %d)")
+    :format(total["jump"].air, 30 * measured))
+Dev.check(run, total["crouch"].crouch >= 20 * measured,
+  ("the crouch lane put players in a crouch (%d ticks, floor %d)")
+    :format(total["crouch"].crouch, 20 * measured))
 Dev.check(run, (total["sweep-crouch"].kd + total["sweep-stand"].kd) >= 5,
   ("P2's sweep actually knocked P1 down (%d ticks in MOVE_SUBSTATE 4)")
     :format(total["sweep-crouch"].kd + total["sweep-stand"].kd))
 Dev.check(run, (total["sweep-crouch"].launch + total["sweep-stand"].launch) >= 5,
   ("the launch lane reached AIR_STATE >= 0x80 (%d ticks)")
     :format(total["sweep-crouch"].launch + total["sweep-stand"].launch))
+Dev.check(run, total["block-low"].gndblk >= 5,
+  ("P1 actually blocked on the ground, so `away` is the right way round (%d ticks in MOVE_SUBSTATE 2)")
+    :format(total["block-low"].gndblk))
 Dev.check(run, total["air-block"].airblk >= 5,
   ("the air-block branch at 0x023954 was actually taken (%d ticks in MOVE_SUBSTATE 0x12)")
     :format(total["air-block"].airblk))

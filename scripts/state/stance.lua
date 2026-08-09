@@ -197,11 +197,19 @@ end
 
 --[[ The stance, as one of Stance.KIND.
 
-  AIRBORNE WINS. The ROM clears IS_CROUCHING on every takeoff path found --
-  the shared prejump at 0x022A44 and Anakaris's at 0x0267C8 -- so "airborne
-  and crouching" should be unreachable. Rather than trust that, this returns
-  `airborne` and Stance.contradiction() reports the disagreement separately,
-  so a probe can assert the invariant instead of the invariant being assumed.
+  AIRBORNE WINS, and that precedence is now LOAD-BEARING rather than a tidy
+  default. The ROM clears IS_CROUCHING on every takeoff path found -- the
+  shared prejump at 0x022A44 and Anakaris's at 0x0267C8 -- so "airborne and
+  crouching" is unreachable BY JUMPING. It is reachable by being LAUNCHED:
+  `[MEASURED 2026-08-08]` 731 ticks, all 15 characters, crouching players
+  knocked into the air with the crouch byte still set. See
+  Stance.contradiction() below for the routines and the control.
+
+  So this function is answering a real question on real ticks, not tidying a
+  case the game cannot produce, and `airborne` is the right answer there: the
+  player's body is off the ground and that is what a consumer means by stance.
+  Stance.contradiction() reports the disagreement separately so a probe can
+  measure the case instead of the case being hidden.
 
   Returns nil when either byte is unreadable, never a guessed stance.
 ]]
@@ -214,9 +222,34 @@ end
 
 --[[ True when the two bytes disagree: airborne with IS_CROUCHING still set.
 
-  [ROM] says this cannot happen. It is exposed so a live probe can FAIL on it
-  rather than Stance.of() hiding it -- if it ever fires, a takeoff path this
-  decode did not find is leaving the flag set, and the finding is that path.
+  THIS FIRES, AND IT IS NOT A DEFECT. `[MEASURED 2026-08-08]` It was exposed so
+  a live probe could FAIL on it, this file predicted it "should be unreachable",
+  and the prediction was WRONG in a way worth keeping written down.
+
+  What was measured: 731 ticks across ALL 15 characters, every one of them
+  `AIR_STATE=0xFF, IS_CROUCHING=1, MOVE_SUBSTATE=4` -- a CROUCHING player who
+  gets swept. 0 ticks in the same lane when the player was STANDING when swept,
+  which is the control that says the byte is CARRIED rather than garbage.
+  (scripts/probes/physics/investigate_posture_exclusivity.lua, two identical
+  cast runs.)
+
+  THE OLD GUESS AT THE CAUSE WAS ALSO WRONG, and it would have sent the next
+  reader to the wrong routine: this is not "a takeoff path that forgets to
+  clear the flag". Every takeoff path clears it exactly as documented above.
+  It is that a LAUNCH is not a takeoff. `SetSubstate_04_1` (0x0239A8) writes
+  AIR_STATE = 0xFF at 0x0239BA and clears +0x190, +0x173, +0x146 and +0x11B --
+  not +0x121 -- and `Neutral_RederiveCrouchFromInput` (0x028F1C), the only
+  routine that rebuilds this byte from the stick, is gated out four
+  instructions earlier by `0x028F0E tst.b $38(a6)` / `0x028F12 bne` -> rts. So
+  the crouch byte you were holding when you got hit rides into the air with
+  you and is not corrected until you land.
+
+  THE BYTE IS STILL CORRECT ON BOTH SIDES. It is not stale data: the player
+  really was crouching, and really is airborne. What is false is the
+  ASSUMPTION that the two exclude each other -- so anything treating stance as
+  one property with three values (standing / crouching / airborne) must pick a
+  precedence deliberately. Stance.of() already does, and picks airborne; this
+  predicate is what lets a caller see the case rather than have it hidden.
 ]]
 function Stance.contradiction(air_state, crouch_byte)
   if not is_byte(air_state) or not is_byte(crouch_byte) then return false end

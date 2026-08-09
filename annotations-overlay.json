@@ -838,6 +838,15 @@
       "view": "code"
     }
   },
+  "0x0239BA": {
+    "comment": "move.b #$FF,$38(A6) -- the LAUNCH write inside SetSubstate_04_1 (0x0239A8), the knockdown arm of the hit-reaction block. WHAT IS NOT HERE IS THE POINT: this arm clears +0x190, +0x173, +0x146 and +0x11B and does NOT clear +0x121 (IS_CROUCHING), and SetHurtAnimationById (0x027EC0) only loads an animation record. Nothing corrects the crouch byte in the air either -- Neutral_RederiveCrouchFromInput (0x028F1C) is gated out four instructions earlier by 0x028F0E tst.b $38(A6) / 0x028F12 bne -> rts. So a LAUNCH IS NOT A TAKEOFF: takeoff clears IS_CROUCHING (0x022A44 shared, 0x0267C8 Anakaris) and this does not, and a player swept while crouching stays IS_CROUCHING != 0 for the whole airborne reaction. MEASURED 2026-08-08 on all 15 characters, two identical cast runs: 731 ticks with AIR_STATE and IS_CROUCHING both non-zero, every one AIR_STATE=0xFF / IS_CROUCHING=1 / MOVE_SUBSTATE=4, against 0 for the same sweep taken STANDING (the control). This falsifies the prediction stance.lua carried that 'airborne and crouching' is unreachable, and it is why the two cannot share one three-valued posture lane. Also the run that first observed 0xFF live at all -- it was [ROM]-only until then. Probe: phobos/scripts/probes/physics/investigate_posture_exclusivity.lua",
+    "label": "GetHit_Knockdown_SetAirStateFF_KeepsCrouchByte",
+    "source": "phobos scripts/probes/physics/investigate_posture_exclusivity.lua (15/15 characters, 2 identical cast runs 2026-08-08) + hand read of 0x0239A8..0x0239FC and 0x028F0E..0x028F34",
+    "verify": {
+      "bytes": "1d7c00ff0038",
+      "view": "code"
+    }
+  },
   "0x023A08": {
     "comment": "Writes MOVE_SUBSTATE (+0x140) = 4 -- an EDGE into 0x024B24 (Knockdown_LandedDispatch), which the dispatch at 0x0247FA then runs. One of 70 such sites in the ROM, spanning 0x0238FC..0x027D5A and covering all 28 even values 0..54, so every handler is reachable. Found mechanically by scanning for move.b #imm,(0x140,a6) and clr.b (0x140,a6). OBSERVED live: 0->4 seen 3x, dwell [1, 11, 21]. The observed graph (docs/substate-graph.json) has only 6 edges from 2 runs; this is the set the CODE can produce, which is the larger and more useful claim.",
     "label": "SetSubstate_04_2",
