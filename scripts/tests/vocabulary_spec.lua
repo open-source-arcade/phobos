@@ -209,21 +209,27 @@ end)
 -- set -- so the row is not one three-valued posture property. See
 -- `BodyLane.AIRBORNE_OPEN` and BodyLane.of()'s precedence note.
 
--- THE TWO STATES THE SHELL CANNOT DRAW YET, named here so the exception is a
--- list rather than a silence.
+-- `PENDING_SHELL` IS GONE, and its absence is the point of this note.
 --
--- `[MEASURED 2026-08-09]` fbneo-rr's wire enum stops at
--- `MARGIN_BODY_GUARD = 2` (src/burner/margin_publish.h:264), `body_col[]` is
--- sized `MARGIN_BODY_GUARD + 1`, and the ingest at
--- src/burner/lua/lua_margin.cpp:333 CLAMPS any code outside 0..2 to
--- `MARGIN_BODY_NONE`. So publishing code 3 or 4 today is not a crash and not
--- an error -- it silently becomes "nothing to say" and paints nothing.
+-- It listed `jumped` and `launched` and asserted their chips were ABSENT,
+-- because fbneo-rr's wire enum stopped at `MARGIN_BODY_GUARD = 2` and the Lua
+-- ingest clamped codes 3 and 4 to `MARGIN_BODY_NONE` -- so a chip for either
+-- would have been a key pointing at a colour that never appeared, which is the
+-- undecodable-colour defect inverted and just as bad. That exception was a
+-- named list rather than a silence exactly so it could not become permanent by
+-- nobody noticing.
 --
--- The Lua half is finished and specced regardless: the codes are allocated
--- (append-only), the feed passes AIR_STATE, and `BodyLane.of()` returns the
--- states for every consumer that is not the ribbon. Delete these two entries
--- the day the shell's enum grows.
-local PENDING_SHELL = { jumped = true, launched = true }
+-- The shell grew on 2026-08-09: `MARGIN_BODY_JUMPED` and `MARGIN_BODY_LAUNCHED`
+-- are wire codes 3 and 4, `body_col[]` and `body_ticks[]` are sized off
+-- `MARGIN_BODY_COUNT`, and both clamps go through `MarginBodyStateValid`. So
+-- the exception was deleted IN THE SAME CHANGE that made the chips real -- the
+-- two halves cannot land separately without this file going red, which is what
+-- the list was for.
+--
+-- The loop below now holds every state to the SAME rule, with no exception
+-- branch at all: a state on the wire has a chip. Do not reintroduce a list here
+-- for a state the shell cannot paint -- grow the shell instead, or do not
+-- allocate the code.
 
 H.test("vocab: every body state has a code, a name and a legend chip",
 function()
@@ -236,19 +242,9 @@ function()
       ("body state %q maps to `none`, so the ribbon draws nothing for it -- "
        .. "and nothing is also what an unreadable byte draws"):format(name))
     eq(BodyLane.NAME[code], name, "the code round-trips back to the name")
-    if PENDING_SHELL[name] then
-      -- DELIBERATELY CHIPLESS, AND ASSERTED IN THE OTHER DIRECTION so the
-      -- exception cannot quietly become permanent: a chip for a mark the
-      -- shell cannot paint is a key pointing at a colour that never appears,
-      -- which is the "undecodable colour" defect inverted and just as bad.
-      ok(not keys[name],
-        ("body state %q has a legend chip, but the shell still cannot draw "
-         .. "it -- either the shell grew (remove it from PENDING_SHELL and "
-         .. "keep the chip) or the chip is naming nothing"):format(name))
-    else
-      ok(keys[name],
-        ("body state %q has no legend chip"):format(name))
-    end
+    ok(keys[name],
+      ("body state %q has no legend chip -- it is on the wire and the shell "
+       .. "can paint it, so a viewer would meet a colour with no key"):format(name))
     n = n + 1
   end
   eq(n, 4, "four states: guard, crouch, and the airborne PAIR. `jumped` and "

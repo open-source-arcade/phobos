@@ -1810,7 +1810,7 @@ function()
   end
 end)
 
-H.test("scrub key: it costs the game no height at the rig's width, and at most one line elsewhere",
+H.test("scrub key: it costs at most one chip line, at any band width",
 function()
   -- HEIGHT IS THE BINDING CONSTRAINT and this is the tripwire on it. The band
   -- asks for `chips_height_for(chips) + tape_px()` and the game gets what is
@@ -1821,6 +1821,25 @@ function()
   -- Measured against the REAL legend, not a copy: if someone adds a lane and
   -- pushes the key over a line boundary, this fails and they get to decide,
   -- rather than the game silently losing 25px.
+  --
+  -- IT IS NO LONGER FREE AT 1041px, AND THAT WAS THE DECISION, not a
+  -- regression that slipped past. This test used to assert equality there. On
+  -- 2026-08-09 the body ribbon's airborne pair (`launched`, `jumped`) joined
+  -- the legend, and `[MEASURED]` at 1041px the attribution is exact:
+  --
+  --     27 chips   lane chips 47px (2 lines)   with the scrub key 47px  delta 0
+  --     29 chips   lane chips 47px (2 lines)   with the scrub key 72px  delta 25
+  --
+  -- So the lane chips are TWO LINES in both cases and it is the pair that
+  -- pushes the total over the boundary; the scrub key is merely what is
+  -- standing at it. Blaming the key would be the wrong reading, which is why
+  -- the numbers are here rather than a shrug. The 25px is the third chip line
+  -- spent deliberately so that every colour the ribbon can paint is named --
+  -- see the box in scripts/ui/phase-strip.lua's build_entries.
+  --
+  -- WHAT IS STILL A TRIPWIRE is the sweep below: one line is the CAP. If a
+  -- future addition makes the key cost two, that is a different decision and it
+  -- fails here rather than silently taking 50px off the play area.
   local PhaseStrip = require("scripts.ui.phase-strip")
   local rows = PhaseStrip.legend_entries()
   local lanes_only = {}
@@ -1834,9 +1853,9 @@ function()
   end
 
   -- 1041 is the shell width this rig was measured at (CLAUDE.md's screenshot
-  -- note). Free there.
-  A.eq(h(with_key, 1041), h(lanes_only, 1041),
-    "the scrub key costs a chip line at the rig's 1041px band width")
+  -- note). ONE line there, and pinned so a silent second one is caught.
+  A.eq(h(with_key, 1041) - h(lanes_only, 1041), 25,
+    "the scrub key costs exactly one chip line at the rig's 1041px band width")
 
   -- And BOUNDED everywhere else. One chip line is 25px (chip_h 22 + gap_y 3);
   -- the sweep asserts the key can never cost two, which is what a key that

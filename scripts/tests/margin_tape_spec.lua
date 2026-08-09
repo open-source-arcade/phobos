@@ -769,33 +769,57 @@ end)
 
 -- ------------------------------------------------------------ the legend ---
 
-H.test("tape body: the ribbon's two keys are on the legend, with colours",
+H.test("tape body: all FOUR ribbon keys are on the legend, with distinct colours",
 function()
   -- A mark whose key is not on the band is an undecodable colour. Asserted
   -- through the real legend, not a fixture.
+  --
+  -- FOUR SINCE 2026-08-09, when fbneo-rr's wire enum grew past
+  -- MARGIN_BODY_GUARD and the shell could paint codes 3 and 4. The colours must
+  -- be pairwise distinct: two ribbon states sharing a hue is one key naming two
+  -- marks, which is the undecodable-swatch defect wearing a legend chip.
   local keys = {}
   for _, e in ipairs(PS.legend_entries()) do keys[e.key] = e.col end
-  A.ok(keys.guard ~= nil, "guard has a legend row")
-  A.ok(keys.crouch ~= nil, "crouch has one")
-  A.ok(keys.guard ~= keys.crouch, "and they are different colours")
+  local want = { "guard", "crouch", "jumped", "launched" }
+  for _, k in ipairs(want) do
+    A.ok(keys[k] ~= nil, k .. " has a legend row")
+  end
+  for i = 1, #want do
+    for j = i + 1, #want do
+      A.ok(keys[want[i]] ~= keys[want[j]],
+        want[i] .. " and " .. want[j] .. " must not share a colour")
+    end
+  end
 end)
 
-H.test("tape body: the two keys are exactly what the band affords, and a third is not",
+H.test("tape body: the four keys cost the band exactly one extra chip line",
 function()
-  -- `[MEASURED 2026-08-07, offline]` THE CONSTRAINT THAT SIZED THE VOCABULARY.
-  -- At the rig's 1041px band the legend already wraps to two lines; the two
-  -- ribbon chips fit in the slack on the second, so the band asks for no more
-  -- height than before. Any THIRD chip wraps to a third line and takes the ask
-  -- from 129px to 154px -- out of a budget that is already short.
-  local chips = MG.legend_chips(PS.legend_entries())
-  local with_tape = ML.band_height_for(1041, chips, true)
-  A.eq(with_tape, 129, "the ask at the rig width is unchanged by the two keys")
+  -- `[MEASURED 2026-08-09, offline]` THE PRICE OF THE VOCABULARY, pinned so it
+  -- cannot creep. At the rig's 1041px band the legend wraps to two lines with
+  -- the two GROUND keys and the band asks 129px; the airborne pair takes it to
+  -- three lines and 154px. That 25px is a deliberate spend and not a discovery
+  -- -- see the box in scripts/ui/phase-strip.lua's build_entries -- and every
+  -- added chip costs the same 25px, swept over six namings, so there is no
+  -- cheaper naming to go looking for.
+  --
+  -- ASSERTED AS A DIFFERENCE, not as two absolute numbers, so the check is
+  -- about the PAIR rather than about the current lane count: adding a phase
+  -- lane later moves both figures and must not read as a body-ribbon
+  -- regression.
+  local rows = PS.legend_entries()
+  local without = {}
+  for _, r in ipairs(rows) do
+    if r.key ~= "jumped" and r.key ~= "launched" then
+      without[#without + 1] = r
+    end
+  end
+  A.eq(#rows - #without, 2, "the two airborne rows must actually be in the legend")
 
-  local plus_one = {}
-  for _, c in ipairs(chips) do plus_one[#plus_one + 1] = c end
-  plus_one[#plus_one + 1] = { text = "guard hi", kind = "info" }
-  A.eq(ML.band_height_for(1041, plus_one, true), 154,
-       "and a third chip would cost a whole 25px line")
+  local ask_with    = ML.band_height_for(1041, MG.legend_chips(rows), true)
+  local ask_without = ML.band_height_for(1041, MG.legend_chips(without), true)
+  A.eq(ask_without, 129, "the ground-only legend asks 129px at the rig width")
+  A.eq(ask_with, 154, "and the airborne pair takes it to 154px")
+  A.eq(ask_with - ask_without, 25, "exactly one chip line, not two")
 end)
 
 H.test("tape body: adding the keys did not make the palette inversion ambiguous",
@@ -833,13 +857,19 @@ end)
 
 H.test("band overflow: the rig's clamped band drops the scrub key, countably",
 function()
-  -- `[MEASURED 2026-08-07]` the photographed defect, as a number. At 1041px the
-  -- band asks 129 and, with margin_shrink_game set to Never, is granted only
-  -- the letterbox slack -- one chip line once the tape's 82px is taken out.
+  -- `[MEASURED 2026-08-07]` the photographed defect, as a number. At 1041px,
+  -- with margin_shrink_game set to Never, the band is granted only the
+  -- letterbox slack -- one chip line once the tape's 82px is taken out.
+  --
+  -- THE ASK IS 154 SINCE 2026-08-09, not 129: the body ribbon's airborne pair
+  -- added a third chip line, deliberately (see the `four keys` test above). The
+  -- SHORTFALL is therefore 50px, two chip lines, and the defect this test
+  -- pins is unchanged in kind -- a Never-clamped band renders one line of chips
+  -- and drops the rest, and the scrub key is still among them.
   local chips = MG.legend_chips(PS.legend_entries())
   local o = ML.band_overflow(1041, 104, chips, true)
-  A.eq(o.asked, 129, "it asked for 129")
-  A.eq(o.shortfall, 25, "and was 25px -- exactly one chip line -- short")
+  A.eq(o.asked, 154, "it asked for 154")
+  A.eq(o.shortfall, 50, "and was 50px -- two chip lines -- short")
   A.eq(o.chip_lines, 1, "so one line of chips rendered")
   A.ok(o.chips_dropped >= #MG.SCRUB_KEY_CHIPS,
        "and at least the whole scrub key fell off the end")
@@ -848,9 +878,16 @@ end)
 
 H.test("band overflow: it tracks the grant, in both directions", function()
   -- PERTURBED: returning a constant passes the two tests above and fails this.
+  --
+  -- `loose` IS THE BAND'S OWN ASK, read from band_height_for rather than typed
+  -- as 129. That literal was what broke this test when the legend grew by two
+  -- chips: it stopped being "a satisfied band" and became "a band 25px short",
+  -- so the assertion below was reading a real drop as a regression in
+  -- band_overflow. A satisfied band is defined by what it asked for.
   local chips = MG.legend_chips(PS.legend_entries())
+  local asked = ML.band_height_for(1041, chips, true)
   local tight = ML.band_overflow(1041, 90, chips, true)
-  local loose = ML.band_overflow(1041, 129, chips, true)
+  local loose = ML.band_overflow(1041, asked, chips, true)
   A.ok(tight.chips_dropped > loose.chips_dropped, "a shorter band drops more")
   A.eq(loose.chips_dropped, 0, "and a satisfied one drops none")
   -- A band with no room left for chips at all still reports honestly rather

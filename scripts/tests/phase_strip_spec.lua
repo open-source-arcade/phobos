@@ -744,15 +744,15 @@ H.test("legend: the NON-LANE entries come last, in their own group", function()
   -- the STRIP rather than the player, which is the same kind of thing.
   local keys = legend_keys()
   local n = #keys
-  H.assert.eq(keys[n - 8], "committed")
-  H.assert.eq(keys[n - 7], "free")
-  H.assert.eq(keys[n - 6], "skipped")
+  H.assert.eq(keys[n - 10], "committed")
+  H.assert.eq(keys[n - 9], "free")
+  H.assert.eq(keys[n - 8], "skipped")
   -- The four EVENT keys. Events are the other thing the tape carries, and an
   -- unexplained bright mark is worse than an unexplained bar.
-  H.assert.eq(keys[n - 5], "hit")
-  H.assert.eq(keys[n - 4], "blocked")
-  H.assert.eq(keys[n - 3], "knockdown")
-  H.assert.eq(keys[n - 2], "attack")
+  H.assert.eq(keys[n - 7], "hit")
+  H.assert.eq(keys[n - 6], "blocked")
+  H.assert.eq(keys[n - 5], "knockdown")
+  H.assert.eq(keys[n - 4], "attack")
   -- The two BODY RIBBON keys close the list, and their position is a decision
   -- rather than an accident. They are annotations drawn in the tape's padding
   -- (scripts/ui/margin-layout.lua, body_row_y) rather than cells on it -- the
@@ -763,8 +763,19 @@ H.test("legend: the NON-LANE entries come last, in their own group", function()
   -- END, so a band too short to show everything gives up the scrub key first,
   -- then these, and only then a phase or event name. Moving them earlier would
   -- silently demote a lane key, which is why this is asserted positionally.
-  H.assert.eq(keys[n - 1], "guard")
-  H.assert.eq(keys[n], "crouch")
+  --
+  -- FOUR BODY KEYS SINCE 2026-08-09, not two: the airborne pair joined when
+  -- fbneo-rr's wire enum grew past `MARGIN_BODY_GUARD` and the shell could
+  -- finally paint codes 3 and 4. Within the four the order is ALSO a sacrifice
+  -- order, and `jumped` is deliberately last: a bar under a player who is
+  -- visibly off the ground reads as a jump without a key, whereas "you did not
+  -- choose to be up there" is the one thing on this ribbon the picture does not
+  -- say. Swapping these two would give up exactly the chip worth keeping, and
+  -- that is why the pair is asserted in order rather than as a set.
+  H.assert.eq(keys[n - 3], "guard")
+  H.assert.eq(keys[n - 2], "crouch")
+  H.assert.eq(keys[n - 1], "launched")
+  H.assert.eq(keys[n], "jumped")
 end)
 
 H.test("legend: every entry carries the colour the strip really draws", function()

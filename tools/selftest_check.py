@@ -90,6 +90,19 @@ SELFTEST_TAGS = {
     # RED until the binary built on 2026-08-08 has launched once; that is the
     # correct verdict, not a defect, and the first launch turns it green.
     "ViewerCfg": "the Input Viewer's settings <-> ini round trip and clamp",
+    # The body ribbon's bounds guard (margin_panels.cpp): MarginBodyColourOf's
+    # test that an unrecognised body code cannot index past body_col[]. Until
+    # 2026-08-09 the draw site indexed that array with NO test of its own and
+    # the only thing keeping the read in range was a clamp in the Lua ingest, in
+    # another translation unit -- so growing MarginBodyState by two states (the
+    # airborne pair) was one loosened clamp away from an out-of-bounds read with
+    # no crash and no error. Its non-vacuity control is the CANARY: the buffer
+    # is longer than MARGIN_BODY_COUNT and the entries past the end hold known
+    # values, so the assertion is "an out-of-range code does not return the
+    # value at that index", which is unsatisfiable without a guard. RED until
+    # the binary built on 2026-08-09 has launched once; that is the correct
+    # verdict, not a defect, and the first launch turns it green.
+    "BodyRibbon": "the body ribbon's out-of-range colour-index guard",
 }
 
 LINE_RE = re.compile(r"^\[(?P<tag>[A-Za-z0-9_]+)\]\s+selftest\s+"

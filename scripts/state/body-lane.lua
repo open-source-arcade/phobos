@@ -85,6 +85,16 @@
 
   IT IS NOT DRAWN, and this is a decision rather than an oversight:
 
+  `[SUPERSEDED 2026-08-09]` READ THE THREE REASONS BELOW AS HISTORY, NOT AS THE
+  CURRENT STATE. Airborne IS on this ribbon now, as the `jumped` / `launched`
+  pair, with chips. The reasons are kept because each was correct when written
+  and reason 3 is still load-bearing -- it is WHY the pair sits below crouch in
+  the precedence rather than sharing its row -- but reasons 1 and 2 have both
+  been paid off, and a reader who stops here comes away believing the opposite
+  of what ships. Reason 1's arithmetic still holds and the line was spent
+  deliberately; reason 2's provenance gap closed when 0xFF was observed live.
+  The current state is the section at the bottom of this header.
+
     1. THERE IS NO CHIP FOR IT. `[MEASURED 2026-08-07, offline]` the bottom band
        at the rig's 1041px affords exactly TWO more legend chips before the
        legend wraps to a third line; `crouch` and `guard` spend both. A third
@@ -143,37 +153,47 @@
   two arms, the codes are on the wire (3 and 4, APPEND ONLY), phase-feed passes
   AIR_STATE, and it is specced with both precedence decisions perturbed.
 
-  IT DOES NOT DRAW YET, AND NOT FOR THE CHIP-BUDGET REASON. `[MEASURED
-  2026-08-09]` fbneo-rr's wire enum stops at `MARGIN_BODY_GUARD = 2`
-  (src/burner/margin_publish.h:264), `body_col[]` is sized
-  `MARGIN_BODY_GUARD + 1`, and the ingest at src/burner/lua/lua_margin.cpp:333
-  CLAMPS any code outside 0..2 to `MARGIN_BODY_NONE`. So codes 3 and 4 are not
-  a crash and not an error -- they silently become "nothing to say" and paint
-  nothing at all.
+  THE SHELL WIRE IS OPEN AS OF 2026-08-09, and the three things that were
+  holding it shut are worth naming because the next state added here meets all
+  three again.
 
-  THAT CLAMP IS ALSO WHAT MAKES THE DRAW SITE SAFE, and it is worth knowing
-  before anyone changes it: margin_panels.cpp:1312 indexes `body_col[s]` with
-  NO bounds test of its own (the line above it, counting `body_ticks`, does
-  have one). A code of 3 reaching that far would read past the array. Whoever
-  grows the enum must grow `body_col[]`, the ingest bound and that index
-  together.
+  IT USED TO STOP AT TWO. fbneo-rr's enum ended at `MARGIN_BODY_GUARD = 2`,
+  `body_col[]` was sized `MARGIN_BODY_GUARD + 1`, and the ingest CLAMPED any
+  code outside 0..2 to `MARGIN_BODY_NONE` -- so codes 3 and 4 were not a crash
+  and not an error, they silently became "nothing to say" and painted nothing.
+  Now: `MARGIN_BODY_JUMPED = 3`, `MARGIN_BODY_LAUNCHED = 4`, and a
+  `MARGIN_BODY_COUNT` that every array width and every bound is computed from,
+  so growing the enum again does not need a grep.
 
-  SO THE LEGEND CHIPS ARE DELIBERATELY NOT ADDED EITHER. A chip for a mark the
-  shell cannot paint is a key pointing at a colour that never appears -- the
-  undecodable-colour defect inverted, and just as bad. `vocabulary_spec.lua`'s
-  `PENDING_SHELL` list asserts their ABSENCE, so the exception is a named list
-  rather than a silence, and adding a chip early fails the suite.
+  THE CLAMP WAS ALSO WHAT MADE THE DRAW SITE SAFE, and that was the trap: the
+  draw site indexed `body_col[s]` with NO bounds test of its own, so the safety
+  of a memory read depended on a validation four files away that nobody
+  standing at the read could see. Loosening the clamp first would have read past
+  the array with no crash and no error. There is now a bounds test AT the read
+  (`MarginBodyColourOf`, margin_publish.h) and a `[BodyRibbon]` in-process
+  self-test on it, gated by `python3 tools/selftest_check.py --check`. Its
+  non-vacuity control is a canary buffer: an out-of-range code must not return
+  the value that IS at that index. `[MEASURED 2026-08-09]` deleting the bounds
+  test takes it from 18/18 to 15/18.
 
-  The budget is re-derived and waiting: `[MEASURED 2026-08-09]` the two chips
-  take the band's ask 129px -> 154px, and ANY added chip costs the same 25px
-  (swept over one `air`, one two-tone `air jump/launch`, and four two-chip
-  namings). At a granted 154px nothing is dropped; at the user's clamped 104px
-  the shipped legend ALREADY drops 13 chips including `guard` and `crouch`, so
-  the clamp is the pre-existing problem and `margin_shrink_game` back to its
-  config.lua default is the fix.
+  THE LEGEND CHIPS ARE REAL NOW, and `vocabulary_spec.lua`'s `PENDING_SHELL`
+  list -- which asserted their ABSENCE so a key could not name a colour that
+  never appears -- was deleted in the same change. It had to be the same
+  change: either half alone turns the suite red, which is what the list was for.
 
-  WHEN THE BAND'S HEIGHT PROBLEM IS SOLVED the remaining work is the four
-  legend rows. Three things to carry over rather than rediscover:
+  WHAT THE CHIPS COST, decided rather than discovered: `[MEASURED 2026-08-09]`
+  the pair takes the band's ask 129px -> 154px and the legend to THREE chip
+  lines, and ANY added chip costs the same 25px (swept over one `air`, one
+  two-tone `air jump/launch`, and four two-chip namings -- there is no cheaper
+  naming to find). The third line was SPENT, on the grounds that a mark whose
+  key sits in the `+N` overflow is an undecodable colour and that is the defect
+  the legend exists to prevent. At a granted 154px nothing is dropped. At a
+  granted 104px -- what a `margin_shrink_game = Never` user gets -- the shipped
+  legend ALREADY dropped 13 chips including `guard` and `crouch` before either
+  of these existed, so the pair joins a pre-existing defect rather than creating
+  one, and the fix for THAT is the setting.
+
+  Three things to carry over rather than rediscover:
 
     * IT IS NOT A BOOLEAN. 138 sites write 1, 100 clear it, 39 write 0xFF
       (airborne BY REACTION -- launched) and one writes 2 (Lilith, read back in

@@ -1575,19 +1575,34 @@ local function build_entries()
   -- `MarginLayout.band_overflow(1041, h, chips, true)`.
   --
   -- WHETHER THEY ARE VISIBLE IS A SETTING, NOT A PROPERTY, and that is what
-  -- makes this affordable. Measured at three granted heights:
+  -- makes this affordable. Re-measured `[MEASURED 2026-08-09]` at three granted
+  -- heights, band_w 1041, via MarginLayout.band_overflow:
   --
-  --     granted 104px (margin_shrink_game = Never, the user's current value)
-  --                    shipped ALREADY drops 13 chips, including guard and
+  --     granted 104px  shipped ALREADY drops 13 chips, including guard and
   --                    crouch themselves; with these two it drops 15
   --     granted 129px  shipped drops 0; with these two it drops 1
-  --     granted 154px  drops 0, all 29 chips shown
+  --     granted 154px  drops 0, all 29 chips shown, on 3 chip lines
   --
-  -- So at the clamp this row's key is already undecodable and has been since
-  -- it shipped -- these two do not introduce that defect, they join it -- and
-  -- at the band's own ask everything is named. The fix is one setting:
-  -- `margin_shrink_game` back to its config.lua default (1, allowed) from the
-  -- 3 (SHRINK_NEVER) in scripts/training_settings.json.
+  -- THE DECISION IS THE THIRD CHIP LINE, taken deliberately and recorded here
+  -- because the alternative was to ship a mark whose key is in the `+N`
+  -- overflow, which is an undecodable colour and the defect the legend exists
+  -- to prevent. The band's own ask is computed from the chips
+  -- (`chips_height_for`), so adding these two moves `want.bottom` 129 -> 154 by
+  -- itself and nothing else has to be told. What that costs is 25px of game
+  -- height when the shell grants it; what it buys is that every colour the
+  -- ribbon can paint is named somewhere on the band.
+  --
+  -- THE 104px ROW IS NOT THE USER'S CASE ANY MORE, and the previous version of
+  -- this comment said it was. It read "granted 104px (margin_shrink_game =
+  -- Never, the user's current value)" and cited a 3 in
+  -- scripts/training_settings.json; that file now carries
+  -- `"margin_shrink_game":2` -- SHRINK_ALLOW, not SHRINK_NEVER -- so the band
+  -- is no longer capped at whatever letterbox the locked game left. The 104px
+  -- row is kept because it is still what a Never user sees, but it is a
+  -- SETTING's consequence and not this legend's defect: at 104px the shipped
+  -- legend was already dropping 13 chips before either of these existed.
+  -- Re-derive rather than trusting any of these numbers:
+  -- `MarginLayout.band_overflow(1041, h, Margin.legend_chips(rows), true)`.
   --
   -- LAST BUT ONE, ahead only of Margin.SCRUB_KEY_CHIPS. DrawBand's overflow
   -- drops from the END, so the order here IS the sacrifice order, and the
@@ -1598,8 +1613,22 @@ local function build_entries()
   -- first.
   rows[#rows + 1] = { key = "guard",     col = COL.guard     }
   rows[#rows + 1] = { key = "crouch",    col = COL.crouch    }
-  -- `jumped` and `launched` are NOT here yet, and the reason is the shell
-  -- rather than the budget. See the box above.
+  -- THE SHELL CAN PAINT THESE NOW. They were held back because fbneo-rr's wire
+  -- enum stopped at MARGIN_BODY_GUARD = 2 and the ingest clamped codes 3 and 4
+  -- to "nothing to say" -- a chip for a mark that never appears is a key
+  -- pointing at a colour that does not exist, which is the undecodable-colour
+  -- defect inverted. That is fixed: MARGIN_BODY_JUMPED / MARGIN_BODY_LAUNCHED
+  -- are on the wire and `body_col[]` is sized off MARGIN_BODY_COUNT.
+  --
+  -- LAUNCHED BEFORE JUMPED, which is NOT the wire order (3 then 4) and is not
+  -- meant to be: this list is a SACRIFICE ORDER, because DrawBand's overflow
+  -- drops from the END. So the key that survives longest goes first, and of the
+  -- two that is `launched` -- a bar under a player who is off the ground is
+  -- guessable as a jump, and "you did not choose to be up there" is the one
+  -- thing on this ribbon a viewer cannot get from the picture. Putting
+  -- `launched` last would have sacrificed exactly the chip worth keeping.
+  rows[#rows + 1] = { key = "launched",  col = COL.launched  }
+  rows[#rows + 1] = { key = "jumped",    col = COL.jumped    }
   return rows
 end
 

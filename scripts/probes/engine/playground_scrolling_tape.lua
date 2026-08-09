@@ -250,6 +250,38 @@
       --setup 'for i in $(seq -w 1 24); do DISPLAY=:3 import -window root ~/Documents/screencaps4claude/tape-$i.png; sleep 0.3; done' \
       --log scrolling_tape.log --marker TAPE_READY --timeout 200
 
+  `VSAV_TAPE_BODY=on` DRIVES THE BODY RIBBON'S FOUR STATES, and it is the
+  variant to run when the ribbon rather than the scroll is the subject:
+
+    VSAV_TAPE_BODY=on VSAV_TAPE_CYCLES=2 lemalta test --alongside \
+      --lua scripts/probes/engine/playground_scrolling_tape.lua \
+      --setup 'for i in $(seq -w 1 30); do DISPLAY=:3 import -window root ~/Documents/screencaps4claude/body-$i.png; sleep 0.4; done' \
+      --log scrolling_tape.log --marker TAPE_READY --timeout 240
+
+  It appends ~144 frames per cycle: P1 crouches, P1 jumps, then P1 crouch-blocks
+  a P2 punch. Combined with the base cycle's sweep that is all four states, and
+  three extra `Dev.check`s fire ONLY under this flag -- `jumped`, `launched` and
+  `crouch` must each have painted at least one tick.
+
+  EXPECT, in the log:
+
+    # body P1: N ticks in M runs -- none .. crouch >0 guard .. jumped >0 launched >0
+    # legend budget: bottom band asked 154px, granted .., .. 0 DROPPED
+
+  and in the PNGs, under P1's block: ochre while Down is held on the ground,
+  slate blue for the jump, mauve for the ticks after the sweep, bone while
+  blocking. THE SPECIFIC THING TO LOOK FOR IS A NEGATIVE: no ochre anywhere on
+  an airborne tick. The crouch byte is RESIDUE through a launch (the launch path
+  never clears it -- `[MEASURED 2026-08-08]`, 731 ticks, all 15 characters), so
+  a crouch mark under a player who is in the air is what a lost precedence rule
+  looks like, and it is the single most confusing thing this ribbon can draw.
+
+  `# legend budget:` IS A DEFECT LINE, not a statistic. A non-zero `DROPPED`
+  means some chip is in the band's `+N` overflow, and if the dropped chip is one
+  of the ribbon's four the picture contains a colour with no key -- the
+  undecodable colour the legend exists to prevent. `asked 154` is correct since
+  the airborne pair joined the legend; `129` means an old build.
+
   `VSAV_HOLD` (frames, default 0) IS THE OTHER SIDE OF THAT TRADE. The sweep
   wins the race by outlasting nothing in particular -- it works because the
   window takes several seconds to map and the shots that land are the last few.
@@ -369,6 +401,45 @@ local function step(set)
   emu.frameadvance()
 end
 
+-- THE BODY RIBBON'S FOUR STATES, driven deliberately. Opt-in via
+-- VSAV_TAPE_BODY=on, default OFF so the documented short run above keeps its
+-- measured frame count and nobody pays extra spin risk for a capture they are
+-- not taking.
+--
+-- WHY THE BASE CYCLE IS NOT ENOUGH. It produces `launched` (the sweep) and
+-- nothing else reliably: P1 never crouches, never jumps, and never blocks. A
+-- photograph of that ribbon shows one colour, and one colour cannot show that
+-- the OTHER three are painted correctly -- in particular it cannot show the
+-- thing this ribbon's whole precedence rule exists for, which is that a crouch
+-- mark must NOT appear on an airborne tick.
+--
+-- `toward` IS P2's APPROACH DIRECTION, so for P1 it is AWAY -- i.e. P1's guard
+-- direction. That is not a coincidence to rely on silently: it is why the
+-- block segment holds `P1 <toward>` and why the walk-off at the end of the base
+-- cycle uses the same key. If `toward` is ever redefined as P1-relative, the
+-- block segment stops blocking and starts walking into the attack.
+local BODY = (os.getenv("VSAV_TAPE_BODY") or "off"):lower() == "on"
+
+local function body_states()
+  -- CROUCH, alone: no opponent involvement needed, so this one cannot fail for
+  -- a spacing reason. Ochre on the ribbon.
+  for _ = 1, 24 do step{ [key("P1 Down")] = true } end
+  -- JUMPED: up, then the airborne frames that follow it. Slate blue. Held
+  -- rather than tapped because prejump is 4 ticks on 14 characters and 3 on
+  -- Anakaris -- a tap that lands inside prejump leaves the ground never left.
+  for _ = 1, 40 do step{ [key("P1 Up")] = true } end
+  for _ = 1, 20 do step{} end
+  -- GUARD: P2 walks in and swings while P1 holds down-back. Bone, and the
+  -- ribbon draws GUARD rather than crouch here on purpose -- guard wins, and
+  -- that precedence is visible in the picture as the mark changing colour
+  -- while Down stays held.
+  for _ = 1, 20 do step{ [key("P2 " .. toward)] = true } end
+  for i = 1, 40 do
+    step{ [key("P1 Down")] = true, [key("P1 " .. toward)] = true,
+          [key("P2 Strong Punch")] = (i % 4 == 0) or nil }
+  end
+end
+
 -- One cycle: close the distance, sweep, let P1 roll out and both recover.
 local function cycle()
   for _ = 1, 30 do step{ [key("P2 " .. toward)] = true } end
@@ -378,6 +449,7 @@ local function cycle()
           [key("P1 Strong Punch")] = (i % 2 == 0) or nil }
   end
   for _ = 1, 20 do step{} end
+  if BODY then body_states() end
 end
 
 -- LONG ENOUGH TO PHOTOGRAPH SEVERAL TIMES. ~126 frames a cycle at speed 0 is
@@ -467,6 +539,89 @@ log(band
         :format(band.cells or -1, band.unfiltered or -1,
                 band.track_x or -1, band.track_w or -1, band.tape_y or -1)
     or "# band tape: none -- the shell laid out no tape in the bottom band")
+
+-- WHY THERE IS NO BAND, when there is no band. `# band tape: none` on its own
+-- says a tape was not drawn and says nothing about which of two very different
+-- things happened: nobody published one, or the shell DROPPED the region it
+-- would have gone in. `[MEASURED 2026-08-09]` those look identical in this log
+-- and the second one cost a whole A/B run to rule out as the cause of an
+-- unrelated change -- the payload line said `16 cells` while the band said
+-- `none`, which reads as the publication failing when in fact the bottom
+-- region was never laid out at all.
+--
+-- The shell publishes the reason (`margin.layout().regions.<side>.reason`,
+-- which scripts/probes/engine/verify_margin_drop_reason.lua is the check on),
+-- so printing it here costs one line and removes the ambiguity permanently.
+if not band then
+  local r = type(geom) == "table" and type(geom.regions) == "table"
+            and geom.regions.bottom or nil
+  log(r and ("# bottom region: shown=%s %.0fx%.0f at %.0f,%.0f -- reason %s")
+            :format(tostring(r.shown), r.w or -1, r.h or -1, r.x or -1, r.y or -1,
+                    tostring(r.reason))
+        or "# bottom region: the shell reported no regions at all")
+end
+
+-- WHAT THE BODY RIBBONS DREW, per player, per state.
+--
+-- READ FROM THE SHELL, not recomputed here: `band.body[l].ticks` is what
+-- margin_panels.cpp counted while PAINTING, so it is the only number that can
+-- say a colour reached the screen. A Lua-side count of what was PUBLISHED
+-- passes identically on a build whose ingest clamps the code away, which is
+-- exactly the bug this ribbon spent a release blocked on -- codes 3 and 4 were
+-- published, accepted, and silently turned into "nothing to say".
+--
+-- `jumped` and `launched` ARE THE NON-VACUITY CHECK, and only under
+-- VSAV_TAPE_BODY. 0 airborne ticks is what a correct reading of a player who
+-- never left the ground looks like AND what a build that still clamps at 2
+-- looks like, so the count is what separates them and the picture cannot.
+local body_seen = {}
+if band and type(band.body) == "table" then
+  for l, b in pairs(band.body) do
+    local t = type(b) == "table" and b.ticks or {}
+    for name, n in pairs(t) do
+      body_seen[name] = (body_seen[name] or 0) + (tonumber(n) or 0)
+    end
+    log(("# body P%d: %d ticks in %d runs -- none %d crouch %d guard %d "
+         .. "jumped %d launched %d")
+        :format(l, b.count or -1, b.runs or -1, t.none or -1, t.crouch or -1,
+                t.guard or -1, t.jumped or -1, t.launched or -1))
+  end
+else
+  log("# body: no ribbon drawn for either player")
+end
+
+if BODY then
+  -- The two states the shell could not paint before 2026-08-09. Asserted only
+  -- when the segment that produces them was actually driven -- a check that
+  -- demands them from the base cycle would fail for a reason that is not a
+  -- defect, and a check nobody can pass gets deleted rather than fixed.
+  Dev.check(run, (body_seen.jumped or 0) > 0,
+    ("the ribbon painted JUMPED ticks (%d) -- 0 here is the old clamp, not a "
+     .. "player who stayed grounded, because the segment holds Up for 40 frames")
+      :format(body_seen.jumped or 0))
+  Dev.check(run, (body_seen.launched or 0) > 0,
+    ("the ribbon painted LAUNCHED ticks (%d) -- the sweep puts P1 in the air "
+     .. "with AIR_STATE 0xFF every cycle"):format(body_seen.launched or 0))
+  Dev.check(run, (body_seen.crouch or 0) > 0,
+    ("and the ground states still paint: crouch %d"):format(body_seen.crouch or 0))
+end
+
+-- THE LEGEND'S OWN BUDGET, live. `Margin.band_fit` reads the granted geometry
+-- back from the shell and reports what the renderer draws as `narrowed` and
+-- `+N` and publishes nowhere else. It is here because the body ribbon's chips
+-- took the band's ask from 129px to 154px on 2026-08-09, and "how many chips
+-- are dropped after that" is a question about the GRANT, which only a live rig
+-- can answer -- the offline arithmetic can only say what was asked for.
+--
+-- A mark whose key is in the `+N` overflow is an undecodable colour, so a
+-- non-zero `dropped` here is a real defect to report rather than a statistic.
+local fit = Margin.band_fit()
+log(fit
+    and ("# legend budget: %s band asked %dpx, granted %dpx, short %dpx -- "
+         .. "%d chip line(s), %d chips shown, %d DROPPED")
+        :format(tostring(fit.region), fit.asked, fit.granted, fit.shortfall,
+                fit.chip_lines, fit.chips_shown, fit.chips_dropped)
+    or "# legend budget: no band laid out, so nothing to measure")
 
 -- WHAT THE SHELL WAS HANDED, read back from the live publisher rather than
 -- re-derived beside it.
