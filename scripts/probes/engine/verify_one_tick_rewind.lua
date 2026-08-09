@@ -166,11 +166,20 @@
 
   HOW TO MAKE IT FAIL, and the separation is the point. Neuter the binding in
   fbneo-rr/src/burner/lua/lua_fba.cpp -- make `fba_redraw` push true without
-  calling `VidRedraw()` -- and `lemalta build`. Both MATCHED checks go red (a
-  redraw that never happened cannot reproduce anything) and so does the
-  "changed away from the stale picture" check, while the timeline checks, the
-  seek check and both ORACLE checks stay green. `[MEASURED 2026-08-08]`, and
-  reported in fbneo-rr/TODO.md.
+  calling `VidRedraw()` -- and `lemalta build`. `[MEASURED 2026-08-08]` that
+  gives exactly `SUMMARY: 16 passed, 2 failed`:
+
+    # MATCHED(N)=3349308901 (want 3494408161)  MATCHED(N-1)=3349308901 (want 653493881)
+    # FAIL emu.redraw() REPRODUCES THE PICTURE OF THE STATE IT IS GIVEN
+    # FRESH (seek N-1 + redraw) = 3494408161 and 3494408161, redrew=true
+    # FAIL THE SCREEN NO LONGER SHOWS THE FRAME YOU LEFT
+
+  3349308901 is the blank field the layer mask leaves behind -- the same value
+  for BOTH frames, which is what a redraw that never happened looks like. FRESH
+  lands exactly on ORACLE(N), the frame you left, which is the original bug
+  reproduced. Everything else stays green: the timeline checks, the seek, both
+  ORACLE phases, both non-vacuity gates, and the reproducibility check. That
+  separation is the whole point -- a red here names WHICH claim broke.
 
   WHAT THIS CANNOT PROVE, stated plainly rather than left to be assumed:
 
