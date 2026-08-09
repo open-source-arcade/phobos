@@ -234,19 +234,26 @@ function()
   A.eq(BL.code_of(42), BL.CODE.none, "not even a string")
 end)
 
-H.test("body lane: airborne is absent, and absent for a stated reason", function()
-  -- THE SLOT IS DELIBERATE AND THE REASON MOVED. It was "airborne is not
-  -- decoded"; scripts/state/airborne.lua now exists, so the reason is the band
-  -- (there is no third legend chip at the rig's width -- see the margin_tape
-  -- spec, which measures it) plus provenance: airborne is [ROM] while crouch
-  -- and guard are [MEASURED] live, and one 3px row means one apparent
-  -- confidence.
+H.test("body lane: `airborne` as ONE word is still absent, and for a measured reason",
+function()
+  -- THE SLOT WAS RESERVED, THEN FILLED -- BUT NOT BY THIS WORD, and the
+  -- difference is the whole finding rather than a naming quibble.
   --
-  -- Asserted so that adding a third state is a test failure rather than a
-  -- silent publication -- the chip budget has to be re-measured first.
-  A.eq(BL.STATE.airborne, nil, "no airborne state in the vocabulary")
+  -- The reservation was for a single `airborne` state, on the reading that
+  -- standing / crouching / airborne is one property with three values. It is
+  -- not: `[MEASURED 2026-08-08]` a crouching player who is SWEPT keeps
+  -- IS_CROUCHING set for the whole airborne reaction (731 ticks, all 15
+  -- characters), so the two axes are not exclusive and cannot collapse.
+  --
+  -- What went in instead is the pair `jumped` / `launched`, which splits the
+  -- byte where it carries information (did you choose to be up there) rather
+  -- than where it does not. So this still asserts that the single word never
+  -- reappears -- if it does, someone has re-collapsed the axes.
+  A.eq(BL.STATE.airborne, nil, "no single `airborne` state in the vocabulary")
   A.eq(BL.CODE.airborne, nil, "and no code for one")
   A.eq(BL.code_of("airborne"), BL.CODE.none, "nor a way in through the wire")
+  A.ok(BL.STATE.jumped ~= nil and BL.STATE.launched ~= nil,
+       "the pair that replaced it IS present")
   A.ok(type(BL.AIRBORNE_OPEN) == "string" and #BL.AIRBORNE_OPEN > 0,
        "the reservation is named")
   -- The note must still warn off the known-wrong rebuild. A reservation that
@@ -316,4 +323,109 @@ function()
   local short = BL.row_from({ { body = "guard" } }, 50)
   A.eq(short[0], "guard", "the one entry")
   A.eq(short[-1], nil, "and nothing before it")
+end)
+
+
+-- ------------------------------------------------ the airborne pair --------
+--
+-- Added 2026-08-09. The measurement behind every assertion in this group is
+-- scripts/probes/physics/investigate_posture_exclusivity.lua: 15 of 15
+-- characters, two byte-identical cast runs.
+
+H.test("body lane: LAUNCHED is tested before JUMPED, because it is a subset",
+function()
+  -- THE ORDERING BUG THIS EXISTS TO CATCH draws a perfectly plausible ribbon.
+  -- `is_launched` is `>= 0x80` and `is_airborne` is `~= 0`, so every launch is
+  -- also airborne. Testing airborne first reports every launch as a jump and
+  -- the distinction silently never appears on screen.
+  --
+  -- PERTURBED: swap the two arms in BodyLane.of() and this line goes red while
+  -- every other test in this file still passes.
+  A.eq(BL.of{ air_state = 0xFF }, "launched", "0xFF is a launch, not a jump")
+  A.eq(BL.of{ air_state = 0x01 }, "jumped", "and 1 is a jump")
+  -- The boundary, from Airborne.NEGATIVE. 0x7F is not a launch; 0x80 is.
+  A.eq(BL.of{ air_state = 0x7F }, "jumped", "0x7F is below the sign bit")
+  A.eq(BL.of{ air_state = 0x80 }, "launched", "0x80 is the first launch value")
+end)
+
+H.test("body lane: every non-zero AIR_STATE is one of the two air states",
+function()
+  -- Swept, not sampled -- the same discipline the crouch byte gets above. A
+  -- value this decode has not met must still land in the air pair rather than
+  -- falling through to crouch or to nil.
+  for v = 1, 255 do
+    local got = BL.of{ air_state = v }
+    A.ok(BL.is_air(got),
+      ("AIR_STATE %#04x reported %s, which is not an air state")
+        :format(v, tostring(got)))
+  end
+  A.eq(BL.of{ air_state = 0 }, nil, "and 0 alone is not a state")
+end)
+
+H.test("body lane: airborne IGNORES the crouch byte -- the measured case",
+function()
+  -- `[MEASURED 2026-08-08]` THE EXACT BYTES, 731 ticks, all 15 characters:
+  -- AIR_STATE = 0xFF with IS_CROUCHING = 1, a crouching player who was swept.
+  -- The crouch byte is RESIDUE -- 0x0239A8 never cleared it and 0x028F1C is
+  -- gated out while airborne -- so it says only what they were doing BEFORE
+  -- the hit and must not be drawn on an airborne tick.
+  --
+  -- PERTURBED: move the crouch arm above the air arms in BodyLane.of() and
+  -- this reports "crouch", putting a crouch mark under a player in mid-air.
+  A.eq(BL.of{ air_state = 0xFF, crouch_byte = 1 }, "launched",
+       "swept out of a crouch reads as launched, not crouch")
+  A.eq(BL.of{ air_state = 0xFF, crouch_byte = 2 }, "launched",
+       "and the crouch-ATTACK value 2 is ignored just the same")
+  A.eq(BL.of{ air_state = 1, crouch_byte = 1 }, "jumped",
+       "a jump with a stale crouch byte is a jump")
+  -- The control from the same run: swept while STANDING. Same state, and that
+  -- is the point -- the crouch byte changed nothing either way.
+  A.eq(BL.of{ air_state = 0xFF, crouch_byte = 0 }, "launched",
+       "swept while standing is the same state, so the byte carried no weight")
+  -- ...and on the GROUND the very same byte is meaningful again.
+  A.eq(BL.of{ air_state = 0, crouch_byte = 1 }, "crouch",
+       "grounded, the crouch byte is a state again")
+end)
+
+H.test("body lane: GUARD still beats both air states", function()
+  -- Guard kind 3 IS the air guard, so while guarding, airborne is already
+  -- encoded in the kind. Drawing the height instead would replace the fact a
+  -- player acted on with a fact the viewer can see.
+  A.eq(BL.of{ frame_guard_byte = 3, air_state = 1 }, "guard",
+       "an air block reads as guard")
+  A.eq(BL.of{ frame_guard_byte = 1, air_state = 0xFF }, "guard",
+       "and guard wins even against a launch")
+end)
+
+H.test("body lane: the air byte alone makes a tick readable", function()
+  -- The non-vacuity hook has to cover the new byte, or a probe watching only
+  -- AIR_STATE reports "nothing could be read" on every tick it measured.
+  A.eq(BL.readable{ air_state = 0 }, true, "a zero air byte is still A READING")
+  A.eq(BL.readable{ air_state = 0xFF }, true, "and so is a launch")
+  A.eq(BL.readable{}, false, "no bytes at all is not readable")
+  A.eq(BL.readable{ air_state = "1" }, false, "and a non-byte is not a byte")
+end)
+
+H.test("body lane: row_from carries the air states onto the tape", function()
+  -- The walker used to test membership against a hand-written `guard or
+  -- crouch` pair, which silently dropped both new states -- a tape that draws
+  -- nothing looks exactly like a player who did nothing.
+  local row = BL.row_from({ { body = "crouch" }, { body = "jumped" },
+                            { body = "launched" }, { body = "guard" } })
+  A.eq(row[0],  "guard",    "newest tick")
+  A.eq(row[-1], "launched", "and the launch behind it")
+  A.eq(row[-2], "jumped",   "and the jump behind that")
+  A.eq(row[-3], "crouch",   "and the crouch at the back")
+end)
+
+H.test("body lane: all four states round-trip through the wire", function()
+  -- APPEND ONLY: 1 and 2 must keep meaning what they meant, because a code is
+  -- a contract with whatever is already reading the far side.
+  A.eq(BL.CODE.crouch, 1, "crouch is still 1")
+  A.eq(BL.CODE.guard,  2, "guard is still 2")
+  for name in pairs(BL.STATE) do
+    local code = BL.code_of(name)
+    A.ok(code ~= BL.CODE.none, ("%s must not map to none"):format(name))
+    A.eq(BL.NAME[code], name, ("%s round-trips"):format(name))
+  end
 end)

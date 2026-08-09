@@ -193,10 +193,37 @@ end)
 
 
 -- ------------------------------------------------------------------ 3 ------
--- BODY STATES. Two on purpose, and the reason is measured rather than
--- aesthetic: a THIRD chip of any name wraps the band to a third line and takes
--- its ask from 129px to 154px, which moves the game rect. See
--- `BodyLane.AIRBORNE_OPEN`.
+-- BODY STATES. FOUR, and the count changed for a measured reason on
+-- 2026-08-09: guard, crouch, jumped, launched.
+--
+-- It was two, and the argument for two was the chip budget -- a third chip of
+-- any name wraps the band to a third line and takes its ask from 129px to
+-- 154px. That arithmetic is unchanged and was re-derived, so this is a
+-- decision to SPEND the line rather than a discovery that it was free. What
+-- changed is the value on the other side: `[MEASURED 2026-08-08]` AIR_STATE's
+-- launch value 0xFF is real and observed (1464 ticks, all 15 characters), so
+-- "you were put in the air" is a fact the ribbon can now state.
+--
+-- The state that is NOT here is `airborne` as a single word. Crouch and
+-- airborne are not exclusive -- a swept crouching player keeps IS_CROUCHING
+-- set -- so the row is not one three-valued posture property. See
+-- `BodyLane.AIRBORNE_OPEN` and BodyLane.of()'s precedence note.
+
+-- THE TWO STATES THE SHELL CANNOT DRAW YET, named here so the exception is a
+-- list rather than a silence.
+--
+-- `[MEASURED 2026-08-09]` fbneo-rr's wire enum stops at
+-- `MARGIN_BODY_GUARD = 2` (src/burner/margin_publish.h:264), `body_col[]` is
+-- sized `MARGIN_BODY_GUARD + 1`, and the ingest at
+-- src/burner/lua/lua_margin.cpp:333 CLAMPS any code outside 0..2 to
+-- `MARGIN_BODY_NONE`. So publishing code 3 or 4 today is not a crash and not
+-- an error -- it silently becomes "nothing to say" and paints nothing.
+--
+-- The Lua half is finished and specced regardless: the codes are allocated
+-- (append-only), the feed passes AIR_STATE, and `BodyLane.of()` returns the
+-- states for every consumer that is not the ribbon. Delete these two entries
+-- the day the shell's enum grows.
+local PENDING_SHELL = { jumped = true, launched = true }
 
 H.test("vocab: every body state has a code, a name and a legend chip",
 function()
@@ -209,12 +236,27 @@ function()
       ("body state %q maps to `none`, so the ribbon draws nothing for it -- "
        .. "and nothing is also what an unreadable byte draws"):format(name))
     eq(BodyLane.NAME[code], name, "the code round-trips back to the name")
-    ok(keys[name],
-      ("body state %q has no legend chip"):format(name))
+    if PENDING_SHELL[name] then
+      -- DELIBERATELY CHIPLESS, AND ASSERTED IN THE OTHER DIRECTION so the
+      -- exception cannot quietly become permanent: a chip for a mark the
+      -- shell cannot paint is a key pointing at a colour that never appears,
+      -- which is the "undecodable colour" defect inverted and just as bad.
+      ok(not keys[name],
+        ("body state %q has a legend chip, but the shell still cannot draw "
+         .. "it -- either the shell grew (remove it from PENDING_SHELL and "
+         .. "keep the chip) or the chip is naming nothing"):format(name))
+    else
+      ok(keys[name],
+        ("body state %q has no legend chip"):format(name))
+    end
     n = n + 1
   end
-  eq(n, 2, "two states, and the third is [OPEN] for a measured reason -- "
-    .. "see BodyLane.AIRBORNE_OPEN")
+  eq(n, 4, "four states: guard, crouch, and the airborne PAIR. `jumped` and "
+    .. "`launched` are one byte read at two thresholds, and they are two "
+    .. "states rather than one because the difference -- did you choose to be "
+    .. "up there -- is the only thing about being airborne a viewer cannot "
+    .. "already see. If this becomes 5, the new one needs a chip too, and "
+    .. "`ok(keys[name])` above is what will say so.")
 end)
 
 H.test("vocab: an unknown body state becomes `none`, not a state", function()

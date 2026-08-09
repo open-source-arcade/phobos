@@ -133,9 +133,47 @@
        through as "they never overlap". `Stance.of()` already picks airborne
        and says why; that is the precedent to follow, not a fourth invention.
 
-  WHEN THE BAND'S HEIGHT PROBLEM IS SOLVED it is the first thing to add, and the
-  work is one arm in `of()` plus one code on the wire. Three things to carry
-  over rather than rediscover:
+  ----------------------------------------------------------------------------
+  WHAT SHIPPED ON 2026-08-09, AND THE ONE THING STILL BLOCKING THE PICTURE
+  ----------------------------------------------------------------------------
+
+  The lane was BUILT, as `jumped` / `launched` rather than as one `airborne` --
+  the split that carries information, since a viewer can already see that a
+  player is off the ground and cannot see whether they chose it. `of()` has the
+  two arms, the codes are on the wire (3 and 4, APPEND ONLY), phase-feed passes
+  AIR_STATE, and it is specced with both precedence decisions perturbed.
+
+  IT DOES NOT DRAW YET, AND NOT FOR THE CHIP-BUDGET REASON. `[MEASURED
+  2026-08-09]` fbneo-rr's wire enum stops at `MARGIN_BODY_GUARD = 2`
+  (src/burner/margin_publish.h:264), `body_col[]` is sized
+  `MARGIN_BODY_GUARD + 1`, and the ingest at src/burner/lua/lua_margin.cpp:333
+  CLAMPS any code outside 0..2 to `MARGIN_BODY_NONE`. So codes 3 and 4 are not
+  a crash and not an error -- they silently become "nothing to say" and paint
+  nothing at all.
+
+  THAT CLAMP IS ALSO WHAT MAKES THE DRAW SITE SAFE, and it is worth knowing
+  before anyone changes it: margin_panels.cpp:1312 indexes `body_col[s]` with
+  NO bounds test of its own (the line above it, counting `body_ticks`, does
+  have one). A code of 3 reaching that far would read past the array. Whoever
+  grows the enum must grow `body_col[]`, the ingest bound and that index
+  together.
+
+  SO THE LEGEND CHIPS ARE DELIBERATELY NOT ADDED EITHER. A chip for a mark the
+  shell cannot paint is a key pointing at a colour that never appears -- the
+  undecodable-colour defect inverted, and just as bad. `vocabulary_spec.lua`'s
+  `PENDING_SHELL` list asserts their ABSENCE, so the exception is a named list
+  rather than a silence, and adding a chip early fails the suite.
+
+  The budget is re-derived and waiting: `[MEASURED 2026-08-09]` the two chips
+  take the band's ask 129px -> 154px, and ANY added chip costs the same 25px
+  (swept over one `air`, one two-tone `air jump/launch`, and four two-chip
+  namings). At a granted 154px nothing is dropped; at the user's clamped 104px
+  the shipped legend ALREADY drops 13 chips including `guard` and `crouch`, so
+  the clamp is the pre-existing problem and `margin_shrink_game` back to its
+  config.lua default is the fix.
+
+  WHEN THE BAND'S HEIGHT PROBLEM IS SOLVED the remaining work is the four
+  legend rows. Three things to carry over rather than rediscover:
 
     * IT IS NOT A BOOLEAN. 138 sites write 1, 100 clear it, 39 write 0xFF
       (airborne BY REACTION -- launched) and one writes 2 (Lilith, read back in
@@ -172,8 +210,9 @@
   Specced in scripts/tests/body_lane_spec.lua.
 ]]
 
-local Stance = require 'scripts.state.stance'
-local Guard  = require 'scripts.state.guard'
+local Stance   = require 'scripts.state.stance'
+local Guard    = require 'scripts.state.guard'
+local Airborne = require 'scripts.state.airborne'
 
 local BodyLane = {}
 
@@ -185,17 +224,27 @@ local function is_byte(v)
      and v >= 0 and v <= 0xFF and v % 1 == 0
 end
 
--- The vocabulary. Two states plus the absence of one, and the absence is NOT a
--- third state -- see `of()` on why nil is returned rather than a "neutral".
+-- The vocabulary. FOUR states plus the absence of one, and the absence is NOT a
+-- fifth state -- see `of()` on why nil is returned rather than a "neutral".
+--
+-- `jumped` and `launched` are ONE BYTE read at two thresholds, not two fields.
+-- They are separate words here because the difference is the only thing about
+-- being airborne that a reader cannot get from the picture: you can SEE that a
+-- player is off the ground, and you cannot see whether they chose it.
 BodyLane.STATE = {
-  guard  = "guard",
-  crouch = "crouch",
+  guard    = "guard",
+  crouch   = "crouch",
+  jumped   = "jumped",    -- AIR_STATE == 1: you put yourself there
+  launched = "launched",  -- AIR_STATE >= 0x80: you were put there
 }
 
 -- THE WIRE. Mirrors Margin.SCRUB_CODE's discipline: 0 is the value an unset
 -- byte already has, and 0 means "nothing to say" rather than a claim.
-BodyLane.CODE = { none = 0, crouch = 1, guard = 2 }
-BodyLane.NAME = { [0] = "none", [1] = "crouch", [2] = "guard" }
+-- APPEND ONLY -- 1 and 2 keep their meanings, because a code is a contract with
+-- whatever is already reading the far side of the wire.
+BodyLane.CODE = { none = 0, crouch = 1, guard = 2, jumped = 3, launched = 4 }
+BodyLane.NAME = { [0] = "none", [1] = "crouch", [2] = "guard",
+                  [3] = "jumped", [4] = "launched" }
 
 -- The reserved slot, named so it is visible in a dump and in a grep rather than
 -- being an absence a reader has to notice. Same shape as
@@ -234,18 +283,74 @@ BodyLane.AIRBORNE_OPEN =
   every live probe over this MUST, because "no ink" is also exactly what a
   probe reading the wrong address produces.
 
+  ----------------------------------------------------------------------------
+  THE PRECEDENCE, ALL OF IT, AND WHY EACH STEP BEATS THE NEXT
+  ----------------------------------------------------------------------------
+
+      guard  >  launched  >  jumped  >  crouch
+
   GUARD IS TESTED FIRST. See the header: it wins, and it wins for a reason.
   It also uses Guard.is_guard_frame, NOT Guard.kind_of -- the ROM's own gate is
   the wider one (`0 < v < 0x80`), so a positive value this decode cannot name
   still reports `guard`, because the ROM would still block. Narrowing to the
   three named kinds here would silently report "not guarding" for a frame the
   game blocks with.
+
+  GUARD ALSO BEATS AIRBORNE, which is the same argument as guard beating crouch
+  rather than a new one: guard kind 3 IS the air guard, so while you are
+  guarding, "airborne" is already encoded in the kind and drawing it instead
+  would replace the fact you acted on with a fact you can see. `guard` and
+  `launched` cannot co-occur anyway -- a launch is hitstun -- so the ordering
+  only ever decides the air-BLOCK case, which is exactly the case guard should
+  win.
+
+  LAUNCHED IS TESTED BEFORE JUMPED because `is_launched` is a SUBSET of
+  `is_airborne` (>= 0x80 implies ~= 0). Testing `is_airborne` first would report
+  every launch as a jump and the distinction would silently never appear -- a
+  bug that draws a perfectly plausible ribbon.
+
+  AND CROUCH IS TESTED LAST, WHICH IS HOW AIRBORNE IGNORES IT. This is the one
+  step that is a FINDING rather than a preference, so it is written down here
+  and not only in the header:
+
+    `[MEASURED 2026-08-08]` a crouching player who is SWEPT stays IS_CROUCHING
+    != 0 for the whole airborne reaction -- 731 ticks, all 15 characters, every
+    one AIR_STATE=0xFF / IS_CROUCHING=1 / MOVE_SUBSTATE=4, against 0 ticks for
+    the same sweep taken STANDING. That control is what makes the crouch byte
+    RESIDUE rather than state: the launch path never cleared it.
+    `[ROM]` SetSubstate_04_1 (0x0239A8) writes AIR_STATE = 0xFF at 0x0239BA and
+    clears +0x190/+0x173/+0x146/+0x11B -- not +0x121 -- and
+    Neutral_RederiveCrouchFromInput (0x028F1C), the only routine that rebuilds
+    the byte from the stick, is gated out while airborne by
+    `0x028F0E tst.b $38(a6)` / `0x028F12 bne` -> rts.
+
+  DO NOT "FIX" THIS BACK by drawing crouch on an airborne tick. The byte is not
+  wrong -- the player really was crouching when they were hit -- but on an
+  airborne tick it carries NO INFORMATION, because it says only what they were
+  doing before the hit, and it is set or clear purely according to that.
+  Reporting it would put a crouch mark under a player who is in the air, which
+  is the single most confusing thing this ribbon could draw.
+
+  WHAT IS NOT DISTINGUISHED, deliberately: rising vs falling. That is
+  Y_VELOCITY's sign and it is `[OPEN]` -- see the header. Do not infer it.
 ]]
 function BodyLane.of(o)
   if type(o) ~= "table" then return nil end
   if Guard.is_guard_frame(o.frame_guard_byte) then return BodyLane.STATE.guard end
+  -- Launched BEFORE jumped: >= 0x80 is a subset of ~= 0.
+  if Airborne.is_launched(o.air_state) then return BodyLane.STATE.launched end
+  if Airborne.is_airborne(o.air_state) then return BodyLane.STATE.jumped end
+  -- Reached only when NOT airborne, which is what makes the crouch byte
+  -- meaningful here. See the note above.
   if Stance.is_crouching(o.crouch_byte) then return BodyLane.STATE.crouch end
   return nil
+end
+
+-- Is this state one of the airborne pair? Exported so a caller does not
+-- re-derive `s == "jumped" or s == "launched"` -- the set is this module's to
+-- own, and a caller's copy is what goes stale when a state is added.
+function BodyLane.is_air(state)
+  return state == BodyLane.STATE.jumped or state == BodyLane.STATE.launched
 end
 
 --[[ Could either byte be read at all?
@@ -273,7 +378,13 @@ function BodyLane.readable(o)
   -- and `is_byte` below is a local TYPE GUARD -- the same three lines
   -- stance.lua and guard.lua each keep privately. It is not restated
   -- authority: no address, no game value, nothing that can go out of date.
+  -- AIR_STATE joins the disjunction rather than replacing anything: a tick on
+  -- which only the air byte read is still a tick this module can speak about,
+  -- and the whole point of `readable` is to tell "nothing to say" apart from
+  -- "nothing could be read". A probe pointed at the wrong player struct gets
+  -- three unreadable bytes and false, which is what it must get.
   return is_byte(o.crouch_byte) or is_byte(o.frame_guard_byte)
+      or is_byte(o.air_state)
 end
 
 --[[ Everything the row carries plus everything it does not draw.
@@ -343,7 +454,12 @@ function BodyLane.row_from(cells, limit)
     if i < 1 then break end
     local e = cells[i]
     local s = type(e) == "table" and e.body or nil
-    if s == BodyLane.STATE.guard or s == BodyLane.STATE.crouch then
+    -- Membership is tested against NAME rather than against a list of the
+    -- states spelled out again. A hand-written `s == guard or s == crouch or
+    -- ...` here is a fifth place the vocabulary lives, and it is the place that
+    -- silently drops a newly added state on the floor -- which is precisely
+    -- what happened to this line when `jumped` and `launched` were added.
+    if s ~= nil and BodyLane.CODE[s] ~= nil and s ~= "none" then
       out[off] = s
       any = true
     end

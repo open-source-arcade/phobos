@@ -740,6 +740,21 @@ local COL = {
   guard   = 0xD8D0C0E6,
   crouch  = 0xB0862AC0,
 
+  -- THE TWO AIRBORNE HUES, and they are COOL on purpose. `guard` and `crouch`
+  -- are bone and ochre -- both warm -- so temperature alone separates "on the
+  -- ground doing something" from "off the ground", before any hue is read.
+  -- Still desaturated, still outside the saturated red/green/blue families the
+  -- phases use, because these are annotations in the padding and must not
+  -- compete with `active` or `hurt`.
+  --
+  -- `launched` is the warmer, redder of the pair. That is the one thing the
+  -- ribbon says that the picture does not: you did not choose to be up there.
+  -- It must NOT be mistaken for `hit` (0xFF2D2DFF) or `knockdown`
+  -- (0xFFD02DFF), which are saturated event marks -- hence the muted mauve
+  -- rather than anything nearer red.
+  jumped   = 0x7C9CB8D2,
+  launched = 0xB0789CD2,
+
   hit       = 0xFF2D2DFF,   -- a hit landed on this player
   blocked   = 0x2D9BFFFF,   -- ...and this one blocked it
   knockdown = 0xFFD02DFF,
@@ -1478,24 +1493,50 @@ local function build_entries()
   rows[#rows + 1] = { key = "blocked",   col = COL.blocked   }
   rows[#rows + 1] = { key = "knockdown", col = COL.knockdown }
   rows[#rows + 1] = { key = "attack",    col = COL.attack    }
-  -- THE BODY RIBBON'S TWO KEYS, and there are exactly two on purpose.
+  -- THE BODY RIBBON'S FOUR KEYS, AND THE FOURTH COSTS A CHIP LINE. Said
+  -- plainly because the previous version of this comment was the argument for
+  -- stopping at two, and it was RIGHT about the arithmetic and is now
+  -- overruled on the value, not refuted on the numbers.
   --
-  -- `[MEASURED 2026-08-07, offline]` at the rig's 1041px band the 25 existing
-  -- chips lay out in two lines with 161px of slack on the second. `crouch`
-  -- (60px) and `guard` (52px) with their gaps spend 118px of it, so the band
-  -- asks for NO more height than it already did. A THIRD chip -- any third
-  -- chip, measured over `low`, `guard hi`, `guard air` and `air block` --
-  -- wraps to a third line and takes the ask from 129px to 154px. That is why
-  -- the ribbon's vocabulary is two states and not five: the hi/lo/air
-  -- distinction is real, is carried by BodyLane.detail(), and has no chip to
-  -- be named by. See scripts/state/body-lane.lua for what that costs.
+  -- `[MEASURED 2026-08-09, offline, re-derived]` at the rig's 1041px band:
+  --
+  --     shipped (guard+crouch)          27 chips, ask 129px, 2 chip lines
+  --     +jumped +launched               29 chips, ask 154px, 3 chip lines
+  --
+  -- and ANY added chip costs the same 25px -- one `air`, one two-tone
+  -- `air jump/launch`, or two -- swept over `jumped/launched`, `jump/launch`,
+  -- `air/hurled` and `in air/launched`, all four identical. So there is no
+  -- cheaper naming to find, and the choice was two honest chips rather than
+  -- one chip standing for two colours, which is the same undecodable-swatch
+  -- defect wearing a different hat. Re-derive with
+  -- `MarginLayout.band_overflow(1041, h, chips, true)`.
+  --
+  -- WHETHER THEY ARE VISIBLE IS A SETTING, NOT A PROPERTY, and that is what
+  -- makes this affordable. Measured at three granted heights:
+  --
+  --     granted 104px (margin_shrink_game = Never, the user's current value)
+  --                    shipped ALREADY drops 13 chips, including guard and
+  --                    crouch themselves; with these two it drops 15
+  --     granted 129px  shipped drops 0; with these two it drops 1
+  --     granted 154px  drops 0, all 29 chips shown
+  --
+  -- So at the clamp this row's key is already undecodable and has been since
+  -- it shipped -- these two do not introduce that defect, they join it -- and
+  -- at the band's own ask everything is named. The fix is one setting:
+  -- `margin_shrink_game` back to its config.lua default (1, allowed) from the
+  -- 3 (SHRINK_NEVER) in scripts/training_settings.json.
   --
   -- LAST BUT ONE, ahead only of Margin.SCRUB_KEY_CHIPS. DrawBand's overflow
   -- drops from the END, so the order here IS the sacrifice order, and the
-  -- ribbons are the two things on this band that are neither a phase nor an
-  -- event -- they go with the scrub key, not among the lanes.
+  -- ribbons are the things on this band that are neither a phase nor an
+  -- event -- they go with the scrub key, not among the lanes. Within the four,
+  -- the two AIRBORNE keys go last: a bar under a player who is visibly in the
+  -- air is the most guessable of the four, so it is the one to sacrifice
+  -- first.
   rows[#rows + 1] = { key = "guard",     col = COL.guard     }
   rows[#rows + 1] = { key = "crouch",    col = COL.crouch    }
+  -- `jumped` and `launched` are NOT here yet, and the reason is the shell
+  -- rather than the budget. See the box above.
   return rows
 end
 

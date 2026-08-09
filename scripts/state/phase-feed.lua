@@ -577,8 +577,12 @@ local function pass(record)
                        -- sample the models were built from -- not a second read,
                        -- so the ribbon cannot disagree with the lanes about which
                        -- tick it is describing.
+                       -- `air` is AIR_STATE (+0x038), already sampled above for
+                       -- the models -- NOT a second read, for the same reason
+                       -- the other two are not.
                        BodyLane.of{ crouch_byte = obs0.crouch,
-                                    frame_guard_byte = obs0.guard_frame })
+                                    frame_guard_byte = obs0.guard_frame,
+                                    air_state = obs0.air })
       -- AFTER `record`, so the ring's `seq` is this tick's and an event lands on
       -- the tick it happened rather than the one before it.
       PhaseFeed.detect_events(player - 1,

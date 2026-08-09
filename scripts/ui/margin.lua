@@ -446,7 +446,14 @@ function Margin.tape_from_layouts(opts)
   -- the same state. The shell has a visible grey fallback if these are absent
   -- (an unpublished colour would otherwise be alpha 0, i.e. a ribbon that
   -- silently does not draw, which reads as the feature being broken).
-  local body_cols = { crouch = colour.crouch, guard = colour.guard }
+  -- KEYED BY BodyLane.STATE's own words, so the ribbon, the legend row and the
+  -- wire name are one string with no translation table between them. A state
+  -- missing from here draws in the shell's grey fallback rather than at alpha
+  -- 0, which is why an omission is visible instead of silent.
+  local body_cols = { crouch   = colour.crouch,
+                      guard    = colour.guard,
+                      jumped   = colour.jumped,
+                      launched = colour.launched }
 
   -- `hidden` is the WHOLE loss, from both halves: what the strip's own filter
   -- removed before this saw it, plus what the pass above removed. One number,
