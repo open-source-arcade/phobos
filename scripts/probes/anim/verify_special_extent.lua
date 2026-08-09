@@ -31,9 +31,18 @@
   Demitri was when it came out. Asserting a number nobody has derived would be
   inventing precision. What IS asserted is the SIGN: strictly greater.
 
-    lemalta test --alongside \
+    lemalta test --alongside --no-wait-window \
       --lua scripts/probes/anim/verify_special_extent.lua \
       --log special_extent.log --marker SPECIAL_EXTENT_DONE --timeout 300
+
+  `--no-wait-window` IS NOT OPTIONAL AT THE MOMENT, and it is also correct on
+  its own merits. `[MEASURED 2026-08-08]`, fbneo-rr/TODO.md "every
+  window-waiting probe dies on `:3`": four consecutive `lemalta test` runs died
+  before any Lua ran, on `X_UnmapWindow BadWindow` with a byte-identical
+  resource id and serial each time. It is deterministic, so the usual "a
+  timeout says nothing, re-run it" does NOT apply here. This probe draws
+  nothing and reads only memory, so it has no business waiting for a window in
+  the first place.
 
   THE RIG MUST BE EMPTY FIRST -- `lemalta status`. `--alongside` protects
   another instance from teardown; it does NOT make this probe work beside one.
