@@ -63,6 +63,16 @@
       "view": "code"
     }
   },
+  "0x00175A": {
+    "comment": "THE ONLY WRITER of the debug flag 0xFF8085 in the whole 4MB image, and it writes ZERO: moveq #0,d0 / move.b d0,$85(a5) / rts. A full-image scan for every access to that byte returns FIVE sites -- this write plus four tst.b gates (0x008170, 0x00E4BC, 0x010832, 0x018342). So NOTHING IN THE SHIPPED PROGRAM ENABLES THE DEBUG PATHS, which is why the SECRET TEST menu (text at 0x01214E) has no known input sequence and why the wiki has carried 'unlock the Debug menu' as an open goal since 2019. Forcing the byte in RAM is the only route in. SCAN CAVEAT: covers (d16,A5) with A5=0xFF8000 in every single-word-EA and immediate form, plus abs.l refs to 0x00FF8085; a write through a different base register would be missed. Label unchanged from Ghidra -- override is set only to attach this comment.",
+    "label": "Clear-Debug_Flag",
+    "override": true,
+    "source": "phobos docs/secret-test-menu-decoded.md (full-image scan for every access to 0xFF8085 in (d16,A5) and immediate forms, plus abs.l refs; 5 sites, 1 writer)",
+    "verify": {
+      "bytes": "70001b4000854e75",
+      "view": "code"
+    }
+  },
   "0x001762": {
     "comment": "move.w 0x34(a5), $00804170 -- pushes CPS-B 0x70 PALETTE CONTROL from 0xFF8034 (0x003F = all six pages), then CPS-A 0x0A PALETTE base from the staged 0xFF8048 and re-latches that from the working 0xFF8020. Palette control is NOT double buffered; the base is.",
     "label": "Video_CommitPalette",
@@ -87,6 +97,25 @@
     "source": "phobos docs/game-loop.md + scripts/probes/engine/investigate_tick_exec_site.lua",
     "verify": {
       "bytes": "522d00811b7c",
+      "view": "code"
+    }
+  },
+  "0x005EA6": {
+    "comment": "THIS IS THE 'SECRET TEST' MENU'S ITEM DISPATCHER, not the operator menu's -- its ten-entry table at 0x005ED4 drives the nine-item developer menu whose text sits at 0x01214E (OBJECT TEST / SCROLL 1-3 TEST / CHARACTER TEST / BLOCK 1-3 TEST / MESSAGE TEST). Byte-for-byte the same opening as the operator dispatcher 0x00E0CA apart from the displacement, and both read the cursor word 0xFF8004 -- but this one is a jsr, not a jmp. 0x005EF6 appears THREE times in the table, the shape expected from SCROLL 1/2/3 sharing a handler. The whole 0x004F00-0x008700 block is this menu, which is why ~40 annotations in it carry a bare 'Test Menu Cursor Location' comment and no label. Label unchanged -- override is set only to attach this comment.",
+    "label": "TestMenu_CursorDispatch",
+    "override": true,
+    "source": "phobos docs/secret-test-menu-decoded.md (ASCII scan of program-image-data.bin 0x011000-0x013100, cross-checked against annotations/vsavj-dispatch.json)",
+    "verify": {
+      "bytes": "302d0004323b00284ebb1024",
+      "view": "code"
+    }
+  },
+  "0x008170": {
+    "comment": "tst.b $85(a5) = the debug flag 0xFF8085, then btst #1,$7422(a5) = 0xFFF422 bit 1, and only with BOTH set does it override PALETTE_BASE (0x9260 into 0x20(a5) and 0x48(a5)) and PALETTE_RAM_PTR (0x90C000). Sits just past the last secret-test handler, inside the 0x004F00-0x008700 SECRET TEST code block. This is one of only two readers of a debug DIP bit in the image; the other is 0x018342.",
+    "label": "DebugFlag_Gate_SecretTest_Palette",
+    "source": "phobos docs/secret-test-menu-decoded.md (full-image scan for every access to 0xFF8085 in (d16,A5) and immediate forms, plus abs.l refs; 5 sites, 1 writer)",
+    "verify": {
+      "bytes": "4a2d0085671c082d00017422",
       "view": "code"
     }
   },
@@ -224,6 +253,53 @@
       "view": "data"
     }
   },
+  "0x00E0CA": {
+    "comment": "The operator TEST MENU's page dispatcher: move.w 0x4(a5),d0 -- the cursor word 0xFF8004, whose low byte 0xFF8005 the wiki RAM map calls 'Test Menu Cursor Location' -- then a PC-relative table at 0x00E0D6 and jmp. NINE pages, matching its own screen text at 0x01138C row for row: 0x00E196 input, 0x00E304 output, 0x00E3CA sound, 0x00E704 colour, 0x00E838 cross-hatch, 0x00E920 game data, 0x00E9A8 configuration, 0x0107CA memory check, 0x00E140 exit. The three further targets in annotations/vsavj-dispatch.json are BOUNDS, not entries -- that file's own note says so, and the text block has exactly nine items. 0x005EA6 reads THE SAME WORD for the SECRET TEST menu; [OPEN] what selects one over the other.",
+    "label": "TestMenu_PageDispatch",
+    "source": "phobos docs/secret-test-menu-decoded.md (ASCII scan of program-image-data.bin 0x011000-0x013100, cross-checked against annotations/vsavj-dispatch.json)",
+    "verify": {
+      "bytes": "302d0004323b00064efb1002",
+      "view": "code"
+    }
+  },
+  "0x00E4BC": {
+    "comment": "tst.b $85(a5) = the debug flag 0xFF8085, gating an extra arm (move.w #$54,d3 after a second test of 0xFF80BF) inside the third screen of the operator menu's 3. SOUND & VOICE TEST page (0x00E3CA, sub-dispatch 0x00E3D2 case_2 at 0x00E4A4). The Q SOUND TEST screen with MODE/START/DISTANCE/SPEED1/SPEED2 (text 0x011641) is the plausible payload -- [OPEN], not decoded.",
+    "label": "DebugFlag_Gate_SoundVoiceTest",
+    "source": "phobos docs/secret-test-menu-decoded.md (full-image scan for every access to 0xFF8085 in (d16,A5) and immediate forms, plus abs.l refs; 5 sites, 1 writer)",
+    "verify": {
+      "bytes": "4a2d0085660a4a2d00bf",
+      "view": "code"
+    }
+  },
+  "0x00E9B0": {
+    "comment": "Page 7's second level: four targets (0x00E9BC, 0x00EA6A, 0x00EACC, 0x00EB8C) matching the four printed rows of 7. CONFIGURATION MENU -- 1. SYSTEM / 2. GAME / 3. DEFAULT / 4. SAVE & EXIT (text 0x011A51). Those four rows are what the MAME cheat in vsav-knowledge's Vampire_Savior_Hacks.md drives through 0xFF800D with values 0/2/4/6; its fifth value 0x08 would index PAST this four-entry table, which is a plausible mechanism for the 'Hidden Regions' entry that cheat claims -- [OPEN], not confirmed. OVERRIDE NOTE: Ghidra's existing name here is the auto-generated 'switch' from its switch recovery, not authored RE -- the same class of name as case_N, which rewrite_annotations_hw.py already exempts. Overriding it costs nothing; if 'switch' is added to that exemption list, this override can be dropped.",
+    "label": "TestMenu_ConfigPageDispatch",
+    "override": true,
+    "source": "phobos docs/secret-test-menu-decoded.md (ASCII scan of program-image-data.bin 0x011000-0x013100, cross-checked against annotations/vsavj-dispatch.json)",
+    "verify": {
+      "bytes": "4efb1002000800b60118",
+      "view": "code"
+    }
+  },
+  "0x00EF32": {
+    "comment": "One of FOUR parallel row tables for the SYSTEM CONFIGURATION page -- 0x00EF32, 0x00EF3A, 0x00EF42, 0x00EF4A -- which is the code side of the FAQ's claim that regions have 'new/missing options in the Service Menu'. They share the first seven handlers (0x00F65E coin mode, 0x00FC12 continue, 0x00FC6E monitor/y-flip, 0x00FCDA demo sound, 0x00FD28 sound mode ...) and diverge after row 7, matching the four text variants at 0x011ACF: base ends at 8. EXIT, then variants adding 8. LANGUAGE, 8. VOICE TYPE, or 8. C.DISPENSER + two WIN POINT rows. [OPEN] which region selects which; 0xFF8090's CMPI.W #$0004 / #$000C at 0x00F696 / 0x00F69E is the same comparison that makes coin mode's range region-dependent.",
+    "label": "TestMenu_SystemConfigRowDispatch_A",
+    "source": "phobos docs/secret-test-menu-decoded.md (ASCII scan of program-image-data.bin 0x011000-0x013100, cross-checked against annotations/vsavj-dispatch.json)",
+    "verify": {
+      "bytes": "4efb101a323b0026",
+      "view": "code"
+    }
+  },
+  "0x00F04E": {
+    "comment": "The GAME CONFIGURATION page's row dispatcher: eight targets, in the same order as its eight printed rows at 0x011E61, each landing on the clamp handler docs/test-menu-decoded.md decodes -- 0x01014E difficulty, 0x0102F2 damage level, 0x0103B6 timer speed, 0x01047C game speed, 0x0105C6 lives (bats), 0x01065A event, 0x0106F0 automatic (auto-guard free select), 0x00F644 exit. Text rows and dispatch entries agreeing in count AND order is the check that validates reading the menu structure out of the dispatch index at all. OVERRIDE NOTE: Ghidra's existing name here is the auto-generated 'switch' from its switch recovery, not authored RE -- the same class of name as case_N, which rewrite_annotations_hw.py already exempts. Overriding it costs nothing; if 'switch' is added to that exemption list, this override can be dropped.",
+    "label": "TestMenu_GameConfigRowDispatch",
+    "override": true,
+    "source": "phobos docs/secret-test-menu-decoded.md (ASCII scan of program-image-data.bin 0x011000-0x013100, cross-checked against annotations/vsavj-dispatch.json)",
+    "verify": {
+      "bytes": "4efb100210fc12a0",
+      "view": "code"
+    }
+  },
   "0x00F684": {
     "comment": "The COIN MODE (0xFF8097) edit handler, and the one test-menu setting with NO fixed legal range: it clamps against registers chosen by the GAME REGION word (CMPI.W #$0004,0x90(a5) / #$000C at 0x00F696 and 0x00F69E), and EVENT MODE overwrites the byte outright at 0x010678. Anything writing 0xFF8097 without deciding the region first can produce a config the cabinet menu cannot. phobos/scripts/trainers/vsav-test-menu.lua deliberately omits it.",
     "label": "TestMenu_CoinModeEdit",
@@ -330,6 +406,97 @@
     "verify": {
       "bytes": "0a2d000100bb",
       "view": "code"
+    }
+  },
+  "0x010832": {
+    "comment": "tst.b $85(a5) = the debug flag 0xFF8085; non-zero loops back into case_2 (0x010828), zero returns. Ghidra calls it case_3 of the Memory Check page's dispatch at 0x0107D2 (page 8 of the operator TEST MENU, handler 0x0107CA).",
+    "label": "DebugFlag_Gate_MemoryCheck",
+    "source": "phobos docs/secret-test-menu-decoded.md (full-image scan for every access to 0xFF8085 in (d16,A5) and immediate forms, plus abs.l refs; 5 sites, 1 writer)",
+    "verify": {
+      "bytes": "4a2d008566f04e75",
+      "view": "code"
+    }
+  },
+  "0x0110A4": {
+    "comment": "MESSAGE TEST -- item 9 of the SECRET TEST menu (0x01214E), and what the wiki calls 'Test Menu Secret Headers'. PROOF, not inference: lea 0x0090058C,a3 then at 0x0110AA lea (0x00DA,pc),a0 lands exactly on the label list at 0x011186 (Message / Kind: / Language: / Player: / No.:). Its three sibling routines each load exactly the table their Ghidra name implies, by the same PC-relative lea: 0x011108 -> 0x0111F8 player names, 0x011152 -> 0x0111AC condition names, 0x011168 -> 0x0111CC language names. Four names, four leas, four tables. Label unchanged -- override is set only to attach this comment.",
+    "label": "TestMenu_MessageDebug_Primary",
+    "override": true,
+    "source": "phobos docs/secret-test-menu-decoded.md (ASCII scan of program-image-data.bin 0x011000-0x013100, cross-checked against annotations/vsavj-dispatch.json)",
+    "verify": {
+      "bytes": "47f90090058c41fa00da",
+      "view": "code"
+    }
+  },
+  "0x011186": {
+    "comment": "The MESSAGE TEST screen's field labels: Message, Kind:, Language:, Player:, No.: -- a flat 0xFF-separated run, 0x00 terminator at 0x0111AB. Loaded by 0x0110A4 via lea (0x00DA,pc),a0 at 0x0110AA. Mixed case, where every player-facing string in this ROM is uppercase tile text: this is development-internal text.",
+    "label": "MessageTest_LabelList",
+    "source": "phobos docs/secret-test-menu-decoded.md (ASCII scan of program-image-data.bin 0x011000-0x013100, cross-checked against annotations/vsavj-dispatch.json)",
+    "verify": {
+      "bytes": "4d657373616765ff4b696e643aff4c616e677561",
+      "view": "data"
+    }
+  },
+  "0x0111AC": {
+    "comment": "The four message CONDITIONS -- Win, Rannyu, Ending, Boss -- which is why Ghidra's name for the routine that loads them (0x011146 TestMenu_MessageDebug_Condition, lea at 0x011152) is the right word: these are the conditions a message fires under. 'Rannyu' is the untranslated development romaji for the Japanese for random number. Format shared with 0x0111CC and 0x0111F8: a table of 16-bit offsets relative to the table base, then the 0xFF-separated strings; the first offset doubles as the entry count (count = offsets[0] / 2).",
+    "label": "MessageTest_ConditionNames",
+    "source": "phobos docs/secret-test-menu-decoded.md (ASCII scan of program-image-data.bin 0x011000-0x013100, cross-checked against annotations/vsavj-dispatch.json)",
+    "verify": {
+      "bytes": "0008000c0013001a57696eff",
+      "view": "data"
+    }
+  },
+  "0x0111CC": {
+    "comment": "The MESSAGE TEST language selector: Japanese, English, Spanish, Portuguese. Four offsets, loaded by 0x01115C via lea (0x0062,pc),a0 at 0x011168. Same offset-table format as 0x0111AC. Note the ROM's win-quote and menu text is region-varied in more places than this -- see 0x00EF32 for the four SYSTEM CONFIGURATION variants.",
+    "label": "MessageTest_LanguageNames",
+    "source": "phobos docs/secret-test-menu-decoded.md (ASCII scan of program-image-data.bin 0x011000-0x013100, cross-checked against annotations/vsavj-dispatch.json)",
+    "verify": {
+      "bytes": "00080011001900214a617061",
+      "view": "data"
+    }
+  },
+  "0x0111F8": {
+    "comment": "The MESSAGE TEST player selector, and A 32-ENTRY TABLE WHOSE SECOND SIXTEEN ARE BYTE-IDENTICAL ALIASES OF THE FIRST (offsets 16..31 repeat 0..15). So index 0x12 resolves to 'Gallon', which independently corroborates Ghidra's 'Character ID = Shadow Gallon' comment at 0x020AF8 / 0x020B10, and it matches the wiki's note that VSAV's per-character tables are sized for 32 when only 16 are used. THE NAMES ARE DEVELOPMENT-INTERNAL: Akazukin (the Japanese working name for Bulleta, 'Little Red Riding Hood'), Demitri, Gallon, Victor, Zabel, Morrigan, Anakaris, Felicia, Bishamon, Aulbath, Sasquatch, Hyper Zabel, Q Bee, Lei Lei, Lilith, Jedah. Loaded by the lea at 0x011108, in the block ending at 0x011110. Do not use this as a character-id source -- scripts/utilities/game_memory.lua owns those.",
+    "label": "MessageTest_PlayerNames",
+    "source": "phobos docs/secret-test-menu-decoded.md (ASCII scan of program-image-data.bin 0x011000-0x013100, cross-checked against annotations/vsavj-dispatch.json)",
+    "verify": {
+      "bytes": "0040004900510058005f0065",
+      "view": "data"
+    }
+  },
+  "0x01138C": {
+    "comment": "'T E S T   M E N U' -- the operator menu's own text, 10 records (title plus nine items), 0x00 terminator at 0x011429: 1 INPUT, 2 OUTPUT, 3 SOUND & VOICE, 4 COLOR, 5 DOT CROSS HATCH, 6 GAME DATA, 7 CONFIGURATION, 8 MEMORY CHECK, 9 EXIT. Row for row this is the dispatch table at 0x00E0D6 (see 0x00E0CA), and the agreement is what proves nine is the real entry count rather than the dispatch index's bound. Same X.b Y.b 0x1F record format as 0x01214E, single column at X=0x10.",
+    "label": "TEST_MENU_TEXT",
+    "source": "phobos docs/secret-test-menu-decoded.md (ASCII scan of program-image-data.bin 0x011000-0x013100, cross-checked against annotations/vsavj-dispatch.json)",
+    "verify": {
+      "bytes": "0f0c1f54204520532054",
+      "view": "data"
+    }
+  },
+  "0x011ACF": {
+    "comment": "'7-1 . S Y S T E M   C O N F I G U R A T I O N', first of FOUR variants (0x011ACF, 0x011B9F, 0x011C7D, 0x011D5D) -- the text side of the region differences the FAQ describes. All four share 1. COIN MODE, 2. CONTINUE, 3. MONITOR, 4. DEMO SOUND, 5. SOUND MODE, 6. CHUTE TYPE, 7. REGULATION; this one then ends at 8. EXIT, the others insert 8. LANGUAGE, 8. VOICE TYPE, or 8. C.DISPENSER plus 9. and 10. WIN POINT before their exit. Their code side is the four row tables at 0x00EF32. C.DISPENSER and WIN POINT line up with the CARD SYSTEM flag at 0xFF80D8 and the CARD DISPENSER line in the Output Test.",
+    "label": "SystemConfig_TextVariant_A",
+    "source": "phobos docs/secret-test-menu-decoded.md (ASCII scan of program-image-data.bin 0x011000-0x013100, cross-checked against annotations/vsavj-dispatch.json)",
+    "verify": {
+      "bytes": "372d31202e20532059205320542045204d202020",
+      "view": "data"
+    }
+  },
+  "0x01202D": {
+    "comment": "'6 . L O C A T I O N   T E S T   D A T A' -- a fifth, differently titled variant of the GAME DATA page (the other four are at 0x0118DD, 0x011933, 0x011995, 0x0119EB and differ only in CARD vs FREEPLAY counter and whether AVERAGE TIME is shown). This one is a location test build's telemetry page: POWER ON TIME, DEMO TIME, AVE. PLAY TIME, AVE. MATCH TIME, MAX and MIN MATCH TIME, TURBO, AUTO.",
+    "label": "LOCATION_TEST_DATA_TEXT",
+    "source": "phobos docs/secret-test-menu-decoded.md (ASCII scan of program-image-data.bin 0x011000-0x013100, cross-checked against annotations/vsavj-dispatch.json)",
+    "verify": {
+      "bytes": "36202e204c204f2043204120542049204f204e2020205420",
+      "view": "data"
+    }
+  },
+  "0x01214E": {
+    "comment": "'S E C R E T   T E S T' -- the head of a NINE-ITEM DEVELOPER MENU the operator TEST MENU does not list. 17 records, 0x00 terminator at 0x012259: 1 OBJECT TEST, 2-4 SCROLL 1-3 TEST, 5 CHARACTER TEST, 6-8 BLOCK 1-3 TEST, 9 MESSAGE TEST, then 10-16 EXIT as padding. Its screens exist too (STAGE/COLOR/H-FLIP/V-FLIP, CODE, BLOCK, 0x01225D onward). Driven by 0x005EA6; gated by the debug flag whose only writer (0x00175A) writes zero. MUST BE READ FROM THE DATA IMAGE -- the code view is noise here, which with Ghidra's case_0..case_9 labels is why this went unnoticed. Record format: X.b Y.b 0x1F ascii, records separated by 0xFF, block terminated 0x00.",
+    "label": "SECRET_TEST_MENU_TEXT",
+    "source": "phobos docs/secret-test-menu-decoded.md (ASCII scan of program-image-data.bin 0x011000-0x013100, cross-checked against annotations/vsavj-dispatch.json)",
+    "verify": {
+      "bytes": "0d0c1f53204520432052",
+      "view": "data"
     }
   },
   "0x014E52": {
@@ -458,6 +625,15 @@
     "source": "phobos scripts/state/guard.lua + docs/guardability-decoded.md -- ?_Get-Hit (0x018230) read end to end; guard-kind values confirmed against the animation tables of Demitri (0x12CC5A), Anakaris (0x18C054) and Q-Bee (0x204066)",
     "verify": {
       "bytes": "0c000003",
+      "view": "code"
+    }
+  },
+  "0x018342": {
+    "comment": "THE DEBUG FLAG GATES A GAMEPLAY SWITCH, not just cosmetics. tst.b $85(a5) = 0xFF8085, then the wiki's 'No Mix-up Dip Check' btst #5,$7421(a5) = 0xFFF421 bit 5; with both set it branches to 0x0183EE and SKIPS the guard-height 'guard is beaten' test entirely (the disjoint standing/crouching hit-type sets documented at 0x018352). Zero, or the bit clear, falls through to normal mix-up rules. Ghidra hedged the flag here as 'Debug Flag - Likely a different register'; A5 is SYSTEM_BASE, same byte as the other four sites.",
+    "label": "DebugFlag_Gate_NoMixupDip",
+    "source": "phobos docs/secret-test-menu-decoded.md (full-image scan for every access to 0xFF8085 in (d16,A5) and immediate forms, plus abs.l refs; 5 sites, 1 writer)",
+    "verify": {
+      "bytes": "4a2d0085670a082d00057421",
       "view": "code"
     }
   },
@@ -4310,6 +4486,17 @@
     "label": "staged_scroll1_base",
     "source": "phobos docs/video-layers-decoded.md + docs/dasm/video-commit.asm (discriminated abs.l scan of the true image, 74 sites)"
   },
+  "0xFF8084": {
+    "comment": "TWO CLAIMANTS, both recorded rather than one picked. (1) [ROM] MainGameLoop's vblank / 'frame-skip possible' flag: ST.B $84(A5) at the top of the loop (0x008E0C), CLR.B $84(A5) in the IRQ2 handler at 0x001348 once the pads have been read, TST.B $84(A5) at 0x008EB2 to decide whether the tick is early and should wait. Fully decoded in docs/game-loop.md. (2) [ANNOTATION] the Mizuumi RAM map's 'WORD - Debug Flag', which names a word spanning this byte and 0xFF8085. The debug flag is really 0xFF8085 -- see that address -- and the two bytes are used independently, so the word label conflates them. Nothing here says the wiki was wrong about the word's low half; it is the width that misleads.",
+    "label": "mainloop_vblank_flag",
+    "override": true,
+    "source": "phobos docs/game-loop.md sections 2 and 7 (MainGameLoop decoded byte for byte) + docs/secret-test-menu-decoded.md section 5"
+  },
+  "0xFF8085": {
+    "comment": "THE debug flag -- the low byte of the word the Mizuumi RAM map labels 'WORD - Debug Flag' at 0xFF8084, and the only half of that word that has anything to do with debugging (the high byte 0xFF8084 is MainGameLoop's vblank flag; see its own entry and docs/game-loop.md). Five accesses in the whole image: written ONLY by 0x00175A, and only with ZERO; tested by 0x008170 (secret-test palette override), 0x00E4BC (sound test), 0x010832 (memory check) and 0x018342 (no-mix-up dip). Nothing sets it, so every debug path behind it is unreachable without writing RAM. [ROM, scan-based -- see 0x00175A for the scan's caveat.]",
+    "label": "debug_flag",
+    "source": "phobos docs/secret-test-menu-decoded.md (full-image scan for every access to 0xFF8085 in (d16,A5) and immediate forms, plus abs.l refs; 5 sites, 1 writer)"
+  },
   "0xFF8154": {
     "comment": "[ROM] the monitor-Y-flip variant of SCROLL2_Y. 0x001384 computes 0x300 - this and sends it to CPS-A 0x12, where the other arm of the same routine uses 0xFF8028. Pairs with 0xFF8156; see that entry.",
     "label": "scroll2_y_flip_copy",
@@ -4319,6 +4506,16 @@
     "comment": "[ROM] the monitor-Y-flip variant of LAYER_CONTROL (0xFF8032). Written beside it at init (0x000C82) and read by the commit sites 0x001378 / 0x0016BA, which push it to CPS-B 0x66 instead of 0xFF8032 depending on TestMenu.Y_FLIP (0xFF8096). docs/dasm/video-init.asm recorded it as 'second copy, [OPEN] which consumer'; this is the consumer. Its scroll partner is 0xFF8154 (SCROLL2 Y). [OPEN] which of the two words is live in a match -- 0x001372 and 0x00161A branch on the flip with opposite polarity, so anything OVERRIDING layer control should write both.",
     "label": "layer_control_flip_copy",
     "source": "phobos docs/video-layers-decoded.md + docs/dasm/video-commit.asm (discriminated abs.l scan of the true image, 74 sites)"
+  },
+  "0xFFF421": {
+    "comment": "A DEBUG DIP BIT recorded in no prior document (re_search.py --addr FFF421 returns 0 hits across ghidra/map/wiki/bp/dispatch). Bit 5, and it has exactly ONE reader in the image: btst #5 at 0x018348, the wiki's 'No Mix-up Dip Check', which only runs when the debug flag 0xFF8085 is set. With both set the guard-height 'guard is beaten' test is skipped entirely, so it is a GAMEPLAY switch. NOT the wiki's '0x1C0 LONGWORD, 3-bytes Dips', which is a different address. [OPEN] what the other bits of this byte do -- no other reader exists.",
+    "label": "debug_dip_no_mixup",
+    "source": "phobos docs/secret-test-menu-decoded.md (full-image scan for every access to 0xFF8085 in (d16,A5) and immediate forms, plus abs.l refs; 5 sites, 1 writer)"
+  },
+  "0xFFF422": {
+    "comment": "The second debug DIP bit, also previously undocumented. Bit 1, one reader: btst #1 at 0x008176, inside the SECRET TEST code block, and only when the debug flag 0xFF8085 is set. Together they override PALETTE_BASE and PALETTE_RAM_PTR (0x90C000) -- a palette override for the graphics tests. [OPEN] the byte's other bits; nothing else reads it.",
+    "label": "debug_dip_secret_test_palette",
+    "source": "phobos docs/secret-test-menu-decoded.md (full-image scan for every access to 0xFF8085 in (d16,A5) and immediate forms, plus abs.l refs; 5 sites, 1 writer)"
   },
   "_README": [
     "Names WE established, merged into the Ghidra annotation export so the",

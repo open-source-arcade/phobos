@@ -7,6 +7,12 @@ eleven of these offsets sat in `scripts/trainers/vsav-test-menu.lua` behind a
 from being features. They were not one hook away — they are three different
 hooks and one open question, and that is the finding.
 
+**Companion doc:** `phobos/docs/secret-test-menu-decoded.md` covers the menu
+*structure* rather than its settings — the page/row dispatchers, the on-screen
+text blocks that cross-check them, a second nine-item developer menu titled
+`SECRET TEST` that this one does not list, and the debug flag (`0xFF8085`) that
+gates it and is never set by the shipped program.
+
 Everything here is `[ROM]` unless marked otherwise, read out of
 `.ghidra-cache/program-image-true.bin` (the decrypted opcode view) and
 `program-image-data.bin` (data reached through an address register). Every
@@ -206,7 +212,11 @@ direction.
 
 * **Coin mode's region-dependent range.** One disassembly of 0x00F65C..0x00F684
   (where D1 and D3 are loaded) plus the meaning of 0xFF8090's 0x0004/0x000C
-  closes it.
+  closes it. There is more evidence now than when this was written: the SYSTEM
+  CONFIGURATION page has **four** parallel row-dispatch tables (0x00EF32,
+  0x00EF3A, 0x00EF42, 0x00EF4A) and four matching text variants (0x011ACF
+  onward), so the same region word reshapes the whole page, not just this one
+  clamp — `phobos/docs/secret-test-menu-decoded.md` §7.
 * **Whether demo sound and stereo/mono take effect without a sound re-init.**
   Their only reads are `TST.B` at 0x0031DA and 0x003138, in the boot region.
   The probe's "survives a frame" check does not answer this; a sound test does.
