@@ -178,6 +178,7 @@ local NO_BREAK = os.getenv("SECRET_TEST_NO_BREAK") == "1"
 -- SECRET_TEST_BOOT=1 -- hold the TEST switch through a RESET, which is how a
 -- cabinet enters the operator menu. See the walk below for what measured that.
 local BOOT = os.getenv("SECRET_TEST_BOOT") == "1"
+local hardreset_done = false
 
 local count, first_pc = {}, {}
 local handles = {}
@@ -342,11 +343,26 @@ emu.registerafter(function()
   -- a boot is the state under test. Preconditions were still worth checking
   -- first, because a rig that never loaded the state at all is a different
   -- failure from one that reset out of it.
+  -- BOOT MODE, second attempt: HOLD TEST AND HARD-RESET FROM LUA.
+  --
+  -- The first attempt pressed the driver's `Reset` INPUT and died -- 11 frames
+  -- then the callback stopped firing. `emu.hardreset()` is a different route
+  -- and its LUA_API.md entry has a signature and NO description, so whether a
+  -- registered callback survives it is undocumented and is the first thing
+  -- this measures: if the log continues past the "hardreset" line, it does.
+  --
+  -- TEST is held from frame 1, BEFORE the reset, and kept held through boot,
+  -- because that is the sequence on a cabinet -- the ROM reads the switch
+  -- during its own init, and a press that arrives after init has already run
+  -- is a press at the wrong moment (which is what every mid-match run was).
   if BOOT then
-    if t <= 4 then
-      press(keyname.reset); visited.reset = true
-    else
-      press(keyname.diag);  visited.diag = true    -- HELD from the reset on
+    press(keyname.diag); visited.diag = true
+    if t == 3 and not hardreset_done then
+      hardreset_done = true
+      local ok, err = pcall(function() return emu.hardreset() end)
+      log(("# hardreset at t=%d: %s%s"):format(
+          t, ok and "called" or "FAILED", ok and "" or (" -- " .. tostring(err))))
+      log("#   (if frames continue below, a registered callback survives it)")
     end
   end
 
