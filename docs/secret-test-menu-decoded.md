@@ -312,20 +312,60 @@ A pass for `--verify` is every row `ok (code)` / `ok (data)`. A `MISMATCH` row
 means either this doc or the overlay is wrong about that address — the ROM is
 not.
 
-## 9. Leads, ranked
+## 9. What a live run has ruled out `[MEASURED 2026-08-15]`
+
+`scripts/probes/engine/investigate_secret_test_reachable.lua` arms execution
+breakpoints on the engine (`0x004E8A`, `0x005EA6`, `0x005A46`), on the operator
+menu (`0x00E0CA` page dispatch, `0x0112FC` `Test-LoadMenuText`) and on
+`0x008E10` as a control, then drives the TEST and SERVICE switches. Nine runs on
+`fbneo-rr build/debug/fbneods.exe`. What they establish:
+
+- **The TEST switch pressed mid-match does not open either menu.** Over 300
+  frames: the control fires 30 times and then stops, `opmenu_page` 0,
+  `opmenu_text` 0, all three engine addresses 0 — and the press definitely
+  landed, because the SERVICE flag `0xFF8065` reached `0x04`. The 68k leaves
+  `MainGameLoop` and enters neither menu; four root screenshots 70 seconds apart
+  are byte-identical, so the picture is static.
+- **The SECRET TEST engine has still never executed.** Zero firings in every
+  run, including with the debug flag forced.
+- **A boot cannot be driven from inside a probe.** Pressing `Reset` and holding
+  TEST through it ends the run: the frame callback fires ~11 more times, with
+  the control at 0 throughout, and then stops firing. Entering the menu the way
+  a cabinet does needs the emulator to *start* with TEST held, which is a
+  launch-time question.
+
+Two findings about the instrument came out of it, and both are now in
+`phobos/docs/harness.md` (§3 and §7) because they are not specific to this
+subject: `joypad.set({})` with an empty table stops the tick stream after 10-12
+ticks, and **the tick stream cannot observe the test menu at all** — it is an
+exec hook inside `MainGameLoop`, so a probe driven from it dies exactly when the
+menu opens, which from outside looks precisely like a hang. Five of the nine
+runs were spent on those two before either was understood.
+
+**What this does NOT establish:** that the menu is orphaned. Every route tried
+so far is "a switch, pressed from Lua, mid-match". The boot-time check the ROM
+almost certainly performs has not been tested at all.
+
+## 10. Leads, ranked
 
 1. **How `0xFF8085` gets set.** No 68k write exists. Candidates: the EEPROM
    config restore block (`0x00E9E2`..`0x00EA5A`, which copies the config block
    to the shadow at `0xFF2F13`), a write through another base register, or a
    debug-build stub stripped from the shipped ROM. This is the one that turns
    SECRET TEST from a text dump into something anyone can look at.
-2. **Force the byte and photograph the screens.** Set `0xFF8085` non-zero with
-   the cursor word, and follow the "anything DRAWN needs a probe **plus** a
-   photograph" rule in `phobos/CLAUDE.md`. These screens have, as far as this
-   repo knows, never been captured.
-3. **`0xFFF421` bit 5.** Undocumented and gameplay-affecting; one live probe
+2. **Start the emulator with TEST already held**, which §9 leaves as the one
+   untested route and the one a real cabinet uses. It is a `lemalta` launch
+   question — an input held from frame 0, before the ROM's own init reads it —
+   not something a running script can reach.
+3. **Force PC into the engine** (`cpu.setregister("pc", 0x004E8A)`), which
+   answers "does it work" separately from "is it reachable". Judge it by whether
+   the menu RESPONDS TO INPUT, not by whether pixels appear: a screen drawn from
+   a routine entered with the wrong state is the plausible-wrong-picture this
+   workspace prices as worse than a crash. Set the palette gate first (§6) or
+   the result is unreadable rather than absent.
+4. **`0xFFF421` bit 5.** Undocumented and gameplay-affecting; one live probe
    with a known overhead against a standing guard settles it.
-4. **Which region gets which SYSTEM CONFIGURATION variant** — see §7; it closes
+5. **Which region gets which SYSTEM CONFIGURATION variant** — see §7; it closes
    coin mode's open range as well.
-5. **Which secret-test dispatcher is which item** (§2), by decoding one of the
+6. **Which secret-test dispatcher is which item** (§2), by decoding one of the
    four rather than inferring from entry counts.

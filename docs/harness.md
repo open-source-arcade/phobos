@@ -211,6 +211,22 @@ Deduplicate on `LOGICAL_FRAME_COUNTER` moving **forward**. Never on
 ticks and the second is real. The counter is a **byte** and wraps — a recording
 longer than ~4 s crosses it, and plain subtraction gives `-241` instead of `16`.
 
+### The one place the tick clock is the WRONG clock `[MEASURED 2026-08-15]`
+
+**The tick stream is an exec hook inside `MainGameLoop`, so it can only see
+what that loop runs.** The cabinet's operator TEST MENU has its own loop at
+`0x00DFC8..0x011500`, and the moment the game enters it the stream stops firing
+— *and from outside that is indistinguishable from a hang*. Five runs of
+`scripts/probes/engine/investigate_secret_test_reachable.lua` stopped logging on
+the first tick of a `Diagnostic` press and timed out, while the emulator stayed
+up with a byte-identical picture across four root screenshots 70 seconds apart.
+
+So: measuring anything that leaves the game loop — a service menu, a boot, an
+attract-mode transition — needs `emu.registerafter`, which fires per **displayed
+frame** and survives the transition. That is not a licence to use the frame clock
+for game logic; the rule above still holds for everything a match does. It is
+the exception, and it is worth knowing before spending five runs on it.
+
 ---
 
 ### Macros are frame-keyed, and inputs cannot be per-tick `[MEASURED 2026-08-03]`
@@ -636,6 +652,8 @@ load the stack, and hand state over via a savestate.
 | `imgui.Checkbox` | returns **(changed, new_value)**. Keeping the first return makes every toggle snap back the next frame. |
 | `pcall(savestate.load, p)` | pcall's first return is "did it raise", not "did it work". `savestate.load` returns `(false, err)` without raising. Reading the pcall status treats every failed load as success — how a sweep produced a full table of advantage numbers for a character that was never loaded. Use `Dev.load_state`. |
 | `quark.gameplayhash()` vs `savestate.hash()` | the latter covers sound state, which diverges across re-simulation *by design*. Verifying replay identity with it makes a correct replay look broken. |
+| `joypad.set({})` | **an EMPTY table stops the tick stream.** `[MEASURED 2026-08-15]` a probe that called it on every tick it wanted no button ran 10-12 ticks and then stopped being called at all — four runs, with and without breakpoints armed, with and without a savestate, at `wall=1s`, no entry in `config/fbneo-active.lua-errors.log`, window still mapped, lemalta timing out at 120-420s. The same file with the call skipped when the set is empty ran its whole window. **Press nothing by calling nothing:** `if next(set) ~= nil then joypad.set(set) end`. Probes that hold a direction every tick (`investigate_0182b4_ever_fires.lua`) never hit this, which is why it survived until a probe wanted idle frames. |
+| `joypad.set{["Reset"]=true}` | a soft reset **ends the run**: the registered callback fires ~11 more frames and then stops firing. `[MEASURED 2026-08-15]` A boot cannot be driven from inside a running script — starting the machine with a switch held is a launch-time question. |
 
 ### Stubbing in specs
 

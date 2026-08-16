@@ -1420,6 +1420,57 @@ MemoryMap.TestMenuDerived = {
 -- 00 06 07 08 00 06 07 at 0x00A7F0 in program-image-data.bin.
 MemoryMap.GAME_SPEED_TABLE = { 0x00, 0x06, 0x07, 0x08, 0x00, 0x06, 0x07 }
 
+-- ---------------------------------------------------------------------
+-- The DEBUG PATHS' own bytes. SYSTEM_BASE-relative like TestMenu above --
+-- and unlike it, these are NOT operator settings: NOTHING IN THE SHIPPED
+-- PROGRAM SETS ANY OF THEM, so every path behind them is unreachable
+-- without writing RAM. → docs/secret-test-menu-decoded.md sections 5-6
+--
+-- FLAG has FIVE accesses in the whole 4MB image and the only write is
+-- `Clear-Debug_Flag` (0x00175A), which writes ZERO:
+--   00175A  moveq #0,d0 / move.b d0,$85(a5) / rts
+-- Its four readers are `tst.b 0x85(a5)` at 0x008170 (the secret-test
+-- palette override), 0x00E4BC (3. SOUND & VOICE TEST's third screen),
+-- 0x010832 (8. MEMORY CHECK) and 0x018342 (the no-mix-up dip).
+-- [ROM, scan-based] -- the scan covers (d16,A5) with A5 = SYSTEM_BASE in
+-- every single-word-EA and immediate form (ori/andi/eori/subi/addi/cmpi/
+-- btst/bchg/bclr/bset, clr/st/sf/not/tst) plus abs.l references to
+-- 0x00FF8085. A WRITE THROUGH A DIFFERENT BASE REGISTER WOULD BE MISSED.
+--
+-- IT IS NOT 0xFF8084, and the Mizuumi map's `WORD - Debug Flag` is what
+-- makes that easy to get wrong: that word spans two bytes which are used
+-- INDEPENDENTLY. The high byte 0xFF8084 is MainGameLoop's vblank /
+-- "frame-skip possible" flag (ST.B at 0x008E0C, CLR.B at 0x001348, TST.B
+-- at 0x008EB2 -- docs/game-loop.md sections 2 and 7); the low byte, here,
+-- is the debug flag. Reading the word as one thing conflates them.
+--
+-- THE TWO DIPS ARE BIT POSITIONS, NOT BOOLEANS -- each has exactly one
+-- reader in the image, and each reader is a `btst` of a single bit, gated
+-- behind FLAG:
+--   bit 5 of DIP_NO_MIXUP       @0x018348  skips the guard-height "guard
+--                                          is beaten" test. A GAMEPLAY
+--                                          switch, not a cosmetic one.
+--   bit 1 of DIP_SECRET_PALETTE @0x008176  the secret-test palette
+--                                          override (PALETTE_BASE 0x9260,
+--                                          PALETTE_RAM_PTR 0x90C000).
+-- Neither appears in the wiki, the annotations, or this file before now,
+-- and they are NOT the wiki's `0x1C0 | LONGWORD, 3-bytes Dips`, which is
+-- a different address. [OPEN] every other bit of both bytes: nothing else
+-- reads either one.
+-- SERVICE_BUTTON_FLAG is NOT a debug byte and is kept here for one reason:
+-- it is how a probe proves a TEST/SERVICE press reached the game at all.
+-- The ROM sets it from the SERVICE input, so a run that pressed a key name
+-- the driver does not have leaves it at zero -- which is the difference
+-- between "the menu was not entered" and "nothing was pressed". Named in
+-- the Mizuumi RAM map as `Service Button Flag`; the annotations carry it as
+-- `wiki_service_button_flag`. [ANNOTATION] -- not decoded here.
+MemoryMap.Debug = {
+  FLAG                = 0x085,
+  DIP_NO_MIXUP        = 0x7421,   -- bit 5, and only bit 5
+  DIP_SECRET_PALETTE  = 0x7422,   -- bit 1, and only bit 1
+  SERVICE_BUTTON_FLAG = 0x065,
+}
+
 -- CPU code addresses for memory.registerexec() hooks -- NOT data offsets,
 -- do not add SYSTEM_BASE/P1_BASE/P2_BASE to these.
 --
