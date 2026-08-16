@@ -48,16 +48,75 @@ separate palette for a **sword**. `[ROM]` for the data and the layout;
 `[OBSERVED]` for the reading that it implies a playable character, which rests on
 the layout matching the roster's and on Anita not being selectable here.
 
+`fbneo-rr/vsav-knowledge/vsav_palettes.json` corroborates it from PalMod's side:
+Anita is a **`kind=character`** unit (`VSAV_A_ANITA_COLLECTION`) with her own
+`Anita` preview-sprite id on all thirty rows — and PalMod previews are drawn from
+extracted game sprites, so sprite data very likely exists. The same file carries
+**`Phobos (Unplayable)`, 40 palettes in 8 groups**, the game's other cut fighter.
+
+### How much of her is actually finished: 23 of 30
+
+```
+python3 tools/palette_render.py --grep '^pal_anita_unused' --png /tmp/anita.png
+```
+
+| part | authored | what is there |
+|---|---|---|
+| `sword` | **10 / 10** | a steel ramp plus a gold hilt ramp — a real weapon palette |
+| `weapons` | **10 / 10** | all sixteen colours, every slot |
+| `anita` (body) | **3 / 10** | only `KK`, `AP`, `AK`. The other seven are the backdrop blue plus **fifteen identical browns** (`0x531`) |
+
+So her *equipment* is fully coloured and her *body* is mostly a flat fill.
+`[OBSERVED]` that the flat fill is a placeholder rather than a mis-set address —
+the reading rests on the neighbouring `weapons`/`sword` palettes at `+0x20` and
+`+0x40` being clean, and on the seven flat ones differing from each other only in
+their last few entries. Rendered: the three-part grid at
+`~/Documents/screencaps4claude/2026-08-16-vsav-anita-unused-palettes-30.png`.
+
+### THE ADDRESSES IN THE ANNOTATIONS ARE 8 BYTES LATE
+
+**All 3300 `pal_*` labels point four colour entries into their palette**, so any
+consumer that trusts the label's address shows or writes the wrong colours.
+`[MEASURED 2026-08-16]`, three independent ways, all re-run by
+`python3 tools/palette_render.py --selftest`:
+
+1. the unused Score Ranking BG is a clean 15-step black→white ramp at `-8` and a
+   ramp rotated mid-sequence at `+0`;
+2. `pal_bulleta_lp_bulleta` at `-8` reads backdrop-blue then a **red ramp**
+   (`bb0000 dd0011 ff0011`) — Bulleta wears a red hood — where `+0` starts
+   part-way up it, on orange;
+3. at `-8`, entry 0 is a backdrop blue on every palette checked, which is the
+   CPS2 convention; at `+0` that structure is absent.
+
+The self-test also **requires those checks to fail at the uncorrected address**,
+so it cannot pass by accident. Palettes read as palettes only in the **plain**
+`.ghidra-cache/program-image.bin`; `data`/`true` disagree and `raw` is
+byte-swapped. `fbneo-rr/docs/live-palette-rom-editing-plan.md` now carries a
+warning pointing here, because it proposes patching `CpsRom` at documented
+offsets — and `[OPEN]`, that file's own PalMod offsets are a *third* coordinate
+system which does not resolve in this image at all (`0x0C1AA`, where Bulleta's LP
+should be, holds animation-shaped data).
+
 Two smaller sets sit beside it:
 
 * **`pal_zabel_*_unused_1` / `_unused_2` — 20 palettes at `0x38D7D2`..`0x38DC72`**,
   exactly two spare per button slot for a character who *is* on the roster.
   `[OPEN]` whether those are Shadow/EX variants (Hyper Zabel is a separate id,
   `HZA`) or abandoned alternates.
-* **`pal_bonus_palettes_score_ranking_unused_ranking_` at `0x3D1FA2`** — an
-  unused **Score Ranking background**. The high-score table is real
-  (`0x2182E High Scores`, `Vampire_Savior_Reverse_Engineering.md`), so this is a
-  screen that was styled and then not used.
+* **`pal_bonus_palettes_score_ranking_unused_ranking_`, really at `0x3D1F9A`** —
+  an unused **Score Ranking background**, and it is worth looking at because it
+  is so plainly deliberate:
+
+  ```
+  014 111 222 333 444 555 666 777 888 999 AAA BBB CCC DDD EEE FFF
+  ```
+
+  the CPS2 backdrop blue, then a **flawless 15-step black→white gradient**. A
+  background authored to be shaded or tinted rather than coloured. The
+  high-score table itself is real (`0x2182E High Scores`,
+  `Vampire_Savior_Reverse_Engineering.md`), so this is a screen that was styled
+  and then not used. Rendered at
+  `~/Documents/screencaps4claude/2026-08-16-vsav-unused-score-ranking-bg.png`.
 
 ### Dark Gallon can be Midnight Blissed, and nobody has seen it
 

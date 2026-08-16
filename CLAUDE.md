@@ -120,6 +120,7 @@ not a hard problem.
 | attack startup/active/recovery | `tools/box_tables_from_rom.py --phases` | a hand-summed block |
 | to render a recording | `tools/timeline.py` | a new renderer |
 | what content the game never uses | `tools/cut_content_index.py` (`--summary`, `--class`, `--loose`) | grepping the annotations for "unused" |
+| to see a palette | `tools/palette_render.py` (`--selftest` first) | a `pal_*` annotation address, which is 8 bytes late |
 | to check a doc's pointers | `tools/doc_links.py` | trusting them |
 | to check a probe's own run command | `tools/probe_headers.py --check` | trusting the header |
 | to know whether a log is still written | `tools/probe_headers.py --stale-logs` | trusting a file that is simply *there* |
