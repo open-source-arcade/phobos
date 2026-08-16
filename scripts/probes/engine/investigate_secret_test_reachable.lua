@@ -60,12 +60,20 @@
   WHAT THIS PROBE HAS ALREADY MEASURED [MEASURED 2026-08-15], all of it on
   fbneo-rr build/debug/fbneods.exe via `lemalta test --alongside`:
 
-    (1) `joypad.set({})` -- an EMPTY table -- stops the frameskip tick
-        stream after 10-12 ticks. Four runs, with and without breakpoints,
-        with and without a savestate, at wall=1s, no Lua error in
-        config/fbneo-active.lua-errors.log, window still mapped, lemalta
-        timing out at 120-420s. The same file that skips the call when the
-        set is empty runs its whole window. Press nothing by CALLING nothing.
+    (1) `joypad.set({})` FROM INSIDE THE TICK-STREAM CALLBACK stopped the
+        stream after 10-12 ticks here. Four runs, with and without
+        breakpoints, with and without a savestate, at wall=1s, no Lua error
+        in config/fbneo-active.lua-errors.log, window still mapped, lemalta
+        timing out at 120-420s; skipping the call when the set is empty ran
+        the whole window.
+        THE GENERAL CLAIM IS FALSE and was briefly written into
+        docs/harness.md as fact before `bp_prove_move.lua` was read: that
+        probe calls joypad.set({}) for 900 frames and completes, from a bare
+        emu.frameadvance() loop. And `investigate_0182b4_ever_fires.lua`
+        calls joypad.set from THIS stream 600 times holding a NON-empty set.
+        So the discriminator in the data is empty-set-inside-the-callback,
+        on one probe, and the mechanism is [OPEN]. Press nothing by CALLING
+        nothing regardless -- it costs nothing to avoid.
 
     (2) THE TICK STREAM CANNOT OBSERVE THE TEST MENU. It is an exec hook
         inside MainGameLoop, and the operator menu runs its own loop at
@@ -99,6 +107,18 @@
   same rig minutes after these failures.
 ]]
 
+-- THIS SHOULD BE BUILT ON `scripts/dev/investigate.lua`, AND IS NOT YET.
+-- That harness already owns every wheel re-cut below: declarative `watch`
+-- tables, `exec` hooks with register capture, `cadence = "frame"` (the exact
+-- thing MEASURED (2) forced by hand here), change-only rows, NDJSON, and
+-- `run.press` -- the tape-recording input wrapper a probe is supposed to call
+-- INSTEAD of joypad.set. It also ships the two non-vacuity checks this file
+-- hand-rolls, including "watched values actually varied", which is the check
+-- that catches a static scene.
+--
+-- Left as-is for one turn only because the results in the header were measured
+-- against THIS code, and a rewrite has to be re-run before its numbers can be
+-- quoted. → fbneo-rr/TODO.md, this thread's Next.
 local Dev       = require 'scripts.dev.harness'
 local MemoryMap = require 'scripts.state.memory-map'
 
