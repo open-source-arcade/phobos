@@ -1,0 +1,164 @@
+# Cut content in VSAV — an index of what is already documented
+
+Cutting-room-floor material: code with no caller, mechanics whose trigger is
+never written, table rows for ids the game never selects, and art the game never
+reads. **This is an index, not an account.** Where a subject already has a doc,
+this points at it; what it adds is one place to look, a classification by *why*
+something is dead, and an honest list of which items have no home yet.
+
+**Every count here comes from a command, not from this file:**
+
+```bash
+python3 tools/cut_content_index.py --summary          # counts per class
+python3 tools/cut_content_index.py --class "NO CALLER"   # one class, with evidence
+python3 tools/cut_content_index.py --loose --summary   # what the filter excludes
+python3 tools/cut_content_index.py --check            # non-zero exit if empty
+```
+
+A count typed into prose is stale the moment somebody adds an annotation, and is
+read as current anyway — this repo has measured five such numbers wrong at once
+(`phobos/CLAUDE.md`). So the tool owns the numbers; the doc owns the meaning.
+
+## The classes, and what would overturn each
+
+`"Dead"` is not one claim, and the distinction decides what evidence a
+successor needs to reopen it:
+
+| class | what it means | what would overturn it |
+|---|---|---|
+| `NO CALLER` | nothing `jsr`/`jmp`s it anywhere in the 4 MB image | a call through a **RAM-held pointer** — every scan behind these is static, and this game dispatches through pointers constantly |
+| `GATE NEVER WRITTEN` | the code is reachable; its condition byte is never set non-zero | a write through a base register other than the one scanned |
+| `DATA NEVER PRESENT` | a branch tests a value no shipped record carries | one record carrying it, found by a wider scan |
+| `UNUSED ALIAS` | a real table row for a character id the game never selects | the id becoming selectable (a patch, or a mode nobody has entered) |
+| `UNREACHABLE BRANCH` | a branch inside live code that cannot be taken | the neighbouring decode being wrong |
+| `VESTIGIAL` | mechanically complete, never triggered on this revision | a live trigger on another revision |
+| `UNUSED DATA` | art or palettes the game never reads | a consumer, or another revision that reads them |
+
+## The headline: a full palette set for a character who is not in this game
+
+**`pal_anita_unused_*` — 30 palettes at `0x3ABBF2`..`0x3AC0B2`**, and the shape
+is the interesting part: **ten slots** (`lp mp hp lk mk hk pp kk ap ak`) × **three
+sub-palettes** (`anita`, `weapons`, `sword`), 16 colours each, `RGB444BE`.
+
+Ten button-strength slots is the **standard playable-character colour layout** in
+this game — the same layout `Vampire_Savior_Hacks.md` documents for every fighter
+on the roster, one palette per button. So this is not a leftover effect colour or
+a cameo tint: it is a selectable character's worth of colour data, including a
+separate palette for a **sword**. `[ROM]` for the data and the layout;
+`[OBSERVED]` for the reading that it implies a playable character, which rests on
+the layout matching the roster's and on Anita not being selectable here.
+
+Two smaller sets sit beside it:
+
+* **`pal_zabel_*_unused_1` / `_unused_2` — 20 palettes at `0x38D7D2`..`0x38DC72`**,
+  exactly two spare per button slot for a character who *is* on the roster.
+  `[OPEN]` whether those are Shadow/EX variants (Hyper Zabel is a separate id,
+  `HZA`) or abandoned alternates.
+* **`pal_bonus_palettes_score_ranking_unused_ranking_` at `0x3D1FA2`** — an
+  unused **Score Ranking background**. The high-score table is real
+  (`0x2182E High Scores`, `Vampire_Savior_Reverse_Engineering.md`), so this is a
+  screen that was styled and then not used.
+
+### Dark Gallon can be Midnight Blissed, and nobody has seen it
+
+**48 more palette entries carry the marker in their COMMENT but not their
+label**, so the strict filter drops them — `--loose` is the right lens for data.
+They are two families, and the first is the interesting one:
+
+* **40 × `pal_dark_gallon_dark_gallon_<slot>_<effect>`** — eight button slots ×
+  **five status effects**: `poisoned`, `zapped`, `burned`, `pharaoh_s_curse`,
+  `midnight_bliss`. Dark Gallon is the hidden id `0x12` (Ghidra's own comment at
+  `0x020AF8` calls it "Character ID = Shadow Gallon", and
+  `docs/test-menu-decoded.md` §2c records that auto-guard free select excludes
+  exactly that id). So the hidden character has a **complete set of
+  transformation colours** — including Demitri's Midnight Bliss and Anakaris's
+  Pharaoh's Curse — that the game never displays.
+* **8 × `pal_bonus_palettes_stages_dark_force_alt_1/2_unused`** — two unused
+  alternate Dark Force stage palettes.
+
+**The lesson for the filter, not just the finding:** the annotations' `_unused`
+label convention is applied inconsistently, so an index keyed on labels alone
+under-reports data by roughly a third. Code entries are well served by the strict
+filter because their comments make argued dead-statements; palettes are named by
+a generator and only the comment says "unused".
+
+## Fourteen EX aliases with walk speeds and nothing to walk
+
+**`??_Walk_Speed_Unused` × 14 at `0x0BD8FA`..`0x0BD972`** — one per character,
+and `BU_Walk_Speed_Unused`'s whole comment is **"EX-Bulleta"**. So the walk-speed
+table carries rows for the **EX alias ids** (`+0x10` from each base id) that the
+game never selects. That matches `0x022B0A`'s note about Q-Bee and Jedah's
+"unused EX aliases at +0x10 (28, 31)" in the air-dash mask, and the wiki's
+observation that these tables are sized for 32 characters when 16 are used
+(`Vampire_Savior_Reverse_Engineering.md`).
+
+**So the EX aliases are not a table artefact — they have per-character movement
+data.** That is a different and stronger statement than "the table is oversized".
+
+## Code that cannot run
+
+All `NO CALLER` / `GATE NEVER WRITTEN` / `UNREACHABLE` / `VESTIGIAL` entries, with
+their existing homes. Run the tool for the evidence text on each.
+
+| address | what | home |
+|---|---|---|
+| `0x029EAA` + `0x02A700` | **`INPUT_HK-LP-2-LK-HP_Check`** and the pattern it points at, which Ghidra independently named `HK-LP-2-LK-HP_input_unused`. A five-input button sequence with **no caller at all** | `docs/input-shape-measurement-plan.md` (pattern: none) |
+| `0x02A5DA` | `INPUT_PPP_Check` — all three punches held. Byte-for-byte twin of the kick-side check, which has **three** callers; this has zero | `docs/per-character-tables.md` |
+| `0x02A4C8` | `Check6644Input` — the dash engine's odd-one-out, no caller | `docs/input-system-decoded.md` |
+| `0x029F30`, `0x029F26` | `INPUT_22_Check` / `INPUT_88_Check` — double-tap down and up | `docs/input-shape-measurement-plan.md` |
+| `0x029F3A` | `INPUT_P-x5_Check` — **mash-any-punch is implemented and unreachable** while mash-any-kick one entry down is live; they differ only in the button mask | `docs/input-shape-measurement-plan.md` |
+| `0x024996`, `0x02495E` | `MOVE_SUBSTATE 48` is unreachable — the launch branch needs `+0x17A` non-zero and nothing writes it | `docs/wakeup-decoded.md` |
+| `0x022566` | `Hitstop_Jitter_Index_UNUSED` — a **complete hit-stop screen-shake**: indexes a table, signs it, writes an X displacement onto `X_POS`. Its index `+0x160` is only ever written zero | **none** |
+| `0x027AFE`, `0x027B04` | `Pursuit_ExcludeFD` — a carve-out for a frame flag that appears on **zero** real animation frames (`0xFE` appears on 464) | `docs/move-record-notes.md` |
+| `0x02749C` | `QBee_Float_EntryPredicate_Alt_UNREACHABLE` — a byte-identical duplicate of the live apex predicate | `docs/qbee-float-decoded.md` |
+| `0x0239BA` | `GetHit_Knockdown_SetAirStateFF_KeepsCrouchByte` | **none** |
+
+Note the pattern in the input family: **five recognisers with no caller, four of
+them twins of live ones differing only in a button mask.** That is what a cut
+feature looks like from the inside — the machinery generalised, one side wired up,
+the other left.
+
+## Where the work is
+
+`--summary` prints how many entries in each class have **no doc home**. At the
+time of writing that is every `UNUSED DATA` and `UNUSED ALIAS` entry — i.e. the
+palettes and the EX-alias rows are named in the annotations and discussed in no
+document. That is the gap this index exists to make visible, not to fill.
+
+## Method, and the filter that had to be tightened twice
+
+The obvious search is the wrong one. `unused|dead` over labels and comments
+returns far more entries than survive, because the words appear in passing:
+
+* `0x014E64`'s comment *corrects* a note "saying bit 15 is unused" — a claim
+  about another file, not about that address;
+* `0x051A92` and `0x060A2A` read "Check if opponents RED Health is 0x00, **Dead**";
+* `0x022160` describes the input side-bit's **"DEAD ZONE"** of 45 pixels.
+
+All three shapes were in the tool's first output. The filter now requires either
+a label carrying the project's own `UNUSED`/`UNREACHABLE`/`DEAD` convention, or a
+comment making a definite dead-statement, with those phrases excluded by name.
+`--loose` shows what the filter drops, so the exclusion is auditable rather than
+invisible.
+
+**None of this is `[MEASURED]`.** Every entry rests on someone's static scan, and
+the annotations say so individually — `0x024996`'s own comment ends *"the search
+for a writer was a grep, not a proof."* Read the class column as "what kind of
+scan says so", not as a verdict.
+
+## Leads, ranked
+
+1. **The Anita palettes.** Do sprites exist to go with them? The palette is one
+   half; `tools/box_tables_from_rom.py` and the tile viewer in
+   `fbneo-rr/docs/handoff-tile-viewer-cps2.md` are the other. Thirty palettes in
+   a playable layout is the strongest cut-content lead in the game.
+2. **The dead five-input code `HK-LP-2-LK-HP`.** Decode `0x02A700`'s pattern
+   bytes and `0x029EAA`'s stub, then ask what the *live* recognisers around it
+   unlock — a sequence that long, in a game whose other recognisers are motions,
+   does not look like a move input.
+3. **The EX aliases** (`+0x10` ids): walk speeds, air-dash masks, and palettes all
+   exist. Enumerate what else is keyed by id `0x10..0x1F`.
+4. **`Hitstop_Jitter_Index_UNUSED`** — a screen-shake nobody has seen. Its own
+   `[OPEN]` names the next step: watchpoint `0xFF8560`/`0xFF8960` across a match.
+5. **The unused Score Ranking BG** — the high-score screen exists; find what
+   would have drawn this.

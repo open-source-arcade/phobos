@@ -119,6 +119,7 @@ not a hard problem.
 | what a player is committed to | `scripts/state/phase-model.lua` | reading state bytes yourself |
 | attack startup/active/recovery | `tools/box_tables_from_rom.py --phases` | a hand-summed block |
 | to render a recording | `tools/timeline.py` | a new renderer |
+| what content the game never uses | `tools/cut_content_index.py` (`--summary`, `--class`, `--loose`) | grepping the annotations for "unused" |
 | to check a doc's pointers | `tools/doc_links.py` | trusting them |
 | to check a probe's own run command | `tools/probe_headers.py --check` | trusting the header |
 | to know whether a log is still written | `tools/probe_headers.py --stale-logs` | trusting a file that is simply *there* |
