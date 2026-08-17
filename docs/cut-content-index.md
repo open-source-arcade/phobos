@@ -73,6 +73,51 @@ the reading rests on the neighbouring `weapons`/`sword` palettes at `+0x20` and
 their last few entries. Rendered: the three-part grid at
 `~/Documents/screencaps4claude/2026-08-16-vsav-anita-unused-palettes-30.png`.
 
+### She has no engine slot, and that is the ceiling on liberating her
+
+**Every character id from `0x00` to `0x18` is accounted for**, so there is no
+dormant slot Anita could occupy. From `scripts/state/gfx-banks.lua`, which is
+generated from ROM by `tools/anim_names_from_rom.py --write-banks`:
+
+* `0x00`..`0x0F` is the roster, `0x0B` being Random Select;
+* **`0x10`..`0x18` is the EX-alias space, and each alias shares its base
+  character's graphics bank** — `0x10`/`0x11` carry Bulleta's and Demitri's
+  `0x6000`/`0x30000`, `0x13`..`0x17` carry Victor's, Zabel's, Morrigan's,
+  Anakaris's and Felicia's;
+* which explains the two "hidden" characters exactly: **Dark Gallon is
+  `0x12` = Gallon + 0x10** and shares Gallon's `0x0000` bank, and **Oboro is
+  `0x18` = Bishamon + 0x10** and shares Bishamon's. `[ROM]`
+
+So Anita has no id, no graphics bank, no animation table, and no handler block —
+`Special_Attempt_Handlers` (`0x0BD57A`) has entries 16..31 duplicating 0..15 with
+only slot `0x18` distinct, per `docs/per-character-tables.md`.
+
+**What that means practically:** her *colours* can be liberated today — read,
+rendered, and applied to anything the palette code can reach. Making the game
+*render* her would mean adding an id, a bank and an animation table, which is
+authoring rather than unlocking.
+
+`[OPEN]` whether tiles exist anyway, unreferenced. The graphics are 32 MB in
+`fbneo-rr/roms/vsav.zip` (`vm3.13m`..`vm3.20m`, 8 × 4 MB — the parent set; the
+`vsavj.zip` clone is program ROMs only at 1.5 MB). The instrument is the Tile
+Viewer (`fbneo-rr/docs/handoff-tile-viewer-cps2.md`, complete), aimed with one of
+her three authored body palettes:
+
+```bash
+python3 tools/palette_render.py --name pal_anita_unused_ak_anita
+```
+
+### The wiki's five unattributed animation blocks are really three
+
+`Vampire_Savior_Reverse_Engineering.md:854` offers five `0x0002`-header animation
+runs that "fell outside every character's data entirely" as the lead for cut
+animation. **Two of them are stage animation, not character animation** — the
+annotations name `0x2776CA` `Feast_of_the_Damned_Lookup` and `0x27775A`
+`Concrete_Cave_Lookup_table`, both inside `Stage_Animation_Lookup_Table`
+(`0x2776B0`). The remaining three (`0x2836C0`, `0x283750`, `0x2837EC`) sit in a
+barely-labelled region beside two hedged Ghidra names for animation offset
+tables (`0x283690`, `0x2837EC`). `[OPEN]`, and worth less than the wiki implies.
+
 ### THE ADDRESSES IN THE ANNOTATIONS ARE 8 BYTES LATE
 
 **All 3300 `pal_*` labels point four colour entries into their palette**, so any
