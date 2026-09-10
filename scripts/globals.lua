@@ -29,7 +29,7 @@
   other training setting, not a globals.config field of its own.)
 ]]
 
-local inpHistoryModule         = require 'scripts.ui.inputHistory'
+local inputStreamModule        = require 'scripts.state.input-stream'
 local dummyStateModule         = require 'scripts.state.dummyState'
 local rawStateServiceModule    = require 'scripts.state.rawStateService'
 local playerStateServiceModule = require 'scripts.state.playerStateService'
@@ -44,15 +44,14 @@ globals = {
 		controllerModule = nil,
 		util = nil,
 		menuModule = nil,
-		inpHistoryModule = nil,
 		getCharacter = nil,
 		get_bishamon_ubk_ranges_by_char = nil,
 		set_last_data = function (fd)
 			globals.ui.last_fd = fd
 		end,
 		frameskipService = require "scripts.core.frameskip-service",
-		history_service_p1 = inpHistoryModule.get_history_p1(),
-		history_service_p2 = inpHistoryModule.get_history_p2(),
+		history_service_p1 = inputStreamModule.get_history_p1(),
+		history_service_p2 = inputStreamModule.get_history_p2(),
 		-- dummy_state_service can be read/subbed by anyone
 		dummy_state_service = dummyStateModule.dummy_state_service(),
 		-- this should only get called in 1 script for consistent timing
@@ -98,18 +97,6 @@ globals = {
 		macroLua = nil,
 		last_fd = "",
 		gc_event = "gc_none",
-		-- Live per-player input log (numeric [1]/[2], not P1/P2 keys),
-		-- read/written every frame by inputHistory.lua and reset by
-		-- hooks/savestate.lua on load. Used to hold a second, dead
-		-- P1/P2-keyed table under this same name/slot -- gated behind a
-		-- gather_graph_data flag that was never set anywhere (orphaned
-		-- from the same debug-graph feature removed earlier), it got
-		-- overwritten with {} every frame and never actually read. That
-		-- dead structure and its only producer, inputHistory.lua's
-		-- make_input_history_entry_for_graph, were deleted outright, and
-		-- this field repurposed for the real data that used to live in a
-		-- same-named bare global in inputHistory.lua instead.
-		input_history = {{}, {}},
 	},
 
 	-- Trend/history tracking for HUD trainer stats (dash timing, jump-in

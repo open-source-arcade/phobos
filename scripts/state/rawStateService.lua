@@ -124,7 +124,7 @@ end
 
 -- input logging util:
 -- accept list of 6 bools representing presses
--- [LP, MP, HP, LK, MK, HK], provided by inputHistory.lua
+-- [LP, MP, HP, LK, MK, HK], provided by scripts/state/input-stream.lua
 -- return string of pressed buttons
 local button_names = S.raw_state_service.BUTTON_NAMES
 local function format_btns(buttons)

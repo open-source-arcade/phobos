@@ -6,10 +6,11 @@
 
   1. It must be required with cwd = scripts/, so this file lives HERE and
      not in dev-scripts/. FBNeo chdir()s to the directory of the script it
-     runs, and the stack reads assets relatively -- inputHistory.lua line 5
-     does gd.createFromPng("images/1_dir.png"), which only resolves from
-     scripts/. From dev-scripts/ the require dies with "attempt to index a
-     nil value".
+     runs, and the stack reads assets relatively -- e.g. legacy/vsavscriptv2.lua
+     and trainers/tech-hit-inputs.lua do gd.createFromPng("images/..."), which
+     only resolves from scripts/. From dev-scripts/ the require dies with
+     "attempt to index a nil value". (ui/inputHistory.lua, deleted 2026-08-06,
+     used to be the clearest example of this at its line 5.)
 
   2. The require must NOT be wrapped in pcall. Loading yields (FBNeo
      implements frame-waiting as a coroutine yield) and a yield cannot

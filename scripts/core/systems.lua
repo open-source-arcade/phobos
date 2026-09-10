@@ -32,7 +32,6 @@ local macroLuaModule     = require "scripts.vendor.macro"
 local hudModule          = require "scripts.ui.hud"
 local timersModule       = require "scripts.trainers.timers"
 local menuModule         = require "scripts.ui.menu"
-local inpHistoryModule   = require "scripts.ui.inputHistory"
 
 -- Order matches the original hand-written call order exactly.
 local registerAfterSystems = {
@@ -56,8 +55,6 @@ local guiRegisterSystemsBeforeCheats = {
 local guiRegisterSystemsAfterCheats = {
   { name = "timers:gui", module = timersModule },
   { name = "menu:gui", module = menuModule },
-  { name = "inputHistory:gui", module = inpHistoryModule, args = function() return globals.state._input end,
-    when = function() return globals.config.options.show_scrolling_input == true end },
 }
 
 -- Each system is dispatched under Safe.call: an error in one system is

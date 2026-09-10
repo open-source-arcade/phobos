@@ -10,7 +10,7 @@
      anything. Drive a motion input and there is no artifact showing whether the
      buttons went down in the intended order -- so "the special never came out"
      and "the special was never asked for" look identical afterwards.
-     (ui/inputHistory.lua records the HUMAN's inputs at frame cadence. It cannot
+     (state/input-stream.lua records the HUMAN's inputs at frame cadence. It cannot
      see probe-driven input, and it is on the wrong clock -- see below.)
 
   2. Reasoning blind about per-tick behaviour costs attempts. The box_id capture

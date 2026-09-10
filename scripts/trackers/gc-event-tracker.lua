@@ -1,6 +1,7 @@
 --[[
   Guard-cancel event state machine for whichever player is currently the
-  dummy, split out of inputHistory.lua's handle_gc_event -- that function
+  dummy, split out of the deleted ui/inputHistory.lua's handle_gc_event --
+  that function
   polled memory.readbyte(MemoryMap.PlayerAbsolute.P1_BLOCK_STUN_TIMER)
   directly every frame, hardcoded to P1; this reacts to state-events.lua's
   p1_block_stun_timer/p2_block_stun_timer deltas instead (confirmed the
