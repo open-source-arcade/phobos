@@ -172,8 +172,19 @@ genuinely new contribution to this thread is *how they found the writer*.
 ## 3. Spikes, in order, each with its falsifier
 
 All of these are nbneo checks in the `tools/check-*.sh` shape (headless,
-sabotage arm, ctest), because nbneo has the verbs and fbneo-rr's hooks do not
-fire inside the frame. Cold boot, no fixture, `--set vsavj`.
+sabotage arm, ctest). Cold boot, no fixture, `--set vsavj`. Either host could
+run spike A: fbneo-rr has `memory.registerread` / `memory.hookread` /
+`cpu.setbreak(addr,"read")` (`docs/LUA_API.md:955`, `:854`, `:1456`), hooked
+in `ReadByte/Word/Long` before the page lookup so ROM data reads at
+`0x000000-0x001FFF` are seen and opcode fetches are not — the same limit as
+nbneo's `on_watch`. No probe in either repo has ever used a read watch, and
+nothing watches the EEPROM restore block `0x00E9E2..0x00EA5A` live. **The real
+question is the same on both hosts: arming the watch before the ROM's init
+runs.** Under `lemalta test` a probe starts against an already-booted rig, and
+Reset from Lua ends the run (`harness.md` §7; the probe's `SECRET_TEST_BOOT=1`
+path calls `emu.hardreset()`, untested); nbneo's `'start'` fires "AFTER the
+machine is up". So the first measurement is whether the watch sees the boot at
+all, with the vector-table reads at `$0000-$0008` as the positive control.
 
 **A0. Enumerate the front-end loop's jump table `0x005A4E`** (static,
 phobos tooling: `tools/jump_tables.py --at 0x005A4E`, then
