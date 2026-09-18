@@ -1,5 +1,14 @@
 # A character laboratory for VSAV — a documentation spike
 
+> **Ported to gouki 2026-09-18** (`~/dev/gouki`, commit `36e4cad`): the wiki
+> tiddler *Character Lab Spike — Cross-Reference of morphus56k's CPS-2 Lab
+> Against VSAV* is the maintained copy, beside the MvC control result this
+> document asked for as spike A (*MvC Debug Master Block at ROM $C0 —
+> Reproduced, and the Idiom That Hides It*: `movea.l #$c0,A0` reaches the
+> block through an address register, which no absolute-EA search can see;
+> VSAV has zero such sites). gouki is the archive for CPS2 RE across games;
+> this file is left as it was written so its commits keep meaning something.
+
 Cross-reference of morphus56k's CPS-2 "character lab" (a retail debug menu
 driven headlessly as a per-character oracle, built for porting fighters into
 Marvel vs. Capcom) against what VSAV already has decoded — in this repo, in
