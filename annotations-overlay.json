@@ -1,4 +1,33 @@
 {
+  "_README": [
+    "Names WE established, merged into the Ghidra annotation export so the",
+    "fbneo-rr debugger's code comments show them.",
+    "",
+    "WHY THIS FILE EXISTS. Reading the annotations is gate 1 in CLAUDE.md -- the",
+    "most repeated rule in this project, because rediscovering documented RE is",
+    "its most expensive habit. But we were a pure CONSUMER of that database:",
+    "everything we decoded lived in phobos docs and never went back, so the next",
+    "session's grep could not find it and the debugger kept showing Ghidra's",
+    "auto-generated labels. All eleven per-character roll handlers read as",
+    "'case_0'..'case_10'.",
+    "",
+    "annotations/vsavj.json is a Ghidra export, gitignored and regenerable, so",
+    "editing it directly is overwritten on the next export. This overlay is",
+    "version-controlled here and merged by tools/rewrite_annotations_hw.py when",
+    "it produces vsavj-hw.json, which is what consumers read.",
+    "",
+    "KEYS ARE HARDWARE ADDRESSES, not Ghidra's. The rewrite converts the export",
+    "first and applies this afterwards, so what you write here is what you would",
+    "type into the debugger.",
+    "",
+    "'override': true is required to replace a name Ghidra already has. It is",
+    "deliberate friction -- an accidental clobber of upstream RE is exactly the",
+    "kind of silent loss this project has paid for before -- and the tool reports",
+    "added vs overridden counts on every run.",
+    "",
+    "Every entry should cite where it came from, so a reader can check it rather",
+    "than trust it."
+  ],
   "0x00092E": {
     "comment": "move.w #0, $008040A0 -- head of a SECOND, earlier video-register init distinct from the one at 0x000B84. Programs CPS-A 0x0C/0x0E/0x00/0x02/0x04/0x06/0x08/0x0A, VIDEOCONTROL and CPS-B 0x66/0x70 with slightly DIFFERENT values (VIDEOCONTROL 0x000E not 0x000F, SCROLL1 X 0xFFC0). Writes no work-RAM shadow. [OPEN] which of the two runs, and in what order.",
     "label": "Video_Init_Early",
@@ -574,6 +603,16 @@
       "view": "code"
     }
   },
+  "0x016FBA": {
+    "label": "donovan_allocator_pool_2",
+    "comment": "engine object allocator, pool 0x3800; delta +0x18B8, RAM offset 7A44->79C0 [VERIFIED]; must thunk / as pool 0 / engine object allocator, pool 0x3800; character-independent",
+    "source": "gouki donovan.json:hand_methods.015702.vsavj; huitzil.json:hand_methods.015702.vsavj; pyron.json:hand_methods.015702.vsavj"
+  },
+  "0x016FE6": {
+    "label": "donovan_allocator_pool_4",
+    "comment": "engine object allocator, pool 0x5400; delta +0x18B8, RAM offset 7A46->79C2 [VERIFIED]; must thunk / as pool 0 / engine object allocator, pool 0x5400; character-independent",
+    "source": "gouki donovan.json:hand_methods.01572E.vsavj; huitzil.json:hand_methods.01572E.vsavj; pyron.json:hand_methods.01572E.vsavj"
+  },
   "0x018230": {
     "comment": "move.b #1, 0x39(a6) on the ATTACKER (a6 is the attacker in this routine; 0x0182D8's annotation records that a1 is the defender). +0x39 is Ghidra's 'Attack Hit Flag' and it is the CHAIN PERMISSION -- the chain path refuses without it at 0x028E66, and 0x028EFA clears it the instant a chain consumes it, so it is one chain per connection. Renda is tested before this gate and never reads it, which is exactly why renda works on whiff.",
     "label": "Attack_Registered_GrantChain",
@@ -664,6 +703,91 @@
       "view": "code"
     }
   },
+  "0x018F9A": {
+    "label": "huitzil_slot_0x18_oboro_inherits_skip_clrb_a4",
+    "comment": "slot-0x18 (Oboro) inherits 'skip clrb a4@89' (vanilla groups {0x08,0x18}). REVIEWED and CORRECT to inherit: vs2's twin (the clrb a4@89 routine at 0x01798E) groups {0x06,0x08,0x10,0x18,0x19} -- Huitzil (0x10) IS in it, so vs2-Huitzil also skips it. Leaving the inheritance matches the oracle; do not arm.",
+    "source": "gouki huitzil.json:inherit_ok.0.site"
+  },
+  "0x01AFB0": {
+    "label": "eng_draw_0_vj_at",
+    "comment": "draw.0.vj_at",
+    "source": "gouki _engine-vsavj.json:draw.0.vj_at"
+  },
+  "0x01AFC6": {
+    "label": "eng_0_handlers_handlers",
+    "comment": "draw.0.handlers",
+    "source": "gouki _engine-vsavj.json:draw.0.handlers.0"
+  },
+  "0x01B234": {
+    "label": "eng_0_handlers_handlers",
+    "comment": "draw.0.handlers",
+    "source": "gouki _engine-vsavj.json:draw.0.handlers.1"
+  },
+  "0x01B29E": {
+    "label": "eng_honeycomb_mini_face_walker_tail_hook_the",
+    "comment": "honeycomb mini-face walker-tail hook. The walker (loop tail at 0x01B2C6 is `dbra d5,loop / rts`) OR's ONE global fp+0x18 into every face's Y, so it cannot mix banks in one batch (see the walker-bank note). This hook replaces the dbra/rts with a jsr to a mirror routine that (1) re-implements the dbra loop, then (2) once the batch is drawn, OR's page 0x3000 (obj Y bank bit 12 -> gfx += 0x40000) into ONLY the last k appended records' Y-words (a2-8j+2, j=1..k). The 18 stock faces keep page 0x2000 (vsavj gfx, first 32MB half); the k ported vs2 faces become page 0x3000 (0x1B108|0x40000=0x5B108, the real vs2 second-half face gfx). gate 0x2689FA = the batch's dispatch-table field a6+0x1C, so only THIS batch is patched, not other walker callers. The relocated block ptr (0xDFB154) and gate are deterministic across builds. build-port generates the k ori.w and the branch displacements; for k=3 the emitted routine is byte-identical to the deployed hand-build's proven routine at mirror 0x20028. RE 2026-09-29 (decrypt+diff of the deployed vsavjx.zip).",
+    "source": "gouki _engine-vsavj.json:css_miniface_bank12.loop_target"
+  },
+  "0x01B2C6": {
+    "label": "eng_honeycomb_mini_face_walker_tail_hook_the",
+    "comment": "honeycomb mini-face walker-tail hook. The walker (loop tail at 0x01B2C6 is `dbra d5,loop / rts`) OR's ONE global fp+0x18 into every face's Y, so it cannot mix banks in one batch (see the walker-bank note). This hook replaces the dbra/rts with a jsr to a mirror routine that (1) re-implements the dbra loop, then (2) once the batch is drawn, OR's page 0x3000 (obj Y bank bit 12 -> gfx += 0x40000) into ONLY the last k appended records' Y-words (a2-8j+2, j=1..k). The 18 stock faces keep page 0x2000 (vsavj gfx, first 32MB half); the k ported vs2 faces become page 0x3000 (0x1B108|0x40000=0x5B108, the real vs2 second-half face gfx). gate 0x2689FA = the batch's dispatch-table field a6+0x1C, so only THIS batch is patched, not other walker callers. The relocated block ptr (0xDFB154) and gate are deterministic across builds. build-port generates the k ori.w and the branch displacements; for k=3 the emitted routine is byte-identical to the deployed hand-build's proven routine at mirror 0x20028. RE 2026-09-29 (decrypt+diff of the deployed vsavjx.zip).",
+    "source": "gouki _engine-vsavj.json:css_miniface_bank12.vj_at"
+  },
+  "0x01B61A": {
+    "label": "eng_0_h4_h4",
+    "comment": "draw.0.h4 / draw.0.handlers",
+    "source": "gouki _engine-vsavj.json:draw.0.h4.0; _engine-vsavj.json:draw.0.handlers.2"
+  },
+  "0x01B6AA": {
+    "label": "eng_0_handlers_handlers",
+    "comment": "draw.0.handlers",
+    "source": "gouki _engine-vsavj.json:draw.0.handlers.3"
+  },
+  "0x01B73E": {
+    "label": "eng_0_handlers_handlers",
+    "comment": "draw.0.handlers",
+    "source": "gouki _engine-vsavj.json:draw.0.handlers.4"
+  },
+  "0x01B7CC": {
+    "label": "eng_0_handlers_handlers",
+    "comment": "draw.0.handlers",
+    "source": "gouki _engine-vsavj.json:draw.0.handlers.5"
+  },
+  "0x01B7FA": {
+    "label": "eng_draw_1_vj_at",
+    "comment": "draw.1.vj_at",
+    "source": "gouki _engine-vsavj.json:draw.1.vj_at"
+  },
+  "0x01B80E": {
+    "label": "eng_1_handlers_handlers",
+    "comment": "draw.1.handlers",
+    "source": "gouki _engine-vsavj.json:draw.1.handlers.0"
+  },
+  "0x01B888": {
+    "label": "eng_1_handlers_handlers",
+    "comment": "draw.1.handlers",
+    "source": "gouki _engine-vsavj.json:draw.1.handlers.1"
+  },
+  "0x01B90A": {
+    "label": "eng_1_h4_h4",
+    "comment": "draw.1.h4 / draw.1.handlers",
+    "source": "gouki _engine-vsavj.json:draw.1.h4.0; _engine-vsavj.json:draw.1.handlers.2"
+  },
+  "0x01B964": {
+    "label": "eng_1_handlers_handlers",
+    "comment": "draw.1.handlers",
+    "source": "gouki _engine-vsavj.json:draw.1.handlers.3"
+  },
+  "0x01B9C4": {
+    "label": "eng_1_handlers_handlers",
+    "comment": "draw.1.handlers",
+    "source": "gouki _engine-vsavj.json:draw.1.handlers.4"
+  },
+  "0x01BA20": {
+    "label": "eng_1_handlers_handlers",
+    "comment": "draw.1.handlers",
+    "source": "gouki _engine-vsavj.json:draw.1.handlers.5"
+  },
   "0x01BA2A": {
     "comment": "First of TWO draw passes over the six HUD slots (0xFFE800, stride 0x200). tst.b 0x1(a6) / beq skip, then tst.b 0x9(a6) / BNE skip -- so this pass draws slots whose +0x09 is ZERO. 0x01BA4E (HUD_DrawPass_B) is the identical loop with that second test inverted. +0x01 IS A PURE DRAW ENABLE: it is read only here and at 0x01BA52, nothing else in the image reads it, and the logic handler is gated on the SEPARATE byte +0x00 at 0x088FF2. So clearing +0x01 suppresses drawing and changes no game state. Ghidra had no label. [ROM]",
     "label": "HUD_DrawPass_A",
@@ -682,6 +806,21 @@
       "view": "code"
     }
   },
+  "0x01BA80": {
+    "label": "eng_draw_2_vj_at",
+    "comment": "draw.2.vj_at",
+    "source": "gouki _engine-vsavj.json:draw.2.vj_at"
+  },
+  "0x01BA8E": {
+    "label": "eng_2_handlers_handlers",
+    "comment": "draw.2.handlers",
+    "source": "gouki _engine-vsavj.json:draw.2.handlers.0"
+  },
+  "0x01BACC": {
+    "label": "eng_2_handlers_handlers",
+    "comment": "draw.2.handlers",
+    "source": "gouki _engine-vsavj.json:draw.2.handlers.1"
+  },
   "0x01BB0A": {
     "comment": "Arm 2 of the object sprite-program interpreter reached from 0x01BA6A via the UNSCALED word table at 0x01BA88 -- so a program whose first word is 4 lands here. Reads a CAPACITY RESERVATION word and refuses to draw anything if the hardware list has less room (bcs at 0x01BB0E); then an ENTRY COUNT MINUS ONE (a dbra counter at 0x01BB44); then that many 8-byte entries of {tile, attr, Xoff, Yoff}. Position: screen_x = (Xoff + 0x40 + objX) & 0x3FF, screen_y = (Yoff + 0x100 - objY) & 0x3FF; tile gets += 0x3800. NOTE 0x1A(a6) is OR-ed into the word FBNeo reads the sprite PRIORITY BAND from (ps[0] >> 13) -- the top HUD sets it to 0xE000 at 0x0891DA, i.e. band 7, which is where the band sweep measured every VSAV object to be. Ghidra's name was case_2. [ROM]",
     "label": "Sprite_Program_EmitEntryList",
@@ -690,6 +829,26 @@
       "bytes": "3a18be456538",
       "view": "code"
     }
+  },
+  "0x01BB26": {
+    "label": "eng_inside_the_converter_loop_0x01bb1e_d1_tile",
+    "comment": "inside the converter loop 0x01BB1E: d1 = [tile][attr] raw, d0 = [x][y] being built; the hook re-emits and.w/ori.w and sets Y bit 12 for the port's tile words",
+    "source": "gouki _engine-vsavj.json:hud_converter.vj_at"
+  },
+  "0x020000": {
+    "label": "eng_donor_engine_code_vsav2_s_own_css_region",
+    "comment": "donor engine code (vsav2's own CSS region) that the mirror never executes: hooks without a twin location are allocated here",
+    "source": "gouki _engine-vsavj.json:scratch.start"
+  },
+  "0x020B9C": {
+    "label": "huitzil_css_entry_vsavj_s_select_has_a_secret",
+    "comment": "CSS entry: vsavj's select has a secret path only for Dark Gallon (Gallon highlighted + Start, 0x020B9C). Added: Bishamon (0x08) highlighted + Start held on confirm -> slot 0x18. Displaced: cmpi.b #2,(0x382,a6) (the following bne stays; the hook returns its flags) | also +0x3C2 := 1, the donor's per-character mode bit set at confirm (vsav2 0x01F832: for Huitzil, 1 iff Start held; the hover's post-release budget reads it; vsavj never touches +0x3C2)",
+    "source": "gouki huitzil.json:hooks.2.vj_at"
+  },
+  "0x021000": {
+    "label": "eng_donor_engine_code_vsav2_s_own_css_region",
+    "comment": "donor engine code (vsav2's own CSS region) that the mirror never executes: hooks without a twin location are allocated here",
+    "source": "gouki _engine-vsavj.json:scratch.end"
   },
   "0x021264": {
     "comment": "A SECOND copy of the character-select neighbour table (Ghidra names the first at 0x0211E4 `character_select_neighbors`). tools/css_grid_from_rom.py reads both as NEIGHBORS_ADDR / NEIGHBORS_COPY_ADDR; which one the cursor actually walks is [OPEN], and a generator that picks one silently is the failure this name exists to make visible. [ROM]",
@@ -2185,6 +2344,16 @@
       "view": "code"
     }
   },
+  "0x026B56": {
+    "label": "huitzil_0x1bc_round_counter_vsav2_s_round_start",
+    "comment": "+0x1BC round counter: vsav2's round-start handler (0x026B56) increments it for Anakaris AND Huitzil; vsavj's (0x027910) only for Anakaris. Displaced: cmpi.b #6,(0x382,a6) ; bne +4 ; addq.b #1,(0x1bc,a6)",
+    "source": "gouki huitzil.json:hooks.0.mirror_at"
+  },
+  "0x026FC0": {
+    "label": "huitzil_same_slot_0x18_oboro_inheritance",
+    "comment": "same slot-0x18/Oboro inheritance: vanilla groups {0x08,0x18} to CLEAR fp@178 (when fp@57==0). vs2's twin (0x026160) groups {0x08,0x18,0x19} and NOT Huitzil (0x10). Neutralise the #0x18 compare so Huitzil does NOT clear fp@178; real Bishamon (#8 at 0x26FB6) unaffected. (A 3rd inherited site, 0x018F9A/clrb a4@89, is LEFT: vs2's twin 0x01798E DOES group Huitzil 0x10, so that inheritance is correct.)",
+    "source": "gouki huitzil.json:target_patches.1.at"
+  },
   "0x0270FC": {
     "comment": "ENTER CROUCH. Writes ACTION_STATE's four bytes as move.l #$02000200,$4(a6) (+0x004=2, +0x006=2 'Stand/Crouch Transition', +0x007 LANDED_STATE=0), then move.b #1,$121(a6) (IS_CROUCHING := 1, the crouch STANCE value) and falls into LoadNonAttackAnimation (0x027EC8) with d0=9, the crouch animation. Reached by `bsr Crouching (0x0270DC) / bne` from every arm of the neutral ground machine and from ANAKARIS's separate machine too (0x026A28, 0x026BE4, 0x026BFC, 0x026C46), which is why the crouch rule is global despite his 0x022A0E vector-out. Paired with Return_To_Standing_State (0x027110).",
     "label": "Enter_Crouch_State",
@@ -2277,6 +2446,11 @@
       "bytes": "4a29000b",
       "view": "code"
     }
+  },
+  "0x027910": {
+    "label": "huitzil_0x1bc_round_counter_vsav2_s_round_start",
+    "comment": "+0x1BC round counter: vsav2's round-start handler (0x026B56) increments it for Anakaris AND Huitzil; vsavj's (0x027910) only for Anakaris. Displaced: cmpi.b #6,(0x382,a6) ; bne +4 ; addq.b #1,(0x1bc,a6)",
+    "source": "gouki huitzil.json:hooks.0.vj_at"
   },
   "0x027A34": {
     "comment": "TAKEOFF, NOT THE JUMP INPUT -- and Ghidra's comment ('Check if player is human controlled') describes only the first instruction, tst.b 0x3B4 (INPUT_LOCK_2), which merely picks how the direction is chosen. What the routine DOES: select a 16-byte kinematics record from the per-character table at 0x0BDB7A as base + CHAR_ID*48 + dir*16, where dir is 0 neutral / 0x10 forward / 0x20 back, taken from 0x123(a6) (the direction byte of INPUT_HELD) with andi.w #3 and btst #1 -- so bit 1 is FORWARD on both sides, the field being facing-normalised by 0x0221C8. It then reads {X vel, X accel, Y vel, Y accel} and stores them to +0x40/+0x48/+0x44/+0x4C -- note the table's word order is NOT the memory order -- negating BOTH X fields when FACING (+0x0B) is set, and neither Y field. Exactly 5 call sites, all bsr.w, no jsr/jmp/pointer refs: 0x022DD0, 0x026A6C, 0x026C8A, 0x027344, 0x0273A8. *** PREJUMP IS NOT IN THIS ROUTINE OR IN ITS TABLE. *** By the time this runs the character is leaving the ground; the ticks BEFORE it are the prejump, and where their length is encoded is still unidentified. Do not read the 0x0BDB7A row as a jump's startup -- that conflation has cost this project two sessions. Measured per character instead (phobos scripts/state/prejump.lua): 4 ticks for fourteen characters, 3 for Anakaris, who is the only exception and is FASTER despite having the slowest jump physics in the game. The obvious ROM derivation is REFUTED, not merely unfound: the jump phase machine advances on the animation frame mark (+0x23, see 0x026A3A) rather than a countdown, so prejump ought to be an animation-block sum -- but across all 48 shared anim-table indices, under whole-block, ticks-to-first-marked-frame and first-frame rules, no index reproduces the measured table, and ELEVEN of the fifteen characters have ZERO main-table blocks totalling their own prejump value at all. The block pointer the prejump phase loads is not one the main <XX>_anim_table index reaches.",
@@ -2721,6 +2895,21 @@
       "view": "code"
     }
   },
+  "0x029184": {
+    "label": "donovan_reused_from_huitzil_pyron_gen_thunk",
+    "comment": "REUSED FROM HUITZIL/PYRON: gen-thunk-patch detected the SAME two vsav2-only recogniser stubs for Donovan (recogniser-NEW=2 in the census). spare_stub 0x029194 + vsavj_common 0x029F4A are engine facts (gen-thunk-patch asserts spare is free). [OPEN - confirm live: Donovan's motions actually exercise these two patterns] / recogniser_new.stubs / REUSED FROM HUITZIL, verified applicable: thunk-map detected the same two vsav2-only recogniser stubs for Pyron (patterns 0001 0004 0015 0f00 / f000, 47 vs 42 stubs). spare_stub 0x029194 + vsavj_common 0x029F4A are engine facts (gen-thunk-patch asserts spare is free). [OPEN - confirm live: verify Pyron's motions actually exercise these two patterns]",
+    "source": "gouki donovan.json:recogniser_new.stubs.0; huitzil.json:recogniser_new.stubs.0; pyron.json:recogniser_new.stubs.0"
+  },
+  "0x02918C": {
+    "label": "donovan_reused_from_huitzil_pyron_gen_thunk",
+    "comment": "REUSED FROM HUITZIL/PYRON: gen-thunk-patch detected the SAME two vsav2-only recogniser stubs for Donovan (recogniser-NEW=2 in the census). spare_stub 0x029194 + vsavj_common 0x029F4A are engine facts (gen-thunk-patch asserts spare is free). [OPEN - confirm live: Donovan's motions actually exercise these two patterns] / recogniser_new.stubs / REUSED FROM HUITZIL, verified applicable: thunk-map detected the same two vsav2-only recogniser stubs for Pyron (patterns 0001 0004 0015 0f00 / f000, 47 vs 42 stubs). spare_stub 0x029194 + vsavj_common 0x029F4A are engine facts (gen-thunk-patch asserts spare is free). [OPEN - confirm live: verify Pyron's motions actually exercise these two patterns]",
+    "source": "gouki donovan.json:recogniser_new.stubs.1; huitzil.json:recogniser_new.stubs.1; pyron.json:recogniser_new.stubs.1"
+  },
+  "0x029194": {
+    "label": "donovan_reused_from_huitzil_pyron_gen_thunk",
+    "comment": "REUSED FROM HUITZIL/PYRON: gen-thunk-patch detected the SAME two vsav2-only recogniser stubs for Donovan (recogniser-NEW=2 in the census). spare_stub 0x029194 + vsavj_common 0x029F4A are engine facts (gen-thunk-patch asserts spare is free). [OPEN - confirm live: Donovan's motions actually exercise these two patterns] / recogniser_new.spare_stub / REUSED FROM HUITZIL, verified applicable: thunk-map detected the same two vsav2-only recogniser stubs for Pyron (patterns 0001 0004 0015 0f00 / f000, 47 vs 42 stubs). spare_stub 0x029194 + vsavj_common 0x029F4A are engine facts (gen-thunk-patch asserts spare is free). [OPEN - confirm live: verify Pyron's motions actually exercise these two patterns]",
+    "source": "gouki donovan.json:recogniser_new.spare_stub; huitzil.json:recogniser_new.spare_stub; pyron.json:recogniser_new.spare_stub"
+  },
   "0x02920C": {
     "comment": "tst.b $38(A6) / bpl.w $29170 -- THE ONLY SIGNED READ OF AIR_STATE IN THE GAME. 96 of the 97 player-context reads of +0x038 are a bare `tst.b` and 95 branch on Z; this one branches on N, so it falls through ONLY for 0x80..0xFF. CORRECTS GHIDRA'S OWN COMMENT HERE, which reads 'check if player is in an air-state, 0xFF8438 = 0x01' -- 0x01 is exactly the value `bpl` REJECTS. The gate chain is 0x029202 `cmpi.w #$202,$04(A6)` (Status1 2 and BLOCKING_OR_HIT_FLAG 2, i.e. in a hit or block reaction), this sign test, +0x11F clear, +0x117 set, then 0x029224 `cmpi.b #6,$382(A6)` -- ANAKARIS -- before setting +0x194 and calling the kick-strength allocator at 0x029062. So it is an Anakaris-only option requiring him to be airborne BY REACTION (the 39 `move.b #0xFF,$38(A6)` sites) rather than by jump (#1). A predicate written `== 0xFF` is narrower than this test and `~= 0` is wider; scripts/state/airborne.lua's is_launched() is `>= 0x80`. Same shape as the `ble` at 0x0182FA. [ROM]",
     "label": "AN_AirOption_RequiresNegativeAirState",
@@ -2739,6 +2928,26 @@
       "bytes": "1d7c00010194",
       "view": "code"
     }
+  },
+  "0x0293AA": {
+    "label": "huitzil_slot_0x18_is_oboro_bishamon_vanilla",
+    "comment": "slot 0x18 is Oboro Bishamon: vanilla groups {0x08,0x18} (the two Bishamon forms) to SKIP an X-position add (addw d1,fp@16). vs2's twin (0x028690) groups {0x08,0x18,0x19} and NOT Huitzil (0x10), so vs2-Huitzil takes the add. Neutralise the #0x18 compare (#24->#255) so Huitzil falls through to the normal X-add; the #8 (real Bishamon) check at 0x293A0 is untouched. See id_table_audit.py --slots.",
+    "source": "gouki huitzil.json:target_patches.0.at"
+  },
+  "0x029540": {
+    "label": "huitzil_entry_point",
+    "comment": "the same throw-permission routine; vsav2's entry is 4 instructions earlier than the 32-byte window aligned to, and the preceding 48 bytes are byte-identical in both games. vsavj adds a `tst.b (0x38,a1)` check vsav2 lacks -- harmless",
+    "source": "gouki huitzil.json:hand_methods.028992.vsavj"
+  },
+  "0x029690": {
+    "label": "donovan_manual_62_64",
+    "comment": "vsav2 PREPENDS `clr.b (-$4B3D,a5)` (a NEW global) before code that is vsavj's 029690 byte-for-byte (off +4 matches 38/40 with branches masked) [VERIFIED 2026-09-27]; throw start, victim state 0x202; MUST thunk (the clr.b would blank a live vsavj address if run from the mirror) / vsav2 PREPENDS `clr.b (-$4B3D,a5)` (a new global) before code that is vsavj's 029690 byte-for-byte (62/64 with branches masked); throw start, victim state 0x202 / vsav2 PREPENDS `clr.b (-$4B3D,a5)` (a new global) before code that is vsavj's 029690 byte-for-byte (62/64 with branches masked); throw start, victim state 0x202 [shared engine routine; reused mapping]",
+    "source": "gouki donovan.json:hand_manual.0289BE.vsavj; huitzil.json:hand_manual.0289BE.vsavj; pyron.json:hand_manual.0289BE.vsavj"
+  },
+  "0x02973C": {
+    "label": "donovan_manual_62_64",
+    "comment": "same added clr.b (-$4B3D,a5); the rest is vsavj's 02973C (off +4 matches 40/40) [VERIFIED 2026-09-27]; MUST thunk / same added clr.b; the rest is vsavj's 02973C (62/64) / same added clr.b; the rest is vsavj's 02973C (62/64) [shared engine routine; reused mapping]",
+    "source": "gouki donovan.json:hand_manual.028A6A.vsavj; huitzil.json:hand_manual.028A6A.vsavj; pyron.json:hand_manual.028A6A.vsavj"
   },
   "0x0298A6": {
     "comment": "`tst.b 0x20D(a6) / bne` then `addq.b #1,0x20D(a6)` -- CPU_ROLL_LATCH, a once-per-knockdown gate on the CPU/RNG roll path. It is set on the first pass so the AI cannot re-roll the same knockdown, which is why a probe that watches for repeated roll decisions sees exactly one. [ROM]",
@@ -2990,6 +3199,11 @@
       "view": "data"
     }
   },
+  "0x02CB62": {
+    "label": "huitzil_the_gate_0x02d374_vsav2_0x02cb50",
+    "comment": "the gate 0x02D374 (vsav2 0x02CB50): Anakaris needs +0x1BC >= 3, Huitzil needs +0x1BC == 0 (a once-per-match resource). Displaced: cmpi.b #6,(0x382,a6) ; bne +8 ; cmpi.b #3,(0x1bc,a6) ; bcc deny. The hook denies by dropping its return address and returning d0=0 to the gate's caller, as `bra 2d3ee` (moveq #0,d0 ; rts) does",
+    "source": "gouki huitzil.json:hooks.1.mirror_at"
+  },
   "0x02CFD2": {
     "comment": "ADDS 5 to REVERSAL (+0x174), then copies +0x120 into FACING (+0x0B). Ghidra called it 'Unknown Timer'; the field is REVERSAL and the sibling sites are 0x025FCA and 0x04A77C. See 0x022478 for why the ladder does not tell you what this field means.",
     "label": "Reversal_Window_Add5_Facing",
@@ -2998,6 +3212,11 @@
       "bytes": "5a2e0174",
       "view": "code"
     }
+  },
+  "0x02D384": {
+    "label": "huitzil_the_gate_0x02d374_vsav2_0x02cb50",
+    "comment": "the gate 0x02D374 (vsav2 0x02CB50): Anakaris needs +0x1BC >= 3, Huitzil needs +0x1BC == 0 (a once-per-match resource). Displaced: cmpi.b #6,(0x382,a6) ; bne +8 ; cmpi.b #3,(0x1bc,a6) ; bcc deny. The hook denies by dropping its return address and returning d0=0 to the gate's caller, as `bra 2d3ee` (moveq #0,d0 ; rts) does",
+    "source": "gouki huitzil.json:hooks.1.vj_at"
   },
   "0x02D6F0": {
     "comment": "cmp.w DISTANCE_TO_OPPONENT (+0x130), dN against Bulleta's punch L/M/H threshold table at 0x02D702; bcc keeps the CLOSE animation slot, otherwise addq #1 to d0 selects the FAR variant, which is literally close_slot+1. Then jmp to the shared loader. This is the whole near/far normal mechanism for this character and Ghidra names none of the 28 sites. [ROM]",
@@ -4301,6 +4520,36 @@
       "view": "code"
     }
   },
+  "0x05F334": {
+    "label": "eng_face_icon_loader_a_block_in_the_mirror",
+    "comment": "face-icon loader: a block in the mirror needs bank bit 12 (same rule as the name loaders; keyed on the block at record+4)",
+    "source": "gouki _engine-vsavj.json:bank_bit12_loaders.sites.4.vj_at"
+  },
+  "0x05FAE2": {
+    "label": "eng_tables_css_ring_base",
+    "comment": "tables.css_ring_base",
+    "source": "gouki _engine-vsavj.json:tables.css_ring_base"
+  },
+  "0x05FC3C": {
+    "label": "eng_name_loader_a_a_block_in_the_mirror_needs",
+    "comment": "name loader A: a block in the mirror needs bank bit 12 (the loaders hard-code page 0x2000; keyed on the block at record+4, not on CHAR_ID)",
+    "source": "gouki _engine-vsavj.json:bank_bit12_loaders.sites.0.vj_at"
+  },
+  "0x05FCE6": {
+    "label": "eng_name_loader_b_a_block_in_the_mirror_needs",
+    "comment": "name loader B: a block in the mirror needs bank bit 12 (the loaders hard-code page 0x2000; keyed on the block at record+4, not on CHAR_ID)",
+    "source": "gouki _engine-vsavj.json:bank_bit12_loaders.sites.1.vj_at"
+  },
+  "0x05FD98": {
+    "label": "eng_name_loader_c_a_block_in_the_mirror_needs",
+    "comment": "name loader C: a block in the mirror needs bank bit 12 (the loaders hard-code page 0x2000; keyed on the block at record+4, not on CHAR_ID)",
+    "source": "gouki _engine-vsavj.json:bank_bit12_loaders.sites.2.vj_at"
+  },
+  "0x05FFB2": {
+    "label": "eng_name_loader_d_a_block_in_the_mirror_needs",
+    "comment": "name loader D: a block in the mirror needs bank bit 12 (the loaders hard-code page 0x2000; keyed on the block at record+4, not on CHAR_ID)",
+    "source": "gouki _engine-vsavj.json:bank_bit12_loaders.sites.3.vj_at"
+  },
   "0x088FE8": {
     "comment": "lea 0x6800(a5),a6 / move.b #6,0xB5(a5) -- THE HUD TASK DRIVER. Six object slots at 0xFFE800, stride 0x200. Per slot: tst.b (a6) and skip when zero, so +0x00 is the LOGIC enable; then +0x02 indexes the 7-entry longword handler table at 0x089014 (HUD_Handler_Table). Handler 1 (0x089162) is the top HUD -- life bars, name plates, ornament, round timer; handler 2 (0x08B1D6) is the super/ES meter. WHICH SLOT RUNS WHICH HANDLER IS [OPEN]: +0x02 is written by the allocator that pops the free list at 0xFF797E, built by 0x016E94. Consumers should locate an object by its +0x1C program pointer instead. [ROM]",
     "label": "HUD_TaskArray_Tick",
@@ -4372,6 +4621,16 @@
       "bytes": "05ce05a4",
       "view": "data"
     }
+  },
+  "0x0898C4": {
+    "label": "donovan_in_fight_name_plate_vsavj_0x08968c",
+    "comment": "in-fight name plate (vsavj 0x08968C / vsav2 0x098ED6: 8 bytes by CHAR_ID = tile, attr, x, count)",
+    "source": "gouki donovan.json:hud_tables.1.vsavj; huitzil.json:hud_tables.1.vsavj; pyron.json:hud_tables.1.vsavj"
+  },
+  "0x0BC880": {
+    "label": "donovan_char_id_indexed_record_scaling_eb48_1",
+    "comment": "CHAR_ID-indexed record, scaling `eb48`, 1 lookup site(s) (vsavj 02D54A)",
+    "source": "gouki donovan.json:char_structs.1.vsavj; huitzil.json:char_structs.1.vsavj; pyron.json:char_structs.1.vsavj"
   },
   "0x0BCF7A": {
     "comment": "CHAR_ID*4 -> that character's hurt/wakeup animation table. Morrigan (id 5) resolves to 0x17AEA2, from which anim 0x44 getup, 0x45 roll-toward, 0x47 roll-away and 0x46 recovery sum to 25/9/9/20 ticks -- independently measured, which is what confirms the directory. Read it with the DATA view: it lives below 0x100000 and is addressed (a0,d0.w). VERIFIED 2026-08-02 by tools/wakeup_tables_from_rom.py --check.",
@@ -4455,6 +4714,31 @@
       "view": "data"
     }
   },
+  "0x0BE1FA": {
+    "label": "donovan_char_id_indexed_record_scaling_d040_6",
+    "comment": "CHAR_ID-indexed record, scaling `d040`, 6 lookup site(s) (vsavj 0318BC)",
+    "source": "gouki donovan.json:char_structs.5.vsavj; huitzil.json:char_structs.5.vsavj; pyron.json:char_structs.5.vsavj"
+  },
+  "0x0BE3FA": {
+    "label": "donovan_char_id_indexed_record_scaling_4880",
+    "comment": "CHAR_ID-indexed record, scaling `4880 eb48 d041`, 1 lookup site(s) (vsavj 02663C)",
+    "source": "gouki donovan.json:char_structs.7.vsavj; huitzil.json:char_structs.7.vsavj; pyron.json:char_structs.7.vsavj"
+  },
+  "0x0BE7FA": {
+    "label": "donovan_char_id_indexed_record_scaling_4880",
+    "comment": "CHAR_ID-indexed record, scaling `4880 d040`, 8 lookup site(s) (vsavj 02407A)",
+    "source": "gouki donovan.json:char_structs.8.vsavj; huitzil.json:char_structs.8.vsavj; pyron.json:char_structs.8.vsavj"
+  },
+  "0x0BE83A": {
+    "label": "donovan_char_id_indexed_record_scaling_4880",
+    "comment": "CHAR_ID-indexed record, scaling `4880 d040`, 2 lookup site(s) (vsavj 026394)",
+    "source": "gouki donovan.json:char_structs.9.vsavj; huitzil.json:char_structs.9.vsavj; pyron.json:char_structs.9.vsavj"
+  },
+  "0x0BE87A": {
+    "label": "donovan_char_id_indexed_record_scaling_none_1",
+    "comment": "CHAR_ID-indexed record, scaling `none`, 1 lookup site(s) (vsavj 02238C)",
+    "source": "gouki donovan.json:char_structs.10.vsavj; huitzil.json:char_structs.10.vsavj; pyron.json:char_structs.10.vsavj"
+  },
   "0x0BE89A": {
     "comment": "RENAMED FROM chain_cancel_timers, which sends anyone asking 'how long is the chain window' to the wrong byte. Read at 0x027EA2 as base + CHAR_ID*30, byte [anim_id] -> Player.CANCEL_TIMER (+0x167). That byte has exactly FIVE references in the image and exactly ONE reader: 0x02915A, inside canPlayerDoSpecialMove. The chain routine (0x028E6E) never touches it; the chain's own window is CHAIN_TIMER (+0x169), loaded nowhere near here. Companion table 0x0BEC5A -> +0x168 is EX cancels (read 0x0292EA). [OPEN] the index domain: the per-character stride is 30 but animation ids reach at least 0x54, so character slices OVERLAP -- do not publish a per-character row until the 82 call sites of 0x027E86 are enumerated. DATA view. Inspect with tools/chain_tables_from_rom.py --cancel-timers.",
     "label": "special_cancel_timers",
@@ -4464,6 +4748,251 @@
       "bytes": "0a0a0a0a03030a0a",
       "view": "data"
     }
+  },
+  "0x0BF09A": {
+    "label": "eng_family_vsavj_vsavj",
+    "comment": "tables.family.vsavj",
+    "source": "gouki _engine-vsavj.json:tables.family.vsavj.1"
+  },
+  "0x1D7428": {
+    "label": "donovan_anim_roots_root_1d7428",
+    "comment": "anim_roots.root_1D7428",
+    "source": "gouki donovan.json:anim_roots.root_1D7428"
+  },
+  "0x208234": {
+    "label": "donovan_char_id_indexed_record_scaling_none_1",
+    "comment": "CHAR_ID-indexed record, scaling `none`, 1 lookup site(s) (vsavj 083896)",
+    "source": "gouki donovan.json:char_structs.11.vsavj; huitzil.json:char_structs.11.vsavj; pyron.json:char_structs.11.vsavj"
+  },
+  "0x245872": {
+    "label": "huitzil_anim_roots_main",
+    "comment": "anim_roots.main",
+    "source": "gouki huitzil.json:anim_roots.main"
+  },
+  "0x247E66": {
+    "label": "huitzil_anim_roots_throw",
+    "comment": "anim_roots.throw",
+    "source": "gouki huitzil.json:anim_roots.throw"
+  },
+  "0x247EDC": {
+    "label": "huitzil_anim_roots_hurt",
+    "comment": "anim_roots.hurt",
+    "source": "gouki huitzil.json:anim_roots.hurt"
+  },
+  "0x24A3CE": {
+    "label": "huitzil_anim_roots_attacks",
+    "comment": "anim_roots.attacks / anim_roots.root_24A3CE",
+    "source": "gouki huitzil.json:anim_roots.attacks; pyron.json:anim_roots.root_24A3CE"
+  },
+  "0x24EDD4": {
+    "label": "huitzil_anim_roots_effects",
+    "comment": "anim_roots.effects / anim_roots.root_24EDD4",
+    "source": "gouki huitzil.json:anim_roots.effects; pyron.json:anim_roots.root_24EDD4"
+  },
+  "0x24FED6": {
+    "label": "huitzil_anim_roots_projectile",
+    "comment": "anim_roots.projectile",
+    "source": "gouki huitzil.json:anim_roots.projectile"
+  },
+  "0x25111E": {
+    "label": "huitzil_anim_roots_fx75",
+    "comment": "anim_roots.fx75",
+    "source": "gouki huitzil.json:anim_roots.fx75"
+  },
+  "0x264086": {
+    "label": "pyron_anim_roots_main",
+    "comment": "anim_roots.main",
+    "source": "gouki pyron.json:anim_roots.main"
+  },
+  "0x265FD0": {
+    "label": "pyron_anim_roots_throw",
+    "comment": "anim_roots.throw",
+    "source": "gouki pyron.json:anim_roots.throw"
+  },
+  "0x266554": {
+    "label": "pyron_anim_roots_hurt",
+    "comment": "anim_roots.hurt",
+    "source": "gouki pyron.json:anim_roots.hurt"
+  },
+  "0x2672AA": {
+    "label": "donovan_vs_screen_portrait_p1_side_loader",
+    "comment": "VS-screen portrait, P1 side (loader 0x05F328 / 0x06B3DE with d0 = id: base + 4*id)",
+    "source": "gouki donovan.json:char_tables.6.vsavj; huitzil.json:char_tables.6.vsavj; pyron.json:char_tables.6.vsavj"
+  },
+  "0x26732A": {
+    "label": "donovan_vs_screen_portrait_p2_side_d0_id_0x20",
+    "comment": "VS-screen portrait, P2 side (d0 = id + 0x20: base + 0x80 + 4*id)",
+    "source": "gouki donovan.json:char_tables.7.vsavj; huitzil.json:char_tables.7.vsavj; pyron.json:char_tables.7.vsavj"
+  },
+  "0x26742A": {
+    "label": "donovan_css_cursor_face_icon_p1_side_loader",
+    "comment": "CSS cursor face icon, P1 side (loader vsavj 0x05F328 / vsav2 0x06B3DE: base + 0x180 + 4*id; the object stores the record view, block at +4)",
+    "source": "gouki donovan.json:char_tables.4.vsavj; huitzil.json:char_tables.4.vsavj; pyron.json:char_tables.4.vsavj"
+  },
+  "0x2674AA": {
+    "label": "donovan_css_cursor_face_icon_p2_side_same",
+    "comment": "CSS cursor face icon, P2 side (same loader, base + 0x200 + 4*id)",
+    "source": "gouki donovan.json:char_tables.5.vsavj; huitzil.json:char_tables.5.vsavj; pyron.json:char_tables.5.vsavj"
+  },
+  "0x26752A": {
+    "label": "donovan_css_side_name_block_loader_a_vsavj",
+    "comment": "CSS side-name block, loader A (vsavj 0x05FC36 / vsav2 0x06BDCC): a table of block pointers by CHAR_ID, entry = base + 4*id; the object gets base - 4 + 4*id, a record pointer whose block is at +4",
+    "source": "gouki donovan.json:char_tables.0.vsavj; huitzil.json:char_tables.0.vsavj; pyron.json:char_tables.0.vsavj"
+  },
+  "0x2675AA": {
+    "label": "donovan_css_name_block_loader_b_0x05fce0",
+    "comment": "CSS name block, loader B (0x05FCE0 / 0x06BE76): the object at (0x40|0x140, 0x18) with bank 0x2000",
+    "source": "gouki donovan.json:char_tables.1.vsavj; huitzil.json:char_tables.1.vsavj; pyron.json:char_tables.1.vsavj"
+  },
+  "0x26772A": {
+    "label": "donovan_name_block_loader_c_0x05fd92_0x06bf28",
+    "comment": "name block, loader C (0x05FD92 / 0x06BF28)",
+    "source": "gouki donovan.json:char_tables.2.vsavj; huitzil.json:char_tables.2.vsavj; pyron.json:char_tables.2.vsavj"
+  },
+  "0x26775A": {
+    "label": "donovan_name_block_loader_d_0x05ffac_0x06c142",
+    "comment": "name block, loader D (0x05FFAC / 0x06C142); vsav2 has no entry for Huitzil (FF400000): left as the target's",
+    "source": "gouki donovan.json:char_tables.3.vsavj; huitzil.json:char_tables.3.vsavj; pyron.json:char_tables.3.vsavj"
+  },
+  "0x2689FA": {
+    "label": "eng_honeycomb_mini_face_walker_tail_hook_the",
+    "comment": "honeycomb mini-face walker-tail hook. The walker (loop tail at 0x01B2C6 is `dbra d5,loop / rts`) OR's ONE global fp+0x18 into every face's Y, so it cannot mix banks in one batch (see the walker-bank note). This hook replaces the dbra/rts with a jsr to a mirror routine that (1) re-implements the dbra loop, then (2) once the batch is drawn, OR's page 0x3000 (obj Y bank bit 12 -> gfx += 0x40000) into ONLY the last k appended records' Y-words (a2-8j+2, j=1..k). The 18 stock faces keep page 0x2000 (vsavj gfx, first 32MB half); the k ported vs2 faces become page 0x3000 (0x1B108|0x40000=0x5B108, the real vs2 second-half face gfx). gate 0x2689FA = the batch's dispatch-table field a6+0x1C, so only THIS batch is patched, not other walker callers. The relocated block ptr (0xDFB154) and gate are deterministic across builds. build-port generates the k ori.w and the branch displacements; for k=3 the emitted routine is byte-identical to the deployed hand-build's proven routine at mirror 0x20028. RE 2026-09-29 (decrypt+diff of the deployed vsavjx.zip).",
+    "source": "gouki _engine-vsavj.json:css_miniface_bank12.gate"
+  },
+  "0x2689FE": {
+    "label": "donovan_grow_the_honeycomb_mini_face_batch_by",
+    "comment": "grow the honeycomb mini-face batch by one for Donovan cell 0x13 (below the '?'). Unified formula face_x=ring_x-0xD0, face_y=0x34-ring_y: ring (0xC0,0x50) -> (0xFFF0,0xFFE4). SEED tile 0xB513/attr 0x1211 PLACEHOLDER; real mini-face tile replaces it before shipping [LATER]. / grow the honeycomb mini-face batch by one for Huitzil cell 0x18 (below Bishamon, left of '?'). Unified formula face_x=ring_x-0xD0, face_y=0x34-ring_y (anchored on live-confirmed 'close' 0xFFB0,0xFFD4): ring (0x98,0x60) -> (0xFFC8,0xFFD4). SEED tile 0xB513/attr 0x1211 PLACEHOLDER; swap to his real mini-face once position confirmed. / grow the honeycomb mini-face batch by one for Pyron cell 0x15 (right of '?', below Aulbath). Unified formula face_x=ring_x-0xD0, face_y=0x34-ring_y: ring (0xE0,0x60) -> (0x0010,0xFFD4). SEED tile 0xB513/attr 0x1211 PLACEHOLDER; real mini-face tile replaces it before shipping [LATER].",
+    "source": "gouki donovan.json:css_miniface.block_ptr; huitzil.json:css_miniface.block_ptr; pyron.json:css_miniface.block_ptr"
+  },
+  "0x2695D0": {
+    "label": "pyron_anim_roots_attacks",
+    "comment": "anim_roots.attacks",
+    "source": "gouki pyron.json:anim_roots.attacks"
+  },
+  "0x26D476": {
+    "label": "pyron_anim_roots_root_26d476",
+    "comment": "anim_roots.root_26D476",
+    "source": "gouki pyron.json:anim_roots.root_26D476"
+  },
+  "0x26D4BE": {
+    "label": "pyron_anim_roots_root_26d4be",
+    "comment": "anim_roots.root_26D4BE",
+    "source": "gouki pyron.json:anim_roots.root_26D4BE"
+  },
+  "0x26D5B4": {
+    "label": "pyron_anim_roots_projectile",
+    "comment": "anim_roots.projectile",
+    "source": "gouki pyron.json:anim_roots.projectile"
+  },
+  "0x272A68": {
+    "label": "donovan_grow_the_honeycomb_mini_face_batch_by",
+    "comment": "grow the honeycomb mini-face batch by one for Donovan cell 0x13 (below the '?'). Unified formula face_x=ring_x-0xD0, face_y=0x34-ring_y: ring (0xC0,0x50) -> (0xFFF0,0xFFE4). SEED tile 0xB513/attr 0x1211 PLACEHOLDER; real mini-face tile replaces it before shipping [LATER]. / grow the honeycomb mini-face batch by one for Huitzil cell 0x18 (below Bishamon, left of '?'). Unified formula face_x=ring_x-0xD0, face_y=0x34-ring_y (anchored on live-confirmed 'close' 0xFFB0,0xFFD4): ring (0x98,0x60) -> (0xFFC8,0xFFD4). SEED tile 0xB513/attr 0x1211 PLACEHOLDER; swap to his real mini-face once position confirmed. / grow the honeycomb mini-face batch by one for Pyron cell 0x15 (right of '?', below Aulbath). Unified formula face_x=ring_x-0xD0, face_y=0x34-ring_y: ring (0xE0,0x60) -> (0x0010,0xFFD4). SEED tile 0xB513/attr 0x1211 PLACEHOLDER; real mini-face tile replaces it before shipping [LATER].",
+    "source": "gouki donovan.json:css_miniface.block; huitzil.json:css_miniface.block; pyron.json:css_miniface.block"
+  },
+  "0x27F548": {
+    "label": "donovan_anim_roots_main",
+    "comment": "anim_roots.main",
+    "source": "gouki donovan.json:anim_roots.main"
+  },
+  "0x281696": {
+    "label": "donovan_anim_roots_attacks",
+    "comment": "anim_roots.attacks",
+    "source": "gouki donovan.json:anim_roots.attacks"
+  },
+  "0x28709C": {
+    "label": "donovan_anim_roots_hurt",
+    "comment": "anim_roots.hurt",
+    "source": "gouki donovan.json:anim_roots.hurt"
+  },
+  "0x287192": {
+    "label": "donovan_anim_roots_throw",
+    "comment": "anim_roots.throw",
+    "source": "gouki donovan.json:anim_roots.throw"
+  },
+  "0x289A68": {
+    "label": "donovan_anim_roots_root_289a68",
+    "comment": "anim_roots.root_289A68",
+    "source": "gouki donovan.json:anim_roots.root_289A68"
+  },
+  "0x289B14": {
+    "label": "donovan_anim_roots_root_289b14",
+    "comment": "anim_roots.root_289B14",
+    "source": "gouki donovan.json:anim_roots.root_289B14"
+  },
+  "0x289EF6": {
+    "label": "donovan_anim_roots_projectile",
+    "comment": "anim_roots.projectile",
+    "source": "gouki donovan.json:anim_roots.projectile"
+  },
+  "0x28ED08": {
+    "label": "donovan_anim_roots_root_28ed08",
+    "comment": "anim_roots.root_28ED08",
+    "source": "gouki donovan.json:anim_roots.root_28ED08"
+  },
+  "0x2A055C": {
+    "label": "donovan_anim_roots_root_2a055c",
+    "comment": "anim_roots.root_2A055C",
+    "source": "gouki donovan.json:anim_roots.root_2A055C"
+  },
+  "0x2B7EF4": {
+    "label": "donovan_anim_roots_root_2b7ef4",
+    "comment": "anim_roots.root_2B7EF4 / anim_roots.shared-effects",
+    "source": "gouki donovan.json:anim_roots.root_2B7EF4; huitzil.json:anim_roots.shared-effects; pyron.json:anim_roots.root_2B7EF4"
+  },
+  "0x2B8060": {
+    "label": "donovan_anim_roots_root_2b8060",
+    "comment": "anim_roots.root_2B8060 / anim_roots.fx77",
+    "source": "gouki donovan.json:anim_roots.root_2B8060; huitzil.json:anim_roots.fx77"
+  },
+  "0x32A50A": {
+    "label": "donovan_grow_the_honeycomb_mini_face_batch_by",
+    "comment": "grow the honeycomb mini-face batch by one for Donovan cell 0x13 (below the '?'). Unified formula face_x=ring_x-0xD0, face_y=0x34-ring_y: ring (0xC0,0x50) -> (0xFFF0,0xFFE4). SEED tile 0xB513/attr 0x1211 PLACEHOLDER; real mini-face tile replaces it before shipping [LATER]. / grow the honeycomb mini-face batch by one for Huitzil cell 0x18 (below Bishamon, left of '?'). Unified formula face_x=ring_x-0xD0, face_y=0x34-ring_y (anchored on live-confirmed 'close' 0xFFB0,0xFFD4): ring (0x98,0x60) -> (0xFFC8,0xFFD4). SEED tile 0xB513/attr 0x1211 PLACEHOLDER; swap to his real mini-face once position confirmed. / grow the honeycomb mini-face batch by one for Pyron cell 0x15 (right of '?', below Aulbath). Unified formula face_x=ring_x-0xD0, face_y=0x34-ring_y: ring (0xE0,0x60) -> (0x0010,0xFFD4). SEED tile 0xB513/attr 0x1211 PLACEHOLDER; real mini-face tile replaces it before shipping [LATER].",
+    "source": "gouki donovan.json:css_miniface.coord_list; huitzil.json:css_miniface.coord_list; pyron.json:css_miniface.coord_list"
+  },
+  "0x36784A": {
+    "label": "donovan_anim_roots_root_36784a",
+    "comment": "anim_roots.root_36784A",
+    "source": "gouki donovan.json:anim_roots.root_36784A"
+  },
+  "0x3A3AC0": {
+    "label": "huitzil_css_mini_face_palette_vsav2_s_huitzil",
+    "comment": "CSS mini-face palette: vsav2's Huitzil honeycomb-icon palette (vs2 live CSS obj page base 0x3BAF3C, bank 0x13 @ 0x3BB19C) -> vsavj CSS obj palette source 0x3A3800 FREE bank 0x16 (@ 0x3A3AC0). The ported face uses free obj bank 0x16 (attr 0x1216, an unused grayscale placeholder that IS loaded from 0x3A3800), so the stock honeycomb faces (banks 0x05-0x14) are untouched. RE 2026-09-29: obj palette page confirmed live at video 0xC000 (each bank's colour 15 is an F0NN index marker); vsavj source at ROM 0x3A3800, vs2 source at 0x3BAF3C, both matched from live captures.",
+    "source": "gouki huitzil.json:palette_copies.2.target"
+  },
+  "0x3A3AE0": {
+    "label": "pyron_css_mini_face_palette_vsav2_s_pyron",
+    "comment": "CSS mini-face palette: vsav2's Pyron honeycomb-icon palette (vs2 live CSS obj page base 0x3BAF3C, bank 0x11 @ 0x3BB15C) -> vsavj CSS obj palette source 0x3A3800 FREE bank 0x17 (@ 0x3A3AE0). Ported face uses free obj bank 0x17 (attr 0x1217, unused grayscale placeholder), stock faces (banks 0x05-0x14) untouched. RE 2026-09-29 (obj palette page @ video 0xC000; vsavj src 0x3A3800, vs2 src 0x3BAF3C).",
+    "source": "gouki pyron.json:palette_copies.0.target"
+  },
+  "0x3A3B20": {
+    "label": "donovan_css_mini_face_palette_vsav2_s_donovan",
+    "comment": "CSS mini-face palette: vsav2's Donovan honeycomb-icon palette (vs2 live CSS obj page base 0x3BAF3C, bank 0x05 @ 0x3BAFDC) -> vsavj CSS obj palette source 0x3A3800 FREE bank 0x19 (@ 0x3A3B20). Ported face uses free obj bank 0x19 (attr 0x1219, unused grayscale placeholder), stock faces (banks 0x05-0x14) untouched. RE 2026-09-29 (obj palette page @ video 0xC000; vsavj src 0x3A3800, vs2 src 0x3BAF3C).",
+    "source": "gouki donovan.json:palette_copies.0.target"
+  },
+  "0x3AC260": {
+    "label": "donovan_css_vs_portrait_bank_0x1b_palette",
+    "comment": "CSS VS-portrait bank-0x1B palette. CORRECTED 2026-10-03: the donor was 0x3BB19C (the CSS obj-palette page 0x3BAF3C + 0x13*0x20), but that table's 0x13 row is a FIRE ramp, not Donovan -- his portrait rendered orange. vs2's PORTRAIT-palette table is 0x3C117C (loader 0x06B1A6), and its loader SPECIAL-CASES Donovan 0x13 with addiw #198 -> row 0x3C2A3C (0x3C117C + 198*0x20), his actual palette (skin/clothing). Target is vsavj FLAT per-CHAR_ID portrait-palette table 0x3AC000 (loader 0x05F136), Donovan row 0x3AC260 (no vsavj special case for 0x13, so normal 0x3AC000 + 0x13*0x20). Pyron's 0x3BB15C happened to duplicate his real palette so he looked right; Donovan's did not. Victor (0x3AC060) untouched.",
+    "source": "gouki donovan.json:palette_copies.1.target"
+  },
+  "0x3AC2A0": {
+    "label": "pyron_css_vs_portrait_bank_0x1b_palette_vsav2",
+    "comment": "CSS VS-portrait bank-0x1B palette: vsav2 Pyron CSS-obj palette 0x3BB15C (0x3BAF3C + 0x11*0x20) -> vsavj FLAT per-CHAR_ID portrait-palette table 0x3AC000, Pyron row 0x3AC2A0 (0x3AC000 + 0x15*0x20). The portrait OBJECT uses pal bank 0x1B, loaded from this table (loader 0x05F136; copy 0x1C3A4 only ORs the F000 brightness nibble, so RAM==ROM). build-port's 0x38C198 repoint fixes bank 0x15 only; THIS table was MISSED, so the portrait drew in the base char (Morrigan) palette -- it has never rendered right. Found by tools/id_table_audit.py; confirmed by a headless screenshot. Pyron's own row; Morrigan (0x3AC0A0) untouched.",
+    "source": "gouki pyron.json:palette_copies.1.target"
+  },
+  "0x3AD600": {
+    "label": "huitzil_effect_type_4_set_a_es_status_palette",
+    "comment": "effect type 4 set A (ES/status palette, slot 1B): vsavj Oboro 0x3AC000+(0xB0+c)*0x20 <- vsav2 Huitzil 0x3C117C+(16c+11)*0x20 (roster index 0x0B)",
+    "source": "gouki huitzil.json:palette_copies.0.target"
+  },
+  "0x3B4280": {
+    "label": "huitzil_effect_type_4_set_b_5_palettes_per",
+    "comment": "effect type 4 set B (5 palettes per colour): vsavj Oboro 0x3AD700+(5c+0x35C)*0x20 <- vsav2 Huitzil 0x3C2BBC+(18c+11)*0xA0 (remap 0x10->0x0B)",
+    "source": "gouki huitzil.json:palette_copies.1.target"
+  },
+  "0x3BE07C": {
+    "label": "donovan_anim_roots_root_3be07c",
+    "comment": "anim_roots.root_3BE07C",
+    "source": "gouki donovan.json:anim_roots.root_3BE07C"
   },
   "0xFF803A": {
     "comment": "TWO CLAIMANTS, both recorded rather than one picked. (1) [ROM] the work-RAM shadow of CPS2 register 0x400004, the LAYER-vs-SPRITE PRIORITY word: 0x0012C8 pushes it every frame, and ~190 stage-setup sites write it in the instruction right after the layer-control shadow, as 0x2461 / 0x4261 / 0x4621 / 0x2641 / 0x6241. Those are priority nibbles. (2) [ANNOTATION] the Mizuumi RAM map's 'Standing Height mirror - used for air-throw elevation checks', which is the name this entry replaces. A height cannot be what 0x0012C8 sends to a video register, so either the wiki name is wrong or the word is reused across phases. Do not write it from gameplay code on the strength of either name.",
@@ -4516,34 +5045,5 @@
     "comment": "The second debug DIP bit, also previously undocumented. Bit 1, one reader: btst #1 at 0x008176, inside the SECRET TEST code block, and only when the debug flag 0xFF8085 is set. Together they override PALETTE_BASE and PALETTE_RAM_PTR (0x90C000) -- a palette override for the graphics tests. [OPEN] the byte's other bits; nothing else reads it.",
     "label": "debug_dip_secret_test_palette",
     "source": "phobos docs/secret-test-menu-decoded.md (full-image scan for every access to 0xFF8085 in (d16,A5) and immediate forms, plus abs.l refs; 5 sites, 1 writer)"
-  },
-  "_README": [
-    "Names WE established, merged into the Ghidra annotation export so the",
-    "fbneo-rr debugger's code comments show them.",
-    "",
-    "WHY THIS FILE EXISTS. Reading the annotations is gate 1 in CLAUDE.md -- the",
-    "most repeated rule in this project, because rediscovering documented RE is",
-    "its most expensive habit. But we were a pure CONSUMER of that database:",
-    "everything we decoded lived in phobos docs and never went back, so the next",
-    "session's grep could not find it and the debugger kept showing Ghidra's",
-    "auto-generated labels. All eleven per-character roll handlers read as",
-    "'case_0'..'case_10'.",
-    "",
-    "annotations/vsavj.json is a Ghidra export, gitignored and regenerable, so",
-    "editing it directly is overwritten on the next export. This overlay is",
-    "version-controlled here and merged by tools/rewrite_annotations_hw.py when",
-    "it produces vsavj-hw.json, which is what consumers read.",
-    "",
-    "KEYS ARE HARDWARE ADDRESSES, not Ghidra's. The rewrite converts the export",
-    "first and applies this afterwards, so what you write here is what you would",
-    "type into the debugger.",
-    "",
-    "'override': true is required to replace a name Ghidra already has. It is",
-    "deliberate friction -- an accidental clobber of upstream RE is exactly the",
-    "kind of silent loss this project has paid for before -- and the tool reports",
-    "added vs overridden counts on every run.",
-    "",
-    "Every entry should cite where it came from, so a reader can check it rather",
-    "than trust it."
-  ]
+  }
 }
