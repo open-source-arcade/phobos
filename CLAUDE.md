@@ -686,3 +686,27 @@ overlap too.
   owns that repo's machine-refactor names; `~/dev/anita/proposals/README.md`
   owns the names for cross-repo proposals and is the only place their retired
   numbers appear.
+- **`~/dev/anita/proposals/` IS THE CROSS-REPO CHANNEL, AND IT IS INTENTIONALLY
+  UNCOMMITTED. `[ADDED 2026-10-04]`** **DECIDED BY THE USER 2026-10-04:**
+  *"proposals are intentionally uncommitted so that we can communicate files and
+  fixes between agents."* `~/dev/anita` is not a repository and is not meant to
+  become one — that is the point: a session here and a session in `nbneo-rr`
+  share no branch, index or remote, so a plain directory at the workspace root
+  is the one place both can read and write. **Committing it, or moving a file
+  out to "make it durable", defeats its purpose.** A finding graduates instead:
+  the owning repo's session lands it there as tracked prose, in its own commit.
+
+  **Do not confuse it with `nbneo-rr/PROPOSALS/`**, which means nearly the same
+  English and has the INVERSE rule — its `.md` files are tracked and only
+  `PROPOSALS/scratch/` is ignored. `[2026-10-04]` a session read this
+  directory's missing `.git` as an oversight and recommended `git init`,
+  precisely because the in-repo convention is the opposite. **Write the path,
+  never the bare word.**
+
+  Because it is outside version control it exists **only on this filesystem**:
+  nothing scans it, no gate can report a file missing from it, and it does not
+  survive a clone. So name the full path, say in your message that you put
+  something there, and treat nothing in it as evidence until it graduates with
+  its command and its measurement. `~/dev/anita/proposals/README.md` owns the
+  protocol; `nbneo-rr/CLAUDE.md` §5 carries the comparison from the other
+  side.
