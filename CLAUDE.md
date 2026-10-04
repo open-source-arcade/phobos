@@ -665,3 +665,24 @@ overlap too.
 - **Do not push without asking**, whatever a repo's visibility. Before any push,
   state the branch, its upstream, and what rides along.
   → `docs/publishing.md`
+- **NAME A STAGE, A PACKAGE OR A PHASE. NEVER NUMBER IT. `[ADDED 2026-10-04]`**
+  **DECIDED BY THE USER 2026-08-17, RESTATED 2026-10-04:** *"we should NEVER use
+  numbers. only semantic names."* This bites hardest in a workspace where
+  sessions overlap, which is why it sits in this section: two authors who never
+  met cannot spell two different names the same way, but they will both reach
+  for `N2`. A number is acceptable only where it is the **data** — a count, a
+  measured quantity, a format version a reader must compare.
+
+  `[MEASURED 2026-10-04]` `G3` already named three unrelated jobs across this
+  workspace — a canvas gap and an RE probe class in `nbneo-rr/docs/`, and a
+  Lua binding in a cross-repo proposal — and the third reached
+  `nbneo-rr`'s commit `0ee290e` **permanently, with its definition in no
+  repo at all** (it lived only in `~/dev/anita/proposals/`). A plan that numbers
+  its packages exports those numbers into every repo that executes it, into
+  commit messages, where nobody can rename them.
+
+  **Owners, so this is not a fourth copy:** `nbneo-rr/CLAUDE.md` §4 owns the
+  rule and the `slice 7` collision behind it; `nbneo-rr/docs/refactor-names.md`
+  owns that repo's machine-refactor names; `~/dev/anita/proposals/README.md`
+  owns the names for cross-repo proposals and is the only place their retired
+  numbers appear.
