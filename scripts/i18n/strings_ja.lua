@@ -384,7 +384,7 @@ Luaホットキー4でいつでもCSSに戻る",
 			ANAK_PROJECTILE_DESC = "アナカリスが食べた飛び道具を選択",
 			ATTACK_DASH_GAP_TRAINER_DESC = "攻撃の硬直終了から\
 ダッシュ開始までのフレームを表示\
-GUIのDash ATK CNCLに表示されます。",
+GUIの攻撃 → ダッシュ 間隔に表示されます。",
 			BGM_ON_DESC = "切り替え時はCSSに戻ってください、でないとBGMが小さくなります(luaホットキー4)",
 			BISHAMON_UBK_TRAINER_DESC = "唐草弾やブロックのしゃがみ/立ちガード不能距離かどうかを\
 2Pにオーバーレイ表示",
@@ -400,7 +400,7 @@ Known limitation: can't yet tell a real hit from a blocked chip-damage string, s
 ダメージ計算はヒット時に再計算されます",
 			DASH_ATTACK_CANCEL_TRAINER_DESC = "ダッシュ開始から\
 攻撃開始までのフレームを表示\
-GUIのGAP BTW ATK Dashに表示されます。",
+GUIのダッシュ 攻撃に表示されます。",
 			DASH_INTERVAL_TRAINER_DESC = "ダッシュ間の経過フレーム数を表示\
 緑が最良! 赤が最悪!",
 			DASH_TIME_TRAINER_DESC = "ダッシュしたフレーム数を表示します。\

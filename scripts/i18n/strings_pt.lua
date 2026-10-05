@@ -385,7 +385,7 @@ Dash",
 			ANAK_PROJECTILE_DESC = "Escolha qual projétil o Anakaris comeu",
 			ATTACK_DASH_GAP_TRAINER_DESC = "Mostra os frames entre a recuperação de um ataque.\
 e o início de um dash.\
-Mostrado sob Dash ATK CNCL na GUI.",
+Mostrado sob Gap entre ATK Dash na GUI.",
 			BGM_ON_DESC = "Volte ao CSS ao alternar ou a música ficará meio baixa (lua hotkey 4)",
 			BISHAMON_UBK_TRAINER_DESC = "Sobrepõe no 2P se você está em distância imbloqueável agachado ou em pé\
  para Karame Dama ou Bricks",
@@ -401,7 +401,7 @@ o golpe; em geral prefira especiais de 1f por personagem",
 Os cálculos são refeitos a cada acerto",
 			DASH_ATTACK_CANCEL_TRAINER_DESC = "Mostra os frames entre iniciar um dash.\
 e o início de um ataque\
-Mostrado sob GAP BTW ATK Dash na GUI.",
+Mostrado sob Dash ATK na GUI.",
 			DASH_INTERVAL_TRAINER_DESC = "Mostra quantos frames há entre os dashes\
 Verde é melhor! Vermelho é pior!",
 			DASH_TIME_TRAINER_DESC = "Mostra por quantos frames você deu dash.\
