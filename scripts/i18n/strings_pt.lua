@@ -461,6 +461,38 @@ a ser executado após o dummy terminar de bloquear",
 Defesa fará o dummy tocar trás por um frame para colocá-lo em proxy block.\
 Atualmente não funciona com todos os golpes.",
 			HUD_DESC = "Mostra os valores de vida e medidor",
+			HUD_HIDE_P1_FRAME_DESC = "Hide P1 Bar Surround on its own -- 3 sprite entries at +0x10 of the HUD list.\
+three stacked pieces, tiles 0490/04A0/04B0, X -96/-64/-48, Y -16/0/+16. WHAT IT DEPICTS IS [OPEN] -- photograph it.\
+This writes the game's own HUD sprite list, not the emulator's layer mask -- there is no renderer-side mask that hides the HUD without the fighters.\
+Game Default puts the entry back on the next frame.",
+			HUD_HIDE_P1_GAUGE_DESC = "Hide P1 Life Bar on its own -- 9 sprite entries at +0x60 of the HUD list.\
+the gauge itself: nine 16-pixel pieces at Y -9, tiles chosen per depletion by 0x0893FA. REBUILT EVERY FRAME.\
+This writes the game's own HUD sprite list, not the emulator's layer mask -- there is no renderer-side mask that hides the HUD without the fighters.\
+Game Default puts the entry back on the next frame.",
+			HUD_HIDE_P1_NAME_DESC = "Hide P1 Name Plate on its own -- 1 sprite entries at +0x00 of the HUD list.\
+tile from the per-character table at ROM 0x089884, attr 0x112A, X -56, Y -8. Rebuilt only when a character changes.\
+This writes the game's own HUD sprite list, not the emulator's layer mask -- there is no renderer-side mask that hides the HUD without the fighters.\
+Game Default puts the entry back on the next frame.",
+			HUD_HIDE_P1_OUTER_DESC = "Hide P1 Outer Pair on its own -- 2 sprite entries at +0x40 of the HUD list.\
+tiles 0610/0698 at X -200, Y -11/-27. [OPEN] what it depicts.\
+This writes the game's own HUD sprite list, not the emulator's layer mask -- there is no renderer-side mask that hides the HUD without the fighters.\
+Game Default puts the entry back on the next frame.",
+			HUD_HIDE_P2_FRAME_DESC = "Hide P2 Bar Surround on its own -- 3 sprite entries at +0x28 of the HUD list.\
+the mirror of P1 Bar Surround (attribute flip bit 0x20 clear), X 0/0/0. WHAT IT DEPICTS IS [OPEN].\
+This writes the game's own HUD sprite list, not the emulator's layer mask -- there is no renderer-side mask that hides the HUD without the fighters.\
+Game Default puts the entry back on the next frame.",
+			HUD_HIDE_P2_GAUGE_DESC = "Hide P2 Life Bar on its own -- 9 sprite entries at +0xA8 of the HUD list.\
+the mirror of P1 Life Bar. REBUILT EVERY FRAME.\
+This writes the game's own HUD sprite list, not the emulator's layer mask -- there is no renderer-side mask that hides the HUD without the fighters.\
+Game Default puts the entry back on the next frame.",
+			HUD_HIDE_P2_NAME_DESC = "Hide P2 Name Plate on its own -- 1 sprite entries at +0x08 of the HUD list.\
+same, mirrored: attr 0x1110, X +24, Y -8.\
+This writes the game's own HUD sprite list, not the emulator's layer mask -- there is no renderer-side mask that hides the HUD without the fighters.\
+Game Default puts the entry back on the next frame.",
+			HUD_HIDE_P2_OUTER_DESC = "Hide P2 Outer Pair on its own -- 2 sprite entries at +0x50 of the HUD list.\
+the mirror, X +24/+72. [OPEN] what it depicts.\
+This writes the game's own HUD sprite list, not the emulator's layer mask -- there is no renderer-side mask that hides the HUD without the fighters.\
+Game Default puts the entry back on the next frame.",
 			IAD_TRAINER_DESC = "Esta opção mostra a ALTURA dos seus últimos air dashes.\
 Verde é melhor! Vermelho é pior!",
 			INFINITE_DF_DESC = "O timer de dark force será mantido em um valor.\
@@ -566,10 +598,54 @@ Use para treino sensível ao timing. MUITO ÚTIL!!!!",
 Os lutadores e as barras de vida ficam: são sprites.\
 É só um ajuste de imagem: não mexe na memória do jogo, então não entra no savestate nem afeta replays.\
 \"Padrão do jogo\" devolve exatamente o que estava lá.",
+			VIDEO_HIDE_BAND0_DESC = "Sprite priority band 0 of nSpriteEnable.\
+Measured 2026-08-07: no VSAV object draws in this band. The switch is real and it reaches the renderer -- the picture just does not change, because there is nothing in here to hide.\
+Band 7 is the one that carries every object.\
+Game Default puts back exactly what was there.",
+			VIDEO_HIDE_BAND1_DESC = "Sprite priority band 1 of nSpriteEnable.\
+Measured 2026-08-07: no VSAV object draws in this band. The switch is real and it reaches the renderer -- the picture just does not change, because there is nothing in here to hide.\
+Band 7 is the one that carries every object.\
+Game Default puts back exactly what was there.",
+			VIDEO_HIDE_BAND2_DESC = "Sprite priority band 2 of nSpriteEnable.\
+Measured 2026-08-07: no VSAV object draws in this band. The switch is real and it reaches the renderer -- the picture just does not change, because there is nothing in here to hide.\
+Band 7 is the one that carries every object.\
+Game Default puts back exactly what was there.",
+			VIDEO_HIDE_BAND3_DESC = "Sprite priority band 3 of nSpriteEnable.\
+Measured 2026-08-07: no VSAV object draws in this band. The switch is real and it reaches the renderer -- the picture just does not change, because there is nothing in here to hide.\
+Band 7 is the one that carries every object.\
+Game Default puts back exactly what was there.",
+			VIDEO_HIDE_BAND4_DESC = "Sprite priority band 4 of nSpriteEnable.\
+Measured 2026-08-07: no VSAV object draws in this band. The switch is real and it reaches the renderer -- the picture just does not change, because there is nothing in here to hide.\
+Band 7 is the one that carries every object.\
+Game Default puts back exactly what was there.",
+			VIDEO_HIDE_BAND5_DESC = "Sprite priority band 5 of nSpriteEnable.\
+Measured 2026-08-07: no VSAV object draws in this band. The switch is real and it reaches the renderer -- the picture just does not change, because there is nothing in here to hide.\
+Band 7 is the one that carries every object.\
+Game Default puts back exactly what was there.",
+			VIDEO_HIDE_BAND6_DESC = "Sprite priority band 6 of nSpriteEnable.\
+Measured 2026-08-07: no VSAV object draws in this band. The switch is real and it reaches the renderer -- the picture just does not change, because there is nothing in here to hide.\
+Band 7 is the one that carries every object.\
+Game Default puts back exactly what was there.",
+			VIDEO_HIDE_BAND7_DESC = "Sprite priority band 7 of nSpriteEnable.\
+Measured 2026-08-07: every VSAV object draws in this band, so hiding it gives the same picture as Hide Fighters + HUD.\
+Unlike the layer bits, nSpriteEnable is NOT reset by a game load -- Game Default or Show Everything is the way back.\
+Game Default puts back exactly what was there.",
+			VIDEO_HIDE_SCROLL1_DESC = "Hide this scroll layer on its own -- nBurnLayer bit 1.\
+Hide Background covers all three at once; the two compose, and a layer comes back when the last row asking for it does.\
+Game Default puts back exactly what was there.",
+			VIDEO_HIDE_SCROLL2_DESC = "Hide this scroll layer on its own -- nBurnLayer bit 2.\
+Hide Background covers all three at once; the two compose, and a layer comes back when the last row asking for it does.\
+Game Default puts back exactly what was there.",
+			VIDEO_HIDE_SCROLL3_DESC = "Hide this scroll layer on its own -- nBurnLayer bit 3.\
+Hide Background covers all three at once; the two compose, and a layer comes back when the last row asking for it does.\
+Game Default puts back exactly what was there.",
 			VIDEO_HIDE_SPRITES_DESC = "Oculta todo o plano de sprites: leva os LUTADORES junto com o HUD.\
 Não existe opção só para o HUD: medido em 2026-08-06, todos os objetos do VSAV ficam numa única faixa de prioridade do hardware, então nada separa as barras de vida dos personagens.\
 Útil para ver um cenário sozinho.\
-\"Padrão do jogo\" devolve exatamente o que estava lá."
+\"Padrão do jogo\" devolve exatamente o que estava lá.",
+			VIDEO_SHOW_EVERYTHING_DESC = "Put every row in this category back to Game Default, in one press.\
+The way out of a black screen: the menu is drawn by the script, not by the emulated hardware, so it is still here however much is hidden.\
+Restores through the same path Game Default uses -- exactly the bits this menu cleared, and nothing else."
 		},
 		labels = {
 			ANAK_PROJECTILE = "Projétil de Anakaris",
@@ -601,6 +677,14 @@ Não existe opção só para o HUD: medido em 2026-08-06, todos os objetos do VS
 			GUARD = "Defesa",
 			GUARD_ACTION_TYPE = "Tipo de ação de defesa",
 			HUD = "HUD",
+			HUD_HIDE_P1_FRAME = "P1 Bar Surround",
+			HUD_HIDE_P1_GAUGE = "P1 Life Bar",
+			HUD_HIDE_P1_NAME = "P1 Name Plate",
+			HUD_HIDE_P1_OUTER = "P1 Outer Pair",
+			HUD_HIDE_P2_FRAME = "P2 Bar Surround",
+			HUD_HIDE_P2_GAUGE = "P2 Life Bar",
+			HUD_HIDE_P2_NAME = "P2 Name Plate",
+			HUD_HIDE_P2_OUTER = "P2 Outer Pair",
 			IAD_TRAINER = "Mostrar treinador de IAD",
 			INFINITE_TIME = "Infinite Round Timer",
 			INVULN_TIMER = "Mostrar timer de invulnerabilidade",
@@ -663,7 +747,19 @@ Não existe opção só para o HUD: medido em 2026-08-06, todos os objetos do VS
 			USE_CHARACTER_SPECIFIC_SLOTS = "Usar slots por personagem",
 			USE_RECORDING_SAVESTATE = "Usar savestate ao gravar",
 			VIDEO_HIDE_BACKGROUND = "Ocultar fundo",
-			VIDEO_HIDE_SPRITES = "Ocultar lutadores + HUD"
+			VIDEO_HIDE_BAND0 = "Band 0 (empty)",
+			VIDEO_HIDE_BAND1 = "Band 1 (empty)",
+			VIDEO_HIDE_BAND2 = "Band 2 (empty)",
+			VIDEO_HIDE_BAND3 = "Band 3 (empty)",
+			VIDEO_HIDE_BAND4 = "Band 4 (empty)",
+			VIDEO_HIDE_BAND5 = "Band 5 (empty)",
+			VIDEO_HIDE_BAND6 = "Band 6 (empty)",
+			VIDEO_HIDE_BAND7 = "Band 7 (all objects)",
+			VIDEO_HIDE_SCROLL1 = "Scroll 1",
+			VIDEO_HIDE_SCROLL2 = "Scroll 2",
+			VIDEO_HIDE_SCROLL3 = "Scroll 3",
+			VIDEO_HIDE_SPRITES = "Ocultar lutadores + HUD",
+			VIDEO_SHOW_EVERYTHING = "Show Everything"
 		},
 		widget = {
 			BUTTON_VALIDATE_LEGEND = "LP: Confirmar",
