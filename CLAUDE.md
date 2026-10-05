@@ -8,6 +8,22 @@ The product is *claims you can trust*. A confident wrong answer is worse than no
 answer here — it gets committed, published under our name, and costs someone
 else a debugging session. Everything below exists to prevent one.
 
+## The training mode is FROZEN here — it is being rebuilt in nbneo-rr
+
+**The user's decision, 2026-10-04: consolidation.** The training mode is being
+rebuilt in nbneo-rr, so phobos's training-mode code — `scripts/ui/`,
+`scripts/trainers/`, `scripts/trackers/`, `scripts/hooks/` — takes **no feature
+work**. A change made here as well as there is two versions to maintain. Bug
+reports and new behaviour go to nbneo-rr; where each piece went is mapped in
+`~/dev/anita/VSAV-TRAINING-PORT.md`.
+
+**The one live part is the strings:** `scripts/i18n/strings_en.lua` and the
+locales generated from it (`lua tools/build_locales.lua` from `scripts/`).
+nbneo's settings panel is GENERATED from this file
+(nbneo `tools/gen-training-strings.py`), so a label or description changed on
+the nbneo side is overwritten — it has to change here. Edit English, rebuild the
+locales, run `lua scripts/tests/run.lua`, then tell nbneo-rr to regenerate.
+
 ## Start a session by reading the backlog
 
 **Before picking anything up, read `fbneo-rr/TODO.md`.** It is the cross-repo
