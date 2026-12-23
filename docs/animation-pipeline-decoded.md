@@ -26,7 +26,7 @@ sprite-list block
   +0x00  word           0x0002 -- the header, and the reliable validator
   +0x05  byte           piece count
   +0x06  longword  -->  arrangement table
-  +0x0A  run of 4-byte piece descriptors: [tile#(word)][size][unused]
+  +0x0A  run of 4-byte piece descriptors: [tile#(word)][size][ctrl]
   v
 arrangement table         4 bytes per piece: [int16 x][int16 y]
 ```
@@ -211,11 +211,18 @@ behind a toggle rather than drawing a guessed rectangle.
 
 ## Piece descriptor `[ROM]`
 
-`[tile#(word)][size][unused]`
+`[tile#(word)][size][ctrl]`
 
 - `tile#` is **page-less**. The on-screen tile is `page + tile#`.
 - `size` is `((h-1) << 4) | (w-1)` in 16x16 tiles. `0x00` is 1x1, `0x42` is 3x5.
-- byte `+0x03` was `0x00` in all 51,008 samples examined.
+- `ctrl` mirrors the piece and picks its palette line: `0x20` flips it left to right, `0x40` top to bottom (inside its
+  own block, the position does not move), and `0x1F` is a palette line, for a player added to the player's own line.
+  `[ROM]` the draw routine at `0x01B234`; `[MEASURED 2026-12-22]` about 291,000 live sprite writes over all 15
+  characters, 0 differ (`gouki/tools/piece_attr_check.py`).
+
+  > **Corrected 2026-12-22.** This said byte `+0x03` was `0x00` in all 51,008 samples examined, and called it unused.
+  > It is non-zero in 22,204 of the 92,429 pieces of gouki's VSAV export. A viewer that ignores it draws Anakaris's
+  > coffin and Q-Bee's capsule in fragments. Why those samples read zero was not re-checked `[OPEN]`.
 
 ### Sub-tiles are NOT consecutive `[ROM]`
 

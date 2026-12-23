@@ -234,7 +234,7 @@ def piece_table(lists: dict[int, list[int]]):
     """{sprite_list_addr: [(tile, size_byte), ...]}, one entry per piece.
 
     Layout (animation-pipeline.json, Phase 3h): +0x05 is the piece count, and
-    +0x0A starts a run of 4-byte descriptors [tile#(word)][size][unused]. The
+    +0x0A starts a run of 4-byte descriptors [tile#(word)][size][ctrl]. The
     size byte is ((h-1)<<4)|(w-1) in 16x16 tiles -- NOT flip/priority, which
     is what it was mistaken for before Phase 3h measured it at 99.4%.
     """

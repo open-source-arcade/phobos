@@ -106,7 +106,7 @@ def sibling_repo_path(text: str, start: int) -> bool:
     # Wide enough for the longest sibling name plus its slash -- at 12 it
     # truncated "vsav-knowledge/" and reported a correctly-qualified path broken.
     prefix = text[max(0, start - 20):start]
-    return bool(re.search(r"(fbneo-rr|lemalta|vsav-knowledge|vsav-rewiki)/$", prefix))
+    return bool(re.search(r"(fbneo-rr|gouki|lemalta|vsav-knowledge|vsav-rewiki)/$", prefix))
 
 
 def blank_relocated_blocks(text: str) -> str:

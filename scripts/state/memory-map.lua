@@ -340,8 +340,9 @@ MemoryMap.Player = {
   -- ANIM_FRAME_PTR is the spine: a pointer into that character's own animation
   -- table that advances by 0x18 (one 24-byte entry) per displayed frame. Each
   -- entry's +0x04 is a longword to a sprite-list block, whose +0x05 is a piece
-  -- count followed by 4-byte piece descriptors: [tile#(word)][size][unused],
-  -- where size == ((height-1) << 4) | (width-1) in 16x16 tiles.
+  -- count followed by 4-byte piece descriptors: [tile#(word)][size][ctrl],
+  -- where size == ((height-1) << 4) | (width-1) in 16x16 tiles and ctrl is
+  -- 0x20 flip X, 0x40 flip Y, 0x1F palette line [ROM 0x01B234].
   ANIM_FRAME_PTR         = 0x01C, -- longword, 219 changes / 217 (99%) lockstep with tile-set changes
   ANIM_TIMER             = 0x020, -- byte, advances ~every displayed frame -- the per-frame driver
   ANIM_NEW_FLAG          = 0x021, -- byte, flips when a new animation begins (36/36, 100%)

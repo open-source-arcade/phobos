@@ -44,7 +44,9 @@ The chain was also **already decoded end to end** before this session,
 and is written up in `vsav-knowledge/data/animation-pipeline.json`
 (sourced from `fbneo-rr/docs/sprite-sheet-correlation-plan.md`, Phases
 3b–3h): `0xFF841C` → 24-byte anim entry → `+0x04` → sprite-list block →
-`+0x0A` run of 4-byte piece descriptors `[tile#(word)][size][unused]`.
+`+0x0A` run of 4-byte piece descriptors `[tile#(word)][size][ctrl]` (`ctrl` =
+flips and palette line; this said `unused` until 2026-12-22, see
+`docs/animation-pipeline-decoded.md`).
 That prior work reached **142 distinct anim entries** and confirmed the
 piece descriptor at 99.4% over 51,008 matched pieces. It also records
 two corrections that are easy to re-derive wrongly: the tile page is

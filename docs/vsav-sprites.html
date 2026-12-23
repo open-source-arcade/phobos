@@ -494,7 +494,7 @@ const TIDDLERS = [
     <tbody>
       <tr><td>24-byte frame record, <code>+0x04</code> is the sprite-list pointer</td><td>{ROM}{MEASURED}</td><td class="m">decoded; and 110 annotated block sizes are all divisible by 24, derived independently of the live <code>0x18</code> stride</td></tr>
       <tr><td>Sprite-list header word is <code>0x0002</code></td><td>{ROM}</td><td class="m">every block; it is the validator</td></tr>
-      <tr><td>Piece descriptor <code>[tile#(word)][size][unused]</code></td><td>{ROM}{MEASURED}</td><td class="m">99.4% over 51,008 matched pieces</td></tr>
+      <tr><td>Piece descriptor <code>[tile#(word)][size][ctrl]</code></td><td>{ROM}{MEASURED}</td><td class="m">99.4% over 51,008 matched pieces</td></tr>
       <tr><td>Size byte is <code>((h-1)&lt;&lt;4)|(w-1)</code></td><td>{ROM}</td><td class="m">byte-identical to the CPS2 object word's own size encoding</td></tr>
       <tr><td>Sub-tile stepping (rows +16, column wraps in the low nibble)</td><td>{ROM}</td><td class="m"><code>cps_obj.cpp:519</code>, the emulator's own "pgear fix"</td></tr>
       <tr><td>Arrangement table at <code>+0x06</code>, unflipped <code>screen = origin + (x, y)</code></td><td>{MEASURED}</td><td class="m">48/48 pieces, both axes, against <code>cps_obj_tap</code></td></tr>
@@ -621,11 +621,11 @@ arr  = u32(list + <span class="hl">0x06</span>)                  <span class="cm
 
 {
   title:"The piece descriptor", cat:"The chain", tags:["chain","structure","format"], sig:"#e8b04b",
-  subtitle:"4 bytes: [tile#(word)][size][unused]",
+  subtitle:"4 bytes: [tile#(word)][size][ctrl]",
   text:`<p class="lead">One rectangle of the sprite. Four bytes, and two of the three fields were misread at some point in this project's history.</p>
 
-  <pre><code><span class="hl">[tile# : word]</span> <span class="kw">[size : byte]</span> <span class="cm">[unused : byte]</span>
-      16 bits          8 bits         0x00 in all 51,008 samples examined</code></pre>
+  <pre><code><span class="hl">[tile# : word]</span> <span class="kw">[size : byte]</span> <span class="cm">[ctrl : byte]</span>
+      16 bits          8 bits         0x20 flip X, 0x40 flip Y, 0x1F palette line</code></pre>
 
   <h2>tile# is page-less {ROM}</h2>
   <p>The on-screen tile is <code>page + tile#</code>. The page is <b>per character</b> and is not in this data &mdash; see [[The tile page]]. A 16-bit tile number from a descriptor means nothing on its own, which is exactly the bug that once drew Morrigan's pixels at Demitri's coordinates.</p>
@@ -1066,7 +1066,7 @@ SHIFTS = ((0x000000, 0x15C000, 0x00), (0x15C000, 0x1CBE00, 0x1C),
     <li><b>Flip X</b> applies <code>screen_x = origin_x - x - w*16</code>. <b>show naive &minus;x</b> overlays dashed ghosts at what plain negation predicts and counts how many pieces it would have got right.</li>
     <li>Click a row, or a rectangle, to highlight the pairing between the table and the canvas.</li>
     <li><b>sprite art</b> draws the real ROM pixels underneath the rectangles; <b>geometry</b> turns the rectangles themselves off. Both are on by default, so the pixels and the boxes can be checked against each other. Turn sprite art off and the page is exactly the geometry-only visualizer it was before. &rarr; [[Why there are ROM pixels here now]]</li>
-    <li><b>palette</b> picks one of 18 of Demitri's palettes read out of <code>vm3.10b</code>; <b>◀ ▶</b> step through them and the readout under the canvas names the current one. Tiles carry palette <em>indices</em>, not colours, so this recolours live. The runtime palette bank (<code>w3 &amp; 0x1F</code>) is <b>not in this dataset and cannot be derived from it</b> &mdash; the default is a choice, labelled as one. &rarr; [[Why there are ROM pixels here now]]</li>
+    <li><b>palette</b> picks one of 18 of Demitri's palettes read out of <code>vm3.10b</code>; <b>◀ ▶</b> step through them and the readout under the canvas names the current one. Tiles carry palette <em>indices</em>, not colours, so this recolours live. <b>Corrected 2026-12-22:</b> each piece names its palette line in its fourth byte; this page was built without it, so pieces on other lines or mirrored pieces are drawn wrong here (gouki's sprite viewer draws them right). The line it is counted from (<code>w3 &amp; 0x1F</code>) is set at run time &mdash; the default is a choice, labelled as one. &rarr; [[Why there are ROM pixels here now]]</li>
   </ul>
 
   <div class="callout"><div class="ct">Flip X is the thing to actually try</div>
@@ -1133,7 +1133,7 @@ SHIFTS = ((0x000000, 0x15C000, 0x00), (0x15C000, 0x1CBE00, 0x1C),
 
   <div class="callout warn"><div class="ct">{OPEN} What is not settled about the colour</div>
   <ul>
-    <li><b>The palette has to be chosen. It cannot be derived, and that is why there is a control for it.</b> The colour a piece is drawn in comes from the object's 5-bit palette bank &mdash; <code>w3 &amp; 0x1F</code>, read as <code>a &amp; 0x1F</code> in <code>cps_obj.cpp</code> &mdash; which is assigned when the object is <em>spawned</em>. It is stable per character <em>within a match</em> (Demitri lands on bank <code>0x0A</code>, Morrigan on <code>0x10</code>), but it is <b>not a stable global id</b>: it depends on who else is on screen and in what order banks were allocated. Nothing in the arrangement table, the sprite list, the tile numbers or the frame record carries it. <b>Hardcoding a bank renders every sprite in whatever that bank happens to hold, which is not any character's colours</b> &mdash; so the visualizer offers the palettes and names the one it defaulted to instead of quietly picking a constant.</li>
+    <li><b>The palette has to be chosen, and that is why there is a control for it.</b> (Corrected 2026-12-22: each piece's own line within the colour set <em>is</em> in the data, in the descriptor's fourth byte.) The colour a piece is drawn in comes from the object's 5-bit palette bank &mdash; <code>w3 &amp; 0x1F</code>, read as <code>a &amp; 0x1F</code> in <code>cps_obj.cpp</code> &mdash; which is assigned when the object is <em>spawned</em>. It is stable per character <em>within a match</em> (Demitri lands on bank <code>0x0A</code>, Morrigan on <code>0x10</code>), but it is <b>not a stable global id</b>: it depends on who else is on screen and in what order banks were allocated. Nothing in the arrangement table, the sprite list, the tile numbers or the frame record carries it. <b>Hardcoding a bank renders every sprite in whatever that bank happens to hold, which is not any character's colours</b> &mdash; so the visualizer offers the palettes and names the one it defaulted to instead of quietly picking a constant.</li>
     <li><b>What the picker offers, and the default.</b> Rather than 32 nameless runtime banks &mdash; which this page has no dump of &mdash; it offers <b>18 named palettes read straight out of <code>vm3.10b</code></b>, which is strictly more information: Demitri's ten button colours (LP through AK), his second palette, both teledash palettes, the fireball, Midnight Bliss, Poisoned, Stone, and his followers. It defaults to <b>1. LP Demitri</b> (<code>0x0C6AA</code>) because that is player 1's default costume, and the readout under the canvas says so on every screenshot. <b>MP Demitri</b> and <b>LP Demitri 2nd palette</b> are the other plausible defaults for a plain standing frame; step with <b>◀ ▶</b> and pick the one you recognise. Transformation and projectile frames &mdash; <code>Midnight_Bliss_*</code>, the fireballs, the teledash &mdash; visibly want one of the specials. When a frame's colours look wrong, <b>that is a missing input, not a bad decode</b>: the shapes stay correct under every palette.</li>
     <li><b>The palette offsets are PalMod's, not ours.</b> They come from <code>VSAV_A_DEF.h</code> via <code>vsav_palettes.json</code>, keyed to the file <code>vm3.10b</code>. They read as little-endian <code>0RGB</code> nibbles, which is <em>not</em> the byte order PalMod's own <code>COLMODE_RGB444_BE</code> label implies; the swapped reading is the one that produces coherent palettes, so it is the one used. Unexplained, and flagged rather than smoothed over.</li>
     <li><b>Brightness is ignored.</b> CPS2 palette words carry a brightness nibble that <code>cps_pal.cpp</code> folds in as <code>0x0f + (bright &lt;&lt; 1)</code> over <code>0x2d</code>. Every entry in these ROM tables has that nibble at <code>0</code>, which would mean one-third brightness for the whole game. Colours here are drawn at full <code>&times;17</code> instead, matching PalMod. Either the game rewrites the nibble on the way into palette RAM or the table is not raw palette RAM &mdash; not chased down.</li>
@@ -1695,7 +1695,7 @@ RomAnim.MAX_FRAMES = 64
     <span class="cm">"""{sprite_list_addr: [(tile, size_byte), ...]}, one entry per piece.
 
     Layout: +0x05 is the piece count, and +0x0A starts a run of 4-byte
-    descriptors [tile#(word)][size][unused]. The size byte is
+    descriptors [tile#(word)][size][ctrl]. The size byte is
     ((h-1)&lt;&lt;4)|(w-1) in 16x16 tiles -- NOT flip/priority, which is what it
     was mistaken for before Phase 3h measured it at 99.4%.
     """</span>
@@ -1841,7 +1841,7 @@ RomAnim.MAX_FRAMES = 64
 piece descriptor (4 bytes)      arrangement entry (4 bytes)
   +0x00  tile# (word, page-less)   +0x00  int16 x
   +0x02  size ((h-1)&lt;&lt;4)|(w-1)     +0x02  int16 y
-  +0x03  unused (0x00)</code></pre>`
+  +0x03  ctrl: 0x20 flip X, 0x40 flip Y, 0x1F palette line</code></pre>`
 },
 
 {
@@ -2070,7 +2070,7 @@ function chainSVG() {
     /* D / E */
     box(40, 384, 320, 84) +
     ttl(58, 408, "piece descriptor × n") +
-    fld(58, 430, "[tile#(word)][size][unused]") +
+    fld(58, 430, "[tile#(word)][size][ctrl]") +
     cmt(58, 450, "size = ((h-1)<<4)|(w-1), page-less tile") +
     box(400, 384, 320, 84) +
     ttl(418, 408, "arrangement table × n") +
