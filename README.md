@@ -1,71 +1,80 @@
-# VSAV Training Mode - Fightcade 2 
+# phobos
 
-## About
-A training mode for VSAV. **You must supply your own ROM!** 
+Vampire Savior (CPS2) from the inside: a training mode, a map of the game's memory, and the tools and notes used to
+work them out.
 
-Shoutouts to: Dammit and Jed for their wizardry, Grouflon (Stole their 3s training mode menu, and settings workflow!) and the VSAV Community. 
+**You must supply your own ROM!**
+
+## Just want to play?
+
+Get the training mode from **[VSAV_Training](https://github.com/NBeing/VSAV_Training)**, which has the install steps
+for Windows, Linux and macOS and a video guide. It runs on Fightcade 2.
+
+This repo is where that training mode was developed further and where the research lives. Its training-mode code is
+now frozen: new features go into a rebuilt version that is not public yet.
+
+## What is here
+
+| Where | What |
+|---|---|
+| `scripts/state/memory-map.lua` | **the memory map**: what each address in the game's RAM means, and how we know |
+| `docs/` | how the game works, one topic per file |
+| `docs/dasm/` | checked disassembly listings |
+| `scripts/` | the training mode, in Lua |
+| `scripts/probes/` | scripts that measure the running game |
+| `tools/` | Python tools that read the ROM, search the notes and draw timelines |
+| `annotations-overlay.json` | names and comments for routines in the ROM |
+
+Good places to start:
+
+- `docs/game-loop.md`: what the game does each frame
+- `docs/animation-pipeline-decoded.md`: from an animation to the sprites on screen
+- `docs/wakeup-decoded.md`: knockdowns, rolls and getting up
+- `docs/attack-phases-decoded.md`: startup, active and recovery
+
+Two pages open straight in a browser once downloaded: `docs/vsav-sprites.html` (sprites) and
+`docs/wakeup-timeline.html` (wakeup timings).
+
+Claims are tagged with where they came from: `[ROM]` read from the game's code, `[MEASURED]` measured in a running
+game, `[OBSERVED]` seen, `[OPEN]` not settled.
+
+## Using the tools
+
+The Python tools need Python 3.11 or newer and no extra packages. Searching the notes works from a plain clone:
+
+```bash
+python3 tools/re_search.py "down timer"    # search every source for a topic
+python3 tools/re_search.py --addr FF8439   # everything known about one address
+```
+
+It says so when a source is missing: some of them, and the emulator and launcher the probes run on, are in repos that
+are not public. Tools that read the ROM need your own copy of it.
+
+To run the tests:
+
+```bash
+lua scripts/tests/run.lua
+```
+
+They are written for Lua 5.1. On Lua 5.4, two of them are known to fail.
+
+The working rules for this repo are in `CLAUDE.md`.
+
+## Related
+
+- [Gouki](https://github.com/open-source-arcade/gouki): the same kind of work for more CPS2 games
+- [Sprite and stage viewer](https://fractal.mom/gouki/), [wikis](https://fractal.mom/gouki/wiki/) and
+  [fact database](https://fractal.mom/resavior/), online
+
+## Thanks
+
+Shoutouts to: Dammit and Jed for their wizardry, Grouflon (Stole their 3s training mode menu, and settings workflow!)
+and the VSAV Community.
 
 BIGGEST SHOUTOUT to KyleW! This definitely would not have happened or continued without you.
 
- `N-Bee`
+`N-Bee`
 
-## Windows Installation 
-Follow the video guide: https://www.youtube.com/watch?v=To7DpTNSRi8
+Questions? Find me in the Vampire Savior Discord's #development channel.
 
-What is described in the video guide: 
-  1) Place `run_vsav_training.bat` file and the `scripts` folder in your `...\Fightcade\emulator\fbneo`
-  3) IMPORTANT: The path where you installed fightcade 2 should not have a space in it: e.g. 
-  Bad: `C:/fightcade 2/` Good: `C:/fightcade2`. Try to make sure the path is also not too deep.
-  4) Double click `run_vsav_training.bat`
-  5) Set up hotkeys in fbneo input  Input --> Map Game Inputs (Can map to controller):
-    a) Lua Hotkey 1 - Opens training menu
-    b) Lua Hotkey 4 - Return to CSS
-    c) Volume Up - Record Dummy 
-    d) Volume Down - Playback Dummy
-
-##  Linux Installation
-  1) Place  `run_vsav_training.sh` and `scripts` in your `...\Fightcade\emulator\fbneo`
-  3) Run `./run_vsav_training.sh` in the terminal
-
-##  MacOS installation
-
-1) Place the `scripts` folder in `/Applications/FightCade2.app/Contents/MacOS/emulator/fbneo/`
-2) Create a text document in your `/Applications/FightCade2.app/Contents/MacOS/emulator/fbneo/` titled `run_vsav_training.command`
-3) In the `run_vsav_training.command` document you created, copy and paste the contents of the file `run_vsav_training.command`
-5) double click on the `run_vsav_training.command`
-
-## Rom Patch installion
-
-1) Place the 'support' folder in your `...\Fightcade\emulator\fbneo`
-3) Launch the training mode with the .bat file
-4) Press `F6` or click the `Game` dropdown on the top bar then press `Load Game...`
-5) Select `Vampire Savior - the lord of vampire (970519 Japan)` and in the bottom right corner select `IPS Manager`
-6) Check the box for the patch you want and press `OK`
-7) Check the `Apply Patch` button above the `IPS Manager` button you selected
-8) Click `Play`
-9) Once the game reloads you will be playing on the patched version
-10) Close the emulator and relaunch to return to the normal version
-
-Video Guide here https://youtu.be/HwyTAnbSw_I
-
-### Debugging Installation Issues
-
-  1) If you encounter `gd.dll` issue, reinstall Fightcade 2. `gd.dll` is part of Fightcade 2 and not my training mode. It seems to break on update occasionally.
-  2) If you are having issues with the above, make sure to whitelist `fcadefbneo.exe` on windows defender or other AntiVirus
-  3) If you are having weird input issues make sure p2 controls are bound!
-  4) If the .bat script does not work it may be because your path has spaces or is too long. I cannot control this, this is part of FC2 FBneo lua. See step 3 for more info above.
-  5) Reach out to me on the Vampire Savior Discord's #development channel! I will usually respond on the same day.
-  
-
-## Hotkeys
-    Press Lua Hotkey 1 to open the training menu.
-    Press Coin while hovering over a character in character select to select a stage
-    Press Coin while in a match to swap controls to dummy
-    Press Volume Down to play back recording. (found in 'map game inputs')
-    Press Volume Up to record dummy. (found in 'map game inputs')
-    Press Alt + 3 to toggle looping playback.
-    Press Alt + 4 to return to character select
-
-## Features
-    In this version all features should be documented with description text within the training mode itself.
-    Just press Lua Hotkey 1 and look through the menus.
+Vampire Savior and its artwork belong to Capcom. This is an unofficial fan project.
